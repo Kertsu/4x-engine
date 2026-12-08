@@ -1,0 +1,11 @@
+{
+  "name": "4x-engine",
+  "private": true,
+  "packageManager": "pnpm@10.30.1",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": { "typescript": "^5.9.0" }
+}

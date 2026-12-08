@@ -1,0 +1,7 @@
+{
+  "name": "@4x-engine/application",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": { ".": "./dist/index.js" },
+  "dependencies": { "@4x-engine/core": "workspace:*","@4x-engine/persistence": "workspace:*" }
+}

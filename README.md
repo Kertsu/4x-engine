@@ -1,0 +1,77 @@
+# 4x-engine
+
+A reusable backend for mobile 4X / colony-builder games. The engine knows how a 4X game works: resources, buildings, timers, units, marches and events. It doesn't know which game it runs. Each game supplies a **content pack**, a folder of JSON that names the units, buildings and resources and holds the numbers. A new game is a new pack plus its own art and client, not a fork of this repo.
+
+## Principles
+
+- **Generic core, game content as data.** Engine code uses only generic nouns (player, colony, resource, building, timer, queue, unit, role, den, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
+- **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
+- **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
+- **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
+- **Timers are lazy.** A timer stores `startedAt` and `endsAt`, and its state is computed when it is read. Production works the same way: `stored + rate × elapsed`, capped. Nothing ticks every second.
+
+## Content pack
+
+```
+content/<game>/
+  resources.json   buildings.json   units.json   roles.json   events.json
+```
+
+```jsonc
+// units.json (one entry)
+{ "id": "knight", "role": "melee", "hp": 1200, "atk": 300, "speed": 1.4,
+  "trainCost": { "food": 400, "gold": 10 }, "trainSeconds": 90, "housedIn": "barracks" }
+```
+
+The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
+
+## Project structure
+
+A pnpm workspace. Each module is a package, so an import that breaks the dependency graph fails the build.
+
+| Module | Responsibility |
+|---|---|
+| `@4x-engine/core` | Domain types and rules: production, timers, combat maths. Content-pack schemas, error codes, ports (interfaces) for storage and clock. Pure TypeScript, no I/O. |
+| `@4x-engine/persistence` | Drizzle schema, migrations and repositories that implement core's storage ports on Postgres. |
+| `@4x-engine/application` | One service per use case: start a build, train units, collect resources, send a march. Orchestrates core rules and repositories. |
+| `@4x-engine/api` | Fastify routes, auth, request validation and the error handler. Pushes events over WebSocket. |
+| `@4x-engine/bootstrap` | The composition root and the only runnable module. Loads config, loads and validates the content pack, wires everything together and starts the server. |
+
+### Module dependencies
+
+The graph is acyclic.
+
+```
+       bootstrap
+           |
+          api
+           |
+      application
+        /     \
+     core <- persistence
+```
+
+`core` declares interfaces (repositories, clock). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.
+
+## Stack
+
+TypeScript (Node 24), Fastify, Postgres 17 via Drizzle, Zod, WebSocket. Tests run against a real Postgres in a container.
+
+## Getting started
+
+```bash
+pnpm install
+pnpm build      # tsc -b over every module, in dependency order
+pnpm test
+```
+
+## Using it from a game
+
+A game repo depends on a released version of the engine and points it at its own pack:
+
+```bash
+CONTENT_PACK=./content/my-game pnpm --filter @4x-engine/bootstrap start
+```
+
+Engine fixes reach every game when the game upgrades its engine version, so nothing is copied between games.
+
