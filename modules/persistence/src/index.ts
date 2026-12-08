@@ -8,9 +8,11 @@ import {
     type Colony,
     type ColonyRepository,
     type Repositories,
+    type SpawnArrival,
+    type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, lte } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -45,14 +47,14 @@ export class PgAccountRepository implements AccountRepository {
     }
 }
 
-/** Postgres unique_violation, possibly wrapped by Drizzle in `cause`. */
-function isUniqueViolation(e: unknown): boolean {
+/** The constraint of a Postgres unique_violation, possibly wrapped by Drizzle in `cause`. */
+function uniqueViolation(e: unknown): string | null {
     for (let err = e; err instanceof Error; err = err.cause) {
         if ("code" in err && err.code === "23505") {
-            return true;
+            return "constraint" in err ? String(err.constraint) : "";
         }
     }
-    return false;
+    return null;
 }
 
 type ColonyRow = typeof schema.colonies.$inferSelect;
@@ -63,6 +65,8 @@ function toRow(c: Omit<Colony, "marches">): ColonyRow {
     return {
         id: c.id,
         accountId: c.accountId,
+        x: c.position.x,
+        y: c.position.y,
         resources: c.resources,
         resourcesAt: c.resourcesAt,
         buildings: c.buildings,
@@ -83,6 +87,7 @@ function fromRow(r: ColonyRow): Omit<Colony, "marches"> {
     return {
         id: r.id,
         accountId: r.accountId,
+        position: { x: r.x, y: r.y },
         resources: r.resources,
         resourcesAt: r.resourcesAt,
         buildings: r.buildings,
@@ -124,8 +129,10 @@ export class PgColonyRepository implements ColonyRepository {
             ...fromRow(row),
             marches: marches.map((m: MarchRow) => ({
                 id: m.id,
+                spawnId: m.spawnId,
                 encounterId: m.encounterId,
                 level: m.level,
+                target: { x: m.targetX, y: m.targetY },
                 army: m.army,
                 startedAt: m.startedAt,
                 arrivesAt: m.arrivesAt,
@@ -139,16 +146,25 @@ export class PgColonyRepository implements ColonyRepository {
     private async saveMarches(c: Colony) {
         await this.db.delete(schema.marches).where(eq(schema.marches.colonyId, c.id));
         if (c.marches.length > 0) {
-            await this.db
-                .insert(schema.marches)
-                .values(c.marches.map((m) => ({ ...m, colonyId: c.id })));
+            await this.db.insert(schema.marches).values(
+                c.marches.map(({ target, ...m }) => ({
+                    ...m,
+                    targetX: target.x,
+                    targetY: target.y,
+                    colonyId: c.id,
+                }))
+            );
         }
     }
     async insert(c: Colony) {
         try {
             await this.db.insert(schema.colonies).values(toRow(c));
         } catch (e) {
-            if (isUniqueViolation(e)) {
+            const constraint = uniqueViolation(e);
+            if (constraint === "colonies_position_key") {
+                throw CommonErrors.CONFLICT("another colony took this tile; try again");
+            }
+            if (constraint !== null) {
                 throw ColonyErrors.COLONY_LIMIT_REACHED();
             }
             throw e;
@@ -181,13 +197,37 @@ export class PgColonyRepository implements ColonyRepository {
         }
         await this.saveMarches(c);
     }
+    positions() {
+        return this.db.select({ x: schema.colonies.x, y: schema.colonies.y }).from(schema.colonies);
+    }
+}
+
+export class PgSpawnRepository implements SpawnRepository {
+    constructor(private db: Executor) {}
+    async addArrival(a: SpawnArrival) {
+        await this.db.insert(schema.spawnArrivals).values(a);
+    }
+    arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]> {
+        if (spawnIds?.length === 0) {
+            return Promise.resolve([]);
+        }
+        const at = lte(schema.spawnArrivals.arrivesAt, upTo);
+        return this.db
+            .select()
+            .from(schema.spawnArrivals)
+            .where(spawnIds ? and(at, inArray(schema.spawnArrivals.spawnId, spawnIds)) : at);
+    }
 }
 
 export class PgUnitOfWork implements UnitOfWork {
     constructor(private db: Db) {}
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
         return this.db.transaction((tx) =>
-            work({ accounts: new PgAccountRepository(tx), colonies: new PgColonyRepository(tx) })
+            work({
+                accounts: new PgAccountRepository(tx),
+                colonies: new PgColonyRepository(tx),
+                spawns: new PgSpawnRepository(tx),
+            })
         );
     }
 }

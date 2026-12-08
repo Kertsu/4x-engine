@@ -1,7 +1,6 @@
 [
     {
         "id": "encounter-a",
-        "travelSeconds": 60,
         "levels": [
             { "army": { "unit-a": 2 }, "reward": { "alpha": 300, "beta": 100 } },
             { "army": { "unit-a": 5 }, "reward": { "alpha": 600, "beta": 200 } },

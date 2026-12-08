@@ -17,6 +17,7 @@ export function loadContentPack(dir: string): ContentPack {
         classDamage: optional("classDamage.json"),
         encounters: optional("encounters.json"),
         colony: optional("colony.json"),
+        map: optional("map.json"),
     });
 }
 
