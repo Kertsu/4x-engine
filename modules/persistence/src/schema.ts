@@ -1,6 +1,7 @@
 import type { CombatModifier, MarchResult } from "@4x-engine/core";
 import {
     boolean,
+    doublePrecision,
     index,
     integer,
     unique,
@@ -50,7 +51,10 @@ export const colonies = pgTable(
     (t) => [unique("colonies_position_key").on(t.x, t.y)]
 );
 
-/** Marches out now plus the last few returned ones; written as a set with their colony. */
+/**
+ * Marches out now plus the last few returned ones; written as a set with their colony. A march
+ * has either the spawn columns or `target_colony_id`.
+ */
 export const marches = pgTable(
     "marches",
     {
@@ -58,9 +62,10 @@ export const marches = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        spawnId: text("spawn_id").notNull(),
-        encounterId: text("encounter_id").notNull(),
-        level: integer("level").notNull(),
+        spawnId: text("spawn_id"),
+        encounterId: text("encounter_id"),
+        level: integer("level"),
+        targetColonyId: uuid("target_colony_id"),
         targetX: integer("target_x").notNull(),
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
@@ -92,6 +97,28 @@ export const spawnArrivals = pgTable(
         primaryKey({ columns: [t.marchId] }),
         index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
     ]
+);
+
+/**
+ * Every march sent against a colony, read by the defender as its `incoming` attacks. Written once
+ * when the march is sent; `result` is filled in once, by the defender's first save past the
+ * landing; deleted only when the march is recalled before arriving. Not pruned yet.
+ */
+export const colonyAttacks = pgTable(
+    "colony_attacks",
+    {
+        marchId: uuid("march_id").primaryKey(),
+        defenderColonyId: uuid("defender_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        attackerColonyId: uuid("attacker_colony_id").notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        army: jsonb("army").$type<Record<string, number>>().notNull(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
+        loadPercent: doublePrecision("load_percent").notNull(),
+        result: jsonb("result").$type<MarchResult>(),
+    },
+    (t) => [index("colony_attacks_defender_colony_id_idx").on(t.defenderColonyId)]
 );
 
 /** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */

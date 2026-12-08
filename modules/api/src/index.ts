@@ -47,11 +47,12 @@ const StartTrainingBody = z.object({
     count: z.number().int().positive().max(MAX_TRAIN_COUNT),
 });
 const StartResearchBody = z.object({ researchId: z.string().min(1) });
-const StartMarchBody = z.object({
-    spawnId: z.string().min(1),
-    // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
-    army: z.record(z.string().min(1), z.number()),
-});
+// Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
+const armyBody = z.record(z.string().min(1), z.number());
+const StartMarchBody = z.union([
+    z.object({ spawnId: z.string().min(1), army: armyBody }),
+    z.object({ colonyId: z.uuid(), army: armyBody }),
+]);
 const MAX_READ_IDS = 100;
 const MarkReadBody = z.union([
     z.object({ ids: z.array(z.string().min(1)).max(MAX_READ_IDS) }),
@@ -74,7 +75,7 @@ const UseItemBody = z
 const ChooseRoleBody = z.object({ roleId: z.string().min(1) });
 const SetFormationBody = z.object({
     // Counts are checked by core, as for marches.
-    army: z.record(z.string().min(1), z.number()),
+    army: armyBody,
     defends: z.boolean(),
 });
 const FormationParams = z.object({ colonyId: z.uuid(), slot: z.coerce.number().int() });
@@ -152,10 +153,10 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
 
     app.post("/colonies/:colonyId/marches", async (req, reply) => {
         const { colonyId } = ColonyParams.parse(req.params);
-        const { spawnId, army } = StartMarchBody.parse(req.body);
+        const { army, ...to } = StartMarchBody.parse(req.body);
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.startMarch.execute(await accountOf(req), colonyId, spawnId, army));
+            .send(await services.startMarch.execute(await accountOf(req), colonyId, to, army));
     });
 
     // Only a walking recall is exposed; an instant one is core's hook for a future teleport.

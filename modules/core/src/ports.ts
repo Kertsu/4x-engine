@@ -1,5 +1,5 @@
-import type { Colony } from "./colony.js";
-import type { SpawnArrival, Tile } from "./map.js";
+import type { Colony, IncomingAttack } from "./colony.js";
+import type { MarchResult, SpawnArrival, Tile } from "./map.js";
 
 export type Clock = {
     now(): Date;
@@ -22,13 +22,17 @@ export type ColonyRepository = {
      * another colony took the same tile at the same moment (the caller may retry).
      */
     insert(colony: Colony): Promise<void>;
+    /**
+     * Loads `incoming` with the attacks on the colony that have no stored result yet; `update`
+     * stores the result of each one a settle has landed.
+     */
     findById(id: string): Promise<Colony | null>;
     /** Like findById, but locks the row until the surrounding transaction ends. */
     findByIdForUpdate(id: string): Promise<Colony | null>;
     /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
     update(colony: Colony): Promise<void>;
-    /** Every colony's tile. */
-    positions(): Promise<Tile[]>;
+    /** Every colony's id and tile. */
+    positions(): Promise<(Tile & { id: string })[]>;
 };
 
 /**
@@ -42,10 +46,21 @@ export type SpawnRepository = {
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
 };
 
+/**
+ * Attacks on colonies, written once when a march is sent. The result is filled in once, by the
+ * defender's first save past the landing, and the row is removed only by a recall before arrival.
+ */
+export type AttackRepository = {
+    add(defenderColonyId: string, attack: IncomingAttack): Promise<void>;
+    remove(marchId: string): Promise<void>;
+    result(marchId: string): Promise<MarchResult | null>;
+};
+
 export type Repositories = {
     accounts: AccountRepository;
     colonies: ColonyRepository;
     spawns: SpawnRepository;
+    attacks: AttackRepository;
 };
 
 /**

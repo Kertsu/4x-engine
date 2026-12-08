@@ -22,7 +22,7 @@
         "id": "role-b",
         "modifiers": [
             {
-                "stat": "def",
+                "stat": "hp",
                 "percent": 100,
                 "when": "defending"
             }

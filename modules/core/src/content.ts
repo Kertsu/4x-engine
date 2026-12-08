@@ -90,6 +90,8 @@ export const BuildingLevelSchema = z.object({
     /** Settled building levels the colony must have before this level can be started. */
     requires,
     storage: amounts.default({}),
+    /** Amounts an attacking colony can't take while this is the building's current level. */
+    protected: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
     /** Capacities this level grants while it is the building's current level. */
@@ -293,6 +295,7 @@ export const ContentPackSchema = z
                     "productionPerHour",
                     "consumptionPerHour",
                     "storage",
+                    "protected",
                 ] as const) {
                     for (const rid of Object.keys(lvl[field])) {
                         if (!resourceIds.has(rid)) {
