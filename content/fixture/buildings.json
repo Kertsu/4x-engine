@@ -26,5 +26,16 @@
                 "storage": { "alpha": 1000, "beta": 1000 }
             }
         ]
+    },
+    {
+        "id": "processor",
+        "levels": [
+            {
+                "cost": { "alpha": 100 },
+                "buildSeconds": 60,
+                "consumptionPerHour": { "alpha": 1080 },
+                "productionPerHour": { "beta": 720 }
+            }
+        ]
     }
 ]

@@ -18,6 +18,8 @@ export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
     buildSeconds: z.number().int().nonnegative(),
     productionPerHour: amounts.default({}),
+    /** Inputs used while the building runs. If any input is empty the building stops entirely. */
+    consumptionPerHour: amounts.default({}),
     /** Settled building levels the colony must have before this level can be started. */
     requires: z.array(z.object({ buildingId: id, level: z.number().int().positive() })).default([]),
     storage: amounts.default({}),
@@ -64,7 +66,12 @@ export const ContentPackSchema = z
                 });
             }
             b.levels.forEach((lvl, j) => {
-                for (const field of ["cost", "productionPerHour", "storage"] as const) {
+                for (const field of [
+                    "cost",
+                    "productionPerHour",
+                    "consumptionPerHour",
+                    "storage",
+                ] as const) {
                     for (const rid of Object.keys(lvl[field])) {
                         if (!resourceIds.has(rid)) {
                             ctx.addIssue({

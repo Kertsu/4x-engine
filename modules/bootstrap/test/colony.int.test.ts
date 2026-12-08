@@ -112,6 +112,21 @@ describe("colony flow against Postgres", () => {
         expect((await build("alpha-producer")).json().error).toBe("INSUFFICIENT_RESOURCES");
     });
 
+    it("processes inputs into outputs and reports net rates", async () => {
+        const headers = await signUp();
+        const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${id}/builds`,
+            headers,
+            payload: { buildingId: "processor" },
+        });
+        clock.advance(60 + 1000);
+        const view = (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
+        expect(view.resources.alpha).toEqual({ amount: 206, cap: 1000, perHour: -720 });
+        expect(view.resources.beta).toEqual({ amount: 400, cap: 1000, perHour: 720 });
+    });
+
     it("serialises concurrent builds on one colony", async () => {
         const headers = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
