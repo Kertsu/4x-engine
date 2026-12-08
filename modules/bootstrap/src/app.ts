@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
@@ -12,6 +12,7 @@ export function loadContentPack(dir: string): ContentPack {
     return parseContentPack({
         resources: read("resources.json"),
         buildings: read("buildings.json"),
+        units: existsSync(join(dir, "units.json")) ? read("units.json") : undefined,
     });
 }
 
