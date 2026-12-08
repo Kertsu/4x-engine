@@ -131,6 +131,8 @@ export const UnitDefSchema = z.object({
             def: z.number().nonnegative().default(0),
             /** Within a round, faster stacks strike first; equal speeds strike together. */
             speed: z.number().nonnegative().default(0),
+            /** Resources one unit carries home when it plunders a colony. Not a combat stat. */
+            load: z.number().nonnegative().default(0),
         })
         .optional(),
 });
@@ -172,10 +174,20 @@ export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
  * An account class: a colony picks one. Its `grants` add to the colony's like a building's, and
  * its `modifiers` apply to the colony's units in every fight, filtered by `when`.
  */
+/**
+ * Role effects beyond grants and modifiers. The set is fixed, like item effects: an unknown
+ * `type` fails validation.
+ */
+export const RoleEffectSchema = z.discriminatedUnion("type", [
+    /** Raises how much the colony's marches carry home from a colony they plunder. */
+    z.strictObject({ type: z.literal("load"), percent: z.number().min(-100) }),
+]);
+
 export const RoleDefSchema = z.object({
     id,
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
+    effects: z.array(RoleEffectSchema).default([]),
 });
 
 /** levels[i] describes level i + 1 of an encounter. */
@@ -529,6 +541,7 @@ export type Grants = {
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
+export type RoleEffect = z.infer<typeof RoleEffectSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;

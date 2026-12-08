@@ -10,7 +10,8 @@
         "stats": {
             "hp": 12,
             "atk": 10,
-            "def": 5
+            "def": 5,
+            "load": 100
         },
         "class": "class-a"
     },
@@ -30,7 +31,8 @@
         "stats": {
             "hp": 30,
             "atk": 4,
-            "def": 50
+            "def": 50,
+            "load": 20
         },
         "class": "class-b"
     },
@@ -45,7 +47,8 @@
         "stats": {
             "hp": 20,
             "atk": 6,
-            "def": 20
+            "def": 20,
+            "load": 50
         }
     }
 ]

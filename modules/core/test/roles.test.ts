@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    carryCapacity,
     chooseRole,
+    roleLoadPercent,
     DomainError,
     foundColony,
     grantsFor,
@@ -73,5 +75,30 @@ describe("roles", () => {
             code(parse([{ id: "r", modifiers: [{ stat: "atk", percent: 1, class: "nope" }] }]))
         ).toBe("INVALID_CONTENT_PACK");
         expect(code(parse([{ id: "r", grants: { bogus: 1 } }]))).toBe("INVALID_CONTENT_PACK");
+    });
+});
+
+describe("load", () => {
+    it("sums each unit's load and applies the role's load effect", () => {
+        // unit-a carries 100, unit-b 20.
+        expect(carryCapacity(pack, { "unit-a": 2, "unit-b": 1 })).toBe(220);
+        const raider = chooseRole(pack, fresh(), "role-a", t0);
+        expect(roleLoadPercent(pack, raider)).toBe(150);
+        expect(roleLoadPercent(pack, fresh())).toBe(0);
+        expect(carryCapacity(pack, { "unit-a": 2 }, roleLoadPercent(pack, raider))).toBe(500);
+    });
+
+    it("defaults load to 0 and rejects unknown role effects", () => {
+        const units = [
+            { id: "u", trainSeconds: 1, trainedIn: "storehouse", stats: { hp: 1, atk: 1 } },
+        ];
+        expect(
+            carryCapacity(parseContentPack({ ...files, units, encounters: [], map: undefined }), {
+                u: 5,
+            })
+        ).toBe(0);
+        expect(code(parse([{ id: "r", effects: [{ type: "nope" }] }]))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
     });
 });
