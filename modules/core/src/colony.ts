@@ -1,6 +1,6 @@
 import { mapValues } from "es-toolkit";
 
-import { CombatErrors, type Army } from "./combat.js";
+import { CombatErrors, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
 import {
@@ -84,6 +84,8 @@ export type March = {
     level: number;
     target: Tile;
     army: Army;
+    /** The attacker's modifiers when the march was sent; its fight uses these, not later ones. */
+    modifiers: CombatModifier[];
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
@@ -306,6 +308,7 @@ export const arrivalOf = (m: March): SpawnArrival => ({
     marchId: m.id,
     arrivesAt: m.arrivesAt,
     army: m.army,
+    modifiers: m.modifiers,
 });
 
 /**
@@ -649,6 +652,14 @@ export function grantsFor(
     ]);
 }
 
+/** The attacker modifiers of the colony's finished research, current levels only. */
+export function researchModifiers(
+    pack: ContentPack,
+    research: Record<string, number>
+): CombatModifier[] {
+    return researchDefs(pack, research).flatMap((d) => d.modifiers);
+}
+
 /** Returned marches kept on the colony as battle reports; older ones are dropped. */
 export const KEPT_RETURNED_MARCHES = 5;
 
@@ -722,6 +733,7 @@ export function startMarch(
                 level: spawn.level,
                 target,
                 army: { ...army },
+                modifiers: researchModifiers(pack, c.research),
                 startedAt: now,
                 arrivesAt: new Date(now.getTime() + leg),
                 returnsAt: new Date(now.getTime() + 2 * leg),

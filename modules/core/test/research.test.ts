@@ -3,15 +3,19 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    arrivalOf,
     DomainError,
     foundColony,
     grantsFor,
     parseContentPack,
+    replaySpawn,
     settle,
+    startMarch,
     startResearch,
     startTraining,
     startUpgrade,
     type Colony,
+    type MarchResult,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -53,6 +57,16 @@ const withResearch = (research: unknown) => () => parseContentPack({ ...files, r
 
 const level = (l: object) => [{ id: "r", levels: [{ researchSeconds: 1, ...l }] }];
 
+// Placed 4 tiles from spawn-2 (5 × unit-a): 40 s each way.
+const armed = (id: string, research: Record<string, number>, x: number) =>
+    ready(id, { units: { "unit-a": 3 }, research, position: { x, y: 6 } });
+
+const send = (c: Colony, marchId: string, now = t0) =>
+    startMarch(pack, c, { id: marchId, spawnId: "spawn-2" }, { "unit-a": 3 }, now);
+
+const winnerOf = (r: MarchResult | null | undefined) =>
+    r?.outcome === "fought" ? r.winner : r?.outcome;
+
 describe("research in the pack", () => {
     it("defaults to none and accepts the fixture", () => {
         expect(parseContentPack({ ...files, research: undefined }).research).toEqual([]);
@@ -65,6 +79,8 @@ describe("research in the pack", () => {
             level({ requires: [{ researchId: "nope", level: 1 }] }),
             level({ requires: [{ researchId: "r", level: 1 }] }),
             level({ grants: { nope: 1 } }),
+            level({ modifiers: [{ stat: "nope", percent: 1 }] }),
+            level({ modifiers: [{ stat: "atk", percent: 1, class: "nope" }] }),
             [...level({}), ...level({})],
         ]) {
             expect(code(withResearch(bad))).toBe("INVALID_CONTENT_PACK");
@@ -154,5 +170,39 @@ describe("research", () => {
         expect(settled.trainingQueue).toEqual([]);
         expect(settled.units["unit-a"]).toBe(2);
         expect(settled.buildings).toMatchObject({ "alpha-producer": 2, processor: 1 });
+    });
+});
+
+describe("research modifiers in march combat", () => {
+    it("change the outcome, as snapshotted when the march was sent", () => {
+        const plain = send(armed("c1", {}, 14), "m1");
+        const strong = send(armed("c1", { "research-a": 1 }, 14), "m1");
+        expect(plain.marches[0].modifiers).toEqual([]);
+        expect(strong.marches[0].modifiers).toEqual(pack.research[0].levels[0].modifiers);
+        expect(arrivalOf(strong.marches[0]).modifiers).toEqual(strong.marches[0].modifiers);
+        expect(winnerOf(settle(pack, plain, at(40)).marches[0].result)).toBe("defender");
+        expect(winnerOf(settle(pack, strong, at(40)).marches[0].result)).toBe("attacker");
+
+        // Research finishing while the march is out doesn't change it.
+        const late = { ...plain, research: { "research-a": 1 } };
+        expect(winnerOf(settle(pack, late, at(40)).marches[0].result)).toBe("defender");
+    });
+
+    it("replay the same whichever colony is read first", () => {
+        // The weak march arrives first and loses; the strong one arrives later and wins.
+        const weak = send(armed("c1", {}, 14), "m-weak");
+        const strong = send(armed("c2", { "research-a": 1 }, 14), "m-strong", at(1));
+        const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
+        const results = (order: Colony[]) =>
+            order.map((c) => {
+                const s = settle(pack, c, at(200), arrivals);
+                return [s.id, winnerOf(s.marches[0].result)];
+            });
+        const ab = Object.fromEntries(results([weak, strong]));
+        const ba = Object.fromEntries(results([strong, weak]));
+        expect(ab).toEqual(ba);
+        expect(ab).toEqual({ c1: "defender", c2: "attacker" });
+        const state = replaySpawn(pack, "spawn-2", arrivals, at(200));
+        expect(state.up).toBe(false);
     });
 });

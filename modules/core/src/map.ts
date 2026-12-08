@@ -1,4 +1,4 @@
-import { resolveCombat, type Army, type CombatResult } from "./combat.js";
+import { resolveCombat, type Army, type CombatModifier, type CombatResult } from "./combat.js";
 import type { ContentPack, SpawnDef } from "./content.js";
 import { defineErrors } from "./errors.js";
 
@@ -22,6 +22,8 @@ export type SpawnArrival = {
     marchId: string;
     arrivesAt: Date;
     army: Army;
+    /** The attacker's modifiers, snapshotted when the march was sent so every replay agrees. */
+    modifiers: CombatModifier[];
 };
 
 export function distance(a: Tile, b: Tile): number {
@@ -77,7 +79,7 @@ export function replaySpawn(
             results.set(a.marchId, { outcome: "no-target" });
             continue;
         }
-        const fight = resolveCombat(pack, a.army, level.army);
+        const fight = resolveCombat(pack, a.army, level.army, { attacker: a.modifiers });
         results.set(a.marchId, { outcome: "fought", ...fight });
         if (fight.winner === "attacker") {
             respawnsAt = new Date(a.arrivesAt.getTime() + spawn.respawnSeconds * 1000);

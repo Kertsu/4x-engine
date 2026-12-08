@@ -16,7 +16,18 @@
                 ],
                 "grants": {
                     "marches": 1
-                }
+                },
+                "modifiers": [
+                    {
+                        "stat": "atk",
+                        "percent": 200,
+                        "when": "attacking"
+                    },
+                    {
+                        "stat": "hp",
+                        "percent": 100
+                    }
+                ]
             },
             {
                 "cost": {

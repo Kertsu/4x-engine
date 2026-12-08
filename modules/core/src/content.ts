@@ -40,6 +40,14 @@ export const GrantsSchema = z.strictObject({
 /** Every queue holds one job unless a pack says otherwise; other sources add to these. */
 const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1, researchQueues: 1 };
 
+/** A percentage bonus to one combat stat; same shape as resolveCombat's modifiers. */
+export const CombatModifierSchema = z.strictObject({
+    stat: z.enum(["hp", "atk", "def", "speed"]),
+    percent: z.number(),
+    class: id.optional(),
+    when: z.enum(["always", "attacking", "defending"]).optional(),
+});
+
 /** A research level may require building levels and other research levels. */
 const researchRequires = z
     .array(
@@ -57,6 +65,8 @@ export const ResearchLevelSchema = z.object({
     requires: researchRequires,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
+    /** Combat modifiers for the colony's marches while this is the current level. */
+    modifiers: z.array(CombatModifierSchema).default([]),
 });
 
 export const ResearchDefSchema = z.object({
@@ -305,6 +315,14 @@ export const ContentPackSchema = z
                         issue(
                             path,
                             "a level cannot require its own research at that level or higher"
+                        );
+                    }
+                });
+                lvl.modifiers.forEach((m, k) => {
+                    if (m.class !== undefined && !classIds.has(m.class)) {
+                        issue(
+                            ["levels", j, "modifiers", k, "class"],
+                            `no unit has class "${m.class}"`
                         );
                     }
                 });
