@@ -1,6 +1,7 @@
 import { mapValues } from "es-toolkit";
 
-import type { ContentPack } from "./content.js";
+import { CombatErrors, resolveCombat, type Army, type CombatResult } from "./combat.js";
+import type { ContentPack, Grants } from "./content.js";
 import { defineErrors } from "./errors.js";
 
 export const ColonyErrors = defineErrors({
@@ -10,6 +11,13 @@ export const ColonyErrors = defineErrors({
     QUEUE_BUSY: "conflict",
     INSUFFICIENT_RESOURCES: "conflict",
     PREREQUISITE_NOT_MET: "conflict",
+});
+
+export const MarchErrors = defineErrors({
+    UNKNOWN_ENCOUNTER: "invalid",
+    INVALID_LEVEL: "invalid",
+    MARCH_LIMIT_REACHED: "conflict",
+    INSUFFICIENT_UNITS: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -37,6 +45,23 @@ export type TrainingJob = {
     endsAt: Date;
 };
 
+/**
+ * Units sent to an encounter at a given level. The fight happens at arrivesAt; survivors come home at returnsAt.
+ * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
+ * reward, on a win) have been added back to the colony.
+ */
+export type March = {
+    id: string;
+    encounterId: string;
+    level: number;
+    army: Army;
+    startedAt: Date;
+    arrivesAt: Date;
+    returnsAt: Date;
+    result: CombatResult | null;
+    returned: boolean;
+};
+
 /** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
 export type Colony = {
     id: string;
@@ -47,6 +72,8 @@ export type Colony = {
     buildQueue: BuildJob | null;
     units: Record<string, number>;
     trainingQueue: TrainingJob | null;
+    /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
+    marches: March[];
     version: number;
 };
 
@@ -63,6 +90,7 @@ export function foundColony(
         buildQueue: null,
         units: {},
         trainingQueue: null,
+        marches: [],
         version: 0,
     };
 }
@@ -205,7 +233,49 @@ function advance(pack: ContentPack, colony: Colony, to: Date): Colony {
 /** A queued job that finishes at `at` and changes the colony when it does. */
 type Completion = { at: Date; apply: (c: Colony) => Colony };
 
-function dueCompletions(c: Colony, now: Date): Completion[] {
+const encounterLevel = (pack: ContentPack, m: March) =>
+    pack.encounters.find((e) => e.id === m.encounterId)?.levels[m.level - 1];
+
+/** The fight on arrival. Pure, so resolving it once and storing it equals resolving it on read. */
+const replaceMarch = (c: Colony, m: March): Colony => ({
+    ...c,
+    marches: c.marches.map((x) => (x.id === m.id ? m : x)),
+});
+
+function marchArrives(pack: ContentPack, c: Colony, id: string): Colony {
+    const m = c.marches.find((x) => x.id === id)!;
+    const target = encounterLevel(pack, m);
+    // The encounter or level was removed from the pack mid-march: no fight, everyone comes home.
+    const result: CombatResult = target
+        ? resolveCombat(pack, m.army, target.army)
+        : { winner: "draw", rounds: 0, attackerLosses: {}, defenderLosses: {} };
+    return replaceMarch(c, { ...m, result });
+}
+
+/** Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps. */
+function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
+    const m = c.marches.find((x) => x.id === id)!;
+    const result = m.result!;
+    const units = { ...c.units };
+    for (const [uid, count] of Object.entries(m.army)) {
+        const survivors = count - (result.attackerLosses[uid] ?? 0);
+        if (survivors > 0) {
+            units[uid] = (units[uid] ?? 0) + survivors;
+        }
+    }
+    const resources = { ...c.resources };
+    const reward = encounterLevel(pack, m)?.reward ?? {};
+    if (result.winner === "attacker") {
+        const caps = capsFor(pack, c.buildings);
+        for (const [rid, amount] of Object.entries(reward)) {
+            const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
+            resources[rid] = (resources[rid] ?? 0) + Math.min(amount, room);
+        }
+    }
+    return replaceMarch({ ...c, units, resources }, { ...m, returned: true });
+}
+
+function dueCompletions(pack: ContentPack, c: Colony, now: Date): Completion[] {
     const due: Completion[] = [];
     const build = c.buildQueue;
     if (build && build.endsAt <= now) {
@@ -232,6 +302,14 @@ function dueCompletions(c: Colony, now: Date): Completion[] {
             }),
         });
     }
+    for (const m of c.marches) {
+        if (!m.result && m.arrivesAt <= now) {
+            due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id) });
+        }
+        if (!m.returned && m.returnsAt <= now) {
+            due.push({ at: m.returnsAt, apply: (x) => marchReturns(pack, x, m.id) });
+        }
+    }
     return due.toSorted((a, b) => a.at.getTime() - b.at.getTime());
 }
 
@@ -241,7 +319,7 @@ function dueCompletions(c: Colony, now: Date): Completion[] {
  */
 export function settle(pack: ContentPack, colony: Colony, now: Date): Colony {
     let c = colony;
-    for (const job of dueCompletions(colony, now)) {
+    for (const job of dueCompletions(pack, colony, now)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     return now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -346,5 +424,100 @@ export function startTraining(
             startedAt: now,
             endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
         },
+    };
+}
+
+export type MarchPhase = "outbound" | "returning" | "done";
+
+export function marchPhase(m: March, now: Date): MarchPhase {
+    return now < m.arrivesAt ? "outbound" : now < m.returnsAt ? "returning" : "done";
+}
+
+/**
+ * What the colony's settings and current building levels grant, summed. Like `storage`, a
+ * building counts only its current level's grants.
+ */
+export function grantsFor(pack: ContentPack, buildings: Record<string, number>): Grants {
+    const total: Grants = { marches: pack.colony.grants.marches ?? 0 };
+    for (const def of levelDefs(pack, buildings)) {
+        total.marches += def.grants.marches ?? 0;
+    }
+    return total;
+}
+
+/** Returned marches kept on the colony as battle reports; older ones are dropped. */
+export const KEPT_RETURNED_MARCHES = 5;
+
+/**
+ * Sends units from a settled colony to an encounter at `level` (1 to its number of levels).
+ * Marches out at once are limited by the `marches` grant. Units leave the colony now; the fight
+ * is resolved on arrival.
+ */
+export function startMarch(
+    pack: ContentPack,
+    colony: Colony,
+    march: { id: string; encounterId: string; level: number },
+    army: Army,
+    now: Date
+): Colony {
+    const { id, encounterId, level } = march;
+    const c = settle(pack, colony, now);
+    const encounter = pack.encounters.find((e) => e.id === encounterId);
+    if (!encounter) {
+        throw MarchErrors.UNKNOWN_ENCOUNTER(`unknown encounter "${encounterId}"`);
+    }
+    if (!Number.isInteger(level) || level < 1 || level > encounter.levels.length) {
+        throw MarchErrors.INVALID_LEVEL(`"${encounterId}" has levels 1-${encounter.levels.length}`);
+    }
+    const entries = Object.entries(army);
+    if (entries.length === 0) {
+        throw CombatErrors.INVALID_COUNT("a march needs at least one unit");
+    }
+    for (const [uid, count] of entries) {
+        const def = pack.units.find((u) => u.id === uid);
+        if (!def) {
+            throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${uid}"`);
+        }
+        if (!Number.isInteger(count) || count < 1) {
+            throw CombatErrors.INVALID_COUNT(`invalid count for "${uid}"`);
+        }
+        if (!def.stats) {
+            throw CombatErrors.UNIT_CANNOT_FIGHT(`unit "${uid}" has no combat stats`);
+        }
+    }
+    const out = c.marches.filter((m) => !m.returned).length;
+    const limit = grantsFor(pack, c.buildings).marches;
+    if (out >= limit) {
+        throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${limit} marches at once`);
+    }
+    const units = { ...c.units };
+    for (const [uid, count] of entries) {
+        if ((units[uid] ?? 0) < count) {
+            throw MarchErrors.INSUFFICIENT_UNITS(`not enough ${uid}`);
+        }
+        units[uid] -= count;
+    }
+    const returned = c.marches.filter((m) => m.returned);
+    const dropped = new Set(
+        returned.slice(0, Math.max(0, returned.length - KEPT_RETURNED_MARCHES + 1)).map((m) => m.id)
+    );
+    const leg = encounter.travelSeconds * 1000;
+    return {
+        ...c,
+        units,
+        marches: [
+            ...c.marches.filter((m) => !dropped.has(m.id)),
+            {
+                id,
+                encounterId,
+                level,
+                army: { ...army },
+                startedAt: now,
+                arrivesAt: new Date(now.getTime() + leg),
+                returnsAt: new Date(now.getTime() + 2 * leg),
+                result: null,
+                returned: false,
+            },
+        ],
     };
 }

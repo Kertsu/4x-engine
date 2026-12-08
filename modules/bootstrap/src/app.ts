@@ -9,13 +9,14 @@ import type { FastifyInstance } from "fastify";
 
 export function loadContentPack(dir: string): ContentPack {
     const read = (file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+    const optional = (file: string) => (existsSync(join(dir, file)) ? read(file) : undefined);
     return parseContentPack({
         resources: read("resources.json"),
         buildings: read("buildings.json"),
-        units: existsSync(join(dir, "units.json")) ? read("units.json") : undefined,
-        classDamage: existsSync(join(dir, "classDamage.json"))
-            ? read("classDamage.json")
-            : undefined,
+        units: optional("units.json"),
+        classDamage: optional("classDamage.json"),
+        encounters: optional("encounters.json"),
+        colony: optional("colony.json"),
     });
 }
 

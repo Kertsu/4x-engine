@@ -3,17 +3,40 @@
         "id": "alpha-producer",
         "startingLevel": 1,
         "levels": [
-            { "buildSeconds": 0, "productionPerHour": { "alpha": 360 } },
             {
-                "cost": { "alpha": 100, "beta": 50 },
-                "buildSeconds": 60,
-                "productionPerHour": { "alpha": 720 }
+                "buildSeconds": 0,
+                "productionPerHour": {
+                    "alpha": 360
+                }
             },
             {
-                "cost": { "alpha": 400, "beta": 200 },
+                "cost": {
+                    "alpha": 100,
+                    "beta": 50
+                },
+                "buildSeconds": 60,
+                "productionPerHour": {
+                    "alpha": 720
+                }
+            },
+            {
+                "cost": {
+                    "alpha": 400,
+                    "beta": 200
+                },
                 "buildSeconds": 300,
-                "productionPerHour": { "alpha": 1440 },
-                "requires": [{ "buildingId": "storehouse", "level": 1 }]
+                "productionPerHour": {
+                    "alpha": 1440
+                },
+                "requires": [
+                    {
+                        "buildingId": "storehouse",
+                        "level": 1
+                    }
+                ],
+                "grants": {
+                    "marches": 2
+                }
             }
         ]
     },
@@ -21,9 +44,14 @@
         "id": "storehouse",
         "levels": [
             {
-                "cost": { "alpha": 300 },
+                "cost": {
+                    "alpha": 300
+                },
                 "buildSeconds": 120,
-                "storage": { "alpha": 1000, "beta": 1000 },
+                "storage": {
+                    "alpha": 1000,
+                    "beta": 1000
+                },
                 "trainCapacity": 5
             }
         ]
@@ -32,10 +60,16 @@
         "id": "processor",
         "levels": [
             {
-                "cost": { "alpha": 100 },
+                "cost": {
+                    "alpha": 100
+                },
                 "buildSeconds": 60,
-                "consumptionPerHour": { "alpha": 1080 },
-                "productionPerHour": { "beta": 720 }
+                "consumptionPerHour": {
+                    "alpha": 1080
+                },
+                "productionPerHour": {
+                    "beta": 720
+                }
             }
         ]
     }
