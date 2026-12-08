@@ -17,6 +17,8 @@ import {
     startUpgrade,
     useItem,
     chooseRole,
+    formationsAt,
+    setFormation,
     activePerks,
     perkGrants,
     type Army,
@@ -24,6 +26,7 @@ import {
     type Clock,
     type Colony,
     type ContentPack,
+    type Formation,
     type MarchResult,
     type Repositories,
     type Tile,
@@ -78,6 +81,8 @@ export type ColonyView = {
         /** Null until the march reaches its spawn. */
         result: MarchResult | null;
     }[];
+    /** One per march slot (`marchLimit`); units in `defends` slots guard the colony at home. */
+    formations: Formation[];
     /** How many marches may be out at once. */
     marchLimit: number;
     /** Most units in total one march may carry; null means no cap. */
@@ -142,6 +147,7 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             returnsAt: m.returnsAt.toISOString(),
             result: m.result,
         })),
+        formations: formationsAt(pack, c, c.resourcesAt),
         marchLimit: grants.marches,
         marchSize: grants.marchSize,
     };
@@ -341,6 +347,26 @@ export class ChooseRole {
     }
 }
 
+export class SetFormation {
+    constructor(private d: Deps) {}
+    execute(
+        accountId: string,
+        colonyId: string,
+        slot: number,
+        formation: Formation
+    ): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = setFormation(this.d.pack, settled, slot, formation, now);
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 /** A colony's inbox as a client sees it, newest first. */
 export type ReportsView = {
     reports: {
@@ -437,6 +463,7 @@ export function createServices(d: Deps) {
         recallMarch: new RecallMarch(d),
         useItem: new UseItem(d),
         chooseRole: new ChooseRole(d),
+        setFormation: new SetFormation(d),
         getReports: new GetReports(d),
         markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),

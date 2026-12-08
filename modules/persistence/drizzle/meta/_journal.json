@@ -85,6 +85,13 @@
       "when": 1796748005432,
       "tag": "20261208164005_add_colony_role",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796748105674,
+      "tag": "20261208164145_add_formations",
+      "breakpoints": true
     }
   ]
 }
