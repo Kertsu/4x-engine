@@ -175,13 +175,13 @@ describe("marches", () => {
 
     it("limits marches out at once by grants and settles several in arrival order", () => {
         const c = withUnits({ "unit-a": 10 });
-        expect(grantsFor(pack, c.buildings).marches).toBe(1);
+        expect(grantsFor(pack, c).marches).toBe(1);
         const one = march(c, 1, { "unit-a": 5 }, t0);
         expect(code(() => march(one, 1, { "unit-a": 1 }, t0))).toBe("MARCH_LIMIT_REACHED");
 
         // alpha-producer level 3 grants 2 more: 1 base + 2.
         const big = { ...c, buildings: { ...c.buildings, "alpha-producer": 3 } };
-        expect(grantsFor(pack, big.buildings).marches).toBe(3);
+        expect(grantsFor(pack, big).marches).toBe(3);
         const a = march(big, 1, { "unit-a": 4 }, t0);
         const b = march(a, 1, { "unit-a": 3 }, at(30));
         const three = march(b, 1, { "unit-a": 3 }, at(40));
@@ -214,7 +214,9 @@ describe("marches", () => {
         expect(code(() => parseContentPack({ ...files, colony: { grants: { nope: 1 } } }))).toBe(
             "INVALID_CONTENT_PACK"
         );
-        expect(parseContentPack({ ...files, colony: { grants: { marches: 4 } } }).colony).toEqual({
+        expect(
+            parseContentPack({ ...files, colony: { grants: { marches: 4 } } }).colony
+        ).toMatchObject({
             grants: { marches: 4 },
         });
     });
@@ -249,7 +251,7 @@ describe("marches", () => {
     describe("march size", () => {
         it("has no cap when no source sets marchSize", () => {
             const c = withUnits({ "unit-a": 10 });
-            expect(grantsFor(pack, c.buildings).marchSize).toBeNull();
+            expect(grantsFor(pack, c).marchSize).toBeNull();
             expect(marchWith(pack, c, { "unit-a": 10 }).units["unit-a"]).toBe(0);
         });
 
@@ -259,7 +261,7 @@ describe("marches", () => {
                 colony: { grants: { marches: 1, marchSize: 4 } },
             });
             const c = withUnits({ "unit-a": 5, "unit-c": 1 });
-            expect(grantsFor(capped, c.buildings)).toEqual({ marches: 1, marchSize: 4 });
+            expect(grantsFor(capped, c)).toMatchObject({ marches: 1, marchSize: 4 });
             expect(marchWith(capped, c, { "unit-a": 3, "unit-c": 1 }).units["unit-a"]).toBe(2);
             expect(code(() => marchWith(capped, c, { "unit-a": 4, "unit-c": 1 }))).toBe(
                 "MARCH_SIZE_EXCEEDED"
@@ -274,8 +276,8 @@ describe("marches", () => {
             });
             const base = withUnits({ "unit-a": 6 });
             const c = { ...base, buildings: { ...base.buildings, storehouse: 1 } };
-            expect(grantsFor(pack, c.buildings).marchSize).toBe(3);
-            expect(grantsFor(capped, c.buildings).marchSize).toBe(5);
+            expect(grantsFor(pack, c).marchSize).toBe(3);
+            expect(grantsFor(capped, c).marchSize).toBe(5);
             expect(marchWith(capped, c, { "unit-a": 5 }).units["unit-a"]).toBe(1);
             expect(code(() => marchWith(capped, c, { "unit-a": 6 }))).toBe("MARCH_SIZE_EXCEEDED");
         });

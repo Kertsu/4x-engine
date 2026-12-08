@@ -114,6 +114,7 @@ describe("colony flow against Postgres", () => {
         expect(founded.statusCode).toBe(201);
         const id = founded.json().id;
         expect(founded.json().resources.alpha.amount).toBe(500);
+        expect(founded.json().queueLimits).toEqual({ build: 1, training: 1, research: 1 });
 
         expect((await app.inject({ method: "POST", url: "/colonies", headers })).json().error).toBe(
             "COLONY_LIMIT_REACHED"
@@ -131,7 +132,7 @@ describe("colony flow against Postgres", () => {
         });
         expect(build.statusCode).toBe(201);
         expect(build.json().resources.alpha.amount).toBe(460);
-        expect(build.json().buildQueue.targetLevel).toBe(2);
+        expect(build.json().buildQueue).toMatchObject([{ targetLevel: 2 }]);
 
         const busy = await app.inject({
             method: "POST",
@@ -145,7 +146,7 @@ describe("colony flow against Postgres", () => {
         clock.advance(120);
         const after = (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
         expect(after.buildings["alpha-producer"]).toBe(2);
-        expect(after.buildQueue).toBeNull();
+        expect(after.buildQueue).toEqual([]);
         expect(after.resources.alpha.amount).toBe(478);
         expect(after.resources.alpha.perHour).toBe(720);
     });
@@ -233,13 +234,68 @@ describe("colony flow against Postgres", () => {
         expect(started.statusCode).toBe(201);
         expect(started.json().resources.alpha.amount).toBe(112);
         expect(started.json().resources.beta.amount).toBe(160);
-        expect(started.json().trainingQueue).toMatchObject({ unitId: "unit-a", count: 2 });
+        expect(started.json().trainingQueue).toMatchObject([{ unitId: "unit-a", count: 2 }]);
         expect((await train({ unitId: "unit-a", count: 1 })).json().error).toBe("TRAINING_BUSY");
 
         clock.advance(60);
         const view = (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
         expect(view.units).toEqual({ "unit-a": 2 });
-        expect(view.trainingQueue).toBeNull();
+        expect(view.trainingQueue).toEqual([]);
+    });
+
+    it("researches, completes lazily and shows its grant and the queue limits", async () => {
+        const headers = await signUp();
+        const id: string = (await app.inject({ method: "POST", url: "/colonies", headers })).json()
+            .id;
+        const research = (researchId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${id}/research`,
+                headers,
+                payload: { researchId },
+            });
+        const get = async () =>
+            (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
+
+        expect((await research("research-a")).json().error).toBe("PREREQUISITE_NOT_MET");
+        expect((await research("nope")).statusCode).toBe(400);
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${id}/builds`,
+            headers,
+            payload: { buildingId: "storehouse" },
+        }); // alpha 500 -> 200
+        clock.advance(120); // alpha 212
+        const before = await get();
+        expect(before.queueLimits).toEqual({ build: 1, training: 1, research: 1 });
+        expect(before.research).toEqual({});
+
+        const started = await research("research-a");
+        expect(started.statusCode).toBe(201);
+        expect(started.json().resources.alpha.amount).toBe(112);
+        expect(started.json().researchQueue).toMatchObject([
+            { researchId: "research-a", targetLevel: 1 },
+        ]);
+        expect((await research("research-b")).json().error).toBe("RESEARCH_BUSY");
+
+        clock.advance(59);
+        expect((await get()).research).toEqual({});
+        clock.advance(1);
+        const done = await get();
+        expect(done.research).toEqual({ "research-a": 1 });
+        expect(done.researchQueue).toEqual([]);
+        expect(done.marchLimit).toBe(before.marchLimit + 1);
+
+        // research-b grants a second build and training queue.
+        expect((await research("research-b")).statusCode).toBe(201);
+        clock.advance(30);
+        expect((await get()).queueLimits).toEqual({ build: 2, training: 2, research: 1 });
+        const reports = await app.inject({
+            method: "GET",
+            url: `/colonies/${id}/reports`,
+            headers,
+        });
+        expect(reports.json().reports).toEqual([]);
     });
 
     it("places colonies on distinct tiles inside the map", async () => {

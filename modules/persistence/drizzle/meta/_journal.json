@@ -36,6 +36,34 @@
       "when": 1796738771786,
       "tag": "20261208140611_add_reports",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796742558149,
+      "tag": "20261208150918_add_queue_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796742560858,
+      "tag": "20261208150920_drop_single_job_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796742584836,
+      "tag": "20261208150944_add_research",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796742609527,
+      "tag": "20261208151009_add_march_modifiers",
+      "breakpoints": true
     }
   ]
 }

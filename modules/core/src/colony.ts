@@ -1,7 +1,7 @@
 import { mapValues } from "es-toolkit";
 
-import { CombatErrors, type Army } from "./combat.js";
-import type { ContentPack, Grants } from "./content.js";
+import { CombatErrors, type Army, type CombatModifier } from "./combat.js";
+import type { ContentPack, GrantSource, Grants } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
 import {
     colonyCentre,
@@ -39,6 +39,14 @@ export const TrainingErrors = defineErrors({
     TRAINING_CAPACITY_EXCEEDED: "conflict",
 });
 
+export const ResearchErrors = defineErrors({
+    UNKNOWN_RESEARCH: "invalid",
+    RESEARCH_BUSY: "conflict",
+});
+
+/** A building or research that is already in its queue can't be queued again until it ends. */
+export const QueueErrors = defineErrors({ ALREADY_QUEUED: "conflict" });
+
 export type Amounts = Record<string, number>;
 
 export type BuildJob = {
@@ -56,6 +64,13 @@ export type TrainingJob = {
     endsAt: Date;
 };
 
+export type ResearchJob = {
+    researchId: string;
+    targetLevel: number;
+    startedAt: Date;
+    endsAt: Date;
+};
+
 /**
  * Units sent to a spawn on the map. The fight happens at arrivesAt; survivors come home at
  * returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
@@ -69,6 +84,8 @@ export type March = {
     level: number;
     target: Tile;
     army: Army;
+    /** The attacker's modifiers when the march was sent; its fight uses these, not later ones. */
+    modifiers: CombatModifier[];
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
@@ -100,9 +117,13 @@ export type Colony = {
     resources: Amounts;
     resourcesAt: Date;
     buildings: Record<string, number>;
-    buildQueue: BuildJob | null;
+    /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
+    buildQueue: BuildJob[];
     units: Record<string, number>;
-    trainingQueue: TrainingJob | null;
+    trainingQueue: TrainingJob[];
+    /** Finished research levels by research id. */
+    research: Record<string, number>;
+    researchQueue: ResearchJob[];
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
@@ -123,9 +144,11 @@ export function foundColony(
         resources: Object.fromEntries(pack.resources.map((r) => [r.id, r.starting])),
         resourcesAt: now,
         buildings: Object.fromEntries(pack.buildings.map((b) => [b.id, b.startingLevel])),
-        buildQueue: null,
+        buildQueue: [],
         units: {},
-        trainingQueue: null,
+        trainingQueue: [],
+        research: {},
+        researchQueue: [],
         marches: [],
         reports: [],
         version: 0,
@@ -285,6 +308,7 @@ export const arrivalOf = (m: March): SpawnArrival => ({
     marchId: m.id,
     arrivesAt: m.arrivesAt,
     army: m.army,
+    modifiers: m.modifiers,
 });
 
 /**
@@ -353,19 +377,17 @@ function dueCompletions(
     arrivals: SpawnArrival[]
 ): Completion[] {
     const due: Completion[] = [];
-    const build = c.buildQueue;
-    if (build && build.endsAt <= now) {
+    for (const build of c.buildQueue.filter((j) => j.endsAt <= now)) {
         due.push({
             at: build.endsAt,
             apply: (x) => ({
                 ...x,
                 buildings: { ...x.buildings, [build.buildingId]: build.targetLevel },
-                buildQueue: null,
+                buildQueue: x.buildQueue.filter((j) => j !== build),
             }),
         });
     }
-    const training = c.trainingQueue;
-    if (training && training.endsAt <= now) {
+    for (const training of c.trainingQueue.filter((j) => j.endsAt <= now)) {
         due.push({
             at: training.endsAt,
             apply: (x) => ({
@@ -374,7 +396,18 @@ function dueCompletions(
                     ...x.units,
                     [training.unitId]: (x.units[training.unitId] ?? 0) + training.count,
                 },
-                trainingQueue: null,
+                trainingQueue: x.trainingQueue.filter((j) => j !== training),
+            }),
+        });
+    }
+    // Finished research files no report: it shows on the colony instead.
+    for (const job of c.researchQueue.filter((j) => j.endsAt <= now)) {
+        due.push({
+            at: job.endsAt,
+            apply: (x) => ({
+                ...x,
+                research: { ...x.research, [job.researchId]: job.targetLevel },
+                researchQueue: x.researchQueue.filter((j) => j !== job),
             }),
         });
     }
@@ -410,15 +443,17 @@ export function settle(
     return now > c.resourcesAt ? advance(pack, c, now) : c;
 }
 
-function requireLevels(
-    buildings: Record<string, number>,
-    requires: { buildingId: string; level: number }[]
-) {
+type Requirement = { buildingId: string; level: number } | { researchId: string; level: number };
+
+/** Throws PREREQUISITE_NOT_MET unless every settled building or research level is reached. */
+function requireLevels(c: Pick<Colony, "buildings" | "research">, requires: Requirement[]) {
     for (const req of requires) {
-        if ((buildings[req.buildingId] ?? 0) < req.level) {
-            throw ColonyErrors.PREREQUISITE_NOT_MET(
-                `requires ${req.buildingId} level ${req.level}`
-            );
+        const [kind, rid, have] =
+            "buildingId" in req
+                ? ["building", req.buildingId, c.buildings[req.buildingId]]
+                : ["research", req.researchId, c.research[req.researchId]];
+        if ((have ?? 0) < req.level) {
+            throw ColonyErrors.PREREQUISITE_NOT_MET(`requires ${kind} ${rid} level ${req.level}`);
         }
     }
 }
@@ -448,24 +483,30 @@ export function startUpgrade(
     if (!def) {
         throw ColonyErrors.UNKNOWN_BUILDING(`unknown building "${buildingId}"`);
     }
-    if (c.buildQueue) {
+    if (c.buildQueue.length >= grantsFor(pack, c).buildQueues) {
         throw ColonyErrors.QUEUE_BUSY();
+    }
+    if (c.buildQueue.some((j) => j.buildingId === buildingId)) {
+        throw QueueErrors.ALREADY_QUEUED(`${buildingId} is already being built`);
     }
     const targetLevel = (c.buildings[buildingId] ?? 0) + 1;
     const level = def.levels[targetLevel - 1];
     if (!level) {
         throw ColonyErrors.MAX_LEVEL_REACHED();
     }
-    requireLevels(c.buildings, level.requires);
+    requireLevels(c, level.requires);
     return {
         ...c,
         resources: deduct(c.resources, level.cost),
-        buildQueue: {
-            buildingId,
-            targetLevel,
-            startedAt: now,
-            endsAt: new Date(now.getTime() + level.buildSeconds * 1000),
-        },
+        buildQueue: [
+            ...c.buildQueue,
+            {
+                buildingId,
+                targetLevel,
+                startedAt: now,
+                endsAt: new Date(now.getTime() + level.buildSeconds * 1000),
+            },
+        ],
     };
 }
 
@@ -485,8 +526,12 @@ export function startTraining(
     if (!Number.isInteger(count) || count < 1) {
         throw TrainingErrors.INVALID_COUNT();
     }
-    if (c.trainingQueue) {
-        throw TrainingErrors.TRAINING_BUSY();
+    // Each training building runs its own queue: up to `trainingQueues` jobs at once.
+    const busy = c.trainingQueue.filter(
+        (j) => pack.units.find((u) => u.id === j.unitId)?.trainedIn === def.trainedIn
+    ).length;
+    if (busy >= grantsFor(pack, c).trainingQueues) {
+        throw TrainingErrors.TRAINING_BUSY(`${def.trainedIn} is already training`);
     }
     if ((c.buildings[def.trainedIn] ?? 0) < 1) {
         throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${def.trainedIn}`);
@@ -499,16 +544,58 @@ export function startTraining(
             `${def.trainedIn} trains at most ${capacity} per job`
         );
     }
-    requireLevels(c.buildings, def.requires);
+    requireLevels(c, def.requires);
     return {
         ...c,
         resources: deduct(c.resources, def.trainCost, count),
-        trainingQueue: {
-            unitId,
-            count,
-            startedAt: now,
-            endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
-        },
+        trainingQueue: [
+            ...c.trainingQueue,
+            {
+                unitId,
+                count,
+                startedAt: now,
+                endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
+            },
+        ],
+    };
+}
+
+/** Starts the next level of a research on a settled colony: validates, deducts, queues. */
+export function startResearch(
+    pack: ContentPack,
+    colony: Colony,
+    researchId: string,
+    now: Date
+): Colony {
+    const c = settle(pack, colony, now);
+    const def = pack.research.find((r) => r.id === researchId);
+    if (!def) {
+        throw ResearchErrors.UNKNOWN_RESEARCH(`unknown research "${researchId}"`);
+    }
+    if (c.researchQueue.length >= grantsFor(pack, c).researchQueues) {
+        throw ResearchErrors.RESEARCH_BUSY();
+    }
+    if (c.researchQueue.some((j) => j.researchId === researchId)) {
+        throw QueueErrors.ALREADY_QUEUED(`${researchId} is already being researched`);
+    }
+    const targetLevel = (c.research[researchId] ?? 0) + 1;
+    const level = def.levels[targetLevel - 1];
+    if (!level) {
+        throw ColonyErrors.MAX_LEVEL_REACHED();
+    }
+    requireLevels(c, level.requires);
+    return {
+        ...c,
+        resources: deduct(c.resources, level.cost),
+        researchQueue: [
+            ...c.researchQueue,
+            {
+                researchId,
+                targetLevel,
+                startedAt: now,
+                endsAt: new Date(now.getTime() + level.researchSeconds * 1000),
+            },
+        ],
     };
 }
 
@@ -518,20 +605,59 @@ export function marchPhase(m: March, now: Date): MarchPhase {
     return now < m.arrivesAt ? "outbound" : now < m.returnsAt ? "returning" : "done";
 }
 
-/**
- * What the colony's settings and current building levels grant, summed. Like `storage`, a
- * building counts only its current level's grants.
- */
-export function grantsFor(pack: ContentPack, buildings: Record<string, number>): Grants {
-    const sources = [pack.colony.grants, ...levelDefs(pack, buildings).map((d) => d.grants)];
-    const total: Grants = { marches: 0, marchSize: null };
+/** Current levels of finished research, like levelDefs for buildings. */
+function researchDefs(pack: ContentPack, research: Record<string, number>) {
+    return pack.research.flatMap((r) => {
+        const level = research[r.id] ?? 0;
+        return level === 0 ? [] : [r.levels[level - 1]];
+    });
+}
+
+/** Sums grant sources. `marchSize` stays null (no cap) unless some source sets it. */
+export function sumGrants(sources: GrantSource[]): Grants {
+    const total: Grants = {
+        marches: 0,
+        marchSize: null,
+        buildQueues: 0,
+        trainingQueues: 0,
+        researchQueues: 0,
+    };
     for (const g of sources) {
         total.marches += g.marches ?? 0;
+        total.buildQueues += g.buildQueues ?? 0;
+        total.trainingQueues += g.trainingQueues ?? 0;
+        total.researchQueues += g.researchQueues ?? 0;
         if (g.marchSize !== undefined) {
             total.marchSize = (total.marchSize ?? 0) + g.marchSize;
         }
     }
     return total;
+}
+
+/**
+ * What the colony's settings, current building levels and finished research grant, summed. Like
+ * `storage`, a building or research counts only its current level's grants. `extra` takes any
+ * other source (a perk, an item) that the caller has found active; the engine just adds it.
+ */
+export function grantsFor(
+    pack: ContentPack,
+    c: Pick<Colony, "buildings" | "research">,
+    extra: GrantSource[] = []
+): Grants {
+    return sumGrants([
+        pack.colony.grants,
+        ...levelDefs(pack, c.buildings).map((d) => d.grants),
+        ...researchDefs(pack, c.research).map((d) => d.grants),
+        ...extra,
+    ]);
+}
+
+/** The attacker modifiers of the colony's finished research, current levels only. */
+export function researchModifiers(
+    pack: ContentPack,
+    research: Record<string, number>
+): CombatModifier[] {
+    return researchDefs(pack, research).flatMap((d) => d.modifiers);
 }
 
 /** Returned marches kept on the colony as battle reports; older ones are dropped. */
@@ -574,7 +700,7 @@ export function startMarch(
         }
     }
     const out = c.marches.filter((m) => !m.returned).length;
-    const grants = grantsFor(pack, c.buildings);
+    const grants = grantsFor(pack, c);
     if (out >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
@@ -607,6 +733,7 @@ export function startMarch(
                 level: spawn.level,
                 target,
                 army: { ...army },
+                modifiers: researchModifiers(pack, c.research),
                 startedAt: now,
                 arrivesAt: new Date(now.getTime() + leg),
                 returnsAt: new Date(now.getTime() + 2 * leg),

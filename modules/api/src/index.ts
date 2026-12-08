@@ -46,6 +46,7 @@ const StartTrainingBody = z.object({
     unitId: z.string().min(1),
     count: z.number().int().positive().max(MAX_TRAIN_COUNT),
 });
+const StartResearchBody = z.object({ researchId: z.string().min(1) });
 const StartMarchBody = z.object({
     spawnId: z.string().min(1),
     // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
@@ -108,6 +109,14 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         return reply
             .status(StatusCodes.CREATED)
             .send(await services.startUpgrade.execute(await accountOf(req), colonyId, buildingId));
+    });
+
+    app.post("/colonies/:colonyId/research", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { researchId } = StartResearchBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.startResearch.execute(await accountOf(req), colonyId, researchId));
     });
 
     app.post("/colonies/:colonyId/training", async (req, reply) => {
