@@ -72,6 +72,12 @@ const UseItemBody = z
     })
     .optional();
 const ChooseRoleBody = z.object({ roleId: z.string().min(1) });
+const SetFormationBody = z.object({
+    // Counts are checked by core, as for marches.
+    army: z.record(z.string().min(1), z.number()),
+    defends: z.boolean(),
+});
+const FormationParams = z.object({ colonyId: z.uuid(), slot: z.coerce.number().int() });
 const ItemParams = z.object({ colonyId: z.uuid(), itemId: z.string().min(1) });
 const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
@@ -168,6 +174,12 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         const { colonyId } = ColonyParams.parse(req.params);
         const { roleId } = ChooseRoleBody.parse(req.body);
         return services.chooseRole.execute(await accountOf(req), colonyId, roleId);
+    });
+
+    app.put("/colonies/:colonyId/formations/:slot", async (req) => {
+        const { colonyId, slot } = FormationParams.parse(req.params);
+        const formation = SetFormationBody.parse(req.body);
+        return services.setFormation.execute(await accountOf(req), colonyId, slot, formation);
     });
 
     app.get("/colonies/:colonyId/reports", async (req) => {

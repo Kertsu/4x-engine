@@ -55,6 +55,8 @@ export const RoleErrors = defineErrors({
     ROLE_ALREADY_CHOSEN: "conflict",
 });
 
+export const GarrisonErrors = defineErrors({ UNKNOWN_FORMATION: "invalid" });
+
 /** A building or research that is already in its queue can't be queued again until it ends. */
 export const QueueErrors = defineErrors({ ALREADY_QUEUED: "conflict" });
 
@@ -122,6 +124,12 @@ export const KEPT_REPORTS = 50;
 /** A perk item in use: its effect counts while startedAt ≤ now < endsAt. */
 export type Perk = { itemId: string; startedAt: Date; endsAt: Date };
 
+/**
+ * One march slot's saved line-up. A slot with `defends` ticked puts its units, as far as they are
+ * at home, in the garrison that fights an attack on the colony.
+ */
+export type Formation = { army: Army; defends: boolean };
+
 /** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
 export type Colony = {
     id: string;
@@ -144,6 +152,8 @@ export type Colony = {
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
     perks: Perk[];
+    /** Saved line-ups by slot; slots past the end are empty and don't defend. */
+    formations: Formation[];
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
@@ -172,6 +182,7 @@ export function foundColony(
         researchQueue: [],
         items: {},
         perks: [],
+        formations: [],
         marches: [],
         reports: [],
         version: 0,
@@ -784,6 +795,72 @@ export function researchModifiers(
     return researchDefs(pack, research).flatMap((d) => d.modifiers);
 }
 
+/** Throws unless every unit exists, can fight and has a positive integer count. */
+function checkArmy(pack: ContentPack, army: Army) {
+    for (const [uid, count] of Object.entries(army)) {
+        const def = pack.units.find((u) => u.id === uid);
+        if (!def) {
+            throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${uid}"`);
+        }
+        if (!Number.isInteger(count) || count < 1) {
+            throw CombatErrors.INVALID_COUNT(`invalid count for "${uid}"`);
+        }
+        if (!def.stats) {
+            throw CombatErrors.UNIT_CANNOT_FIGHT(`unit "${uid}" has no combat stats`);
+        }
+    }
+}
+
+/** The colony's formations, one per march slot (the `marches` grant at `now`), empty if unset. */
+export function formationsAt(pack: ContentPack, c: Colony, now: Date): Formation[] {
+    return Array.from(
+        { length: grantsAt(pack, c, now).marches },
+        (_, i) => c.formations[i] ?? { army: {}, defends: false }
+    );
+}
+
+/**
+ * Saves the line-up of march slot `slot` (0-based, below the `marches` grant, UNKNOWN_FORMATION
+ * otherwise). The army may be empty, and may name more units than the colony has: only units at
+ * home when an attack lands defend.
+ */
+export function setFormation(
+    pack: ContentPack,
+    colony: Colony,
+    slot: number,
+    formation: Formation,
+    now: Date
+): Colony {
+    const c = settle(pack, colony, now);
+    const slots = formationsAt(pack, c, now);
+    if (!Number.isInteger(slot) || slot < 0 || slot >= slots.length) {
+        throw GarrisonErrors.UNKNOWN_FORMATION(`slots are 0-${slots.length - 1}`);
+    }
+    checkArmy(pack, formation.army);
+    slots[slot] = { army: { ...formation.army }, defends: formation.defends };
+    return { ...c, formations: slots };
+}
+
+/**
+ * The units that defend the colony at `now`: ticked slots in order, each taking up to its
+ * line-up from the units at home not already taken by an earlier slot. Units on a march, or in no
+ * ticked slot, don't defend.
+ */
+export function garrison(pack: ContentPack, c: Colony, now: Date): Army {
+    const home = { ...c.units };
+    const out: Army = {};
+    for (const f of formationsAt(pack, c, now).filter((x) => x.defends)) {
+        for (const [uid, n] of Object.entries(f.army)) {
+            const take = Math.min(n, home[uid] ?? 0);
+            if (take > 0) {
+                out[uid] = (out[uid] ?? 0) + take;
+                home[uid] -= take;
+            }
+        }
+    }
+    return out;
+}
+
 /** Returned marches kept on the colony as battle reports; older ones are dropped. */
 export const KEPT_RETURNED_MARCHES = 5;
 
@@ -811,18 +888,7 @@ export function startMarch(
     if (entries.length === 0) {
         throw CombatErrors.INVALID_COUNT("a march needs at least one unit");
     }
-    for (const [uid, count] of entries) {
-        const def = pack.units.find((u) => u.id === uid);
-        if (!def) {
-            throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${uid}"`);
-        }
-        if (!Number.isInteger(count) || count < 1) {
-            throw CombatErrors.INVALID_COUNT(`invalid count for "${uid}"`);
-        }
-        if (!def.stats) {
-            throw CombatErrors.UNIT_CANNOT_FIGHT(`unit "${uid}" has no combat stats`);
-        }
-    }
+    checkArmy(pack, army);
     const out = c.marches.filter((m) => !m.returned).length;
     const grants = grantsAt(pack, c, now);
     if (out >= grants.marches) {

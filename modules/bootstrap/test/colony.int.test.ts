@@ -534,6 +534,22 @@ describe("colony flow against Postgres", () => {
         expect(read.json().role).toBe("role-a");
     });
 
+    it("saves formations per march slot", async () => {
+        const c = await armedColony();
+        const set = (slot: number, payload: object) =>
+            app.inject({
+                method: "PUT",
+                url: `/colonies/${c.id}/formations/${slot}`,
+                headers: c.headers,
+                payload,
+            });
+        const saved = await set(0, { army: { "unit-a": 2 }, defends: true });
+        expect(saved.statusCode).toBe(200);
+        expect(saved.json().formations).toEqual([{ army: { "unit-a": 2 }, defends: true }]);
+        expect((await set(1, { army: {}, defends: true })).json().error).toBe("UNKNOWN_FORMATION");
+        expect((await c.get()).formations[0].defends).toBe(true);
+    });
+
     it("requires auth and hides other accounts' colonies", async () => {
         const owner = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers: owner })).json()

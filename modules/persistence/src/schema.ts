@@ -38,6 +38,10 @@ export const colonies = pgTable(
             .notNull()
             .default([]),
         role: text("role"),
+        formations: jsonb("formations")
+            .$type<{ army: Record<string, number>; defends: boolean }[]>()
+            .notNull()
+            .default([]),
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
