@@ -47,6 +47,9 @@ importers:
       '@4x-engine/persistence':
         specifier: workspace:*
         version: link:../persistence
+      es-toolkit:
+        specifier: ^1.53.2
+        version: 1.53.2
 
   modules/bootstrap:
     dependencies:

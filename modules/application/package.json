@@ -7,6 +7,7 @@
     },
     "dependencies": {
         "@4x-engine/core": "workspace:*",
-        "@4x-engine/persistence": "workspace:*"
+        "@4x-engine/persistence": "workspace:*",
+        "es-toolkit": "^1.53.2"
     }
 }
