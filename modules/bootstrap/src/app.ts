@@ -13,6 +13,9 @@ export function loadContentPack(dir: string): ContentPack {
         resources: read("resources.json"),
         buildings: read("buildings.json"),
         units: existsSync(join(dir, "units.json")) ? read("units.json") : undefined,
+        classDamage: existsSync(join(dir, "classDamage.json"))
+            ? read("classDamage.json")
+            : undefined,
     });
 }
 
