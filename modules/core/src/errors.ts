@@ -1,0 +1,36 @@
+import { mapValues } from "es-toolkit";
+
+/**
+ * What kind of failure an error is, independent of transport. The API maps each kind to an HTTP
+ * status in one place; a WebSocket layer can map the same kinds to its own codes.
+ */
+export type ErrorKind = "invalid" | "unauthorized" | "not_found" | "conflict" | "internal";
+
+export class DomainError extends Error {
+    constructor(
+        readonly code: string,
+        readonly kind: ErrorKind,
+        message: string = code
+    ) {
+        super(message);
+        this.name = "DomainError";
+    }
+}
+
+/**
+ * Declares a group of error codes next to the feature that raises them, so no central list grows
+ * with every feature. Each code becomes a factory: `ColonyErrors.QUEUE_BUSY()`.
+ */
+export function defineErrors<const T extends Record<string, ErrorKind>>(kinds: T) {
+    return mapValues(
+        kinds,
+        (kind, code) => (message?: string) => new DomainError(String(code), kind, message)
+    );
+}
+
+/** Codes any feature may raise. Feature-specific codes live with their feature. */
+export const CommonErrors = defineErrors({
+    UNAUTHORIZED: "unauthorized",
+    NOT_FOUND: "not_found",
+    CONFLICT: "conflict",
+});
