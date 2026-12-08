@@ -29,6 +29,51 @@ export const GrantsSchema = z.strictObject({
      * once any source does, the cap is the sum of the sources that set it.
      */
     marchSize: z.number().int().nonnegative().optional(),
+    /** Build jobs that may run at once. */
+    buildQueues: z.number().int().nonnegative().optional(),
+    /** Training jobs that may run at once in each training building. */
+    trainingQueues: z.number().int().nonnegative().optional(),
+    /** Research jobs that may run at once. */
+    researchQueues: z.number().int().nonnegative().optional(),
+});
+
+/** Every queue holds one job unless a pack says otherwise; other sources add to these. */
+const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1, researchQueues: 1 };
+
+/** A percentage bonus to one combat stat; same shape as resolveCombat's modifiers. */
+export const CombatModifierSchema = z.strictObject({
+    stat: z.enum(["hp", "atk", "def", "speed"]),
+    percent: z.number(),
+    class: id.optional(),
+    when: z.enum(["always", "attacking", "defending"]).optional(),
+});
+
+/** A research level may require building levels and other research levels. */
+const researchRequires = z
+    .array(
+        z.union([
+            z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+            z.strictObject({ researchId: id, level: z.number().int().positive() }),
+        ])
+    )
+    .default([]);
+
+/** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
+export const ResearchLevelSchema = z.object({
+    cost: amounts.default({}),
+    researchSeconds: z.number().int().nonnegative(),
+    requires: researchRequires,
+    /** Capacities this level grants while it is the research's current level. */
+    grants: GrantsSchema.default({}),
+    /** Combat modifiers for the colony's marches while this is the current level. */
+    modifiers: z.array(CombatModifierSchema).default([]),
+});
+
+export const ResearchDefSchema = z.object({
+    id,
+    /** Opaque group id, for clients that show research in tabs or trees. The engine ignores it. */
+    tab: id.optional(),
+    levels: z.array(ResearchLevelSchema).min(1),
 });
 
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
@@ -49,8 +94,8 @@ export const BuildingLevelSchema = z.object({
 
 /** Settings for every colony in the game. */
 export const ColonySettingsSchema = z.object({
-    /** Base capacities before any building. */
-    grants: GrantsSchema.default({ marches: 1 }),
+    /** Base capacities before any building. Queue counts default to 1 each. */
+    grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
 });
 
 export const BuildingDefSchema = z.object({
@@ -136,7 +181,8 @@ export const ContentPackSchema = z
         /** Damage multiplier by attacker class, then target class. A missing entry means 1. */
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
         encounters: z.array(EncounterDefSchema).default([]),
-        colony: ColonySettingsSchema.default({ grants: { marches: 1 } }),
+        research: z.array(ResearchDefSchema).default([]),
+        colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
@@ -242,6 +288,46 @@ export const ContentPackSchema = z
                 }
             }
         }
+        const researchIds = new Set(pack.research.map((r) => r.id));
+        const seenResearch = new Set<string>();
+        pack.research.forEach((r, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["research", i, ...path], message });
+            if (seenResearch.has(r.id)) {
+                issue(["id"], `duplicate research "${r.id}"`);
+            }
+            seenResearch.add(r.id);
+            r.levels.forEach((lvl, j) => {
+                for (const rid of Object.keys(lvl.cost)) {
+                    if (!resourceIds.has(rid)) {
+                        issue(["levels", j, "cost", rid], `unknown resource "${rid}"`);
+                    }
+                }
+                lvl.requires.forEach((req, k) => {
+                    const path = ["levels", j, "requires", k];
+                    if ("buildingId" in req) {
+                        if (!buildingIds.has(req.buildingId)) {
+                            issue(path, `unknown building "${req.buildingId}"`);
+                        }
+                    } else if (!researchIds.has(req.researchId)) {
+                        issue(path, `unknown research "${req.researchId}"`);
+                    } else if (req.researchId === r.id && req.level >= j + 1) {
+                        issue(
+                            path,
+                            "a level cannot require its own research at that level or higher"
+                        );
+                    }
+                });
+                lvl.modifiers.forEach((m, k) => {
+                    if (m.class !== undefined && !classIds.has(m.class)) {
+                        issue(
+                            ["levels", j, "modifiers", k, "class"],
+                            `no unit has class "${m.class}"`
+                        );
+                    }
+                });
+            });
+        });
         const encounterIds = new Set<string>();
         pack.encounters.forEach((enc, i) => {
             const issue = (path: (string | number)[], message: string) =>
@@ -303,8 +389,18 @@ export type ResourceDef = z.infer<typeof ResourceDefSchema>;
 export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
 export type BuildingDef = z.infer<typeof BuildingDefSchema>;
 export type UnitDef = z.infer<typeof UnitDefSchema>;
+export type ResearchLevel = z.infer<typeof ResearchLevelSchema>;
+export type ResearchDef = z.infer<typeof ResearchDefSchema>;
+/** One source of grants (colony settings, a building or research level, later perks or items). */
+export type GrantSource = z.infer<typeof GrantsSchema>;
 /** Summed grants. `marchSize` is null when no source sets it: no cap. */
-export type Grants = { marches: number; marchSize: number | null };
+export type Grants = {
+    marches: number;
+    marchSize: number | null;
+    buildQueues: number;
+    trainingQueues: number;
+    researchQueues: number;
+};
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -323,6 +419,8 @@ export function parseContentPack(files: {
     encounters?: unknown;
     /** Optional: a pack without colony.json passes undefined. */
     colony?: unknown;
+    /** Optional: a pack without research.json passes undefined. */
+    research?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
 }): ContentPack {

@@ -59,9 +59,10 @@ function uniqueViolation(e: unknown): string | null {
 
 type ColonyRow = typeof schema.colonies.$inferSelect;
 
-function toRow(c: Omit<Colony, "marches" | "reports">): ColonyRow {
-    const q = c.buildQueue;
-    const t = c.trainingQueue;
+/** Parts of a colony stored in their own tables. */
+type Children = "marches" | "reports" | "buildQueue" | "trainingQueue" | "researchQueue";
+
+function toRow(c: Omit<Colony, Children>): ColonyRow {
     return {
         id: c.id,
         accountId: c.accountId,
@@ -71,19 +72,12 @@ function toRow(c: Omit<Colony, "marches" | "reports">): ColonyRow {
         resourcesAt: c.resourcesAt,
         buildings: c.buildings,
         version: c.version,
-        buildBuildingId: q?.buildingId ?? null,
-        buildTargetLevel: q?.targetLevel ?? null,
-        buildStartedAt: q?.startedAt ?? null,
-        buildEndsAt: q?.endsAt ?? null,
         units: c.units,
-        trainUnitId: t?.unitId ?? null,
-        trainCount: t?.count ?? null,
-        trainStartedAt: t?.startedAt ?? null,
-        trainEndsAt: t?.endsAt ?? null,
+        research: c.research,
     };
 }
 
-function fromRow(r: ColonyRow): Omit<Colony, "marches" | "reports"> {
+function fromRow(r: ColonyRow): Omit<Colony, Children> {
     return {
         id: r.id,
         accountId: r.accountId,
@@ -92,23 +86,63 @@ function fromRow(r: ColonyRow): Omit<Colony, "marches" | "reports"> {
         resourcesAt: r.resourcesAt,
         buildings: r.buildings,
         version: r.version,
-        buildQueue: r.buildBuildingId
-            ? {
-                  buildingId: r.buildBuildingId,
-                  targetLevel: r.buildTargetLevel!,
-                  startedAt: r.buildStartedAt!,
-                  endsAt: r.buildEndsAt!,
-              }
-            : null,
         units: r.units,
-        trainingQueue: r.trainUnitId
-            ? {
-                  unitId: r.trainUnitId,
-                  count: r.trainCount!,
-                  startedAt: r.trainStartedAt!,
-                  endsAt: r.trainEndsAt!,
-              }
-            : null,
+        research: r.research,
+    };
+}
+
+type JobRow = typeof schema.queueJobs.$inferSelect;
+
+const times = (j: { startedAt: Date; endsAt: Date }) => ({
+    startedAt: j.startedAt,
+    endsAt: j.endsAt,
+});
+
+function jobRows(c: Colony): JobRow[] {
+    const rows = (
+        kind: JobRow["kind"],
+        jobs: { target: string; amount: number; startedAt: Date; endsAt: Date }[]
+    ) => jobs.map((j, position) => ({ colonyId: c.id, kind, position, ...j }));
+    return [
+        ...rows(
+            "build",
+            c.buildQueue.map((j) => ({ target: j.buildingId, amount: j.targetLevel, ...times(j) }))
+        ),
+        ...rows(
+            "training",
+            c.trainingQueue.map((j) => ({ target: j.unitId, amount: j.count, ...times(j) }))
+        ),
+        ...rows(
+            "research",
+            c.researchQueue.map((j) => ({
+                target: j.researchId,
+                amount: j.targetLevel,
+                ...times(j),
+            }))
+        ),
+    ];
+}
+
+function queuesFrom(
+    rows: JobRow[]
+): Pick<Colony, "buildQueue" | "trainingQueue" | "researchQueue"> {
+    const of = (kind: JobRow["kind"]) => rows.filter((j) => j.kind === kind);
+    return {
+        buildQueue: of("build").map((j) => ({
+            buildingId: j.target,
+            targetLevel: j.amount,
+            ...times(j),
+        })),
+        trainingQueue: of("training").map((j) => ({
+            unitId: j.target,
+            count: j.amount,
+            ...times(j),
+        })),
+        researchQueue: of("research").map((j) => ({
+            researchId: j.target,
+            targetLevel: j.amount,
+            ...times(j),
+        })),
     };
 }
 
@@ -130,8 +164,14 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.reports)
             .where(eq(schema.reports.colonyId, row.id))
             .orderBy(asc(schema.reports.at), asc(schema.reports.id));
+        const jobs = await this.db
+            .select()
+            .from(schema.queueJobs)
+            .where(eq(schema.queueJobs.colonyId, row.id))
+            .orderBy(asc(schema.queueJobs.position));
         return {
             ...fromRow(row),
+            ...queuesFrom(jobs),
             marches: marches.map((m: MarchRow) => ({
                 id: m.id,
                 spawnId: m.spawnId,
@@ -139,6 +179,7 @@ export class PgColonyRepository implements ColonyRepository {
                 level: m.level,
                 target: { x: m.targetX, y: m.targetY },
                 army: m.army,
+                modifiers: m.modifiers,
                 startedAt: m.startedAt,
                 arrivesAt: m.arrivesAt,
                 returnsAt: m.returnsAt,
@@ -177,6 +218,19 @@ export class PgColonyRepository implements ColonyRepository {
                 .values(c.reports.map((r) => ({ ...r, colonyId: c.id })));
         }
     }
+    /** Same as saveMarches: a few jobs per colony at most. */
+    private async saveJobs(c: Colony) {
+        await this.db.delete(schema.queueJobs).where(eq(schema.queueJobs.colonyId, c.id));
+        const rows = jobRows(c);
+        if (rows.length > 0) {
+            await this.db.insert(schema.queueJobs).values(rows);
+        }
+    }
+    private async saveChildren(c: Colony) {
+        await this.saveMarches(c);
+        await this.saveReports(c);
+        await this.saveJobs(c);
+    }
     async insert(c: Colony) {
         try {
             await this.db.insert(schema.colonies).values(toRow(c));
@@ -190,8 +244,7 @@ export class PgColonyRepository implements ColonyRepository {
             }
             throw e;
         }
-        await this.saveMarches(c);
-        await this.saveReports(c);
+        await this.saveChildren(c);
     }
     async findById(id: string) {
         const [row] = await this.db
@@ -217,8 +270,7 @@ export class PgColonyRepository implements ColonyRepository {
         if (updated.length === 0) {
             throw CommonErrors.CONFLICT("colony was modified concurrently");
         }
-        await this.saveMarches(c);
-        await this.saveReports(c);
+        await this.saveChildren(c);
     }
     positions() {
         return this.db.select({ x: schema.colonies.x, y: schema.colonies.y }).from(schema.colonies);
