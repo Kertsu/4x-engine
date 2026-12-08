@@ -13,6 +13,8 @@ import {
     startMarch,
     marchPhase,
     placeColony,
+    recallMarch,
+    arrivalOf,
     replaySpawn,
     travelSeconds,
     EDGE_BAND,
@@ -439,5 +441,80 @@ describe("the map", () => {
             map: { width: 1, height: 1, secondsPerTile: 1, colonySize: 1, spawns: [{ ...spawn }] },
         });
         expect(code(() => placeColony(spawnOnly, "c", []))).toBe("MAP_FULL");
+    });
+});
+
+describe("recall", () => {
+    it("walks an outbound march back in the time it has travelled, keeping every unit", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        const back = recallMarch(pack, sent, id, at(20), "walk");
+        expect(back.marches[0]).toMatchObject({
+            result: { outcome: "recalled" },
+            arrivesAt: at(20),
+            returnsAt: at(40),
+            returned: false,
+        });
+        expect(marchPhase(back.marches[0], at(30))).toBe("returning");
+        // Past the original arrival nothing is fought.
+        expect(settle(pack, back, at(39)).units["unit-a"]).toBe(0);
+        const home = settle(pack, back, at(40));
+        expect(home.units["unit-a"]).toBe(5);
+        expect(home.marches[0].returned).toBe(true);
+        const alpha = settle(pack, withUnits({}), at(40)).resources.alpha;
+        expect(home.resources.alpha).toBeCloseTo(alpha, 9);
+    });
+
+    it("no longer depletes its spawn, so a later march by another colony fights", () => {
+        const a = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const recalled = recallMarch(pack, a, a.marches[0].id, at(10), "walk");
+        // The application deletes the recalled arrival, so B replays without it. A's own march,
+        // still on its colony, never counts as an arrival either.
+        const b = march(withUnits({ "unit-a": 5 }, { x: 10, y: 3 }), 1, { "unit-a": 5 }, t0);
+        expect(b.marches[0].arrivesAt > at(60)).toBe(true);
+        // Had A's arrival stayed, A would have depleted the spawn first.
+        const raced = settle(pack, b, at(200), [arrivalOf(a.marches[0])]);
+        expect(raced.marches[0].result).toEqual({ outcome: "no-target" });
+        const bHome = settle(pack, b, at(200), []);
+        expect(bHome.marches[0].result!.outcome).toBe("fought");
+        // A's next march (sent once home) also fights.
+        const again = march(settle(pack, recalled, at(20)), 1, { "unit-a": 5 }, at(20));
+        expect(settle(pack, again, at(200)).marches.at(-1)!.result!.outcome).toBe("fought");
+    });
+
+    it("brings an outbound or returning march home at once with instant", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        const out = recallMarch(pack, sent, id, at(20), "instant");
+        expect(out.marches[0]).toMatchObject({
+            result: { outcome: "recalled" },
+            returnsAt: at(20),
+            returned: true,
+        });
+        expect(out.units["unit-a"]).toBe(5);
+
+        const returning = recallMarch(pack, sent, id, at(80), "instant");
+        const fought = foughtResult(returning.marches[0].result);
+        expect(returning.marches[0]).toMatchObject({ returnsAt: at(80), returned: true });
+        expect(returning.units["unit-a"]).toBe(5 - fought.attackerLosses["unit-a"]);
+        const alpha = settle(pack, withUnits({}), at(80)).resources.alpha;
+        expect(returning.resources.alpha).toBeCloseTo(alpha + 300, 9);
+    });
+
+    it("rejects marches that are unknown, home, or arrived for walk", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        expect(code(() => recallMarch(pack, sent, "nope", at(10), "walk"))).toBe("NOT_FOUND");
+        expect(code(() => recallMarch(pack, sent, id, at(60), "walk"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        expect(code(() => recallMarch(pack, sent, id, at(120), "instant"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        const walked = recallMarch(pack, sent, id, at(10), "walk");
+        expect(code(() => recallMarch(pack, walked, id, at(15), "walk"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        expect(code(() => recallMarch(pack, walked, id, at(15), "instant"))).toBeUndefined();
     });
 });

@@ -52,6 +52,7 @@ const StartMarchBody = z.object({
     army: z.record(z.string().min(1), z.number()),
 });
 const ColonyParams = z.object({ colonyId: z.uuid() });
+const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
 export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
     const app = Fastify({ logger: opts.logger ?? false });
@@ -120,6 +121,12 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         return reply
             .status(StatusCodes.CREATED)
             .send(await services.startMarch.execute(await accountOf(req), colonyId, spawnId, army));
+    });
+
+    // Only a walking recall is exposed; an instant one is core's hook for a future teleport.
+    app.post("/colonies/:colonyId/marches/:marchId/recall", async (req) => {
+        const { colonyId, marchId } = MarchParams.parse(req.params);
+        return services.recallMarch.execute(await accountOf(req), colonyId, marchId);
     });
 
     app.get("/map", async (req) => {

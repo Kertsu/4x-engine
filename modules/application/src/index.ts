@@ -10,6 +10,7 @@ import {
     replaySpawn,
     settle,
     startMarch,
+    recallMarch,
     startTraining,
     startUpgrade,
     type Army,
@@ -245,6 +246,26 @@ export class StartMarch {
     }
 }
 
+export class RecallMarch {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, marchId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = recallMarch(this.d.pack, settled, marchId, now, "walk");
+            // The march turned around before arriving, so its arrival is still in the future
+            // and no reader can have seen its outcome yet: deleting the row changes no observed
+            // result, and later replays act as if it was never sent. Same transaction, so a
+            // recall either fully happens or not at all.
+            await r.spawns.removeArrival(marchId);
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 /** Read-only: each spawn's state is replayed from every arrival up to now. */
 export class GetMap {
     constructor(private d: Deps) {}
@@ -284,6 +305,7 @@ export function createServices(d: Deps) {
         startUpgrade: new StartUpgrade(d),
         startTraining: new StartTraining(d),
         startMarch: new StartMarch(d),
+        recallMarch: new RecallMarch(d),
         getMap: new GetMap(d),
     };
 }

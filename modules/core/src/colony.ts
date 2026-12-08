@@ -2,7 +2,7 @@ import { mapValues } from "es-toolkit";
 
 import { CombatErrors, type Army } from "./combat.js";
 import type { ContentPack, Grants } from "./content.js";
-import { defineErrors } from "./errors.js";
+import { CommonErrors, defineErrors } from "./errors.js";
 import {
     colonyCentre,
     placeColony,
@@ -28,6 +28,7 @@ export const MarchErrors = defineErrors({
     MARCH_LIMIT_REACHED: "conflict",
     MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
+    MARCH_NOT_RECALLABLE: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -57,7 +58,7 @@ export type TrainingJob = {
 
 /**
  * Units sent to a spawn on the map. The fight happens at arrivesAt; survivors come home at
- * returnsAt. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
+ * returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
  * reward, on a win) have been added back to the colony.
  */
@@ -274,7 +275,11 @@ export const arrivalOf = (m: March): SpawnArrival => ({
  */
 function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArrival[]): Colony {
     const m = c.marches.find((x) => x.id === id)!;
-    const all = [...c.marches.map(arrivalOf), ...others];
+    // A recalled march never reaches its spawn, so it is not an arrival there.
+    const all = [
+        ...c.marches.filter((x) => x.result?.outcome !== "recalled").map(arrivalOf),
+        ...others,
+    ];
     const result = replaySpawn(pack, m.spawnId, all, m.arrivesAt).results.get(m.id)!;
     return replaceMarch(c, { ...m, result });
 }
@@ -572,4 +577,47 @@ export function startMarch(
             },
         ],
     };
+}
+
+export type RecallMode = "walk" | "instant";
+
+/**
+ * Brings a march home early, on a settled colony.
+ *
+ * - `walk`: an outbound march turns around now and takes as long to come back as it has
+ *   travelled, so `returnsAt = now + (now - startedAt)`. It never arrives: its result is
+ *   `recalled`, `arrivesAt` becomes `now` (the turn-around), and every unit comes home.
+ * - `instant`: the march is home now, outbound or already returning. An outbound march becomes
+ *   `recalled` as with `walk`; a returning one keeps its result. The hook for a future teleport.
+ *
+ * Throws NOT_FOUND for an unknown march, and MARCH_NOT_RECALLABLE for one already home, or for
+ * `walk` once the march has arrived. The caller must forget the march's spawn arrival when the
+ * result becomes `recalled`.
+ */
+export function recallMarch(
+    pack: ContentPack,
+    colony: Colony,
+    marchId: string,
+    now: Date,
+    mode: RecallMode
+): Colony {
+    const c = settle(pack, colony, now);
+    const m = c.marches.find((x) => x.id === marchId);
+    if (!m) {
+        throw CommonErrors.NOT_FOUND("march not found");
+    }
+    if (m.returned || (mode === "walk" && m.result)) {
+        throw MarchErrors.MARCH_NOT_RECALLABLE();
+    }
+    const travelled = now.getTime() - m.startedAt.getTime();
+    const recalled: March = m.result
+        ? { ...m, returnsAt: now }
+        : {
+              ...m,
+              result: { outcome: "recalled" },
+              arrivesAt: now,
+              returnsAt: mode === "walk" ? new Date(now.getTime() + travelled) : now,
+          };
+    // An instant recall is due now, so settling brings the units home at once.
+    return settle(pack, replaceMarch(c, recalled), now);
 }
