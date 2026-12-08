@@ -1,11 +1,31 @@
 [
     {
         "id": "role-a",
-        "grants": { "marches": 1 },
-        "modifiers": [{ "stat": "atk", "percent": 50, "when": "attacking" }]
+        "grants": {
+            "marches": 1
+        },
+        "modifiers": [
+            {
+                "stat": "atk",
+                "percent": 50,
+                "when": "attacking"
+            }
+        ],
+        "effects": [
+            {
+                "type": "load",
+                "percent": 150
+            }
+        ]
     },
     {
         "id": "role-b",
-        "modifiers": [{ "stat": "def", "percent": 100, "when": "defending" }]
+        "modifiers": [
+            {
+                "stat": "def",
+                "percent": 100,
+                "when": "defending"
+            }
+        ]
     }
 ]

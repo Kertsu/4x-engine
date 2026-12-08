@@ -727,6 +727,21 @@ const roleOf = (pack: ContentPack, c: { role?: string | null }) =>
 export const roleModifiers = (pack: ContentPack, c: { role?: string | null }) =>
     roleOf(pack, c)?.modifiers ?? [];
 
+/** The summed `load` effect percent of the colony's role. */
+export const roleLoadPercent = (pack: ContentPack, c: { role?: string | null }) =>
+    (roleOf(pack, c)?.effects ?? [])
+        .filter((e) => e.type === "load")
+        .reduce((sum, e) => sum + e.percent, 0);
+
+/** What an army can carry: Σ count × the unit's `load`, × (1 + percent / 100). */
+export function carryCapacity(pack: ContentPack, army: Army, percent = 0): number {
+    const base = Object.entries(army).reduce(
+        (sum, [uid, n]) => sum + n * (pack.units.find((u) => u.id === uid)?.stats?.load ?? 0),
+        0
+    );
+    return Math.max(0, base * (1 + percent / 100));
+}
+
 /**
  * Picks the colony's role. A role is chosen once: switching is not supported yet
  * (ROLE_ALREADY_CHOSEN). Throws UNKNOWN_ROLE for an id the pack doesn't have.
