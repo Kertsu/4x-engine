@@ -235,6 +235,7 @@ describe("colony flow against Postgres", () => {
         expect(sent.statusCode).toBe(201);
         expect(sent.json().units).toEqual({ "unit-a": 0 });
         expect(sent.json().marchLimit).toBe(1);
+        expect(sent.json().marchSize).toBe(3);
         expect(sent.json().marches).toHaveLength(1);
         expect(sent.json().marches[0]).toMatchObject({
             encounterId: "encounter-a",
