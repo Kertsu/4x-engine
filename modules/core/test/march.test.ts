@@ -541,6 +541,7 @@ describe("reports", () => {
                     spawnId: "spawn-1",
                     encounterId: "encounter-a",
                     level: 1,
+                    targetColonyId: null,
                     result,
                     reward: { alpha: 300, beta: 100, items: { "crate-alpha": 1, "speedup-1m": 1 } },
                 },
