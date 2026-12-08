@@ -19,5 +19,10 @@ export const colonies = pgTable("colonies", {
     buildTargetLevel: integer("build_target_level"),
     buildStartedAt: timestamp("build_started_at", { withTimezone: true, mode: "date" }),
     buildEndsAt: timestamp("build_ends_at", { withTimezone: true, mode: "date" }),
+    units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
+    trainUnitId: text("train_unit_id"),
+    trainCount: integer("train_count"),
+    trainStartedAt: timestamp("train_started_at", { withTimezone: true, mode: "date" }),
+    trainEndsAt: timestamp("train_ends_at", { withTimezone: true, mode: "date" }),
     version: integer("version").notNull(),
 });

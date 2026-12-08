@@ -7,6 +7,7 @@ import {
     foundColony,
     parseContentPack,
     settle,
+    startTraining,
     startUpgrade,
     type Clock,
 } from "../src/index.js";
@@ -16,6 +17,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
 const pack = parseContentPack({
     resources: load("resources.json"),
     buildings: load("buildings.json"),
+    units: load("units.json"),
 });
 
 class FakeClock implements Clock {
@@ -212,5 +214,88 @@ describe("processing", () => {
         const s = settle(pack, c, clock.now());
         expect(s.resources.beta).toBe(1000);
         expect(s.resources.alpha).toBeCloseTo(995, 9);
+    });
+});
+
+// unit-a: 50 alpha + 20 beta, 30s each, trained in storehouse. unit-b also needs processor 1.
+const withStorehouse = (clock: FakeClock) => {
+    const c = fresh(clock);
+    return { ...c, buildings: { ...c.buildings, storehouse: 1 } };
+};
+
+describe("training", () => {
+    it("deducts count × cost, rejects a busy queue and completes on read", () => {
+        const clock = new FakeClock();
+        const c = startTraining(pack, withStorehouse(clock), "unit-a", 3, clock.now());
+        expect(c.resources).toEqual({ alpha: 350, beta: 140 });
+        expect(c.trainingQueue?.endsAt.getTime()).toBe(clock.now().getTime() + 90_000);
+        expect(code(() => startTraining(pack, c, "unit-a", 1, clock.now()))).toBe("TRAINING_BUSY");
+        // The build queue is separate.
+        expect(startUpgrade(pack, c, "alpha-producer", clock.now()).buildQueue).not.toBeNull();
+
+        clock.advance(89);
+        expect(settle(pack, c, clock.now()).units).toEqual({});
+        clock.advance(1);
+        const s = settle(pack, c, clock.now());
+        expect(s.units).toEqual({ "unit-a": 3 });
+        expect(s.trainingQueue).toBeNull();
+        expect(startTraining(pack, s, "unit-a", 1, clock.now()).trainingQueue?.count).toBe(1);
+    });
+
+    it("rejects unknown units, bad counts, missing buildings, capacity, prerequisites and cost", () => {
+        const clock = new FakeClock();
+        const c = withStorehouse(clock);
+        const now = clock.now();
+        expect(code(() => startTraining(pack, c, "missing", 1, now))).toBe("UNKNOWN_UNIT");
+        expect(code(() => startTraining(pack, c, "unit-a", 0, now))).toBe("INVALID_COUNT");
+        expect(code(() => startTraining(pack, fresh(clock), "unit-a", 1, now))).toBe(
+            "TRAINING_BUILDING_NOT_BUILT"
+        );
+        // storehouse level 1 has trainCapacity 5.
+        expect(code(() => startTraining(pack, c, "unit-a", 6, now))).toBe(
+            "TRAINING_CAPACITY_EXCEEDED"
+        );
+        expect(startTraining(pack, c, "unit-a", 5, now).trainingQueue?.count).toBe(5);
+        expect(code(() => startTraining(pack, c, "unit-b", 1, now))).toBe("PREREQUISITE_NOT_MET");
+        const ready = { ...c, buildings: { ...c.buildings, processor: 1 } };
+        expect(startTraining(pack, ready, "unit-b", 1, now).resources.beta).toBe(100);
+        expect(code(() => startTraining(pack, ready, "unit-b", 3, now))).toBe(
+            "INSUFFICIENT_RESOURCES"
+        );
+    });
+
+    it("applies a build and a training job finishing in the same read in time order", () => {
+        for (const count of [1, 3]) {
+            // count 1 finishes at 30s (before the build at 60s); count 3 at 90s (after it).
+            const clock = new FakeClock();
+            let c = startTraining(pack, withStorehouse(clock), "unit-a", count, clock.now());
+            c = startUpgrade(pack, c, "alpha-producer", clock.now());
+            const alpha = c.resources.alpha;
+            clock.advance(120);
+            const s = settle(pack, c, clock.now());
+            expect(s.units).toEqual({ "unit-a": count });
+            expect(s.buildings["alpha-producer"]).toBe(2);
+            expect(s.buildQueue).toBeNull();
+            expect(s.trainingQueue).toBeNull();
+            // 60s at 0.1/s, then 60s at 0.2/s.
+            expect(s.resources.alpha).toBeCloseTo(alpha + 18, 9);
+        }
+    });
+
+    it("rejects units that reference unknown ids", () => {
+        const base = {
+            resources: [{ id: "a", baseStorage: 1 }],
+            buildings: [{ id: "b", levels: [{ buildSeconds: 1 }] }],
+        };
+        const unit = { id: "u", trainSeconds: 1, trainedIn: "b" };
+        const parse = (u: object) => () =>
+            parseContentPack({ ...base, units: [{ ...unit, ...u }] });
+        expect(code(parse({}))).toBeUndefined();
+        expect(code(parse({ trainedIn: "nope" }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parse({ trainCost: { nope: 1 } }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parse({ requires: [{ buildingId: "nope", level: 1 }] }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+        expect(parseContentPack(base).units).toEqual([]);
     });
 });
