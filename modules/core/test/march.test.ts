@@ -31,6 +31,7 @@ const files = {
     buildings: load("buildings.json"),
     units: load("units.json"),
     encounters: load("encounters.json"),
+    items: load("items.json"),
     // 1 × 1 colonies keep the exact travel times below; 2 × 2 has its own test.
     map: { ...load("map.json"), colonySize: 1 },
 };
@@ -541,7 +542,7 @@ describe("reports", () => {
                     encounterId: "encounter-a",
                     level: 1,
                     result,
-                    reward: { alpha: 300, beta: 100 },
+                    reward: { alpha: 300, beta: 100, items: { "crate-alpha": 1, "speedup-1m": 1 } },
                 },
                 read: false,
             },
@@ -556,7 +557,11 @@ describe("reports", () => {
         // alpha fills up to its 1000 cap while the march is out, so less than 300 fits.
         const before = settle(pack, c, at(120)).resources.alpha;
         expect(capped.resources.alpha).toBe(1000);
-        expect(capped.reports[0].payload.reward).toEqual({ alpha: 1000 - before, beta: 100 });
+        expect(capped.reports[0].payload.reward).toEqual({
+            alpha: 1000 - before,
+            beta: 100,
+            items: { "crate-alpha": 1, "speedup-1m": 1 },
+        });
 
         const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
         const recalled = settle(

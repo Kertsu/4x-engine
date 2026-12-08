@@ -74,6 +74,12 @@ function toRow(c: Omit<Colony, Children>): ColonyRow {
         version: c.version,
         units: c.units,
         research: c.research,
+        items: c.items,
+        perks: c.perks.map((p) => ({
+            itemId: p.itemId,
+            startedAt: p.startedAt.toISOString(),
+            endsAt: p.endsAt.toISOString(),
+        })),
     };
 }
 
@@ -88,6 +94,12 @@ function fromRow(r: ColonyRow): Omit<Colony, Children> {
         version: r.version,
         units: r.units,
         research: r.research,
+        items: r.items,
+        perks: r.perks.map((p) => ({
+            itemId: p.itemId,
+            startedAt: new Date(p.startedAt),
+            endsAt: new Date(p.endsAt),
+        })),
     };
 }
 

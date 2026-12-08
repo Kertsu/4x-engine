@@ -6,6 +6,8 @@ export const ContentErrors = defineErrors({ INVALID_CONTENT_PACK: "internal" });
 
 const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
 const amounts = z.record(id, z.number().nonnegative());
+/** Items spent with `cost`, `{ itemId: count }`. */
+const itemCost = z.record(id, z.number().int().positive()).default({});
 
 export const ResourceDefSchema = z.object({
     id,
@@ -61,6 +63,7 @@ const researchRequires = z
 /** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
 export const ResearchLevelSchema = z.object({
     cost: amounts.default({}),
+    itemCost,
     researchSeconds: z.number().int().nonnegative(),
     requires: researchRequires,
     /** Capacities this level grants while it is the research's current level. */
@@ -79,6 +82,7 @@ export const ResearchDefSchema = z.object({
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
 export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
+    itemCost,
     buildSeconds: z.number().int().nonnegative(),
     productionPerHour: amounts.default({}),
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
@@ -108,6 +112,8 @@ export const UnitDefSchema = z.object({
     id,
     /** Cost of one unit; training `count` units costs `count` times this. */
     trainCost: amounts.default({}),
+    /** Items per unit, spent with trainCost. */
+    itemCost,
     /** Seconds per unit; a job of `count` units takes `count` times this. */
     trainSeconds: z.number().int().positive(),
     /** Building that must be at level 1 or higher to train this unit. */
@@ -129,6 +135,39 @@ export const UnitDefSchema = z.object({
         .optional(),
 });
 
+/**
+ * What using an item does. The set is fixed: the engine only understands these, and an unknown
+ * `type` fails validation.
+ */
+export const ItemEffectSchema = z.discriminatedUnion("type", [
+    /** Adds resources, up to the storage caps. */
+    z.strictObject({ type: z.literal("resources"), amounts }),
+    /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
+    z.strictObject({
+        type: z.literal("speedup"),
+        seconds: z.number().int().positive(),
+        queue: z.enum(["build", "training", "research", "any"]),
+    }),
+    /**
+     * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
+     * the item id) is already active restarts it instead of stacking or extending.
+     */
+    z
+        .strictObject({
+            type: z.literal("perk"),
+            seconds: z.number().int().positive(),
+            group: id.optional(),
+            grants: GrantsSchema.default({}),
+            modifiers: z.array(CombatModifierSchema).default([]),
+        })
+        .refine(
+            (p) => Object.keys(p.grants).length > 0 || p.modifiers.length > 0,
+            "a perk needs grants or modifiers"
+        ),
+]);
+
+export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
+
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
     /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
@@ -137,6 +176,8 @@ export const EncounterLevelSchema = z.object({
         .refine((a) => Object.keys(a).length > 0, "an encounter level needs at least one unit"),
     /** Resources the attacker brings home after a win. */
     reward: amounts.default({}),
+    /** Items the attacker brings home after a win, `{ itemId: count }`. */
+    items: z.record(id, z.number().int().positive()).default({}),
 });
 
 /**
@@ -182,12 +223,21 @@ export const ContentPackSchema = z
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
         encounters: z.array(EncounterDefSchema).default([]),
         research: z.array(ResearchDefSchema).default([]),
+        items: z.array(ItemDefSchema).default([]),
         colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
         pack.resources.forEach((r, i) => {
+            // A march report's reward lists resources by id and won items under `items`.
+            if (r.id === "items") {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["resources", i, "id"],
+                    message: `"items" is reserved`,
+                });
+            }
             if (resourceIds.has(r.id)) {
                 ctx.addIssue({
                     code: "custom",
@@ -328,6 +378,51 @@ export const ContentPackSchema = z
                 });
             });
         });
+        const itemIds = new Set<string>();
+        pack.items.forEach((item, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["items", i, ...path], message });
+            if (itemIds.has(item.id)) {
+                issue(["id"], `duplicate item "${item.id}"`);
+            }
+            itemIds.add(item.id);
+            const e = item.effect;
+            if (e.type === "resources") {
+                for (const rid of Object.keys(e.amounts)) {
+                    if (!resourceIds.has(rid)) {
+                        issue(["effect", "amounts", rid], `unknown resource "${rid}"`);
+                    }
+                }
+            }
+            if (e.type === "perk") {
+                e.modifiers.forEach((m, k) => {
+                    if (m.class !== undefined && !classIds.has(m.class)) {
+                        issue(
+                            ["effect", "modifiers", k, "class"],
+                            `no unit has class "${m.class}"`
+                        );
+                    }
+                });
+            }
+        });
+        const checkItemCost = (cost: Record<string, number>, path: (string | number)[]) => {
+            for (const iid of Object.keys(cost)) {
+                if (!itemIds.has(iid)) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: [...path, "itemCost", iid],
+                        message: `unknown item "${iid}"`,
+                    });
+                }
+            }
+        };
+        pack.buildings.forEach((b, i) =>
+            b.levels.forEach((l, j) => checkItemCost(l.itemCost, ["buildings", i, "levels", j]))
+        );
+        pack.research.forEach((r, i) =>
+            r.levels.forEach((l, j) => checkItemCost(l.itemCost, ["research", i, "levels", j]))
+        );
+        pack.units.forEach((u, i) => checkItemCost(u.itemCost, ["units", i]));
         const encounterIds = new Set<string>();
         pack.encounters.forEach((enc, i) => {
             const issue = (path: (string | number)[], message: string) =>
@@ -348,6 +443,11 @@ export const ContentPackSchema = z
                 for (const rid of Object.keys(lvl.reward)) {
                     if (!resourceIds.has(rid)) {
                         issue(["levels", j, "reward", rid], `unknown resource "${rid}"`);
+                    }
+                }
+                for (const iid of Object.keys(lvl.items)) {
+                    if (!itemIds.has(iid)) {
+                        issue(["levels", j, "items", iid], `unknown item "${iid}"`);
                     }
                 }
             });
@@ -401,6 +501,8 @@ export type Grants = {
     trainingQueues: number;
     researchQueues: number;
 };
+export type ItemEffect = z.infer<typeof ItemEffectSchema>;
+export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -421,6 +523,8 @@ export function parseContentPack(files: {
     colony?: unknown;
     /** Optional: a pack without research.json passes undefined. */
     research?: unknown;
+    /** Optional: a pack without items.json passes undefined. */
+    items?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
 }): ContentPack {
