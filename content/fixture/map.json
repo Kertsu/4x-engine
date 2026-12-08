@@ -28,5 +28,16 @@
             "y": 16,
             "respawnSeconds": 300
         }
+    ],
+    "nodes": [
+        {
+            "id": "node-1",
+            "resource": "beta",
+            "amount": 300,
+            "ratePerHour": 3600,
+            "x": 6,
+            "y": 10,
+            "respawnSeconds": 600
+        }
     ]
 }
