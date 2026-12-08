@@ -10,5 +10,8 @@
         "@4x-engine/application": "workspace:*",
         "@4x-engine/core": "workspace:*",
         "@4x-engine/persistence": "workspace:*"
+    },
+    "devDependencies": {
+        "@testcontainers/postgresql": "^12.2.2"
     }
 }
