@@ -4,10 +4,15 @@ import {
     CommonErrors,
     economy,
     foundColony,
+    grantsFor,
+    marchPhase,
     settle,
+    startMarch,
     startTraining,
     startUpgrade,
+    type Army,
     type Authenticator,
+    type CombatResult,
     type Clock,
     type Colony,
     type ContentPack,
@@ -41,6 +46,21 @@ export type ColonyView = {
         startedAt: string;
         endsAt: string;
     } | null;
+    /** Oldest first: marches out now, then the last few returned ones as battle reports. */
+    marches: {
+        id: string;
+        encounterId: string;
+        level: number;
+        army: Record<string, number>;
+        phase: "outbound" | "returning" | "done";
+        startedAt: string;
+        arrivesAt: string;
+        returnsAt: string;
+        /** Null until the march reaches the encounter. */
+        result: CombatResult | null;
+    }[];
+    /** How many marches may be out at once. */
+    marchLimit: number;
 };
 
 export function toView(pack: ContentPack, c: Colony): ColonyView {
@@ -68,6 +88,18 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             startedAt: c.trainingQueue.startedAt.toISOString(),
             endsAt: c.trainingQueue.endsAt.toISOString(),
         },
+        marches: c.marches.map((m) => ({
+            id: m.id,
+            encounterId: m.encounterId,
+            level: m.level,
+            army: m.army,
+            phase: marchPhase(m, c.resourcesAt),
+            startedAt: m.startedAt.toISOString(),
+            arrivesAt: m.arrivesAt.toISOString(),
+            returnsAt: m.returnsAt.toISOString(),
+            result: m.result,
+        })),
+        marchLimit: grantsFor(pack, c.buildings).marches,
     };
 }
 
@@ -146,6 +178,30 @@ export class StartTraining {
     }
 }
 
+export class StartMarch {
+    constructor(private d: Deps) {}
+    execute(
+        accountId: string,
+        colonyId: string,
+        target: { encounterId: string; level: number },
+        army: Army
+    ): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const next = startMarch(
+                this.d.pack,
+                c,
+                { id: randomUUID(), ...target },
+                army,
+                this.d.clock.now()
+            );
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 export function createServices(d: Deps) {
     return {
         auth: d.auth,
@@ -154,6 +210,7 @@ export function createServices(d: Deps) {
         getColony: new GetColony(d),
         startUpgrade: new StartUpgrade(d),
         startTraining: new StartTraining(d),
+        startMarch: new StartMarch(d),
     };
 }
 export type Services = ReturnType<typeof createServices>;

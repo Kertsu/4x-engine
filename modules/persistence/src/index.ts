@@ -10,7 +10,7 @@ import {
     type Repositories,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -20,7 +20,7 @@ import * as schema from "./schema.js";
 export { schema };
 export type Db = NodePgDatabase<typeof schema>;
 /** A connection or an open transaction; repositories work on either. */
-type Executor = Pick<Db, "select" | "insert" | "update">;
+type Executor = Pick<Db, "select" | "insert" | "update" | "delete">;
 
 export function connect(url: string): { db: Db; close: () => Promise<void> } {
     const pool = new Pool({ connectionString: url });
@@ -57,7 +57,7 @@ function isUniqueViolation(e: unknown): boolean {
 
 type ColonyRow = typeof schema.colonies.$inferSelect;
 
-function toRow(c: Colony): ColonyRow {
+function toRow(c: Omit<Colony, "marches">): ColonyRow {
     const q = c.buildQueue;
     const t = c.trainingQueue;
     return {
@@ -79,7 +79,7 @@ function toRow(c: Colony): ColonyRow {
     };
 }
 
-function fromRow(r: ColonyRow): Colony {
+function fromRow(r: ColonyRow): Omit<Colony, "marches"> {
     return {
         id: r.id,
         accountId: r.accountId,
@@ -107,8 +107,43 @@ function fromRow(r: ColonyRow): Colony {
     };
 }
 
+type MarchRow = typeof schema.marches.$inferSelect;
+
 export class PgColonyRepository implements ColonyRepository {
     constructor(private db: Executor) {}
+    private async withMarches(row: ColonyRow | undefined): Promise<Colony | null> {
+        if (!row) {
+            return null;
+        }
+        const marches = await this.db
+            .select()
+            .from(schema.marches)
+            .where(eq(schema.marches.colonyId, row.id))
+            .orderBy(asc(schema.marches.startedAt), asc(schema.marches.id));
+        return {
+            ...fromRow(row),
+            marches: marches.map((m: MarchRow) => ({
+                id: m.id,
+                encounterId: m.encounterId,
+                level: m.level,
+                army: m.army,
+                startedAt: m.startedAt,
+                arrivesAt: m.arrivesAt,
+                returnsAt: m.returnsAt,
+                result: m.result,
+                returned: m.returned,
+            })),
+        };
+    }
+    /** Replaces the colony's march rows; the list is short, so a rewrite beats diffing. */
+    private async saveMarches(c: Colony) {
+        await this.db.delete(schema.marches).where(eq(schema.marches.colonyId, c.id));
+        if (c.marches.length > 0) {
+            await this.db
+                .insert(schema.marches)
+                .values(c.marches.map((m) => ({ ...m, colonyId: c.id })));
+        }
+    }
     async insert(c: Colony) {
         try {
             await this.db.insert(schema.colonies).values(toRow(c));
@@ -118,13 +153,14 @@ export class PgColonyRepository implements ColonyRepository {
             }
             throw e;
         }
+        await this.saveMarches(c);
     }
     async findById(id: string) {
         const [row] = await this.db
             .select()
             .from(schema.colonies)
             .where(eq(schema.colonies.id, id));
-        return row ? fromRow(row) : null;
+        return this.withMarches(row);
     }
     async findByIdForUpdate(id: string) {
         const [row] = await this.db
@@ -132,7 +168,7 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.colonies)
             .where(eq(schema.colonies.id, id))
             .for("update");
-        return row ? fromRow(row) : null;
+        return this.withMarches(row);
     }
     async update(c: Colony) {
         const updated = await this.db
@@ -143,6 +179,7 @@ export class PgColonyRepository implements ColonyRepository {
         if (updated.length === 0) {
             throw CommonErrors.CONFLICT("colony was modified concurrently");
         }
+        await this.saveMarches(c);
     }
 }
 

@@ -17,6 +17,15 @@ const requires = z
     .array(z.object({ buildingId: id, level: z.number().int().positive() }))
     .default([]);
 
+/**
+ * Capacities the engine understands, granted by the colony settings and by building levels and
+ * summed over every source. Unknown keys fail validation, so a typo never silently grants nothing.
+ */
+export const GrantsSchema = z.strictObject({
+    /** Marches that may be out at once. */
+    marches: z.number().int().nonnegative().optional(),
+});
+
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
 export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
@@ -29,6 +38,14 @@ export const BuildingLevelSchema = z.object({
     storage: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
+    /** Capacities this level grants while it is the building's current level. */
+    grants: GrantsSchema.default({}),
+});
+
+/** Settings for every colony in the game. */
+export const ColonySettingsSchema = z.object({
+    /** Base capacities before any building. */
+    grants: GrantsSchema.default({ marches: 1 }),
 });
 
 export const BuildingDefSchema = z.object({
@@ -62,6 +79,27 @@ export const UnitDefSchema = z.object({
         .optional(),
 });
 
+/** levels[i] describes level i + 1 of an encounter. */
+export const EncounterLevelSchema = z.object({
+    /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
+    army: z
+        .record(id, z.number().int().positive())
+        .refine((a) => Object.keys(a).length > 0, "an encounter level needs at least one unit"),
+    /** Resources the attacker brings home after a win. */
+    reward: amounts.default({}),
+});
+
+/**
+ * A hostile army colonies can march to and fight (PvE). Each game names and themes its own.
+ * The number of levels is the pack's max level. Not depleted: every march meets the full army.
+ */
+export const EncounterDefSchema = z.object({
+    id,
+    /** One-way travel time; a march returns after the same time again. */
+    travelSeconds: z.number().int().positive(),
+    levels: z.array(EncounterLevelSchema).min(1),
+});
+
 export const ContentPackSchema = z
     .object({
         resources: z.array(ResourceDefSchema).min(1),
@@ -69,6 +107,8 @@ export const ContentPackSchema = z
         units: z.array(UnitDefSchema).default([]),
         /** Damage multiplier by attacker class, then target class. A missing entry means 1. */
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
+        encounters: z.array(EncounterDefSchema).default([]),
+        colony: ColonySettingsSchema.default({ grants: { marches: 1 } }),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
@@ -173,12 +213,39 @@ export const ContentPackSchema = z
                 }
             }
         }
+        const encounterIds = new Set<string>();
+        pack.encounters.forEach((enc, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["encounters", i, ...path], message });
+            if (encounterIds.has(enc.id)) {
+                issue(["id"], `duplicate encounter "${enc.id}"`);
+            }
+            encounterIds.add(enc.id);
+            enc.levels.forEach((lvl, j) => {
+                for (const uid of Object.keys(lvl.army)) {
+                    const unit = pack.units.find((u) => u.id === uid);
+                    if (!unit) {
+                        issue(["levels", j, "army", uid], `unknown unit "${uid}"`);
+                    } else if (!unit.stats) {
+                        issue(["levels", j, "army", uid], `unit "${uid}" has no combat stats`);
+                    }
+                }
+                for (const rid of Object.keys(lvl.reward)) {
+                    if (!resourceIds.has(rid)) {
+                        issue(["levels", j, "reward", rid], `unknown resource "${rid}"`);
+                    }
+                }
+            });
+        });
     });
 
 export type ResourceDef = z.infer<typeof ResourceDefSchema>;
 export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
 export type BuildingDef = z.infer<typeof BuildingDefSchema>;
 export type UnitDef = z.infer<typeof UnitDefSchema>;
+export type Grants = Required<z.infer<typeof GrantsSchema>>;
+export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
+export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O). */
@@ -189,6 +256,10 @@ export function parseContentPack(files: {
     units?: unknown;
     /** Optional: a pack without classDamage.json passes undefined. */
     classDamage?: unknown;
+    /** Optional: a pack without encounters.json passes undefined. */
+    encounters?: unknown;
+    /** Optional: a pack without colony.json passes undefined. */
+    colony?: unknown;
 }): ContentPack {
     const result = ContentPackSchema.safeParse(files);
     if (!result.success) {
