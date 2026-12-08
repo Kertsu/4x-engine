@@ -1,15 +1,8 @@
 import { mapValues } from "es-toolkit";
 
-import { activePerks, addCapped, type Colony, settle } from "./colony.js";
+import { activePerks, addCapped, deductItems, ItemErrors, settle, type Colony } from "./colony.js";
 import { CombatErrors } from "./combat.js";
 import type { ContentPack, ItemDef } from "./content.js";
-import { defineErrors } from "./errors.js";
-
-export const ItemErrors = defineErrors({
-    UNKNOWN_ITEM: "invalid",
-    INSUFFICIENT_ITEMS: "conflict",
-    INVALID_TARGET: "invalid",
-});
 
 export type QueueKind = "build" | "training" | "research";
 
@@ -41,22 +34,6 @@ function speedUp(
     }
     const endsAt = new Date(Math.max(now.getTime(), job.endsAt.getTime() - seconds * 1000));
     return { ...c, [key]: jobs.map((j) => (j === job ? { ...j, endsAt } : j)) };
-}
-
-/** Returns items minus `times` × cost, or throws INSUFFICIENT_ITEMS. Counts never go below 0. */
-export function deductItems(
-    items: Record<string, number>,
-    cost: Record<string, number>,
-    times = 1
-): Record<string, number> {
-    const next = { ...items };
-    for (const [iid, n] of Object.entries(cost)) {
-        if ((next[iid] ?? 0) < n * times) {
-            throw ItemErrors.INSUFFICIENT_ITEMS(`not enough ${iid}`);
-        }
-        next[iid] -= n * times;
-    }
-    return next;
 }
 
 function itemDef(pack: ContentPack, itemId: string): ItemDef {

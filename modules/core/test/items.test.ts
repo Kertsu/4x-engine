@@ -305,3 +305,41 @@ describe("perk modifiers in march combat", () => {
         expect(replaySpawn(pack, "spawn-2", arrivals, at(200)).up).toBe(false);
     });
 });
+
+const token = (l: object) => ({ ...l, itemCost: { "crate-alpha": 1 } });
+
+describe("item costs", () => {
+    const costly = parseContentPack({
+        ...files,
+        buildings: files.buildings.map((b: { levels: object[] }) => ({
+            ...b,
+            levels: b.levels.map(token),
+        })),
+        research: files.research.map((r: { levels: object[] }) => ({
+            ...r,
+            levels: r.levels.map(token),
+        })),
+        units: files.units.map(token),
+    });
+
+    it("are deducted with cost, and refused without enough items", () => {
+        const c = ready({ items: { "crate-alpha": 3 } });
+        const built = startUpgrade(costly, c, "alpha-producer", t0);
+        expect(built.items["crate-alpha"]).toBe(2);
+        const researched = startResearch(costly, built, "research-a", t0);
+        expect(researched.items["crate-alpha"]).toBe(1);
+        // Per unit, like trainCost.
+        expect(code(() => startTraining(costly, researched, "unit-a", 2, t0))).toBe(
+            "INSUFFICIENT_ITEMS"
+        );
+        const trained = startTraining(costly, researched, "unit-a", 1, t0);
+        expect(trained.items["crate-alpha"]).toBe(0);
+        expect(code(() => startUpgrade(costly, trained, "processor", h(1)))).toBe(
+            "INSUFFICIENT_ITEMS"
+        );
+    });
+    it("must name existing items", () => {
+        const bad = [{ ...files.units[0], itemCost: { nope: 1 } }, ...files.units.slice(1)];
+        expect(code(() => parseContentPack({ ...files, units: bad }))).toBe("INVALID_CONTENT_PACK");
+    });
+});
