@@ -1,8 +1,18 @@
 import { mapValues } from "es-toolkit";
 
-import { CombatErrors, resolveCombat, type Army, type CombatResult } from "./combat.js";
+import { CombatErrors, type Army } from "./combat.js";
 import type { ContentPack, Grants } from "./content.js";
 import { defineErrors } from "./errors.js";
+import {
+    colonyCentre,
+    placeColony,
+    replaySpawn,
+    travelSeconds,
+    levelOf,
+    type MarchResult,
+    type SpawnArrival,
+    type Tile,
+} from "./map.js";
 
 export const ColonyErrors = defineErrors({
     COLONY_LIMIT_REACHED: "conflict",
@@ -14,8 +24,7 @@ export const ColonyErrors = defineErrors({
 });
 
 export const MarchErrors = defineErrors({
-    UNKNOWN_ENCOUNTER: "invalid",
-    INVALID_LEVEL: "invalid",
+    UNKNOWN_SPAWN: "invalid",
     MARCH_LIMIT_REACHED: "conflict",
     MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
@@ -47,19 +56,22 @@ export type TrainingJob = {
 };
 
 /**
- * Units sent to an encounter at a given level. The fight happens at arrivesAt; survivors come home at returnsAt.
+ * Units sent to a spawn on the map. The fight happens at arrivesAt; survivors come home at
+ * returnsAt. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
  * reward, on a win) have been added back to the colony.
  */
 export type March = {
     id: string;
+    spawnId: string;
     encounterId: string;
     level: number;
+    target: Tile;
     army: Army;
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
-    result: CombatResult | null;
+    result: MarchResult | null;
     returned: boolean;
 };
 
@@ -67,6 +79,8 @@ export type March = {
 export type Colony = {
     id: string;
     accountId: string;
+    /** The colony's anchor (top-left) tile, fixed when it is founded. See placeColony. */
+    position: Tile;
     resources: Amounts;
     resourcesAt: Date;
     buildings: Record<string, number>;
@@ -81,10 +95,13 @@ export type Colony = {
 export function foundColony(
     pack: ContentPack,
     ids: { id: string; accountId: string },
-    now: Date
+    now: Date,
+    /** Tiles other colonies hold; the new colony is placed on a free one (see placeColony). */
+    occupied: Tile[] = []
 ): Colony {
     return {
         ...ids,
+        position: placeColony(pack, ids.id, occupied),
         resources: Object.fromEntries(pack.resources.map((r) => [r.id, r.starting])),
         resourcesAt: now,
         buildings: Object.fromEntries(pack.buildings.map((b) => [b.id, b.startingLevel])),
@@ -234,22 +251,31 @@ function advance(pack: ContentPack, colony: Colony, to: Date): Colony {
 /** A queued job that finishes at `at` and changes the colony when it does. */
 type Completion = { at: Date; apply: (c: Colony) => Colony };
 
-const encounterLevel = (pack: ContentPack, m: March) =>
-    pack.encounters.find((e) => e.id === m.encounterId)?.levels[m.level - 1];
+const encounterLevel = (pack: ContentPack, m: March) => {
+    const spawn = pack.map.spawns.find((s) => s.id === m.spawnId);
+    return spawn && levelOf(pack, spawn);
+};
 
-/** The fight on arrival. Pure, so resolving it once and storing it equals resolving it on read. */
 const replaceMarch = (c: Colony, m: March): Colony => ({
     ...c,
     marches: c.marches.map((x) => (x.id === m.id ? m : x)),
 });
 
-function marchArrives(pack: ContentPack, c: Colony, id: string): Colony {
+export const arrivalOf = (m: March): SpawnArrival => ({
+    spawnId: m.spawnId,
+    marchId: m.id,
+    arrivesAt: m.arrivesAt,
+    army: m.army,
+});
+
+/**
+ * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
+ * resolving it once and storing it equals resolving it on read.
+ */
+function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArrival[]): Colony {
     const m = c.marches.find((x) => x.id === id)!;
-    const target = encounterLevel(pack, m);
-    // The encounter or level was removed from the pack mid-march: no fight, everyone comes home.
-    const result: CombatResult = target
-        ? resolveCombat(pack, m.army, target.army)
-        : { winner: "draw", rounds: 0, attackerLosses: {}, defenderLosses: {} };
+    const all = [...c.marches.map(arrivalOf), ...others];
+    const result = replaySpawn(pack, m.spawnId, all, m.arrivesAt).results.get(m.id)!;
     return replaceMarch(c, { ...m, result });
 }
 
@@ -259,14 +285,15 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const result = m.result!;
     const units = { ...c.units };
     for (const [uid, count] of Object.entries(m.army)) {
-        const survivors = count - (result.attackerLosses[uid] ?? 0);
+        const lost = result.outcome === "fought" ? (result.attackerLosses[uid] ?? 0) : 0;
+        const survivors = count - lost;
         if (survivors > 0) {
             units[uid] = (units[uid] ?? 0) + survivors;
         }
     }
     const resources = { ...c.resources };
     const reward = encounterLevel(pack, m)?.reward ?? {};
-    if (result.winner === "attacker") {
+    if (result.outcome === "fought" && result.winner === "attacker") {
         const caps = capsFor(pack, c.buildings);
         for (const [rid, amount] of Object.entries(reward)) {
             const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
@@ -276,7 +303,12 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     return replaceMarch({ ...c, units, resources }, { ...m, returned: true });
 }
 
-function dueCompletions(pack: ContentPack, c: Colony, now: Date): Completion[] {
+function dueCompletions(
+    pack: ContentPack,
+    c: Colony,
+    now: Date,
+    arrivals: SpawnArrival[]
+): Completion[] {
     const due: Completion[] = [];
     const build = c.buildQueue;
     if (build && build.endsAt <= now) {
@@ -305,7 +337,7 @@ function dueCompletions(pack: ContentPack, c: Colony, now: Date): Completion[] {
     }
     for (const m of c.marches) {
         if (!m.result && m.arrivesAt <= now) {
-            due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id) });
+            due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, arrivals) });
         }
         if (!m.returned && m.returnsAt <= now) {
             due.push({ at: m.returnsAt, apply: (x) => marchReturns(pack, x, m.id) });
@@ -317,10 +349,19 @@ function dueCompletions(pack: ContentPack, c: Colony, now: Date): Completion[] {
 /**
  * Lazily brings a colony to `now`: finished jobs are applied in time order, and production runs
  * at the rates in force between them, so a finished build changes rates from its endsAt onward.
+ *
+ * `arrivals` are other colonies' arrivals at the spawns this colony's marches target, up to
+ * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
+ * results; the colony's own marches are always included.
  */
-export function settle(pack: ContentPack, colony: Colony, now: Date): Colony {
+export function settle(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    arrivals: SpawnArrival[] = []
+): Colony {
     let c = colony;
-    for (const job of dueCompletions(pack, colony, now)) {
+    for (const job of dueCompletions(pack, colony, now, arrivals)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     return now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -454,7 +495,8 @@ export function grantsFor(pack: ContentPack, buildings: Record<string, number>):
 export const KEPT_RETURNED_MARCHES = 5;
 
 /**
- * Sends units from a settled colony to an encounter at `level` (1 to its number of levels).
+ * Sends units from a settled colony to a spawn. Travel each way is the straight-line distance
+ * from the colony to the spawn × the map's `secondsPerTile` (see travelSeconds).
  * Marches out at once are limited by the `marches` grant, and units in one march by the
  * `marchSize` grant, if any source sets it. Units leave the colony now; the fight
  * is resolved on arrival.
@@ -462,18 +504,15 @@ export const KEPT_RETURNED_MARCHES = 5;
 export function startMarch(
     pack: ContentPack,
     colony: Colony,
-    march: { id: string; encounterId: string; level: number },
+    march: { id: string; spawnId: string },
     army: Army,
     now: Date
 ): Colony {
-    const { id, encounterId, level } = march;
+    const { id, spawnId } = march;
     const c = settle(pack, colony, now);
-    const encounter = pack.encounters.find((e) => e.id === encounterId);
-    if (!encounter) {
-        throw MarchErrors.UNKNOWN_ENCOUNTER(`unknown encounter "${encounterId}"`);
-    }
-    if (!Number.isInteger(level) || level < 1 || level > encounter.levels.length) {
-        throw MarchErrors.INVALID_LEVEL(`"${encounterId}" has levels 1-${encounter.levels.length}`);
+    const spawn = pack.map.spawns.find((s) => s.id === spawnId);
+    if (!spawn) {
+        throw MarchErrors.UNKNOWN_SPAWN(`unknown spawn "${spawnId}"`);
     }
     const entries = Object.entries(army);
     if (entries.length === 0) {
@@ -511,7 +550,8 @@ export function startMarch(
     const dropped = new Set(
         returned.slice(0, Math.max(0, returned.length - KEPT_RETURNED_MARCHES + 1)).map((m) => m.id)
     );
-    const leg = encounter.travelSeconds * 1000;
+    const target = { x: spawn.x, y: spawn.y };
+    const leg = travelSeconds(pack, colonyCentre(pack, c.position), target) * 1000;
     return {
         ...c,
         units,
@@ -519,8 +559,10 @@ export function startMarch(
             ...c.marches.filter((m) => !dropped.has(m.id)),
             {
                 id,
-                encounterId,
-                level,
+                spawnId,
+                encounterId: spawn.encounterId,
+                level: spawn.level,
+                target,
                 army: { ...army },
                 startedAt: now,
                 arrivesAt: new Date(now.getTime() + leg),
