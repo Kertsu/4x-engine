@@ -8,6 +8,8 @@
     "dependencies": {
         "@4x-engine/application": "workspace:*",
         "@4x-engine/core": "workspace:*",
-        "fastify": "^5.12.8"
+        "fastify": "^5.12.8",
+        "http-status-codes": "^2.3.0",
+        "zod": "^4.6.7"
     }
 }
