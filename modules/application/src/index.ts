@@ -1,1 +1,124 @@
-export {};
+import { randomUUID } from "node:crypto";
+
+import {
+    CommonErrors,
+    economy,
+    foundColony,
+    settle,
+    startUpgrade,
+    type Authenticator,
+    type Clock,
+    type Colony,
+    type ContentPack,
+    type UnitOfWork,
+} from "@4x-engine/core";
+import { mapValues } from "es-toolkit";
+
+export type Deps = {
+    pack: ContentPack;
+    clock: Clock;
+    uow: UnitOfWork;
+    auth: Authenticator;
+};
+
+/** The colony as a client sees it, settled to `now`. */
+export type ColonyView = {
+    id: string;
+    asOf: string;
+    resources: Record<string, { amount: number; cap: number; perHour: number }>;
+    buildings: Record<string, number>;
+    buildQueue: {
+        buildingId: string;
+        targetLevel: number;
+        startedAt: string;
+        endsAt: string;
+    } | null;
+};
+
+export function toView(pack: ContentPack, c: Colony): ColonyView {
+    const { ratePerSecond, caps } = economy(pack, c.buildings);
+    return {
+        id: c.id,
+        asOf: c.resourcesAt.toISOString(),
+        resources: mapValues(c.resources, (amount, rid) => ({
+            amount: Math.floor(amount),
+            cap: caps[rid] ?? 0,
+            perHour: (ratePerSecond[rid] ?? 0) * 3600,
+        })),
+        buildings: c.buildings,
+        buildQueue: c.buildQueue && {
+            buildingId: c.buildQueue.buildingId,
+            targetLevel: c.buildQueue.targetLevel,
+            startedAt: c.buildQueue.startedAt.toISOString(),
+            endsAt: c.buildQueue.endsAt.toISOString(),
+        },
+    };
+}
+
+export class CreateAccount {
+    constructor(private d: Deps) {}
+    async execute(name: string): Promise<{ accountId: string; token: string }> {
+        const account = { id: randomUUID(), name, createdAt: this.d.clock.now() };
+        await this.d.uow.run((r) => r.accounts.create(account));
+        return { accountId: account.id, token: await this.d.auth.issueToken(account.id) };
+    }
+}
+
+export class FoundColony {
+    constructor(private d: Deps) {}
+    execute(accountId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            const colony = foundColony(
+                this.d.pack,
+                { id: randomUUID(), accountId },
+                this.d.clock.now()
+            );
+            await r.colonies.insert(colony);
+            return toView(this.d.pack, colony);
+        });
+    }
+}
+
+function assertOwned(c: Colony | null, accountId: string): Colony {
+    if (!c || c.accountId !== accountId) {
+        throw CommonErrors.NOT_FOUND("colony not found");
+    }
+    return c;
+}
+
+/** Read-only: state is derived on read and not written back. */
+export class GetColony {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            const c = assertOwned(await r.colonies.findById(colonyId), accountId);
+            return toView(this.d.pack, settle(this.d.pack, c, this.d.clock.now()));
+        });
+    }
+}
+
+export class StartUpgrade {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, buildingId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // The row lock serialises concurrent commands on one colony, so a second build
+            // request sees the first one's queue and gets QUEUE_BUSY. `now` is read after the
+            // lock so time never runs backwards relative to the write we waited for.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const next = startUpgrade(this.d.pack, c, buildingId, this.d.clock.now());
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
+export function createServices(d: Deps) {
+    return {
+        auth: d.auth,
+        createAccount: new CreateAccount(d),
+        foundColony: new FoundColony(d),
+        getColony: new GetColony(d),
+        startUpgrade: new StartUpgrade(d),
+    };
+}
+export type Services = ReturnType<typeof createServices>;
