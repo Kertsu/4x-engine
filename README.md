@@ -14,7 +14,7 @@ A reusable backend for mobile 4X / colony-builder games. The engine knows how a 
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   colony.json   roles.json   events.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   roles.json   events.json
 ```
 
 ```jsonc
@@ -64,13 +64,12 @@ A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires`
 
 Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance lives in the pack's numbers. Combat is reached through marches.
 
-### Encounters and marches
+### Map, encounters and marches
 
 ```jsonc
 // encounters.json (one entry); the file is optional
 {
     "id": "encounter-a",
-    "travelSeconds": 60,
     "levels": [
         { "army": { "unit-a": 2 }, "reward": { "alpha": 300 } },
         { "army": { "unit-a": 5 }, "reward": { "alpha": 600 } },
@@ -78,9 +77,37 @@ Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance liv
 }
 ```
 
-An encounter is a hostile army to fight (PvE); each game names and themes its own. `levels[i]` is level i + 1, so the pack sets the max level (15 in one game, 30 in another). Each level's `army` units must exist and have `stats`; `reward` resources must exist. Encounters aren't on a map or depleted yet: every march meets the full army of the chosen level.
+```jsonc
+// map.json; the file is optional (default: 100 × 100, 10 s per tile, 2 × 2 colonies, no spawns)
+{
+    "width": 20,
+    "height": 20,
+    "secondsPerTile": 10,
+    "colonySize": 2,
+    "spawns": [
+        {
+            "id": "spawn-1",
+            "encounterId": "encounter-a",
+            "level": 1,
+            "x": 10,
+            "y": 10,
+            "respawnSeconds": 300,
+        },
+    ],
+}
+```
 
-Sending a march takes the units out of the colony at once; at most `marches` (see `grants`) can be out together (`MARCH_LIMIT_REACHED`), and one march carries at most `marchSize` units in total, if a cap is set (`MARCH_SIZE_EXCEEDED`). Each march runs its own timers. At `arrivesAt` (`startedAt + travelSeconds`) the fight is `resolveCombat(pack, army, levels[level - 1].army)`. At `returnsAt` (another `travelSeconds` later) survivors rejoin the colony and, on a win, the reward is added up to the storage caps (a draw or loss gives nothing). Losses are permanent. The phase is `outbound`, `returning` or `done`, computed on read. The last 5 returned marches are kept as battle reports. `travelSeconds` stands in for distance until there is a map.
+An encounter is a hostile army to fight (PvE); each game names and themes its own. `levels[i]` is level i + 1, so the pack sets the max level (15 in one game, 30 in another). Each level's `army` units must exist and have `stats`; `reward` resources must exist.
+
+The map is a grid of integer tiles, `0 ≤ x < width`, `0 ≤ y < height`. There is no terrain, pathfinding or fog. A **spawn** places one encounter at one level on one tile; its `encounterId` and `level` must exist, its tile must be on the map, and no two spawns share a tile. The spawn list is fixed by the pack.
+
+**Colony placement.** A colony covers `colonySize` × `colonySize` tiles (default 2 × 2); a spawn covers one tile. The map is cut into blocks of that size, aligned to multiples of `colonySize`, and each colony fills one block, so colonies never partly overlap. If `width` or `height` isn't a multiple of `colonySize`, the leftover strip at the right or bottom edge holds no colony (spawns may still go there). A colony gets its block when it is founded. A hash (FNV-1a) of the colony's id picks a start block in the edge band (the outer 2 rings of blocks, in row-major order); if that block is taken, the colony gets the next free block along the band, and once the band is full, the first free inner block in row-major order. Blocks that hold a spawn or another colony are never used. The same id always gets the same block, and no random state is stored. A colony's `position` is its block's top-left tile. A full map refuses new colonies (`MAP_FULL`, 409). If two colonies are founded at the same moment and want the same block, a unique constraint makes one of them fail with `CONFLICT`, and that request can be retried.
+
+**Marches.** A march targets a spawn. Sending one takes the units out of the colony at once; at most `marches` (see `grants`) can be out together (`MARCH_LIMIT_REACHED`), and one march carries at most `marchSize` units in total, if a cap is set (`MARCH_SIZE_EXCEEDED`). One-way travel time is the straight-line distance from the colony's centre to the spawn × `secondsPerTile`, rounded up to whole seconds (at least 1). `arrivesAt` is `startedAt` plus one leg, and `returnsAt` is one more leg after that. Encounters have no `travelSeconds`: distance is the only source of travel time. At `returnsAt` survivors rejoin the colony and, on a win, the spawn's level reward is added up to the storage caps (a draw, a loss or no target gives nothing). Losses are permanent. The phase is `outbound`, `returning` or `done`, computed on read. The last 5 returned marches are kept as battle reports.
+
+**Depletion and respawn.** A march that wins on arrival depletes its spawn until `arrivesAt + respawnSeconds`. A march that arrives while the spawn is gone doesn't fight: its result is `{ "outcome": "no-target" }` and every unit comes home. This result is generic, so any target that can vanish before a march arrives can reuse it. A loss or draw leaves the spawn up.
+
+**Shared spawns, lazily.** Spawn state is never stored and nothing ticks. When a march is sent, the server writes an arrival row `(spawnId, marchId, arrivesAt, army)`, and that row never changes. A spawn's state at any moment comes from replaying its arrivals up to that moment, ordered by `arrivesAt` then march id: an arrival while the spawn is up fights its full army, and a win depletes it. Combat is pure and every arrival is recorded before it happens, so every reader replays the same list and gets the same results, whichever colony is read first. If colony B's player opens the app before colony A's, but A's march arrived first, A still wins and B still finds nothing. A newly sent march always arrives in the future, so it can only change outcomes that haven't happened yet. No locks are needed. Arrival rows aren't pruned yet.
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
@@ -138,18 +165,19 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 ### API
 
-| Method | Path                     | Notes                                                                                                                                                                                                                                      |
-| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST` | `/accounts`              | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                                                  |
-| `POST` | `/colonies`              | Founds the caller's one colony with the pack's starting resources.                                                                                                                                                                         |
-| `GET`  | `/colonies/:id`          | State settled to now: resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`, `marches`, `marchLimit` and `marchSize` (null when there is no cap; see below).                                |
-| `POST` | `/colonies/:id/builds`   | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                                                        |
-| `POST` | `/colonies/:id/marches`  | `{ encounterId, level, army: { unitId: count } }` sends a march. 400 `UNKNOWN_ENCOUNTER`, `INVALID_LEVEL`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED` or `INSUFFICIENT_UNITS`. |
-| `POST` | `/colonies/:id/training` | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                             |
+| Method | Path                     | Notes                                                                                                                                                                                                                                                              |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST` | `/accounts`              | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                                                                          |
+| `POST` | `/colonies`              | Founds the caller's one colony with the pack's starting resources, on a tile chosen as described above. 409 `COLONY_LIMIT_REACHED`, `MAP_FULL` or `CONFLICT`.                                                                                                      |
+| `GET`  | `/colonies/:id`          | State settled to now: `position` (`{ x, y }`, the top-left tile) and `size`, resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`, `marches`, `marchLimit` and `marchSize` (null when there is no cap; see below). |
+| `POST` | `/colonies/:id/builds`   | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                                                                                |
+| `POST` | `/colonies/:id/marches`  | `{ spawnId, army: { unitId: count } }` sends a march. 400 `UNKNOWN_SPAWN`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED` or `INSUFFICIENT_UNITS`.                                                         |
+| `GET`  | `/map`                   | `{ asOf, width, height, colonySize, spawns }`; each spawn is `{ id, encounterId, level, x, y, up, respawnsAt }` (`respawnsAt` is null while it is up).                                                                                                             |
+| `POST` | `/colonies/:id/training` | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                     |
 
-`marches` is a list, oldest first, of `{ id, encounterId, level, army, phase, startedAt, arrivesAt, returnsAt, result }`; `result` is null until arrival, then `{ winner, rounds, attackerLosses, defenderLosses }`.
+`marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `result` is null until arrival, then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` or `{ outcome: "no-target" }`.
 
-Send `Authorization: Bearer <token>` on every colony route.
+Send `Authorization: Bearer <token>` on every colony route and on `/map`.
 
 ## Using it from a game
 

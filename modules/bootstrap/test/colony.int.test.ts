@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 
+import { connect, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -33,6 +34,11 @@ beforeAll(async () => {
         authSecret: "test",
         clock,
     });
+    // Spawn state is shared by every colony and the clock restarts each run, so a reused test
+    // database would replay the previous run's arrivals. Migrations have run by now.
+    const { db, close } = connect(url);
+    await db.delete(schema.spawnArrivals);
+    await close();
 }, 120_000);
 
 afterAll(async () => {
@@ -44,6 +50,45 @@ async function signUp() {
     const res = await app.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } });
     expect(res.statusCode).toBe(201);
     return { authorization: `Bearer ${res.json().token}` };
+}
+
+/** A new colony with 3 unit-a and a storehouse (marchSize 3), ready to march. */
+async function armedColony() {
+    const headers = await signUp();
+    const founded = (await app.inject({ method: "POST", url: "/colonies", headers })).json();
+    const id: string = founded.id;
+    await app.inject({
+        method: "POST",
+        url: `/colonies/${id}/builds`,
+        headers,
+        payload: { buildingId: "storehouse" },
+    });
+    clock.advance(120);
+    await app.inject({
+        method: "POST",
+        url: `/colonies/${id}/training`,
+        headers,
+        payload: { unitId: "unit-a", count: 3 },
+    });
+    clock.advance(90);
+    const march = (payload: object) =>
+        app.inject({ method: "POST", url: `/colonies/${id}/marches`, headers, payload });
+    const get = async () =>
+        (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
+    return { headers, id, position: founded.position, march, get };
+}
+const getMap = async (headers: object) =>
+    (await app.inject({ method: "GET", url: "/map", headers })).json();
+const spawn1 = async (headers: object) =>
+    (await getMap(headers)).spawns.find((s: { id: string }) => s.id === "spawn-1");
+/** Moves the clock to `iso`, or leaves it if that is already past. */
+const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
+/** Waits out any depletion left by an earlier test. */
+async function untilSpawn1Up(headers: object) {
+    const s = await spawn1(headers);
+    if (!s.up) {
+        advanceTo(s.respawnsAt);
+    }
 }
 
 describe("colony flow against Postgres", () => {
@@ -181,85 +226,122 @@ describe("colony flow against Postgres", () => {
         expect(view.trainingQueue).toBeNull();
     });
 
-    it("sends a march, fights on arrival and settles survivors and reward on return", async () => {
-        const headers = await signUp();
-        const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
-        const march = (payload: object) =>
-            app.inject({ method: "POST", url: `/colonies/${id}/marches`, headers, payload });
-        const get = async () =>
-            (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
+    it("places colonies on distinct tiles inside the map", async () => {
+        const a = await armedColony();
+        const b = await armedColony();
+        expect((await a.get()).size).toBe(2);
+        // 2 × 2 bases on aligned blocks: distinct anchors never overlap.
+        for (const p of [a.position, b.position]) {
+            expect(p.x % 2).toBe(0);
+            expect(p.y % 2).toBe(0);
+            expect(p.x).toBeGreaterThanOrEqual(0);
+            expect(p.x).toBeLessThan(19);
+            expect(p.y).toBeGreaterThanOrEqual(0);
+            expect(p.y).toBeLessThan(19);
+        }
+        expect(a.position).not.toEqual(b.position);
+    });
 
-        await app.inject({
-            method: "POST",
-            url: `/colonies/${id}/builds`,
-            headers,
-            payload: { buildingId: "storehouse" },
-        });
-        clock.advance(120);
-        await app.inject({
-            method: "POST",
-            url: `/colonies/${id}/training`,
-            headers,
-            payload: { unitId: "unit-a", count: 3 },
-        });
-        clock.advance(90);
-        expect((await get()).units).toEqual({ "unit-a": 3 });
+    it("marches to a spawn, depletes it on a win and sees it respawn on the map", async () => {
+        const { headers, position, march, get } = await armedColony();
 
-        expect(
-            (await march({ encounterId: "nope", level: 1, army: { "unit-a": 1 } })).json().error
-        ).toBe("UNKNOWN_ENCOUNTER");
-        expect(
-            (await march({ encounterId: "encounter-a", level: 1, army: { nope: 1 } })).json().error
-        ).toBe("UNKNOWN_UNIT");
-        const zero = await march({ encounterId: "encounter-a", level: 1, army: { "unit-a": 0 } });
-        expect(zero.statusCode).toBe(400);
-        expect(zero.json().error).toBe("INVALID_COUNT");
-        expect((await march({ encounterId: "encounter-a", level: 1 })).statusCode).toBe(400);
-        expect(
-            (await march({ encounterId: "encounter-a", level: 4, army: { "unit-a": 1 } })).json()
-                .error
-        ).toBe("INVALID_LEVEL");
-        const tooMany = await march({
+        expect((await app.inject({ method: "GET", url: "/map" })).statusCode).toBe(401);
+        const map = await getMap(headers);
+        expect(map).toMatchObject({ width: 20, height: 20, colonySize: 2 });
+        expect(map.spawns).toHaveLength(3);
+        await untilSpawn1Up(headers);
+        expect(await spawn1(headers)).toMatchObject({
             encounterId: "encounter-a",
             level: 1,
-            army: { "unit-a": 4 },
+            x: 10,
+            y: 10,
+            up: true,
+            respawnsAt: null,
         });
+
+        expect((await march({ spawnId: "nope", army: { "unit-a": 1 } })).json().error).toBe(
+            "UNKNOWN_SPAWN"
+        );
+        expect((await march({ spawnId: "spawn-1", army: { nope: 1 } })).json().error).toBe(
+            "UNKNOWN_UNIT"
+        );
+        const zero = await march({ spawnId: "spawn-1", army: { "unit-a": 0 } });
+        expect(zero.statusCode).toBe(400);
+        expect(zero.json().error).toBe("INVALID_COUNT");
+        expect((await march({ spawnId: "spawn-1" })).statusCode).toBe(400);
+        const tooMany = await march({ spawnId: "spawn-1", army: { "unit-a": 4 } });
         expect(tooMany.statusCode).toBe(409);
         // The storehouse grants marchSize 3.
         expect(tooMany.json().error).toBe("MARCH_SIZE_EXCEEDED");
-        const none = await march({ encounterId: "encounter-a", level: 1, army: { "unit-c": 1 } });
+        const none = await march({ spawnId: "spawn-1", army: { "unit-c": 1 } });
         expect(none.statusCode).toBe(409);
         expect(none.json().error).toBe("INSUFFICIENT_UNITS");
 
-        const sent = await march({ encounterId: "encounter-a", level: 1, army: { "unit-a": 3 } });
+        const sent = await march({ spawnId: "spawn-1", army: { "unit-a": 3 } });
         expect(sent.statusCode).toBe(201);
         expect(sent.json().units).toEqual({ "unit-a": 0 });
         expect(sent.json().marchLimit).toBe(1);
         expect(sent.json().marchSize).toBe(3);
-        expect(sent.json().marches).toHaveLength(1);
-        expect(sent.json().marches[0]).toMatchObject({
+        const m = sent.json().marches[0];
+        expect(m).toMatchObject({
+            spawnId: "spawn-1",
             encounterId: "encounter-a",
             level: 1,
+            target: { x: 10, y: 10 },
             army: { "unit-a": 3 },
             phase: "outbound",
             result: null,
         });
-        const busy = await march({ encounterId: "encounter-a", level: 1, army: { "unit-a": 1 } });
+        // One-way travel is the distance from the base's centre to the spawn × 10 s per tile.
+        const leg = Math.ceil(Math.hypot(position.x + 0.5 - 10, position.y + 0.5 - 10) * 10);
+        expect((Date.parse(m.arrivesAt) - Date.parse(m.startedAt)) / 1000).toBe(leg);
+        expect((Date.parse(m.returnsAt) - Date.parse(m.arrivesAt)) / 1000).toBe(leg);
+        const busy = await march({ spawnId: "spawn-1", army: { "unit-a": 1 } });
         expect(busy.json().error).toBe("MARCH_LIMIT_REACHED");
 
-        clock.advance(60);
+        expect((await spawn1(headers)).up).toBe(true);
+        advanceTo(m.arrivesAt);
         const arrived = (await get()).marches[0];
         expect(arrived.phase).toBe("returning");
-        expect(arrived.result.winner).toBe("attacker");
+        expect(arrived.result).toMatchObject({ outcome: "fought", winner: "attacker" });
         const before = (await get()).resources.alpha.amount;
+        const depleted = await spawn1(headers);
+        expect(depleted.up).toBe(false);
+        expect(Date.parse(depleted.respawnsAt)).toBe(Date.parse(m.arrivesAt) + 300_000);
 
-        clock.advance(60);
+        advanceTo(m.returnsAt);
         const home = await get();
         expect(home.marches[0].phase).toBe("done");
         expect(home.units["unit-a"]).toBe(3 - arrived.result.attackerLosses["unit-a"]);
-        // 60 s of production plus the 300 reward.
         expect(home.resources.alpha.amount).toBeGreaterThanOrEqual(before + 300);
-        expect(home.resources.beta.amount).toBeGreaterThanOrEqual(240);
+
+        advanceTo(depleted.respawnsAt);
+        expect(await spawn1(headers)).toMatchObject({ up: true, respawnsAt: null });
+    });
+
+    it("lets only the first of two colonies to arrive fight a spawn", async () => {
+        const a = await armedColony();
+        const b = await armedColony();
+        await untilSpawn1Up(a.headers);
+        const ma = (await a.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        const mb = (await b.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        // Arrival order decides, ties broken by march id.
+        const aFirst =
+            Date.parse(ma.arrivesAt) < Date.parse(mb.arrivesAt) ||
+            (ma.arrivesAt === mb.arrivesAt && ma.id < mb.id);
+        const [first, second] = aFirst ? [a, b] : [b, a];
+        const [mSecond] = aFirst ? [mb] : [ma];
+
+        // Read the later arrival first: it must still lose the race.
+        advanceTo(mSecond.arrivesAt);
+        expect((await second.get()).marches[0].result).toEqual({ outcome: "no-target" });
+        expect((await first.get()).marches[0].result).toMatchObject({
+            outcome: "fought",
+            winner: "attacker",
+        });
+
+        advanceTo(mSecond.returnsAt);
+        expect((await second.get()).units).toEqual({ "unit-a": 3 });
     });
 
     it("requires auth and hides other accounts' colonies", async () => {

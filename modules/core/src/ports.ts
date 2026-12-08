@@ -1,4 +1,5 @@
 import type { Colony } from "./colony.js";
+import type { SpawnArrival, Tile } from "./map.js";
 
 export type Clock = {
     now(): Date;
@@ -16,18 +17,31 @@ export type AccountRepository = {
 };
 
 export type ColonyRepository = {
-    /** Fails with COLONY_LIMIT_REACHED if the account already has a colony. */
+    /**
+     * Fails with COLONY_LIMIT_REACHED if the account already has a colony, and with CONFLICT if
+     * another colony took the same tile at the same moment (the caller may retry).
+     */
     insert(colony: Colony): Promise<void>;
     findById(id: string): Promise<Colony | null>;
     /** Like findById, but locks the row until the surrounding transaction ends. */
     findByIdForUpdate(id: string): Promise<Colony | null>;
     /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
     update(colony: Colony): Promise<void>;
+    /** Every colony's tile. */
+    positions(): Promise<Tile[]>;
+};
+
+/** Arrivals at spawns, shared by every colony. Written once when a march is sent. */
+export type SpawnRepository = {
+    addArrival(arrival: SpawnArrival): Promise<void>;
+    /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
+    arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
 };
 
 export type Repositories = {
     accounts: AccountRepository;
     colonies: ColonyRepository;
+    spawns: SpawnRepository;
 };
 
 /**

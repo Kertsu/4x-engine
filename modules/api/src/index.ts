@@ -47,9 +47,7 @@ const StartTrainingBody = z.object({
     count: z.number().int().positive().max(MAX_TRAIN_COUNT),
 });
 const StartMarchBody = z.object({
-    encounterId: z.string().min(1),
-    // Range-checked by core against the encounter's levels (INVALID_LEVEL).
-    level: z.number(),
+    spawnId: z.string().min(1),
     // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
     army: z.record(z.string().min(1), z.number()),
 });
@@ -118,17 +116,15 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
 
     app.post("/colonies/:colonyId/marches", async (req, reply) => {
         const { colonyId } = ColonyParams.parse(req.params);
-        const { encounterId, level, army } = StartMarchBody.parse(req.body);
+        const { spawnId, army } = StartMarchBody.parse(req.body);
         return reply
             .status(StatusCodes.CREATED)
-            .send(
-                await services.startMarch.execute(
-                    await accountOf(req),
-                    colonyId,
-                    { encounterId, level },
-                    army
-                )
-            );
+            .send(await services.startMarch.execute(await accountOf(req), colonyId, spawnId, army));
+    });
+
+    app.get("/map", async (req) => {
+        await accountOf(req);
+        return services.getMap.execute();
     });
 
     return app;

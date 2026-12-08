@@ -12,7 +12,12 @@ import {
     settle,
     startMarch,
     marchPhase,
+    placeColony,
+    replaySpawn,
+    travelSeconds,
+    EDGE_BAND,
     type Colony,
+    type MarchResult,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -22,6 +27,8 @@ const files = {
     buildings: load("buildings.json"),
     units: load("units.json"),
     encounters: load("encounters.json"),
+    // 1 × 1 colonies keep the exact travel times below; 2 × 2 has its own test.
+    map: { ...load("map.json"), colonySize: 1 },
 };
 const pack = parseContentPack(files);
 
@@ -39,20 +46,29 @@ const code = (fn: () => unknown) => {
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
-const withUnits = (units: Record<string, number>) => ({
+// 6 tiles from spawn-1 at (10, 10): 60 s each way at the fixture's 10 s per tile.
+const home0 = { x: 10, y: 4 };
+const withUnits = (units: Record<string, number>, position = home0): Colony => ({
     ...foundColony(pack, { id: "c1", accountId: "a1" }, t0),
+    position,
     units,
 });
+const foughtResult = (r: MarchResult | null) => {
+    if (r?.outcome !== "fought") {
+        throw new Error(`expected a fight, got ${JSON.stringify(r)}`);
+    }
+    return r;
+};
 
 const parse =
     (level: object, enc: object = {}) =>
     () =>
         parseContentPack({
             ...files,
+            map: undefined,
             encounters: [
                 {
                     id: "e",
-                    travelSeconds: 10,
                     levels: [{ army: { "unit-a": 1 }, ...level }],
                     ...enc,
                 },
@@ -62,14 +78,15 @@ const parse =
 describe("encounters in the pack", () => {
     it("accepts a valid encounter and defaults to none", () => {
         expect(code(parse({ reward: { alpha: 5 } }))).toBeUndefined();
-        expect(parseContentPack({ ...files, encounters: undefined }).encounters).toEqual([]);
+        expect(
+            parseContentPack({ ...files, encounters: undefined, map: undefined }).encounters
+        ).toEqual([]);
     });
     it("rejects bad references and values", () => {
         expect(code(parse({ army: { nope: 1 } }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({ army: {} }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({ army: { "unit-a": 0 } }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({ reward: { nope: 1 } }))).toBe("INVALID_CONTENT_PACK");
-        expect(code(parse({}, { travelSeconds: 0 }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({}, { levels: [] }))).toBe("INVALID_CONTENT_PACK");
         const statless = { id: "x", trainSeconds: 1, trainedIn: "storehouse" };
         expect(
@@ -77,7 +94,8 @@ describe("encounters in the pack", () => {
                 parseContentPack({
                     ...files,
                     units: [...files.units, statless],
-                    encounters: [{ id: "e", travelSeconds: 1, levels: [{ army: { x: 1 } }] }],
+                    map: undefined,
+                    encounters: [{ id: "e", levels: [{ army: { x: 1 } }] }],
                 })
             )
         ).toBe("INVALID_CONTENT_PACK");
@@ -93,15 +111,16 @@ describe("encounters in the pack", () => {
 });
 
 let nextId = 0;
+/** Marches to spawn-<level>, which holds encounter-a at that level in the fixture. */
 const march = (
     c: Colony,
     level: number,
     army: Record<string, number>,
     now: Date,
-    encounterId = "encounter-a"
-) => startMarch(pack, c, { id: `m${++nextId}`, encounterId, level }, army, now);
+    spawnId = `spawn-${level}`
+) => startMarch(pack, c, { id: `m${++nextId}`, spawnId }, army, now);
 const marchWith = (p: typeof pack, c: Colony, army: Record<string, number>) =>
-    startMarch(p, c, { id: `m${++nextId}`, encounterId: "encounter-a", level: 1 }, army, t0);
+    startMarch(p, c, { id: `m${++nextId}`, spawnId: "spawn-1" }, army, t0);
 
 describe("marches", () => {
     it("takes units out, fights on arrival and brings survivors and the reward home", () => {
@@ -116,7 +135,7 @@ describe("marches", () => {
         expect(marchPhase(fought.marches[0], at(60))).toBe("returning");
         const expected = resolveCombat(pack, { "unit-a": 5 }, { "unit-a": 2 });
         expect(expected.winner).toBe("attacker");
-        expect(fought.marches[0].result).toEqual(expected);
+        expect(fought.marches[0].result).toEqual({ outcome: "fought", ...expected });
         expect(fought.units["unit-a"]).toBe(2);
 
         const home = settle(pack, fought, at(120));
@@ -137,7 +156,7 @@ describe("marches", () => {
             march(withUnits({ "unit-a": 1 }), 3, { "unit-a": 1 }, t0),
             at(600)
         );
-        expect(home.marches[0].result!.winner).toBe("defender");
+        expect(foughtResult(home.marches[0].result).winner).toBe("defender");
         expect(home.units["unit-a"]).toBe(0);
         const alpha = settle(pack, withUnits({}), at(600)).resources.alpha;
         expect(home.resources.alpha).toBeCloseTo(alpha, 9);
@@ -150,7 +169,7 @@ describe("marches", () => {
         expect(home.resources.alpha).toBe(1000);
     });
 
-    it("limits marches out at once by grants and settles several in time order", () => {
+    it("limits marches out at once by grants and settles several in arrival order", () => {
         const c = withUnits({ "unit-a": 10 });
         expect(grantsFor(pack, c.buildings).marches).toBe(1);
         const one = march(c, 1, { "unit-a": 5 }, t0);
@@ -165,10 +184,16 @@ describe("marches", () => {
         expect(three.units["unit-a"]).toBe(0);
         expect(code(() => march(three, 1, { "unit-a": 1 }, at(40)))).toBe("MARCH_LIMIT_REACHED");
 
-        // One read past every return settles all three.
+        // One read past every return settles all three. All went to spawn-1: the first wins and
+        // depletes it, so the other two find nothing and bring everyone home.
         const home = settle(pack, three, at(200));
         expect(home.marches.map((m) => m.returned)).toEqual([true, true, true]);
-        const lost = home.marches.reduce((n, m) => n + m.result!.attackerLosses["unit-a"], 0);
+        expect(home.marches.map((m) => m.result!.outcome)).toEqual([
+            "fought",
+            "no-target",
+            "no-target",
+        ]);
+        const lost = foughtResult(home.marches[0].result).attackerLosses["unit-a"];
         expect(home.units["unit-a"]).toBe(10 - lost);
     });
 
@@ -192,17 +217,14 @@ describe("marches", () => {
 
     it("rejects bad requests", () => {
         const c = withUnits({ "unit-a": 2 });
-        const send = (encounterId: string, level: number, army: Record<string, number>) => () =>
-            march(c, level, army, t0, encounterId);
-        expect(code(send("nope", 1, { "unit-a": 1 }))).toBe("UNKNOWN_ENCOUNTER");
-        expect(code(send("encounter-a", 0, { "unit-a": 1 }))).toBe("INVALID_LEVEL");
-        expect(code(send("encounter-a", 4, { "unit-a": 1 }))).toBe("INVALID_LEVEL");
-        expect(code(send("encounter-a", 1.5, { "unit-a": 1 }))).toBe("INVALID_LEVEL");
-        expect(code(send("encounter-a", 1, {}))).toBe("INVALID_COUNT");
-        expect(code(send("encounter-a", 1, { "unit-a": 0 }))).toBe("INVALID_COUNT");
-        expect(code(send("encounter-a", 1, { "unit-a": 1.5 }))).toBe("INVALID_COUNT");
-        expect(code(send("encounter-a", 1, { nope: 1 }))).toBe("UNKNOWN_UNIT");
-        expect(code(send("encounter-a", 1, { "unit-a": 3 }))).toBe("INSUFFICIENT_UNITS");
+        const send = (spawnId: string, _: number, army: Record<string, number>) => () =>
+            march(c, 1, army, t0, spawnId);
+        expect(code(send("nope", 1, { "unit-a": 1 }))).toBe("UNKNOWN_SPAWN");
+        expect(code(send("spawn-1", 1, {}))).toBe("INVALID_COUNT");
+        expect(code(send("spawn-1", 1, { "unit-a": 0 }))).toBe("INVALID_COUNT");
+        expect(code(send("spawn-1", 1, { "unit-a": 1.5 }))).toBe("INVALID_COUNT");
+        expect(code(send("spawn-1", 1, { nope: 1 }))).toBe("UNKNOWN_UNIT");
+        expect(code(send("spawn-1", 1, { "unit-a": 3 }))).toBe("INSUFFICIENT_UNITS");
         const withStatless = parseContentPack({
             ...files,
             units: [...files.units, { id: "x", trainSeconds: 1, trainedIn: "storehouse" }],
@@ -212,7 +234,7 @@ describe("marches", () => {
                 startMarch(
                     withStatless,
                     withUnits({ x: 1 }),
-                    { id: "s", encounterId: "encounter-a", level: 1 },
+                    { id: "s", spawnId: "spawn-1" },
                     { x: 1 },
                     t0
                 )
@@ -253,5 +275,169 @@ describe("marches", () => {
             expect(marchWith(capped, c, { "unit-a": 5 }).units["unit-a"]).toBe(1);
             expect(code(() => marchWith(capped, c, { "unit-a": 6 }))).toBe("MARCH_SIZE_EXCEEDED");
         });
+    });
+});
+
+const parseMap = (map: object) => () =>
+    parseContentPack({ ...files, map: { ...files.map, ...map } });
+const spawn = { id: "s", encounterId: "encounter-a", level: 1, x: 0, y: 0, respawnSeconds: 1 };
+
+const arrival = (c: Colony) => ({ ...c.marches[0], marchId: c.marches[0].id });
+
+describe("the map", () => {
+    it("validates the grid and spawns", () => {
+        expect(code(parseMap({}))).toBeUndefined();
+        expect(parseContentPack({ ...files, map: undefined }).map.spawns).toEqual([]);
+        expect(code(parseMap({ width: 0 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parseMap({ secondsPerTile: 0 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parseMap({ colonySize: 0 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parseMap({ colonySize: 21 }))).toBe("INVALID_CONTENT_PACK");
+        expect(parseContentPack({ ...files, map: undefined }).map.colonySize).toBe(2);
+        const bad = (s: object) => parseMap({ spawns: [{ ...spawn, ...s }] });
+        expect(code(bad({}))).toBeUndefined();
+        // A spawn must name an existing encounter, including when encounters.json is absent.
+        expect(code(() => parseContentPack({ ...files, encounters: undefined }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+        expect(code(bad({ encounterId: "nope" }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ level: 4 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ x: 20 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ y: -1 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parseMap({ spawns: [spawn, { ...spawn, id: "t" }] }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+        expect(code(parseMap({ spawns: [spawn, { ...spawn, x: 1 }] }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+    });
+
+    it("sets travel time from straight-line distance", () => {
+        expect(travelSeconds(pack, { x: 10, y: 4 }, { x: 10, y: 10 })).toBe(60);
+        // 3-4-5 triangle: 5 tiles.
+        expect(travelSeconds(pack, { x: 7, y: 6 }, { x: 10, y: 10 })).toBe(50);
+        // sqrt(2) tiles rounds up to the next second.
+        expect(travelSeconds(pack, { x: 9, y: 9 }, { x: 10, y: 10 })).toBe(15);
+
+        const far = march(withUnits({ "unit-a": 5 }, { x: 0, y: 0 }), 1, { "unit-a": 5 }, t0);
+        const leg = Math.ceil(Math.hypot(10, 10) * 10);
+        expect(far.marches[0].arrivesAt).toEqual(at(leg));
+        expect(far.marches[0].returnsAt).toEqual(at(2 * leg));
+        expect(far.marches[0].target).toEqual({ x: 10, y: 10 });
+    });
+
+    it("depletes a spawn on a win and brings it back after respawnSeconds", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const arrivals = sent.marches.map((m) => ({ ...m, spawnId: m.spawnId, marchId: m.id }));
+        expect(replaySpawn(pack, "spawn-1", arrivals, at(59)).up).toBe(true);
+        const gone = replaySpawn(pack, "spawn-1", arrivals, at(60));
+        expect(gone.up).toBe(false);
+        expect(gone.respawnsAt).toEqual(at(360));
+        expect(replaySpawn(pack, "spawn-1", arrivals, at(359)).up).toBe(false);
+        expect(replaySpawn(pack, "spawn-1", arrivals, at(360))).toMatchObject({
+            up: true,
+            respawnsAt: null,
+        });
+    });
+
+    it("does not deplete on a loss", () => {
+        const sent = march(withUnits({ "unit-a": 1 }), 3, { "unit-a": 1 }, t0);
+        const arrivals = sent.marches.map((m) => ({ ...m, marchId: m.id }));
+        expect(replaySpawn(pack, "spawn-3", arrivals, at(600)).up).toBe(true);
+    });
+
+    it("sends a march that finds its spawn gone home without a fight", () => {
+        // Another colony's march, closer by, depletes spawn-1 at 50 s.
+        const rival = {
+            spawnId: "spawn-1",
+            marchId: "r",
+            arrivesAt: at(50),
+            army: { "unit-a": 5 },
+        };
+        const sent = march(withUnits({ "unit-a": 3 }), 1, { "unit-a": 3 }, t0);
+        const home = settle(pack, sent, at(120), [rival]);
+        expect(home.marches[0].result).toEqual({ outcome: "no-target" });
+        expect(home.units["unit-a"]).toBe(3);
+        const alpha = settle(pack, withUnits({}), at(120)).resources.alpha;
+        expect(home.resources.alpha).toBeCloseTo(alpha, 9);
+
+        // Once it has respawned, the next march fights again.
+        const later = march(home, 1, { "unit-a": 3 }, at(300));
+        const back = settle(pack, later, at(420), [rival]);
+        expect(back.marches.at(-1)!.result!.outcome).toBe("fought");
+    });
+
+    it("resolves by arrival time, not by which colony is read first", () => {
+        // Colony B is sent first but is further away; A arrives first and wins.
+        const b = march(withUnits({ "unit-a": 5 }, { x: 10, y: 0 }), 1, { "unit-a": 5 }, t0);
+        const a = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, at(10));
+        const bHome = settle(pack, b, at(400), [arrival(a)]);
+        const aHome = settle(pack, a, at(400), [arrival(b)]);
+        expect(aHome.marches[0].result!.outcome).toBe("fought");
+        expect(bHome.marches[0].result).toEqual({ outcome: "no-target" });
+    });
+
+    it("places 2 × 2 colonies on aligned blocks clear of spawns and measures from their centre", () => {
+        const big = parseContentPack({ ...files, map: { ...files.map, colonySize: 2 } });
+        const placed: { x: number; y: number }[] = [];
+        // 10 × 10 blocks, minus the 3 holding spawns.
+        for (let i = 0; i < 97; i++) {
+            placed.push(placeColony(big, "c", placed));
+        }
+        expect(code(() => placeColony(big, "c", placed))).toBe("MAP_FULL");
+        expect(placed.every((t) => t.x % 2 === 0 && t.y % 2 === 0)).toBe(true);
+        expect(new Set(placed.map((t) => `${t.x},${t.y}`)).size).toBe(97);
+        // spawn-1 at (10, 10) and spawn-3 at (10, 16) sit in blocks anchored there.
+        for (const t of [
+            { x: 10, y: 10 },
+            { x: 14, y: 10 },
+            { x: 10, y: 16 },
+        ]) {
+            expect(placed).not.toContainEqual(t);
+        }
+        // A base anchored at (10, 4) covers (10-11, 4-5); its centre is (10.5, 4.5).
+        const c = { ...withUnits({ "unit-a": 5 }), position: { x: 10, y: 4 } };
+        const sent = startMarch(big, c, { id: "big", spawnId: "spawn-1" }, { "unit-a": 5 }, t0);
+        expect(sent.marches[0].arrivesAt).toEqual(at(Math.ceil(Math.hypot(0.5, 5.5) * 10)));
+        // An odd-sized map leaves its last column and row unused.
+        const odd = parseContentPack({
+            ...files,
+            map: { width: 3, height: 3, secondsPerTile: 1, colonySize: 2, spawns: [] },
+        });
+        expect(placeColony(odd, "c", [])).toEqual({ x: 0, y: 0 });
+        expect(code(() => placeColony(odd, "c", [{ x: 0, y: 0 }]))).toBe("MAP_FULL");
+    });
+
+    it("places colonies deterministically on free tiles near the edge", () => {
+        const first = placeColony(pack, "colony-x", []);
+        expect(placeColony(pack, "colony-x", [])).toEqual(first);
+        const { width, height } = pack.map;
+        const edge = (t: { x: number; y: number }) =>
+            Math.min(t.x, t.y, width - 1 - t.x, height - 1 - t.y) < EDGE_BAND;
+        expect(edge(first)).toBe(true);
+        const second = placeColony(pack, "colony-x", [first]);
+        expect(second).not.toEqual(first);
+        expect(edge(second)).toBe(true);
+
+        // A full band spills inward; a full map is refused.
+        const tiny = parseContentPack({
+            ...files,
+            map: { width: 5, height: 5, secondsPerTile: 1, colonySize: 1, spawns: [] },
+        });
+        const band = [];
+        for (let y = 0; y < 5; y++) {
+            for (let x = 0; x < 5; x++) {
+                if (!(x === 2 && y === 2)) {
+                    band.push({ x, y });
+                }
+            }
+        }
+        expect(placeColony(tiny, "c", band)).toEqual({ x: 2, y: 2 });
+        expect(code(() => placeColony(tiny, "c", [...band, { x: 2, y: 2 }]))).toBe("MAP_FULL");
+        // Spawn tiles are never used.
+        const spawnOnly = parseContentPack({
+            ...files,
+            map: { width: 1, height: 1, secondsPerTile: 1, colonySize: 1, spawns: [{ ...spawn }] },
+        });
+        expect(code(() => placeColony(spawnOnly, "c", []))).toBe("MAP_FULL");
     });
 });
