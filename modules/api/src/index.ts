@@ -51,7 +51,13 @@ const StartMarchBody = z.object({
     // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
     army: z.record(z.string().min(1), z.number()),
 });
+const MAX_READ_IDS = 100;
+const MarkReadBody = z.union([
+    z.object({ ids: z.array(z.string().min(1)).max(MAX_READ_IDS) }),
+    z.object({ all: z.literal(true) }),
+]);
 const ColonyParams = z.object({ colonyId: z.uuid() });
+const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
 export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
     const app = Fastify({ logger: opts.logger ?? false });
@@ -120,6 +126,24 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         return reply
             .status(StatusCodes.CREATED)
             .send(await services.startMarch.execute(await accountOf(req), colonyId, spawnId, army));
+    });
+
+    // Only a walking recall is exposed; an instant one is core's hook for a future teleport.
+    app.post("/colonies/:colonyId/marches/:marchId/recall", async (req) => {
+        const { colonyId, marchId } = MarchParams.parse(req.params);
+        return services.recallMarch.execute(await accountOf(req), colonyId, marchId);
+    });
+
+    app.get("/colonies/:colonyId/reports", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        return services.getReports.execute(await accountOf(req), colonyId);
+    });
+
+    app.post("/colonies/:colonyId/reports/read", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const body = MarkReadBody.parse(req.body);
+        const ids = "all" in body ? "all" : body.ids;
+        return services.markReportsRead.execute(await accountOf(req), colonyId, ids);
     });
 
     app.get("/map", async (req) => {

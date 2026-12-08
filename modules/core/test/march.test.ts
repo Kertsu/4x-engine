@@ -13,6 +13,10 @@ import {
     startMarch,
     marchPhase,
     placeColony,
+    recallMarch,
+    KEPT_REPORTS,
+    markReportsRead,
+    arrivalOf,
     replaySpawn,
     travelSeconds,
     EDGE_BAND,
@@ -439,5 +443,151 @@ describe("the map", () => {
             map: { width: 1, height: 1, secondsPerTile: 1, colonySize: 1, spawns: [{ ...spawn }] },
         });
         expect(code(() => placeColony(spawnOnly, "c", []))).toBe("MAP_FULL");
+    });
+});
+
+describe("recall", () => {
+    it("walks an outbound march back in the time it has travelled, keeping every unit", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        const back = recallMarch(pack, sent, id, at(20), "walk");
+        expect(back.marches[0]).toMatchObject({
+            result: { outcome: "recalled" },
+            arrivesAt: at(20),
+            returnsAt: at(40),
+            returned: false,
+        });
+        expect(marchPhase(back.marches[0], at(30))).toBe("returning");
+        // Past the original arrival nothing is fought.
+        expect(settle(pack, back, at(39)).units["unit-a"]).toBe(0);
+        const home = settle(pack, back, at(40));
+        expect(home.units["unit-a"]).toBe(5);
+        expect(home.marches[0].returned).toBe(true);
+        const alpha = settle(pack, withUnits({}), at(40)).resources.alpha;
+        expect(home.resources.alpha).toBeCloseTo(alpha, 9);
+    });
+
+    it("no longer depletes its spawn, so a later march by another colony fights", () => {
+        const a = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const recalled = recallMarch(pack, a, a.marches[0].id, at(10), "walk");
+        // The application deletes the recalled arrival, so B replays without it. A's own march,
+        // still on its colony, never counts as an arrival either.
+        const b = march(withUnits({ "unit-a": 5 }, { x: 10, y: 3 }), 1, { "unit-a": 5 }, t0);
+        expect(b.marches[0].arrivesAt > at(60)).toBe(true);
+        // Had A's arrival stayed, A would have depleted the spawn first.
+        const raced = settle(pack, b, at(200), [arrivalOf(a.marches[0])]);
+        expect(raced.marches[0].result).toEqual({ outcome: "no-target" });
+        const bHome = settle(pack, b, at(200), []);
+        expect(bHome.marches[0].result!.outcome).toBe("fought");
+        // A's next march (sent once home) also fights.
+        const again = march(settle(pack, recalled, at(20)), 1, { "unit-a": 5 }, at(20));
+        expect(settle(pack, again, at(200)).marches.at(-1)!.result!.outcome).toBe("fought");
+    });
+
+    it("brings an outbound or returning march home at once with instant", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        const out = recallMarch(pack, sent, id, at(20), "instant");
+        expect(out.marches[0]).toMatchObject({
+            result: { outcome: "recalled" },
+            returnsAt: at(20),
+            returned: true,
+        });
+        expect(out.units["unit-a"]).toBe(5);
+
+        const returning = recallMarch(pack, sent, id, at(80), "instant");
+        const fought = foughtResult(returning.marches[0].result);
+        expect(returning.marches[0]).toMatchObject({ returnsAt: at(80), returned: true });
+        expect(returning.units["unit-a"]).toBe(5 - fought.attackerLosses["unit-a"]);
+        const alpha = settle(pack, withUnits({}), at(80)).resources.alpha;
+        expect(returning.resources.alpha).toBeCloseTo(alpha + 300, 9);
+    });
+
+    it("rejects marches that are unknown, home, or arrived for walk", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const id = sent.marches[0].id;
+        expect(code(() => recallMarch(pack, sent, "nope", at(10), "walk"))).toBe("NOT_FOUND");
+        expect(code(() => recallMarch(pack, sent, id, at(60), "walk"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        expect(code(() => recallMarch(pack, sent, id, at(120), "instant"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        const walked = recallMarch(pack, sent, id, at(10), "walk");
+        expect(code(() => recallMarch(pack, walked, id, at(15), "walk"))).toBe(
+            "MARCH_NOT_RECALLABLE"
+        );
+        expect(code(() => recallMarch(pack, walked, id, at(15), "instant"))).toBeUndefined();
+    });
+});
+
+describe("reports", () => {
+    it("files a report when a march returns, dated returnsAt", () => {
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        expect(settle(pack, sent, at(119)).reports).toEqual([]);
+        // Read long after the return: `at` is still returnsAt.
+        const home = settle(pack, sent, at(500));
+        const result = foughtResult(home.marches[0].result);
+        expect(home.reports).toEqual([
+            {
+                id: sent.marches[0].id,
+                type: "march.fought",
+                at: at(120),
+                payload: {
+                    marchId: sent.marches[0].id,
+                    spawnId: "spawn-1",
+                    encounterId: "encounter-a",
+                    level: 1,
+                    result,
+                    reward: { alpha: 300, beta: 100 },
+                },
+                read: false,
+            },
+        ]);
+        // Settling again files nothing new.
+        expect(settle(pack, home, at(900)).reports).toHaveLength(1);
+    });
+
+    it("records the reward actually added, and recalled and no-target returns", () => {
+        const c = { ...withUnits({ "unit-a": 5 }), resources: { alpha: 900, beta: 0 } };
+        const capped = settle(pack, march(c, 1, { "unit-a": 5 }, t0), at(120));
+        // alpha fills up to its 1000 cap while the march is out, so less than 300 fits.
+        const before = settle(pack, c, at(120)).resources.alpha;
+        expect(capped.resources.alpha).toBe(1000);
+        expect(capped.reports[0].payload.reward).toEqual({ alpha: 1000 - before, beta: 100 });
+
+        const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
+        const recalled = settle(
+            pack,
+            recallMarch(pack, sent, sent.marches[0].id, at(10), "walk"),
+            at(20)
+        );
+        expect(recalled.reports[0]).toMatchObject({ type: "march.recalled", at: at(20) });
+
+        const rival = {
+            spawnId: "spawn-1",
+            marchId: "r",
+            arrivesAt: at(50),
+            army: { "unit-a": 5 },
+        };
+        const empty = settle(pack, sent, at(120), [rival]);
+        expect(empty.reports[0]).toMatchObject({
+            type: "march.no-target",
+            payload: { reward: {} },
+        });
+    });
+
+    it("keeps only the newest reports and marks them read", () => {
+        let c = withUnits({ "unit-a": 1000 });
+        for (let i = 0; i < KEPT_REPORTS + 2; i++) {
+            c = settle(pack, march(c, 1, { "unit-a": 5 }, at(i * 400)), at(i * 400 + 120));
+        }
+        expect(c.reports).toHaveLength(KEPT_REPORTS);
+        expect(c.reports[0].at).toEqual(at(2 * 400 + 120));
+        expect(c.reports.at(-1)!.at).toEqual(at((KEPT_REPORTS + 1) * 400 + 120));
+
+        const one = markReportsRead(c, [c.reports[0].id, "nope"]);
+        expect(one.reports.filter((r) => r.read).map((r) => r.id)).toEqual([c.reports[0].id]);
+        expect(markReportsRead(c, "all").reports.every((r) => r.read)).toBe(true);
     });
 });

@@ -71,7 +71,8 @@ export const marches = pgTable(
 
 /**
  * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
- * arrival order, so rows are written once when a march is sent and never updated. Not pruned yet.
+ * arrival order, so rows are written once when a march is sent and never updated. A row is
+ * deleted only when its march is recalled before arriving. Not pruned yet.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
@@ -85,4 +86,20 @@ export const spawnArrivals = pgTable(
         primaryKey({ columns: [t.marchId] }),
         index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
     ]
+);
+
+/** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */
+export const reports = pgTable(
+    "reports",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        id: text("id").notNull(),
+        type: text("type").notNull(),
+        at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+        payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+        read: boolean("read").notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.colonyId, t.id] })]
 );
