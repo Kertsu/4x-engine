@@ -16,6 +16,8 @@ import {
     startTraining,
     startUpgrade,
     useItem,
+    activePerks,
+    perkGrants,
     type Army,
     type Authenticator,
     type Clock,
@@ -54,6 +56,8 @@ export type ColonyView = {
     researchQueue: { researchId: string; targetLevel: number; startedAt: string; endsAt: string }[];
     /** Inventory: `{ itemId: count }`. */
     items: Record<string, number>;
+    /** Perks active now. */
+    perks: { itemId: string; startedAt: string; endsAt: string }[];
     /** How many jobs each queue may run at once, from grants; `training` is per training building. */
     queueLimits: { build: number; training: number; research: number };
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
@@ -84,7 +88,7 @@ const times = (j: { startedAt: Date; endsAt: Date }) => ({
 
 export function toView(pack: ContentPack, c: Colony): ColonyView {
     const { ratePerSecond, caps } = economy(pack, c.buildings, c.resources);
-    const grants = grantsFor(pack, c);
+    const grants = grantsFor(pack, c, perkGrants(pack, c, c.resourcesAt));
     return {
         id: c.id,
         asOf: c.resourcesAt.toISOString(),
@@ -115,6 +119,7 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             ...times(j),
         })),
         items: c.items,
+        perks: activePerks(c, c.resourcesAt).map((p) => ({ itemId: p.itemId, ...times(p) })),
         queueLimits: {
             build: grants.buildQueues,
             training: grants.trainingQueues,

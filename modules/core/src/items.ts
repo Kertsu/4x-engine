@@ -1,6 +1,6 @@
 import { mapValues } from "es-toolkit";
 
-import { addCapped, type Colony, settle } from "./colony.js";
+import { activePerks, addCapped, type Colony, settle } from "./colony.js";
 import { CombatErrors } from "./combat.js";
 import type { ContentPack, ItemDef } from "./content.js";
 import { defineErrors } from "./errors.js";
@@ -90,11 +90,26 @@ export function useItem(
     if (!Number.isInteger(count) || count < 1) {
         throw CombatErrors.INVALID_COUNT();
     }
+    // Re-using a perk restarts it, so more than one at a time would only be wasted.
+    if (def.effect.type === "perk" && count > 1) {
+        throw CombatErrors.INVALID_COUNT("perks are used one at a time");
+    }
     const settled = settle(pack, colony, now);
     const c = { ...settled, items: deductItems(settled.items, { [itemId]: 1 }, count) };
     const e = def.effect;
     if (e.type === "speedup") {
         return settle(pack, speedUp(c, e.queue, e.seconds * count, target, now), now);
+    }
+    if (e.type === "perk") {
+        // One perk per group: re-using an active one restarts it, never stacks or extends it.
+        const group = e.group ?? itemId;
+        const groupOf = (iid: string) => {
+            const x = pack.items.find((i) => i.id === iid)?.effect;
+            return x?.type === "perk" ? (x.group ?? iid) : iid;
+        };
+        const perks = activePerks(c, now).filter((p) => groupOf(p.itemId) !== group);
+        const endsAt = new Date(now.getTime() + e.seconds * 1000);
+        return { ...c, perks: [...perks, { itemId, startedAt: now, endsAt }] };
     }
     const amounts = mapValues(e.amounts, (n) => n * count);
     return { ...c, resources: addCapped(pack, c, amounts).resources };

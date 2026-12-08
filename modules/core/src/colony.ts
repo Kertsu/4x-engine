@@ -108,6 +108,9 @@ export type Report = {
 /** Reports kept per colony; once past it, the oldest are dropped. */
 export const KEPT_REPORTS = 50;
 
+/** A perk item in use: its effect counts while startedAt ≤ now < endsAt. */
+export type Perk = { itemId: string; startedAt: Date; endsAt: Date };
+
 /** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
 export type Colony = {
     id: string;
@@ -126,6 +129,8 @@ export type Colony = {
     researchQueue: ResearchJob[];
     /** Inventory: `{ itemId: count }`, never below 0. */
     items: Record<string, number>;
+    /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
+    perks: Perk[];
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
@@ -152,6 +157,7 @@ export function foundColony(
         research: {},
         researchQueue: [],
         items: {},
+        perks: [],
         marches: [],
         reports: [],
         version: 0,
@@ -466,7 +472,9 @@ export function settle(
     for (const job of dueCompletions(pack, colony, now, arrivals)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
-    return now > c.resourcesAt ? advance(pack, c, now) : c;
+    c = now > c.resourcesAt ? advance(pack, c, now) : c;
+    // Nothing in a settle reads perks, so expired ones can go; every save settles first.
+    return c.perks.some((p) => p.endsAt <= now) ? { ...c, perks: activePerks(c, now) } : c;
 }
 
 type Requirement = { buildingId: string; level: number } | { researchId: string; level: number };
@@ -509,7 +517,7 @@ export function startUpgrade(
     if (!def) {
         throw ColonyErrors.UNKNOWN_BUILDING(`unknown building "${buildingId}"`);
     }
-    if (c.buildQueue.length >= grantsFor(pack, c).buildQueues) {
+    if (c.buildQueue.length >= grantsAt(pack, c, now).buildQueues) {
         throw ColonyErrors.QUEUE_BUSY();
     }
     if (c.buildQueue.some((j) => j.buildingId === buildingId)) {
@@ -556,7 +564,7 @@ export function startTraining(
     const busy = c.trainingQueue.filter(
         (j) => pack.units.find((u) => u.id === j.unitId)?.trainedIn === def.trainedIn
     ).length;
-    if (busy >= grantsFor(pack, c).trainingQueues) {
+    if (busy >= grantsAt(pack, c, now).trainingQueues) {
         throw TrainingErrors.TRAINING_BUSY(`${def.trainedIn} is already training`);
     }
     if ((c.buildings[def.trainedIn] ?? 0) < 1) {
@@ -598,7 +606,7 @@ export function startResearch(
     if (!def) {
         throw ResearchErrors.UNKNOWN_RESEARCH(`unknown research "${researchId}"`);
     }
-    if (c.researchQueue.length >= grantsFor(pack, c).researchQueues) {
+    if (c.researchQueue.length >= grantsAt(pack, c, now).researchQueues) {
         throw ResearchErrors.RESEARCH_BUSY();
     }
     if (c.researchQueue.some((j) => j.researchId === researchId)) {
@@ -678,6 +686,25 @@ export function grantsFor(
     ]);
 }
 
+export const activePerks = (c: Pick<Colony, "perks">, now: Date) =>
+    c.perks.filter((p) => p.startedAt <= now && now < p.endsAt);
+
+/** The perk effects active at `now`. */
+function perkEffects(pack: ContentPack, c: Pick<Colony, "perks">, now: Date) {
+    return activePerks(c, now).flatMap((p) => {
+        const e = pack.items.find((i) => i.id === p.itemId)?.effect;
+        return e?.type === "perk" ? [e] : [];
+    });
+}
+
+/** Grants of the perks active at `now`, for grantsFor's `extra`. */
+export const perkGrants = (pack: ContentPack, c: Pick<Colony, "perks">, now: Date) =>
+    perkEffects(pack, c, now).map((e) => e.grants);
+
+/** Grants from every source, with the perks active at `now`. */
+const grantsAt = (pack: ContentPack, c: Colony, now: Date) =>
+    grantsFor(pack, c, perkGrants(pack, c, now));
+
 /** The attacker modifiers of the colony's finished research, current levels only. */
 export function researchModifiers(
     pack: ContentPack,
@@ -726,7 +753,7 @@ export function startMarch(
         }
     }
     const out = c.marches.filter((m) => !m.returned).length;
-    const grants = grantsFor(pack, c);
+    const grants = grantsAt(pack, c, now);
     if (out >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
@@ -759,7 +786,10 @@ export function startMarch(
                 level: spawn.level,
                 target,
                 army: { ...army },
-                modifiers: researchModifiers(pack, c.research),
+                modifiers: [
+                    ...researchModifiers(pack, c.research),
+                    ...perkEffects(pack, c, now).flatMap((e) => e.modifiers),
+                ],
                 startedAt: now,
                 arrivesAt: new Date(now.getTime() + leg),
                 returnsAt: new Date(now.getTime() + 2 * leg),

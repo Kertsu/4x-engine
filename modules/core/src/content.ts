@@ -142,6 +142,22 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
         seconds: z.number().int().positive(),
         queue: z.enum(["build", "training", "research", "any"]),
     }),
+    /**
+     * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
+     * the item id) is already active restarts it instead of stacking or extending.
+     */
+    z
+        .strictObject({
+            type: z.literal("perk"),
+            seconds: z.number().int().positive(),
+            group: id.optional(),
+            grants: GrantsSchema.default({}),
+            modifiers: z.array(CombatModifierSchema).default([]),
+        })
+        .refine(
+            (p) => Object.keys(p.grants).length > 0 || p.modifiers.length > 0,
+            "a perk needs grants or modifiers"
+        ),
 ]);
 
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
@@ -371,6 +387,16 @@ export const ContentPackSchema = z
                         issue(["effect", "amounts", rid], `unknown resource "${rid}"`);
                     }
                 }
+            }
+            if (e.type === "perk") {
+                e.modifiers.forEach((m, k) => {
+                    if (m.class !== undefined && !classIds.has(m.class)) {
+                        issue(
+                            ["effect", "modifiers", k, "class"],
+                            `no unit has class "${m.class}"`
+                        );
+                    }
+                });
             }
         });
         const encounterIds = new Set<string>();

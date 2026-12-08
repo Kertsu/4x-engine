@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    arrivalOf,
     DomainError,
+    grantsFor,
+    perkGrants,
+    replaySpawn,
     foundColony,
     parseContentPack,
     settle,
@@ -13,6 +17,7 @@ import {
     startTraining,
     useItem,
     type Colony,
+    type MarchResult,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -64,6 +69,8 @@ describe("items in the pack", () => {
     it("rejects unknown effects, bad references and duplicates", () => {
         for (const bad of [
             [{ id: "x", effect: { type: "teleport" } }],
+            [{ id: "x", effect: { type: "perk", seconds: 60 } }],
+            [{ id: "x", effect: { type: "perk", seconds: 60, grants: { nope: 1 } } }],
             [{ id: "x", effect: { type: "resources", amounts: { nope: 1 } } }],
             [...files.items, files.items[0]],
         ]) {
@@ -179,5 +186,122 @@ describe("speed-ups", () => {
         expect(code(() => useItem(pack, research, "speedup-build-1h", t0, { target: wrong }))).toBe(
             "INVALID_TARGET"
         );
+    });
+});
+
+const h = (n: number) => at(n * 3600);
+
+describe("perks", () => {
+    it("raise a queue limit while active and expire lazily", () => {
+        const c = ready({ items: { "builder-1h": 1 } });
+        const one = startUpgrade(pack, c, "alpha-producer", t0);
+        expect(code(() => startUpgrade(pack, one, "processor", t0))).toBe("QUEUE_BUSY");
+
+        const perked = useItem(pack, one, "builder-1h", t0);
+        expect(perked.perks).toEqual([{ itemId: "builder-1h", startedAt: t0, endsAt: h(1) }]);
+        expect(grantsFor(pack, perked, perkGrants(pack, perked, t0)).buildQueues).toBe(2);
+        const two = startUpgrade(pack, perked, "processor", t0);
+        expect(two.buildQueue).toHaveLength(2);
+
+        // Expired: ignored on read, dropped by the next settle, and the limit is back to 1.
+        expect(perkGrants(pack, two, h(1))).toEqual([]);
+        expect(settle(pack, two, at(3599)).perks).toHaveLength(1);
+        expect(settle(pack, two, h(1)).perks).toEqual([]);
+    });
+
+    it("lets jobs started under a lost grant finish, but refuses new ones", () => {
+        const c = ready({ items: { "builder-1h": 1 }, research: { "research-a": 2 } });
+        const perked = useItem(pack, c, "builder-1h", t0);
+        // storehouse level 2 doesn't exist, so queue two builds that outlast the perk instead.
+        const slow = {
+            ...pack,
+            buildings: pack.buildings.map((b) => ({
+                ...b,
+                levels: b.levels.map((l) => ({ ...l, buildSeconds: 7200 })),
+            })),
+        };
+        const two = startUpgrade(
+            slow,
+            startUpgrade(slow, perked, "alpha-producer", t0),
+            "processor",
+            t0
+        );
+        const after = settle(slow, two, h(1.5));
+        expect(after.buildQueue).toHaveLength(2);
+        expect(code(() => startUpgrade(slow, after, "storehouse", h(1.5)))).toBe("QUEUE_BUSY");
+        expect(settle(slow, after, h(2)).buildings).toMatchObject({
+            "alpha-producer": 2,
+            processor: 1,
+        });
+    });
+
+    it("restart when re-used while active, by group, instead of stacking or extending", () => {
+        const c = ready({ items: { "builder-8h": 2, "builder-1h": 1 } });
+        // An 8-hour perk used at 04:00 ends at 12:00; used again at 09:00, it ends at 17:00.
+        const first = useItem(pack, c, "builder-8h", h(4));
+        const again = useItem(pack, first, "builder-8h", h(9));
+        expect(again.perks).toEqual([{ itemId: "builder-8h", startedAt: h(9), endsAt: h(17) }]);
+        expect(grantsFor(pack, again, perkGrants(pack, again, h(9))).buildQueues).toBe(2);
+        // A smaller perk of the same group replaces it too.
+        const smaller = useItem(pack, again, "builder-1h", h(10));
+        expect(smaller.perks).toEqual([{ itemId: "builder-1h", startedAt: h(10), endsAt: h(11) }]);
+        expect(code(() => useItem(pack, again, "builder-8h", h(9), { count: 2 }))).toBe(
+            "INVALID_COUNT"
+        );
+        // Perks of other groups are kept.
+        const banner = useItem(
+            pack,
+            { ...smaller, items: { "war-banner": 1 } },
+            "war-banner",
+            h(10)
+        );
+        expect(banner.perks.map((p) => p.itemId)).toEqual(["builder-1h", "war-banner"]);
+    });
+});
+
+const winnerOf = (r: MarchResult | null | undefined) =>
+    r?.outcome === "fought" ? r.winner : r?.outcome;
+
+// 4 tiles from spawn-2 (5 × unit-a): 40 s each way.
+const armed = (id: string, items: Record<string, number>) => {
+    const c: Colony = {
+        ...ready({ units: { "unit-a": 3 }, items, position: { x: 14, y: 6 } }),
+        id,
+        accountId: id,
+    };
+    return items["war-banner"] ? useItem(pack, c, "war-banner", t0) : c;
+};
+const send = (c: Colony, marchId: string, now = t0) =>
+    startMarch(pack, c, { id: marchId, spawnId: "spawn-2" }, { "unit-a": 3 }, now);
+
+describe("perk modifiers in march combat", () => {
+    it("are copied onto a march when it is sent", () => {
+        const plain = send(armed("c1", {}), "m1");
+        const strong = send(armed("c1", { "war-banner": 1 }), "m1");
+        expect(plain.marches[0].modifiers).toEqual([]);
+        expect(strong.marches[0].modifiers).toEqual([
+            { stat: "atk", percent: 200, when: "attacking" },
+            { stat: "hp", percent: 100 },
+        ]);
+        expect(winnerOf(settle(pack, plain, at(40)).marches[0].result)).toBe("defender");
+        expect(winnerOf(settle(pack, strong, at(40)).marches[0].result)).toBe("attacker");
+        // Sent after the perk expired: no modifiers.
+        const late = send(armed("c1", { "war-banner": 1 }), "m2", at(600));
+        expect(late.marches[0].modifiers).toEqual([]);
+    });
+
+    it("replay the same whichever colony is read first", () => {
+        const weak = send(armed("c1", {}), "m-weak");
+        const strong = send(armed("c2", { "war-banner": 1 }), "m-strong", at(1));
+        const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
+        const results = (order: Colony[]) =>
+            order.map((c) => {
+                const s = settle(pack, c, at(200), arrivals);
+                return [s.id, winnerOf(s.marches[0].result)];
+            });
+        const ab = Object.fromEntries(results([weak, strong]));
+        expect(ab).toEqual(Object.fromEntries(results([strong, weak])));
+        expect(ab).toEqual({ c1: "defender", c2: "attacker" });
+        expect(replaySpawn(pack, "spawn-2", arrivals, at(200)).up).toBe(false);
     });
 });
