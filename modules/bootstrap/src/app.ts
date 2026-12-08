@@ -18,6 +18,7 @@ export function loadContentPack(dir: string): ContentPack {
         encounters: optional("encounters.json"),
         colony: optional("colony.json"),
         research: optional("research.json"),
+        items: optional("items.json"),
         map: optional("map.json"),
     });
 }

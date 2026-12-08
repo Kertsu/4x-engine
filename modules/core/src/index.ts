@@ -4,3 +4,4 @@ export * from "./colony.js";
 export * from "./combat.js";
 export * from "./map.js";
 export * from "./ports.js";
+export * from "./items.js";

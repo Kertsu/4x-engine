@@ -1,0 +1,67 @@
+[
+    {
+        "id": "crate-alpha",
+        "effect": {
+            "type": "resources",
+            "amounts": {
+                "alpha": 200
+            }
+        }
+    },
+    {
+        "id": "speedup-1m",
+        "effect": {
+            "type": "speedup",
+            "seconds": 60,
+            "queue": "any"
+        }
+    },
+    {
+        "id": "speedup-build-1h",
+        "effect": {
+            "type": "speedup",
+            "seconds": 3600,
+            "queue": "build"
+        }
+    },
+    {
+        "id": "builder-1h",
+        "effect": {
+            "type": "perk",
+            "seconds": 3600,
+            "group": "builder",
+            "grants": {
+                "buildQueues": 1
+            }
+        }
+    },
+    {
+        "id": "builder-8h",
+        "effect": {
+            "type": "perk",
+            "seconds": 28800,
+            "group": "builder",
+            "grants": {
+                "buildQueues": 1
+            }
+        }
+    },
+    {
+        "id": "war-banner",
+        "effect": {
+            "type": "perk",
+            "seconds": 600,
+            "modifiers": [
+                {
+                    "stat": "atk",
+                    "percent": 200,
+                    "when": "attacking"
+                },
+                {
+                    "stat": "hp",
+                    "percent": 100
+                }
+            ]
+        }
+    }
+]
