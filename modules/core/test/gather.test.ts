@@ -107,11 +107,15 @@ describe("gathering", () => {
         expect(later.left).toBe(300);
     });
 
-    it("raises capacity with the role's load effect", () => {
-        // role-a: +150 % load, so one unit-a carries 250.
+    it("raises capacity and speed with the role's load and gatherSpeed effects", () => {
+        // role-a: +150 % load, so one unit-a carries 250, and +100 % speed, 2 per second.
         const a = gather(colony("a", { "unit-a": 1 }, "role-a"), { "unit-a": 1 });
+        expect(a.marches[0].gather).toMatchObject({ loadPercent: 150, speedPercent: 100 });
         const s = replayNode(pack, "node-1", rows(a), at(400));
-        expect(s.visits.get(a.marches[0].id)?.result).toMatchObject({ gathered: { beta: 250 } });
+        expect(s.visits.get(a.marches[0].id)).toEqual({
+            result: { outcome: "gathered", gathered: { beta: 250 }, losses: {} },
+            departsAt: at(60 + 125),
+        });
     });
 
     it("makes a later march fight the occupant: the winner keeps gathering", () => {

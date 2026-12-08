@@ -112,9 +112,10 @@ Items come from encounter rewards (see below). Purchases, a store and trading ar
 
 `effects` (optional) holds role effects from a fixed set the engine understands; an unknown `type` fails validation:
 
-| Effect | Fields    | What it does                                                                                                                                                                       |
-| ------ | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `load` | `percent` | The colony's marches carry `percent` % more when they plunder a colony (see Attacking colonies) or gather at a node (see Gathering). Several `load` effects add up; at least -100. |
+| Effect        | Fields    | What it does                                                                                                                                                                       |
+| ------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `load`        | `percent` | The colony's marches carry `percent` % more when they plunder a colony (see Attacking colonies) or gather at a node (see Gathering). Several `load` effects add up; at least -100. |
+| `gatherSpeed` | `percent` | The colony's marches gather `percent` % faster at a node (see Gathering). Several add up; at least -100 each, and a march never gathers slower than 1 % of the node's rate.        |
 
 A role is an account class: each colony picks one (`POST /colonies/:id/role`), and the pack names and themes them. A colony starts with no role (`role: null`) and picks one once; switching isn't supported yet (`ROLE_ALREADY_CHOSEN`, 409), and an id the pack doesn't have is `UNKNOWN_ROLE` (400). A role's `grants` add to the colony's like a building level's, and its `modifiers` (same shape as research's) apply to the colony's units in every fight, filtered by their `when`: they are copied onto a march when it is sent, with the research and perk modifiers.
 
@@ -220,7 +221,7 @@ A recall before arrival deletes the attack row in the same transaction, exactly 
 
 A march can gather at a node instead: `POST /colonies/:id/marches` with `{ nodeId, army }` (`UNKNOWN_NODE`, 400, for an id the pack doesn't have). Sending works as for a spawn (limits, units leave at once, travel), and the march has `nodeId` and the node's tile as `target`.
 
-**On the node.** The first march to arrive takes the node and gathers its resource at `ratePerHour` until it carries all it can or the node runs dry, then leaves and walks home one leg. What it can carry is `carryCapacity` of its units: the sum of their `load`, raised by the sender's role `load` effect. Gathered is `min(capacity, left in the node, rate × time on the node)`, rounded down when it leaves. While it gathers the march has phase `gathering`, no `result`, and a `returnsAt` that is an estimate: a fight or a recall can change it. At `returnsAt` it adds what it gathered, up to the storage caps, and files a `march.gathered` report whose `result` is `{ outcome: "gathered", gathered, losses }` and whose payload has `nodeId`.
+**On the node.** The first march to arrive takes the node and gathers its resource at `ratePerHour`, raised by the sender's role `gatherSpeed` effect, until it carries all it can or the node runs dry, then leaves and walks home one leg. What it can carry is `carryCapacity` of its units: the sum of their `load`, raised by the sender's role `load` effect. Gathered is `min(capacity, left in the node, rate × time on the node)`, rounded down when it leaves. While it gathers the march has phase `gathering`, no `result`, and a `returnsAt` that is an estimate: a fight or a recall can change it. At `returnsAt` it adds what it gathered, up to the storage caps, and files a `march.gathered` report whose `result` is `{ outcome: "gathered", gathered, losses }` and whose payload has `nodeId`.
 
 **One pool per node.** Every march draws on the same `amount`. The pool only loses what marches carry away; once that empties it, the node refills to `amount` `respawnSeconds` after the march left, and until then a march that arrives finds `{ "outcome": "no-target" }` and comes home. A node a march left partly full stays as it is.
 
