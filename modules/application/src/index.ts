@@ -36,14 +36,15 @@ export type ColonyView = {
 };
 
 export function toView(pack: ContentPack, c: Colony): ColonyView {
-    const { ratePerSecond, caps } = economy(pack, c.buildings);
+    const { ratePerSecond, caps } = economy(pack, c.buildings, c.resources);
     return {
         id: c.id,
         asOf: c.resourcesAt.toISOString(),
         resources: mapValues(c.resources, (amount, rid) => ({
             amount: Math.floor(amount),
             cap: caps[rid] ?? 0,
-            perHour: (ratePerSecond[rid] ?? 0) * 3600,
+            // Net of consumption for the buildings running now; rounded to hide per-second float noise.
+            perHour: Math.round((ratePerSecond[rid] ?? 0) * 3600 * 1e6) / 1e6,
         })),
         buildings: c.buildings,
         buildQueue: c.buildQueue && {
