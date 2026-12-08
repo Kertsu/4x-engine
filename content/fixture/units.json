@@ -8,10 +8,11 @@
         "trainSeconds": 30,
         "trainedIn": "storehouse",
         "stats": {
-            "hp": 10,
-            "atk": 4,
-            "def": 0
-        }
+            "hp": 12,
+            "atk": 10,
+            "def": 5
+        },
+        "class": "class-a"
     },
     {
         "id": "unit-b",
@@ -28,8 +29,23 @@
         ],
         "stats": {
             "hp": 30,
-            "atk": 6,
+            "atk": 4,
             "def": 50
+        },
+        "class": "class-b"
+    },
+    {
+        "id": "unit-c",
+        "trainCost": {
+            "alpha": 80
+        },
+        "trainSeconds": 45,
+        "trainedIn": "storehouse",
+        "class": "class-c",
+        "stats": {
+            "hp": 20,
+            "atk": 6,
+            "def": 20
         }
     }
 ]

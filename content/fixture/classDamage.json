@@ -1,0 +1,11 @@
+{
+    "class-a": {
+        "class-c": 1.5
+    },
+    "class-c": {
+        "class-b": 1.5
+    },
+    "class-b": {
+        "class-a": 1.5
+    }
+}

@@ -32,14 +32,14 @@ describe("resolveCombat", () => {
         const r = resolveCombat(pack, { "unit-a": 100 }, { "unit-a": 5 });
         expect(r.winner).toBe("attacker");
         expect(r.defenderLosses).toEqual({ "unit-a": 5 });
-        expect(r.attackerLosses["unit-a"]).toBeLessThanOrEqual(2);
+        expect(r.attackerLosses["unit-a"]).toBeLessThanOrEqual(4);
         expect(r.rounds).toBe(1);
     });
 
     it("spreads losses over mixed unit types and honours def", () => {
-        const r = resolveCombat(pack, { "unit-a": 30 }, { "unit-a": 10, "unit-b": 10 });
+        const r = resolveCombat(pack, { "unit-a": 20 }, { "unit-a": 10, "unit-b": 10 });
         expect(r.winner).toBe("defender");
-        expect(r.attackerLosses).toEqual({ "unit-a": 30 });
+        expect(r.attackerLosses).toEqual({ "unit-a": 20 });
         // unit-b is tougher and has def, so it loses fewer than unit-a.
         expect(r.defenderLosses["unit-b"]).toBeLessThan(r.defenderLosses["unit-a"]);
     });

@@ -47,6 +47,8 @@ export const UnitDefSchema = z.object({
     trainedIn: id,
     /** Settled building levels the colony must have before training can start. */
     requires,
+    /** Opaque combat class id, used by the pack's `classDamage` table and by modifiers. */
+    class: id.optional(),
     /** Combat stats per unit. Optional: a unit without them can be trained but cannot fight. */
     stats: z
         .object({
@@ -54,6 +56,8 @@ export const UnitDefSchema = z.object({
             atk: z.number().nonnegative(),
             /** Damage taken is multiplied by 100 / (100 + def). */
             def: z.number().nonnegative().default(0),
+            /** Within a round, faster stacks strike first; equal speeds strike together. */
+            speed: z.number().nonnegative().default(0),
         })
         .optional(),
 });
@@ -63,6 +67,8 @@ export const ContentPackSchema = z
         resources: z.array(ResourceDefSchema).min(1),
         buildings: z.array(BuildingDefSchema),
         units: z.array(UnitDefSchema).default([]),
+        /** Damage multiplier by attacker class, then target class. A missing entry means 1. */
+        classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
@@ -155,6 +161,18 @@ export const ContentPackSchema = z
                 }
             });
         });
+        const classIds = new Set(pack.units.flatMap((u) => (u.class ? [u.class] : [])));
+        for (const [from, row] of Object.entries(pack.classDamage)) {
+            for (const cls of [from, ...Object.keys(row)]) {
+                if (!classIds.has(cls)) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: ["classDamage", from, ...(cls === from ? [] : [cls])],
+                        message: `no unit has class "${cls}"`,
+                    });
+                }
+            }
+        }
     });
 
 export type ResourceDef = z.infer<typeof ResourceDefSchema>;
@@ -169,6 +187,8 @@ export function parseContentPack(files: {
     buildings: unknown;
     /** Optional: a pack without units.json passes undefined. */
     units?: unknown;
+    /** Optional: a pack without classDamage.json passes undefined. */
+    classDamage?: unknown;
 }): ContentPack {
     const result = ContentPackSchema.safeParse(files);
     if (!result.success) {
