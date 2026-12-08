@@ -76,6 +76,21 @@ export type March = {
     returned: boolean;
 };
 
+/**
+ * One entry in a colony's inbox. `type` is a generic string such as `march.fought`; `payload` is
+ * JSON whose shape depends on the type. `at` is when it happened, not when it was first read.
+ */
+export type Report = {
+    id: string;
+    type: string;
+    at: Date;
+    payload: Record<string, unknown>;
+    read: boolean;
+};
+
+/** Reports kept per colony; once past it, the oldest are dropped. */
+export const KEPT_REPORTS = 50;
+
 /** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
 export type Colony = {
     id: string;
@@ -90,6 +105,8 @@ export type Colony = {
     trainingQueue: TrainingJob | null;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
+    /** The inbox, oldest first, at most KEPT_REPORTS. */
+    reports: Report[];
     version: number;
 };
 
@@ -110,6 +127,7 @@ export function foundColony(
         units: {},
         trainingQueue: null,
         marches: [],
+        reports: [],
         version: 0,
     };
 }
@@ -284,7 +302,11 @@ function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArr
     return replaceMarch(c, { ...m, result });
 }
 
-/** Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps. */
+/**
+ * Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps.
+ * Files a `march.<outcome>` report dated returnsAt, with the reward actually added. Its id is the
+ * march id, so settling the same return twice gives the same report.
+ */
 function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const m = c.marches.find((x) => x.id === id)!;
     const result = m.result!;
@@ -297,15 +319,31 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
         }
     }
     const resources = { ...c.resources };
-    const reward = encounterLevel(pack, m)?.reward ?? {};
+    const added: Amounts = {};
     if (result.outcome === "fought" && result.winner === "attacker") {
         const caps = capsFor(pack, c.buildings);
-        for (const [rid, amount] of Object.entries(reward)) {
+        for (const [rid, amount] of Object.entries(encounterLevel(pack, m)?.reward ?? {})) {
             const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
-            resources[rid] = (resources[rid] ?? 0) + Math.min(amount, room);
+            added[rid] = Math.min(amount, room);
+            resources[rid] = (resources[rid] ?? 0) + added[rid];
         }
     }
-    return replaceMarch({ ...c, units, resources }, { ...m, returned: true });
+    const report: Report = {
+        id: m.id,
+        type: `march.${result.outcome}`,
+        at: m.returnsAt,
+        payload: {
+            marchId: m.id,
+            spawnId: m.spawnId,
+            encounterId: m.encounterId,
+            level: m.level,
+            result,
+            reward: added,
+        },
+        read: false,
+    };
+    const reports = [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS);
+    return replaceMarch({ ...c, units, resources, reports }, { ...m, returned: true });
 }
 
 function dueCompletions(
@@ -620,4 +658,13 @@ export function recallMarch(
           };
     // An instant recall is due now, so settling brings the units home at once.
     return settle(pack, replaceMarch(c, recalled), now);
+}
+
+/** Marks the given reports read, or every report with "all". Unknown ids are ignored. */
+export function markReportsRead(colony: Colony, ids: string[] | "all"): Colony {
+    const pick = ids === "all" ? () => true : (r: Report) => ids.includes(r.id);
+    return {
+        ...colony,
+        reports: colony.reports.map((r) => (pick(r) ? { ...r, read: true } : r)),
+    };
 }

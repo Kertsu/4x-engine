@@ -59,7 +59,7 @@ function uniqueViolation(e: unknown): string | null {
 
 type ColonyRow = typeof schema.colonies.$inferSelect;
 
-function toRow(c: Omit<Colony, "marches">): ColonyRow {
+function toRow(c: Omit<Colony, "marches" | "reports">): ColonyRow {
     const q = c.buildQueue;
     const t = c.trainingQueue;
     return {
@@ -83,7 +83,7 @@ function toRow(c: Omit<Colony, "marches">): ColonyRow {
     };
 }
 
-function fromRow(r: ColonyRow): Omit<Colony, "marches"> {
+function fromRow(r: ColonyRow): Omit<Colony, "marches" | "reports"> {
     return {
         id: r.id,
         accountId: r.accountId,
@@ -125,6 +125,11 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.marches)
             .where(eq(schema.marches.colonyId, row.id))
             .orderBy(asc(schema.marches.startedAt), asc(schema.marches.id));
+        const reports = await this.db
+            .select()
+            .from(schema.reports)
+            .where(eq(schema.reports.colonyId, row.id))
+            .orderBy(asc(schema.reports.at), asc(schema.reports.id));
         return {
             ...fromRow(row),
             marches: marches.map((m: MarchRow) => ({
@@ -139,6 +144,13 @@ export class PgColonyRepository implements ColonyRepository {
                 returnsAt: m.returnsAt,
                 result: m.result,
                 returned: m.returned,
+            })),
+            reports: reports.map((r) => ({
+                id: r.id,
+                type: r.type,
+                at: r.at,
+                payload: r.payload,
+                read: r.read,
             })),
         };
     }
@@ -156,6 +168,15 @@ export class PgColonyRepository implements ColonyRepository {
             );
         }
     }
+    /** Same as saveMarches: the inbox is capped at KEPT_REPORTS rows, so a rewrite is cheap. */
+    private async saveReports(c: Colony) {
+        await this.db.delete(schema.reports).where(eq(schema.reports.colonyId, c.id));
+        if (c.reports.length > 0) {
+            await this.db
+                .insert(schema.reports)
+                .values(c.reports.map((r) => ({ ...r, colonyId: c.id })));
+        }
+    }
     async insert(c: Colony) {
         try {
             await this.db.insert(schema.colonies).values(toRow(c));
@@ -170,6 +191,7 @@ export class PgColonyRepository implements ColonyRepository {
             throw e;
         }
         await this.saveMarches(c);
+        await this.saveReports(c);
     }
     async findById(id: string) {
         const [row] = await this.db
@@ -196,6 +218,7 @@ export class PgColonyRepository implements ColonyRepository {
             throw CommonErrors.CONFLICT("colony was modified concurrently");
         }
         await this.saveMarches(c);
+        await this.saveReports(c);
     }
     positions() {
         return this.db.select({ x: schema.colonies.x, y: schema.colonies.y }).from(schema.colonies);

@@ -81,6 +81,22 @@ const getMap = async (headers: object) =>
     (await app.inject({ method: "GET", url: "/map", headers })).json();
 const spawn1 = async (headers: object) =>
     (await getMap(headers)).spawns.find((s: { id: string }) => s.id === "spawn-1");
+type ReportJson = { id: string; type: string; at: string; read: boolean; payload: object };
+const inbox = async (c: { id: string; headers: object }): Promise<ReportJson[]> =>
+    (
+        await app.inject({
+            method: "GET",
+            url: `/colonies/${c.id}/reports`,
+            headers: c.headers,
+        })
+    ).json().reports;
+const markRead = (c: { id: string; headers: object }, payload: object) =>
+    app.inject({
+        method: "POST",
+        url: `/colonies/${c.id}/reports/read`,
+        headers: c.headers,
+        payload,
+    });
 /** Moves the clock to `iso`, or leaves it if that is already past. */
 const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
 /** Waits out any depletion left by an earlier test. */
@@ -346,6 +362,32 @@ describe("colony flow against Postgres", () => {
         // Past the original arrival the spawn is still up: the arrival was deleted.
         advanceTo(m.arrivesAt);
         expect((await spawn1(headers)).up).toBe(true);
+    });
+
+    it("files reports for a fight and a no-target and marks them read", async () => {
+        const a = await armedColony();
+        const b = await armedColony();
+        await untilSpawn1Up(a.headers);
+        const ma = (await a.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        const mb = (await b.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        expect(await inbox(a)).toEqual([]);
+
+        advanceTo(ma.returnsAt);
+        advanceTo(mb.returnsAt);
+        // Read well after the returns: `at` is the return, not the read.
+        clock.advance(60);
+        const types = [(await inbox(a))[0], (await inbox(b))[0]]
+            .map((r) => r.type)
+            .toSorted((x, y) => x.localeCompare(y));
+        expect(types).toEqual(["march.fought", "march.no-target"]);
+        const [ra] = await inbox(a);
+        expect(ra).toMatchObject({ id: ma.id, at: ma.returnsAt, read: false });
+        expect(ra.payload).toMatchObject({ marchId: ma.id, spawnId: "spawn-1", level: 1 });
+
+        expect((await markRead(a, {})).statusCode).toBe(400);
+        expect((await markRead(a, { ids: [ma.id] })).json().reports[0].read).toBe(true);
+        expect((await inbox(a))[0].read).toBe(true);
+        expect((await markRead(b, { all: true })).json().reports[0].read).toBe(true);
     });
 
     it("lets only the first of two colonies to arrive fight a spawn", async () => {
