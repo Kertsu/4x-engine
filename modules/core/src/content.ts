@@ -47,6 +47,15 @@ export const UnitDefSchema = z.object({
     trainedIn: id,
     /** Settled building levels the colony must have before training can start. */
     requires,
+    /** Combat stats per unit. Optional: a unit without them can be trained but cannot fight. */
+    stats: z
+        .object({
+            hp: z.number().positive(),
+            atk: z.number().nonnegative(),
+            /** Damage taken is multiplied by 100 / (100 + def). */
+            def: z.number().nonnegative().default(0),
+        })
+        .optional(),
 });
 
 export const ContentPackSchema = z
