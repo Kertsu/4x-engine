@@ -1,5 +1,6 @@
 import { settle, type Colony, type March } from "./colony.js";
 import type { ContentPack } from "./content.js";
+import type { NodeArrival } from "./gather.js";
 import type { MarchResult, SpawnArrival } from "./map.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -7,6 +8,8 @@ export type SettleSources = {
     colony(id: string): Promise<Colony | null>;
     /** Arrivals at the given spawns at or before `upTo`. */
     spawnArrivals(upTo: Date, spawnIds: string[]): Promise<SpawnArrival[]>;
+    /** Arrivals at the given nodes at or before `upTo`. */
+    nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(marchId: string): Promise<MarchResult | null>;
 };
@@ -19,7 +22,7 @@ export type AttackScope = "all" | "returns";
 
 /**
  * Settles a colony to `now` with everything its marches need from other colonies: arrivals at
- * the spawns they target, and the result of each attack on another colony.
+ * the spawns and nodes they target, and the result of each attack on another colony.
  *
  * An attack's result is the defender's state when it lands, so it is resolved by settling the
  * defender to the attack's arrivesAt. A colony's state there depends only on its own marches'
@@ -47,7 +50,19 @@ export async function settleWith(
         ...new Set(c.marches.flatMap((m) => (!m.result && m.spawnId !== null ? [m.spawnId] : []))),
     ];
     const arrivals = spawnIds.length > 0 ? await src.spawnArrivals(now, spawnIds) : [];
-    return settle(pack, c, now, arrivals, attacks);
+    return settle(pack, c, now, arrivals, attacks, await nodeArrivalsFor(src, c, now));
+}
+
+/** Every arrival up to `now` at the nodes where the colony has marches without a result. */
+export function nodeArrivalsFor(
+    src: Pick<SettleSources, "nodeArrivals">,
+    c: Colony,
+    now: Date
+): Promise<NodeArrival[]> {
+    const nodeIds = [
+        ...new Set(c.marches.flatMap((m) => (!m.result && m.nodeId !== null ? [m.nodeId] : []))),
+    ];
+    return nodeIds.length > 0 ? src.nodeArrivals(now, nodeIds) : Promise.resolve([]);
 }
 
 async function attackResult(pack: ContentPack, src: SettleSources, m: March) {

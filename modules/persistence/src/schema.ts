@@ -66,10 +66,17 @@ export const marches = pgTable(
         encounterId: text("encounter_id"),
         level: integer("level"),
         targetColonyId: uuid("target_colony_id"),
+        nodeId: text("node_id"),
         targetX: integer("target_x").notNull(),
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull().default([]),
+        /** A node march's snapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
+        gather: jsonb("gather").$type<{
+            loadPercent: number;
+            speedPercent: number;
+            recalledAt: string | null;
+        }>(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -97,6 +104,27 @@ export const spawnArrivals = pgTable(
         primaryKey({ columns: [t.marchId] }),
         index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
     ]
+);
+
+/**
+ * Every march sent to a resource node, shared by all colonies, replayed like spawn arrivals.
+ * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
+ * gathers; deleted only when the march is recalled before arriving. Not pruned yet.
+ */
+export const nodeArrivals = pgTable(
+    "node_arrivals",
+    {
+        marchId: uuid("march_id").primaryKey(),
+        nodeId: text("node_id").notNull(),
+        colonyId: uuid("colony_id").notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        army: jsonb("army").$type<Record<string, number>>().notNull(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
+        loadPercent: doublePrecision("load_percent").notNull(),
+        speedPercent: doublePrecision("speed_percent").notNull(),
+        recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [index("node_arrivals_node_id_arrives_at_idx").on(t.nodeId, t.arrivesAt)]
 );
 
 /**
