@@ -61,7 +61,15 @@ const ColonyParams = z.object({ colonyId: z.uuid() });
 /** Same cap as training: one request uses at most this many items. */
 const MAX_USE_COUNT = MAX_TRAIN_COUNT;
 const UseItemBody = z
-    .object({ count: z.number().int().positive().max(MAX_USE_COUNT).optional() })
+    .object({
+        count: z.number().int().positive().max(MAX_USE_COUNT).optional(),
+        target: z
+            .object({
+                queue: z.enum(["build", "training", "research"]),
+                index: z.number().int().nonnegative(),
+            })
+            .optional(),
+    })
     .optional();
 const ItemParams = z.object({ colonyId: z.uuid(), itemId: z.string().min(1) });
 const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
@@ -151,8 +159,8 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
 
     app.post("/colonies/:colonyId/items/:itemId/use", async (req) => {
         const { colonyId, itemId } = ItemParams.parse(req.params);
-        const count = UseItemBody.parse(req.body)?.count;
-        return services.useItem.execute(await accountOf(req), colonyId, itemId, { count });
+        const use = UseItemBody.parse(req.body) ?? {};
+        return services.useItem.execute(await accountOf(req), colonyId, itemId, use);
     });
 
     app.get("/colonies/:colonyId/reports", async (req) => {

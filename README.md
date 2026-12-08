@@ -85,9 +85,12 @@ Like a building, a research counts only its current level: its `grants` add to t
 
 An item is an id plus one `effect` from a fixed set the engine understands; an unknown `type` fails validation, like an unknown `grants` key. Each colony has an inventory `{ itemId: count }`; counts never go below 0. Using an item spends `count` of them (default 1) and applies the effect `count` times; every item asked for is spent, even if part of the effect is wasted (resources past a cap, say). Without enough items it fails with `INSUFFICIENT_ITEMS` and spends nothing. A `count` that isn't a positive integer is `INVALID_COUNT`, and an id the pack doesn't have is `UNKNOWN_ITEM`.
 
-| Effect      | Fields    | Using it                                |
-| ----------- | --------- | --------------------------------------- |
-| `resources` | `amounts` | Adds `amounts`, up to the storage caps. |
+| Effect      | Fields                                                        | Using it                                                                   |
+| ----------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `resources` | `amounts`                                                     | Adds `amounts`, up to the storage caps.                                    |
+| `speedup`   | `seconds`, `queue` (`build`, `training`, `research` or `any`) | Ends one running job in `queue` `seconds` sooner, but no earlier than now. |
+
+A speed-up needs a `target`, `{ queue, index }`: the queue (`build`, `training` or `research`) and the job's index in that queue's list, oldest first. A missing target, an index with no job or a queue the item doesn't cover is `INVALID_TARGET`. Using `count` speed-ups at once ends the job `count × seconds` sooner, still no earlier than now, and spends all of them even if fewer would have done. Only `endsAt` changes, and completion stays lazy: a job whose new end is now finishes at once, and any other finishes at the next settle after it.
 
 Items come from encounter rewards (see below). Purchases, a store and trading are not part of the engine yet.
 
@@ -221,7 +224,7 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 | `POST` | `/colonies/:id/research`                | `{ researchId }` starts the next level. 400 `UNKNOWN_RESEARCH`; 409 `RESEARCH_BUSY`, `ALREADY_QUEUED`, `MAX_LEVEL_REACHED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                                                                                                         |
 | `POST` | `/colonies/:id/marches`                 | `{ spawnId, army: { unitId: count } }` sends a march. 400 `UNKNOWN_SPAWN`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED` or `INSUFFICIENT_UNITS`.                                                                                                              |
 | `POST` | `/colonies/:id/marches/:marchId/recall` | Walks an outbound march home (see Recall) and returns the colony. 404 `NOT_FOUND`; 409 `MARCH_NOT_RECALLABLE`.                                                                                                                                                                                                          |
-| `POST` | `/colonies/:id/items/:itemId/use`       | `{ count? }` (1–10000, default 1) uses that many of an item (see Items) and returns the colony. 400 `UNKNOWN_ITEM`, `INVALID_COUNT`; 409 `INSUFFICIENT_ITEMS`.                                                                                                                                                          |
+| `POST` | `/colonies/:id/items/:itemId/use`       | `{ count?, target? }` uses `count` (1–10000, default 1) of an item (see Items) and returns the colony; a speed-up's `target` is `{ queue, index }`. 400 `UNKNOWN_ITEM`, `INVALID_COUNT`, `INVALID_TARGET`; 409 `INSUFFICIENT_ITEMS`.                                                                                    |
 | `GET`  | `/map`                                  | `{ asOf, width, height, colonySize, spawns }`; each spawn is `{ id, encounterId, level, x, y, up, respawnsAt }` (`respawnsAt` is null while it is up).                                                                                                                                                                  |
 | `POST` | `/colonies/:id/training`                | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                                                                          |
 

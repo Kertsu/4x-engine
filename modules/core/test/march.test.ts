@@ -542,7 +542,7 @@ describe("reports", () => {
                     encounterId: "encounter-a",
                     level: 1,
                     result,
-                    reward: { alpha: 300, beta: 100, items: { "crate-alpha": 1 } },
+                    reward: { alpha: 300, beta: 100, items: { "crate-alpha": 1, "speedup-1m": 1 } },
                 },
                 read: false,
             },
@@ -560,7 +560,7 @@ describe("reports", () => {
         expect(capped.reports[0].payload.reward).toEqual({
             alpha: 1000 - before,
             beta: 100,
-            items: { "crate-alpha": 1 },
+            items: { "crate-alpha": 1, "speedup-1m": 1 },
         });
 
         const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);

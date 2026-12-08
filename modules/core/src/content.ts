@@ -136,6 +136,12 @@ export const UnitDefSchema = z.object({
 export const ItemEffectSchema = z.discriminatedUnion("type", [
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
+    /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
+    z.strictObject({
+        type: z.literal("speedup"),
+        seconds: z.number().int().positive(),
+        queue: z.enum(["build", "training", "research", "any"]),
+    }),
 ]);
 
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
