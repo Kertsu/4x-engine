@@ -11,6 +11,7 @@ import {
     settle,
     startMarch,
     recallMarch,
+    markReportsRead,
     startTraining,
     startUpgrade,
     type Army,
@@ -266,6 +267,59 @@ export class RecallMarch {
     }
 }
 
+/** A colony's inbox as a client sees it, newest first. */
+export type ReportsView = {
+    reports: {
+        id: string;
+        type: string;
+        at: string;
+        payload: Record<string, unknown>;
+        read: boolean;
+    }[];
+};
+
+const toReportsView = (c: Colony): ReportsView => ({
+    reports: c.reports.toReversed().map((r) => ({ ...r, at: r.at.toISOString() })),
+});
+
+/**
+ * Settles a colony under its row lock and saves it if a march came home since the last save, so
+ * the reports that return filed are kept. GetColony stays read-only: a report it would create is
+ * recreated identically (same id, same `at`) by the next settle that does save, whether here or
+ * on any other write path.
+ */
+async function settleAndSave(d: Deps, r: Repositories, accountId: string, colonyId: string) {
+    const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+    const settled = await settleAt(d, r, c, d.clock.now());
+    if (settled.reports.some((x) => !c.reports.some((y) => y.id === x.id))) {
+        await r.colonies.update(settled);
+        return { ...settled, version: settled.version + 1 };
+    }
+    return c;
+}
+
+export class GetReports {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string): Promise<ReportsView> {
+        return this.d.uow.run(async (r) =>
+            toReportsView(await settleAndSave(this.d, r, accountId, colonyId))
+        );
+    }
+}
+
+export class MarkReportsRead {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, ids: string[] | "all"): Promise<ReportsView> {
+        return this.d.uow.run(async (r) => {
+            // Settle first, so "all" also covers reports filed by returns not yet saved.
+            const c = await settleAndSave(this.d, r, accountId, colonyId);
+            const next = markReportsRead(c, ids);
+            await r.colonies.update(next);
+            return toReportsView(next);
+        });
+    }
+}
+
 /** Read-only: each spawn's state is replayed from every arrival up to now. */
 export class GetMap {
     constructor(private d: Deps) {}
@@ -306,6 +360,8 @@ export function createServices(d: Deps) {
         startTraining: new StartTraining(d),
         startMarch: new StartMarch(d),
         recallMarch: new RecallMarch(d),
+        getReports: new GetReports(d),
+        markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),
     };
 }

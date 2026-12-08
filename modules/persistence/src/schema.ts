@@ -87,3 +87,19 @@ export const spawnArrivals = pgTable(
         index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
     ]
 );
+
+/** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */
+export const reports = pgTable(
+    "reports",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        id: text("id").notNull(),
+        type: text("type").notNull(),
+        at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
+        payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+        read: boolean("read").notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.colonyId, t.id] })]
+);
