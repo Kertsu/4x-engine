@@ -42,19 +42,12 @@ export type ColonyView = {
     size: number;
     resources: Record<string, { amount: number; cap: number; perHour: number }>;
     buildings: Record<string, number>;
-    buildQueue: {
-        buildingId: string;
-        targetLevel: number;
-        startedAt: string;
-        endsAt: string;
-    } | null;
+    /** Running jobs, oldest first; `queueLimits.build` may run at once. */
+    buildQueue: { buildingId: string; targetLevel: number; startedAt: string; endsAt: string }[];
     units: Record<string, number>;
-    trainingQueue: {
-        unitId: string;
-        count: number;
-        startedAt: string;
-        endsAt: string;
-    } | null;
+    trainingQueue: { unitId: string; count: number; startedAt: string; endsAt: string }[];
+    /** How many jobs each queue may run at once, from grants; `training` is per training building. */
+    queueLimits: { build: number; training: number };
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
     marches: {
         id: string;
@@ -76,9 +69,14 @@ export type ColonyView = {
     marchSize: number | null;
 };
 
+const times = (j: { startedAt: Date; endsAt: Date }) => ({
+    startedAt: j.startedAt.toISOString(),
+    endsAt: j.endsAt.toISOString(),
+});
+
 export function toView(pack: ContentPack, c: Colony): ColonyView {
     const { ratePerSecond, caps } = economy(pack, c.buildings, c.resources);
-    const grants = grantsFor(pack, c.buildings);
+    const grants = grantsFor(pack, c);
     return {
         id: c.id,
         asOf: c.resourcesAt.toISOString(),
@@ -91,18 +89,20 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             perHour: Math.round((ratePerSecond[rid] ?? 0) * 3600 * 1e6) / 1e6,
         })),
         buildings: c.buildings,
-        buildQueue: c.buildQueue && {
-            buildingId: c.buildQueue.buildingId,
-            targetLevel: c.buildQueue.targetLevel,
-            startedAt: c.buildQueue.startedAt.toISOString(),
-            endsAt: c.buildQueue.endsAt.toISOString(),
-        },
+        buildQueue: c.buildQueue.map((j) => ({
+            buildingId: j.buildingId,
+            targetLevel: j.targetLevel,
+            ...times(j),
+        })),
         units: c.units,
-        trainingQueue: c.trainingQueue && {
-            unitId: c.trainingQueue.unitId,
-            count: c.trainingQueue.count,
-            startedAt: c.trainingQueue.startedAt.toISOString(),
-            endsAt: c.trainingQueue.endsAt.toISOString(),
+        trainingQueue: c.trainingQueue.map((j) => ({
+            unitId: j.unitId,
+            count: j.count,
+            ...times(j),
+        })),
+        queueLimits: {
+            build: grants.buildQueues,
+            training: grants.trainingQueues,
         },
         marches: c.marches.map((m) => ({
             id: m.id,

@@ -29,15 +29,7 @@ export const colonies = pgTable(
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
         buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
-        buildBuildingId: text("build_building_id"),
-        buildTargetLevel: integer("build_target_level"),
-        buildStartedAt: timestamp("build_started_at", { withTimezone: true, mode: "date" }),
-        buildEndsAt: timestamp("build_ends_at", { withTimezone: true, mode: "date" }),
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
-        trainUnitId: text("train_unit_id"),
-        trainCount: integer("train_count"),
-        trainStartedAt: timestamp("train_started_at", { withTimezone: true, mode: "date" }),
-        trainEndsAt: timestamp("train_ends_at", { withTimezone: true, mode: "date" }),
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
@@ -102,4 +94,24 @@ export const reports = pgTable(
         read: boolean("read").notNull(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.id] })]
+);
+
+/**
+ * Running build and training jobs; written as a set with their colony. `kind` is the
+ * queue, `target` the building or unit id, and `amount` its target level or unit count.
+ */
+export const queueJobs = pgTable(
+    "queue_jobs",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        kind: text("kind").$type<"build" | "training">().notNull(),
+        position: integer("position").notNull(),
+        target: text("target").notNull(),
+        amount: integer("amount").notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
 );

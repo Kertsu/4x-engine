@@ -29,7 +29,14 @@ export const GrantsSchema = z.strictObject({
      * once any source does, the cap is the sum of the sources that set it.
      */
     marchSize: z.number().int().nonnegative().optional(),
+    /** Build jobs that may run at once. */
+    buildQueues: z.number().int().nonnegative().optional(),
+    /** Training jobs that may run at once in each training building. */
+    trainingQueues: z.number().int().nonnegative().optional(),
 });
+
+/** Every queue holds one job unless a pack says otherwise; other sources add to these. */
+const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1 };
 
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
 export const BuildingLevelSchema = z.object({
@@ -49,8 +56,8 @@ export const BuildingLevelSchema = z.object({
 
 /** Settings for every colony in the game. */
 export const ColonySettingsSchema = z.object({
-    /** Base capacities before any building. */
-    grants: GrantsSchema.default({ marches: 1 }),
+    /** Base capacities before any building. Queue counts default to 1 each. */
+    grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
 });
 
 export const BuildingDefSchema = z.object({
@@ -136,7 +143,7 @@ export const ContentPackSchema = z
         /** Damage multiplier by attacker class, then target class. A missing entry means 1. */
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
         encounters: z.array(EncounterDefSchema).default([]),
-        colony: ColonySettingsSchema.default({ grants: { marches: 1 } }),
+        colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
@@ -303,8 +310,15 @@ export type ResourceDef = z.infer<typeof ResourceDefSchema>;
 export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
 export type BuildingDef = z.infer<typeof BuildingDefSchema>;
 export type UnitDef = z.infer<typeof UnitDefSchema>;
+/** One source of grants (colony settings, a building level, later perks or items). */
+export type GrantSource = z.infer<typeof GrantsSchema>;
 /** Summed grants. `marchSize` is null when no source sets it: no cap. */
-export type Grants = { marches: number; marchSize: number | null };
+export type Grants = {
+    marches: number;
+    marchSize: number | null;
+    buildQueues: number;
+    trainingQueues: number;
+};
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;

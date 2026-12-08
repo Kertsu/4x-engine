@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     DomainError,
     foundColony,
+    grantsFor,
     parseContentPack,
     settle,
     startTraining,
@@ -99,7 +100,7 @@ describe("colony rules", () => {
         clock.advance(120); // done at 60s: 60s at 0.1/s + 60s at 0.2/s = 18
         const s = settle(pack, c, clock.now());
         expect(s.buildings["alpha-producer"]).toBe(2);
-        expect(s.buildQueue).toBeNull();
+        expect(s.buildQueue).toEqual([]);
         expect(s.resources.alpha).toBeCloseTo(418);
     });
 
@@ -155,12 +156,12 @@ describe("prerequisites", () => {
         // Still building: queued levels don't count.
         expect(
             code(() =>
-                startUpgrade(pack, { ...queued, buildQueue: null }, "alpha-producer", clock.now())
+                startUpgrade(pack, { ...queued, buildQueue: [] }, "alpha-producer", clock.now())
             )
         ).toBe("PREREQUISITE_NOT_MET");
         clock.advance(120);
         const c = startUpgrade(pack, queued, "alpha-producer", clock.now());
-        expect(c.buildQueue?.targetLevel).toBe(3);
+        expect(c.buildQueue.at(-1)?.targetLevel).toBe(3);
     });
 
     it("rejects unknown and self-referencing requirements", () => {
@@ -228,18 +229,18 @@ describe("training", () => {
         const clock = new FakeClock();
         const c = startTraining(pack, withStorehouse(clock), "unit-a", 3, clock.now());
         expect(c.resources).toEqual({ alpha: 350, beta: 140 });
-        expect(c.trainingQueue?.endsAt.getTime()).toBe(clock.now().getTime() + 90_000);
+        expect(c.trainingQueue[0]?.endsAt.getTime()).toBe(clock.now().getTime() + 90_000);
         expect(code(() => startTraining(pack, c, "unit-a", 1, clock.now()))).toBe("TRAINING_BUSY");
         // The build queue is separate.
-        expect(startUpgrade(pack, c, "alpha-producer", clock.now()).buildQueue).not.toBeNull();
+        expect(startUpgrade(pack, c, "alpha-producer", clock.now()).buildQueue).toHaveLength(1);
 
         clock.advance(89);
         expect(settle(pack, c, clock.now()).units).toEqual({});
         clock.advance(1);
         const s = settle(pack, c, clock.now());
         expect(s.units).toEqual({ "unit-a": 3 });
-        expect(s.trainingQueue).toBeNull();
-        expect(startTraining(pack, s, "unit-a", 1, clock.now()).trainingQueue?.count).toBe(1);
+        expect(s.trainingQueue).toEqual([]);
+        expect(startTraining(pack, s, "unit-a", 1, clock.now()).trainingQueue[0]?.count).toBe(1);
     });
 
     it("rejects unknown units, bad counts, missing buildings, capacity, prerequisites and cost", () => {
@@ -255,7 +256,7 @@ describe("training", () => {
         expect(code(() => startTraining(pack, c, "unit-a", 6, now))).toBe(
             "TRAINING_CAPACITY_EXCEEDED"
         );
-        expect(startTraining(pack, c, "unit-a", 5, now).trainingQueue?.count).toBe(5);
+        expect(startTraining(pack, c, "unit-a", 5, now).trainingQueue[0]?.count).toBe(5);
         expect(code(() => startTraining(pack, c, "unit-b", 1, now))).toBe("PREREQUISITE_NOT_MET");
         const ready = { ...c, buildings: { ...c.buildings, processor: 1 } };
         expect(startTraining(pack, ready, "unit-b", 1, now).resources.beta).toBe(100);
@@ -275,8 +276,8 @@ describe("training", () => {
             const s = settle(pack, c, clock.now());
             expect(s.units).toEqual({ "unit-a": count });
             expect(s.buildings["alpha-producer"]).toBe(2);
-            expect(s.buildQueue).toBeNull();
-            expect(s.trainingQueue).toBeNull();
+            expect(s.buildQueue).toEqual([]);
+            expect(s.trainingQueue).toEqual([]);
             // 60s at 0.1/s, then 60s at 0.2/s.
             expect(s.resources.alpha).toBeCloseTo(alpha + 18, 9);
         }
@@ -297,5 +298,70 @@ describe("training", () => {
             "INVALID_CONTENT_PACK"
         );
         expect(parseContentPack(base).units).toEqual([]);
+    });
+});
+
+describe("queue limits", () => {
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    const rich = (p = pack) => ({
+        ...foundColony(p, { id: "c1", accountId: "a1" }, t0),
+        resources: { alpha: 1000, beta: 1000 },
+        buildings: { "alpha-producer": 1, processor: 1, storehouse: 1 },
+    });
+
+    it("default to one job per queue and come from grants", () => {
+        expect(grantsFor(pack, rich())).toMatchObject({ buildQueues: 1, trainingQueues: 1 });
+        const one = startUpgrade(pack, rich(), "alpha-producer", t0);
+        expect(code(() => startUpgrade(pack, one, "storehouse", t0))).toBe("QUEUE_BUSY");
+
+        const two = parseContentPack({
+            resources: load("resources.json"),
+            buildings: load("buildings.json"),
+            units: load("units.json"),
+            colony: { grants: { buildQueues: 2 } },
+        });
+        const noStore = {
+            ...rich(two),
+            buildings: { "alpha-producer": 1, processor: 1, storehouse: 0 },
+        };
+        const both = startUpgrade(
+            two,
+            startUpgrade(two, noStore, "alpha-producer", t0),
+            "storehouse",
+            t0
+        );
+        expect(both.buildQueue.map((j) => j.buildingId)).toEqual(["alpha-producer", "storehouse"]);
+        expect(code(() => startUpgrade(two, both, "processor", t0))).toBe("QUEUE_BUSY");
+        const done = settle(two, both, new Date(t0.getTime() + 3600_000));
+        expect(done.buildQueue).toEqual([]);
+        expect(done.buildings).toMatchObject({ "alpha-producer": 2, storehouse: 1 });
+    });
+
+    it("add extra grant sources the caller passes", () => {
+        expect(grantsFor(pack, rich(), [{ buildQueues: 2 }]).buildQueues).toBe(3);
+    });
+
+    it("refuse the same building twice at once", () => {
+        const two = parseContentPack({
+            resources: load("resources.json"),
+            buildings: load("buildings.json"),
+            colony: { grants: { buildQueues: 2 } },
+        });
+        const once = startUpgrade(two, rich(two), "alpha-producer", t0);
+        expect(code(() => startUpgrade(two, once, "alpha-producer", t0))).toBe("ALREADY_QUEUED");
+    });
+
+    it("run one training queue per training building", () => {
+        const other = { id: "unit-d", trainSeconds: 10, trainedIn: "processor" };
+        const two = parseContentPack({
+            resources: load("resources.json"),
+            buildings: load("buildings.json"),
+            units: [...load("units.json"), other],
+        });
+        const busy = startTraining(two, rich(two), "unit-a", 1, t0);
+        expect(code(() => startTraining(two, busy, "unit-b", 1, t0))).toBe("TRAINING_BUSY");
+        const both = startTraining(two, busy, "unit-d", 1, t0);
+        expect(both.trainingQueue.map((j) => j.unitId)).toEqual(["unit-a", "unit-d"]);
+        expect(code(() => startTraining(two, both, "unit-d", 1, t0))).toBe("TRAINING_BUSY");
     });
 });
