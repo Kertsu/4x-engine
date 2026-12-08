@@ -12,11 +12,27 @@ export const ColonyErrors = defineErrors({
     PREREQUISITE_NOT_MET: "conflict",
 });
 
+export const TrainingErrors = defineErrors({
+    UNKNOWN_UNIT: "invalid",
+    INVALID_COUNT: "invalid",
+    TRAINING_BUSY: "conflict",
+    TRAINING_BUILDING_NOT_BUILT: "conflict",
+    TRAINING_CAPACITY_EXCEEDED: "conflict",
+});
+
 export type Amounts = Record<string, number>;
 
 export type BuildJob = {
     buildingId: string;
     targetLevel: number;
+    startedAt: Date;
+    endsAt: Date;
+};
+
+/** Trains `count` units at once; they all arrive at endsAt. */
+export type TrainingJob = {
+    unitId: string;
+    count: number;
     startedAt: Date;
     endsAt: Date;
 };
@@ -29,6 +45,8 @@ export type Colony = {
     resourcesAt: Date;
     buildings: Record<string, number>;
     buildQueue: BuildJob | null;
+    units: Record<string, number>;
+    trainingQueue: TrainingJob | null;
     version: number;
 };
 
@@ -43,6 +61,8 @@ export function foundColony(
         resourcesAt: now,
         buildings: Object.fromEntries(pack.buildings.map((b) => [b.id, b.startingLevel])),
         buildQueue: null,
+        units: {},
+        trainingQueue: null,
         version: 0,
     };
 }
@@ -182,22 +202,75 @@ function advance(pack: ContentPack, colony: Colony, to: Date): Colony {
     return { ...colony, resources, resourcesAt: to };
 }
 
+/** A queued job that finishes at `at` and changes the colony when it does. */
+type Completion = { at: Date; apply: (c: Colony) => Colony };
+
+function dueCompletions(c: Colony, now: Date): Completion[] {
+    const due: Completion[] = [];
+    const build = c.buildQueue;
+    if (build && build.endsAt <= now) {
+        due.push({
+            at: build.endsAt,
+            apply: (x) => ({
+                ...x,
+                buildings: { ...x.buildings, [build.buildingId]: build.targetLevel },
+                buildQueue: null,
+            }),
+        });
+    }
+    const training = c.trainingQueue;
+    if (training && training.endsAt <= now) {
+        due.push({
+            at: training.endsAt,
+            apply: (x) => ({
+                ...x,
+                units: {
+                    ...x.units,
+                    [training.unitId]: (x.units[training.unitId] ?? 0) + training.count,
+                },
+                trainingQueue: null,
+            }),
+        });
+    }
+    return due.toSorted((a, b) => a.at.getTime() - b.at.getTime());
+}
+
 /**
- * Lazily brings a colony to `now`: production runs at the old rates until a pending build
- * finishes, the build is applied, then production continues at the new rates.
+ * Lazily brings a colony to `now`: finished jobs are applied in time order, and production runs
+ * at the rates in force between them, so a finished build changes rates from its endsAt onward.
  */
 export function settle(pack: ContentPack, colony: Colony, now: Date): Colony {
     let c = colony;
-    const job = c.buildQueue;
-    if (job && job.endsAt <= now) {
-        c = advance(pack, c, job.endsAt);
-        c = {
-            ...c,
-            buildings: { ...c.buildings, [job.buildingId]: job.targetLevel },
-            buildQueue: null,
-        };
+    for (const job of dueCompletions(colony, now)) {
+        c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     return now > c.resourcesAt ? advance(pack, c, now) : c;
+}
+
+function requireLevels(
+    buildings: Record<string, number>,
+    requires: { buildingId: string; level: number }[]
+) {
+    for (const req of requires) {
+        if ((buildings[req.buildingId] ?? 0) < req.level) {
+            throw ColonyErrors.PREREQUISITE_NOT_MET(
+                `requires ${req.buildingId} level ${req.level}`
+            );
+        }
+    }
+}
+
+/** Returns resources minus `times` × cost, or throws INSUFFICIENT_RESOURCES. */
+function deduct(resources: Amounts, cost: Amounts, times = 1): Amounts {
+    const next = { ...resources };
+    for (const [rid, amount] of Object.entries(cost)) {
+        const total = amount * times;
+        if ((next[rid] ?? 0) < total) {
+            throw ColonyErrors.INSUFFICIENT_RESOURCES(`not enough ${rid}`);
+        }
+        next[rid] = next[rid] - total;
+    }
+    return next;
 }
 
 /** Starts an upgrade on a settled colony: validates, deducts the cost and occupies the queue. */
@@ -220,29 +293,58 @@ export function startUpgrade(
     if (!level) {
         throw ColonyErrors.MAX_LEVEL_REACHED();
     }
-    for (const req of level.requires) {
-        if ((c.buildings[req.buildingId] ?? 0) < req.level) {
-            throw ColonyErrors.PREREQUISITE_NOT_MET(
-                `requires ${req.buildingId} level ${req.level}`
-            );
-        }
-    }
-
-    const resources = { ...c.resources };
-    for (const [rid, amount] of Object.entries(level.cost)) {
-        if ((resources[rid] ?? 0) < amount) {
-            throw ColonyErrors.INSUFFICIENT_RESOURCES(`not enough ${rid}`);
-        }
-        resources[rid] = resources[rid] - amount;
-    }
+    requireLevels(c.buildings, level.requires);
     return {
         ...c,
-        resources,
+        resources: deduct(c.resources, level.cost),
         buildQueue: {
             buildingId,
             targetLevel,
             startedAt: now,
             endsAt: new Date(now.getTime() + level.buildSeconds * 1000),
+        },
+    };
+}
+
+/** Starts training on a settled colony: validates, deducts count × cost and occupies the queue. */
+export function startTraining(
+    pack: ContentPack,
+    colony: Colony,
+    unitId: string,
+    count: number,
+    now: Date
+): Colony {
+    const c = settle(pack, colony, now);
+    const def = pack.units.find((u) => u.id === unitId);
+    if (!def) {
+        throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${unitId}"`);
+    }
+    if (!Number.isInteger(count) || count < 1) {
+        throw TrainingErrors.INVALID_COUNT();
+    }
+    if (c.trainingQueue) {
+        throw TrainingErrors.TRAINING_BUSY();
+    }
+    if ((c.buildings[def.trainedIn] ?? 0) < 1) {
+        throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${def.trainedIn}`);
+    }
+    const capacity = pack.buildings.find((b) => b.id === def.trainedIn)?.levels[
+        c.buildings[def.trainedIn] - 1
+    ]?.trainCapacity;
+    if (capacity !== undefined && count > capacity) {
+        throw TrainingErrors.TRAINING_CAPACITY_EXCEEDED(
+            `${def.trainedIn} trains at most ${capacity} per job`
+        );
+    }
+    requireLevels(c.buildings, def.requires);
+    return {
+        ...c,
+        resources: deduct(c.resources, def.trainCost, count),
+        trainingQueue: {
+            unitId,
+            count,
+            startedAt: now,
+            endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
         },
     };
 }

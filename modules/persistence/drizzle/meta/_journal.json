@@ -8,6 +8,13 @@
       "when": 1796709149961,
       "tag": "20261208055229_create_accounts_and_colonies",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796716064424,
+      "tag": "20261208074744_add_units_and_training_queue",
+      "breakpoints": true
     }
   ]
 }
