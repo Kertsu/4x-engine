@@ -52,7 +52,10 @@
                     "alpha": 1000,
                     "beta": 1000
                 },
-                "trainCapacity": 5
+                "trainCapacity": 5,
+                "grants": {
+                    "marchSize": 3
+                }
             }
         ]
     },
