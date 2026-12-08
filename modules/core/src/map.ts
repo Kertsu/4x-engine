@@ -7,11 +7,14 @@ export const MapErrors = defineErrors({ MAP_FULL: "conflict" });
 export type Tile = { x: number; y: number };
 
 /**
- * What happened when a march reached its spawn: a fight, or nothing because the target was gone
- * (depleted and not yet respawned, or removed from the pack). Generic on purpose: any target that
- * can vanish before a march arrives ends the same way.
+ * How a march ended: a fight, nothing because the target was gone (depleted and not yet
+ * respawned, or removed from the pack), or recalled before it arrived. Generic on purpose: any
+ * target that can vanish before a march arrives ends the same way, and any march can be recalled.
  */
-export type MarchResult = ({ outcome: "fought" } & CombatResult) | { outcome: "no-target" };
+export type MarchResult =
+    | ({ outcome: "fought" } & CombatResult)
+    | { outcome: "no-target" }
+    | { outcome: "recalled" };
 
 /** A march due at a spawn. Spawn state is a pure function of every arrival at it. */
 export type SpawnArrival = {

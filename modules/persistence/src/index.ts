@@ -207,6 +207,9 @@ export class PgSpawnRepository implements SpawnRepository {
     async addArrival(a: SpawnArrival) {
         await this.db.insert(schema.spawnArrivals).values(a);
     }
+    async removeArrival(marchId: string) {
+        await this.db.delete(schema.spawnArrivals).where(eq(schema.spawnArrivals.marchId, marchId));
+    }
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]> {
         if (spawnIds?.length === 0) {
             return Promise.resolve([]);

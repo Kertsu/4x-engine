@@ -319,6 +319,35 @@ describe("colony flow against Postgres", () => {
         expect(await spawn1(headers)).toMatchObject({ up: true, respawnsAt: null });
     });
 
+    it("recalls a march so it never reaches its spawn", async () => {
+        const { headers, id, march, get } = await armedColony();
+        await untilSpawn1Up(headers);
+        const m = (await march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        const recall = (marchId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${id}/marches/${marchId}/recall`,
+                headers,
+            });
+        expect((await recall("nope")).statusCode).toBe(404);
+
+        clock.advance(5);
+        const res = await recall(m.id);
+        expect(res.statusCode).toBe(200);
+        const back = res.json().marches[0];
+        expect(back).toMatchObject({ phase: "returning", result: { outcome: "recalled" } });
+        expect(Date.parse(back.returnsAt) - Date.parse(back.arrivesAt)).toBe(5_000);
+        const again = await recall(m.id);
+        expect(again.statusCode).toBe(409);
+        expect(again.json().error).toBe("MARCH_NOT_RECALLABLE");
+
+        advanceTo(back.returnsAt);
+        expect((await get()).units).toEqual({ "unit-a": 3 });
+        // Past the original arrival the spawn is still up: the arrival was deleted.
+        advanceTo(m.arrivesAt);
+        expect((await spawn1(headers)).up).toBe(true);
+    });
+
     it("lets only the first of two colonies to arrive fight a spawn", async () => {
         const a = await armedColony();
         const b = await armedColony();

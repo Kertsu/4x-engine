@@ -31,9 +31,13 @@ export type ColonyRepository = {
     positions(): Promise<Tile[]>;
 };
 
-/** Arrivals at spawns, shared by every colony. Written once when a march is sent. */
+/**
+ * Arrivals at spawns, shared by every colony. Written once when a march is sent, never updated,
+ * and removed only when the march is recalled before it arrives.
+ */
 export type SpawnRepository = {
     addArrival(arrival: SpawnArrival): Promise<void>;
+    removeArrival(marchId: string): Promise<void>;
     /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
 };
