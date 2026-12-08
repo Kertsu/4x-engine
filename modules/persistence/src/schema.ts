@@ -1,4 +1,14 @@
-import { integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type { CombatResult } from "@4x-engine/core";
+import {
+    boolean,
+    index,
+    integer,
+    jsonb,
+    pgTable,
+    text,
+    timestamp,
+    uuid,
+} from "drizzle-orm/pg-core";
 
 export const accounts = pgTable("accounts", {
     id: uuid("id").primaryKey(),
@@ -26,3 +36,23 @@ export const colonies = pgTable("colonies", {
     trainEndsAt: timestamp("train_ends_at", { withTimezone: true, mode: "date" }),
     version: integer("version").notNull(),
 });
+
+/** Marches out now plus the last few returned ones; written as a set with their colony. */
+export const marches = pgTable(
+    "marches",
+    {
+        id: uuid("id").primaryKey(),
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        encounterId: text("encounter_id").notNull(),
+        level: integer("level").notNull(),
+        army: jsonb("army").$type<Record<string, number>>().notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
+        result: jsonb("result").$type<CombatResult>(),
+        returned: boolean("returned").notNull(),
+    },
+    (t) => [index("marches_colony_id_idx").on(t.colonyId)]
+);

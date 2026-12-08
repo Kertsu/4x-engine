@@ -46,6 +46,13 @@ const StartTrainingBody = z.object({
     unitId: z.string().min(1),
     count: z.number().int().positive().max(MAX_TRAIN_COUNT),
 });
+const StartMarchBody = z.object({
+    encounterId: z.string().min(1),
+    // Range-checked by core against the encounter's levels (INVALID_LEVEL).
+    level: z.number(),
+    // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
+    army: z.record(z.string().min(1), z.number()),
+});
 const ColonyParams = z.object({ colonyId: z.uuid() });
 
 export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
@@ -106,6 +113,21 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
             .status(StatusCodes.CREATED)
             .send(
                 await services.startTraining.execute(await accountOf(req), colonyId, unitId, count)
+            );
+    });
+
+    app.post("/colonies/:colonyId/marches", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { encounterId, level, army } = StartMarchBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(
+                await services.startMarch.execute(
+                    await accountOf(req),
+                    colonyId,
+                    { encounterId, level },
+                    army
+                )
             );
     });
 
