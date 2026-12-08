@@ -10,7 +10,35 @@ const pack = parseContentPack({
     resources: load("resources.json"),
     buildings: load("buildings.json"),
     units: load("units.json"),
+    classDamage: load("classDamage.json"),
 });
+const noTable = parseContentPack({ ...files(), classDamage: undefined });
+function files() {
+    return {
+        resources: load("resources.json"),
+        buildings: load("buildings.json"),
+        units: load("units.json"),
+    };
+}
+/** A pack of identical fighters (hp 10, atk 10) that differ only in speed. */
+const racers = parseContentPack({
+    ...files(),
+    units: [0, 5, 5].map((speed, i) => ({
+        id: `r${i}`,
+        trainSeconds: 1,
+        trainedIn: "storehouse",
+        stats: { hp: 10, atk: 10, speed },
+    })),
+});
+const harmless = [{ stat: "atk", percent: -100 }] as const;
+const cycle = [
+    ["unit-a", "unit-c"],
+    ["unit-c", "unit-b"],
+    ["unit-b", "unit-a"],
+] as const;
+/** `from` attacks a much larger `to` that deals no damage back. */
+const oneSided = (p: typeof pack, from: string, to: string) =>
+    resolveCombat(p, { [from]: 2 }, { [to]: 50 }, { defender: [...harmless] });
 
 const code = (fn: () => unknown): string => {
     try {
@@ -37,7 +65,8 @@ describe("resolveCombat", () => {
     });
 
     it("spreads losses over mixed unit types and honours def", () => {
-        const r = resolveCombat(pack, { "unit-a": 20 }, { "unit-a": 10, "unit-b": 10 });
+        // No class table, so only def explains the difference.
+        const r = resolveCombat(noTable, { "unit-a": 20 }, { "unit-a": 10, "unit-b": 10 });
         expect(r.winner).toBe("defender");
         expect(r.attackerLosses).toEqual({ "unit-a": 20 });
         // unit-b is tougher and has def, so it loses fewer than unit-a.
@@ -73,5 +102,94 @@ describe("resolveCombat", () => {
         expect(code(() => resolveCombat(bare, { x: 1 }, {}))).toBe("UNIT_CANNOT_FIGHT");
         expect(code(() => resolveCombat(pack, { nope: 1 }, {}))).toBe("UNIT_CANNOT_FIGHT");
         expect(code(() => resolveCombat(pack, { "unit-a": 1.5 }, {}))).toBe("INVALID_COUNT");
+        expect(
+            code(() =>
+                resolveCombat(
+                    pack,
+                    { "unit-a": 1 },
+                    {},
+                    {
+                        attacker: [{ stat: "hp", percent: -100 }],
+                    }
+                )
+            )
+        ).toBe("INVALID_MODIFIER");
+    });
+
+    it("lets the faster side strike first, and a wiped-out stack deals no damage", () => {
+        const r = resolveCombat(racers, { r0: 1 }, { r1: 1 });
+        expect(r).toMatchObject({ winner: "defender", rounds: 1, defenderLosses: { r1: 0 } });
+        expect(resolveCombat(racers, { r1: 1 }, { r0: 1 }).winner).toBe("attacker");
+    });
+
+    it("makes equal speeds strike simultaneously", () => {
+        const r = resolveCombat(racers, { r1: 1 }, { r2: 1 });
+        expect(r).toMatchObject({
+            winner: "draw",
+            attackerLosses: { r1: 1 },
+            defenderLosses: { r2: 1 },
+        });
+    });
+
+    it("lets a speed modifier change who strikes first", () => {
+        const fast = { attacker: [{ stat: "speed", percent: 100 }] } as const;
+        expect(resolveCombat(racers, { r1: 1 }, { r2: 1 }, fast).winner).toBe("attacker");
+    });
+
+    it("applies class damage multipliers in a cycle", () => {
+        // a beats c, c beats b, b beats a: each deals 1.5x to the next.
+        for (const [from, to] of cycle) {
+            expect(oneSided(pack, from, to).defenderLosses[to]).toBeGreaterThan(
+                oneSided(noTable, from, to).defenderLosses[to] ?? 0
+            );
+        }
+    });
+
+    it("treats a missing class entry as 1.0", () => {
+        // The reverse edges (c -> a, b -> c, a -> b) are not in the table.
+        for (const [to, from] of cycle) {
+            expect(oneSided(pack, from, to)).toEqual(oneSided(noTable, from, to));
+        }
+    });
+
+    it("applies attack-only and defend-only modifiers only in that role", () => {
+        const base = resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 });
+        const atk = { stat: "atk", percent: 50, when: "attacking" } as const;
+        const def = { stat: "def", percent: 50, when: "defending" } as const;
+        // Wrong role: no effect.
+        expect(
+            resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 }, { defender: [atk] })
+        ).toEqual(base);
+        expect(resolveCombat(pack, { "unit-b": 5 }, { "unit-b": 5 }, { attacker: [def] })).toEqual(
+            resolveCombat(pack, { "unit-b": 5 }, { "unit-b": 5 })
+        );
+        // Right role: the side wins.
+        expect(
+            resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 }, { attacker: [atk] }).winner
+        ).toBe("attacker");
+        expect(
+            resolveCombat(pack, { "unit-b": 5 }, { "unit-b": 5 }, { defender: [def] }).winner
+        ).toBe("defender");
+    });
+
+    it("applies class-scoped modifiers only to that class", () => {
+        const classBHp = { attacker: [{ stat: "hp", percent: 100, class: "class-b" }] } as const;
+        const classAOnly = resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 });
+        expect(resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 }, classBHp)).toEqual(
+            classAOnly
+        );
+        const mixed = { "unit-a": 10, "unit-b": 4 };
+        expect(resolveCombat(pack, mixed, mixed, classBHp).winner).toBe("attacker");
+    });
+});
+
+const parse = (classDamage: unknown) => code(() => parseContentPack({ ...files(), classDamage }));
+
+describe("classDamage validation", () => {
+    it("accepts known classes and rejects unknown ones or bad multipliers", () => {
+        expect(parse({ "class-a": { "class-b": 2 } })).toBe("none");
+        expect(parse({ ghost: { "class-b": 2 } })).toBe("INVALID_CONTENT_PACK");
+        expect(parse({ "class-a": { ghost: 2 } })).toBe("INVALID_CONTENT_PACK");
+        expect(parse({ "class-a": { "class-b": -1 } })).toBe("INVALID_CONTENT_PACK");
     });
 });
