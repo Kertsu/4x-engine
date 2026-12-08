@@ -63,5 +63,15 @@
                 }
             ]
         }
+    },
+    {
+        "id": "shield-1h",
+        "effect": {
+            "type": "perk",
+            "seconds": 3600,
+            "grants": {
+                "shield": 1
+            }
+        }
     }
 ]
