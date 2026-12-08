@@ -1,0 +1,6 @@
+[
+    {
+        "id": "crate-alpha",
+        "effect": { "type": "resources", "amounts": { "alpha": 200 } }
+    }
+]

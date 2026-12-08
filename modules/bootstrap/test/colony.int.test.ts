@@ -386,6 +386,19 @@ describe("colony flow against Postgres", () => {
         expect(home.marches[0].phase).toBe("done");
         expect(home.units["unit-a"]).toBe(3 - arrived.result.attackerLosses["unit-a"]);
         expect(home.resources.alpha.amount).toBeGreaterThanOrEqual(before + 300);
+        expect(home.items).toEqual({ "crate-alpha": 1 });
+        const use = (itemId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${home.id}/items/${itemId}/use`,
+                headers,
+                payload: {},
+            });
+        const used = await use("crate-alpha");
+        expect(used.statusCode).toBe(200);
+        expect(used.json().items).toEqual({ "crate-alpha": 0 });
+        expect((await use("crate-alpha")).json().error).toBe("INSUFFICIENT_ITEMS");
+        expect((await use("nope")).statusCode).toBe(400);
 
         advanceTo(depleted.respawnsAt);
         expect(await spawn1(headers)).toMatchObject({ up: true, respawnsAt: null });

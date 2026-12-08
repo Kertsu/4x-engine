@@ -124,6 +124,8 @@ export type Colony = {
     /** Finished research levels by research id. */
     research: Record<string, number>;
     researchQueue: ResearchJob[];
+    /** Inventory: `{ itemId: count }`, never below 0. */
+    items: Record<string, number>;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
@@ -149,6 +151,7 @@ export function foundColony(
         trainingQueue: [],
         research: {},
         researchQueue: [],
+        items: {},
         marches: [],
         reports: [],
         version: 0,
@@ -326,10 +329,37 @@ function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArr
     return replaceMarch(c, { ...m, result });
 }
 
+/** Adds `amounts` up to the storage caps; returns the new amounts and what was actually added. */
+export function addCapped(
+    pack: ContentPack,
+    c: Pick<Colony, "buildings" | "resources">,
+    amounts: Amounts
+): { resources: Amounts; added: Amounts } {
+    const caps = capsFor(pack, c.buildings);
+    const resources = { ...c.resources };
+    const added: Amounts = {};
+    for (const [rid, amount] of Object.entries(amounts)) {
+        const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
+        added[rid] = Math.min(amount, room);
+        resources[rid] = (resources[rid] ?? 0) + added[rid];
+    }
+    return { resources, added };
+}
+
+/** Adds `times` × `counts` to an inventory. */
+export function addItems(items: Record<string, number>, counts: Record<string, number>, times = 1) {
+    const next = { ...items };
+    for (const [iid, n] of Object.entries(counts)) {
+        next[iid] = (next[iid] ?? 0) + n * times;
+    }
+    return next;
+}
+
 /**
- * Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps.
- * Files a `march.<outcome>` report dated returnsAt, with the reward actually added. Its id is the
- * march id, so settling the same return twice gives the same report.
+ * Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps,
+ * and its items. Files a `march.<outcome>` report dated returnsAt, with the reward actually added
+ * (items under `reward.items`, only when some were won). Its id is the march id, so settling the
+ * same return twice gives the same report.
  */
 function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const m = c.marches.find((x) => x.id === id)!;
@@ -342,16 +372,12 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             units[uid] = (units[uid] ?? 0) + survivors;
         }
     }
-    const resources = { ...c.resources };
-    const added: Amounts = {};
-    if (result.outcome === "fought" && result.winner === "attacker") {
-        const caps = capsFor(pack, c.buildings);
-        for (const [rid, amount] of Object.entries(encounterLevel(pack, m)?.reward ?? {})) {
-            const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
-            added[rid] = Math.min(amount, room);
-            resources[rid] = (resources[rid] ?? 0) + added[rid];
-        }
-    }
+    const won = result.outcome === "fought" && result.winner === "attacker";
+    const level = won ? encounterLevel(pack, m) : undefined;
+    const { resources, added } = addCapped(pack, c, level?.reward ?? {});
+    const wonItems = level?.items ?? {};
+    const items = addItems(c.items, wonItems);
+    const reward = Object.keys(wonItems).length > 0 ? { ...added, items: wonItems } : added;
     const report: Report = {
         id: m.id,
         type: `march.${result.outcome}`,
@@ -362,12 +388,12 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             encounterId: m.encounterId,
             level: m.level,
             result,
-            reward: added,
+            reward,
         },
         read: false,
     };
     const reports = [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS);
-    return replaceMarch({ ...c, units, resources, reports }, { ...m, returned: true });
+    return replaceMarch({ ...c, units, resources, items, reports }, { ...m, returned: true });
 }
 
 function dueCompletions(

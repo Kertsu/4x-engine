@@ -129,6 +129,17 @@ export const UnitDefSchema = z.object({
         .optional(),
 });
 
+/**
+ * What using an item does. The set is fixed: the engine only understands these, and an unknown
+ * `type` fails validation.
+ */
+export const ItemEffectSchema = z.discriminatedUnion("type", [
+    /** Adds resources, up to the storage caps. */
+    z.strictObject({ type: z.literal("resources"), amounts }),
+]);
+
+export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
+
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
     /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
@@ -137,6 +148,8 @@ export const EncounterLevelSchema = z.object({
         .refine((a) => Object.keys(a).length > 0, "an encounter level needs at least one unit"),
     /** Resources the attacker brings home after a win. */
     reward: amounts.default({}),
+    /** Items the attacker brings home after a win, `{ itemId: count }`. */
+    items: z.record(id, z.number().int().positive()).default({}),
 });
 
 /**
@@ -182,12 +195,21 @@ export const ContentPackSchema = z
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
         encounters: z.array(EncounterDefSchema).default([]),
         research: z.array(ResearchDefSchema).default([]),
+        items: z.array(ItemDefSchema).default([]),
         colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
         pack.resources.forEach((r, i) => {
+            // A march report's reward lists resources by id and won items under `items`.
+            if (r.id === "items") {
+                ctx.addIssue({
+                    code: "custom",
+                    path: ["resources", i, "id"],
+                    message: `"items" is reserved`,
+                });
+            }
             if (resourceIds.has(r.id)) {
                 ctx.addIssue({
                     code: "custom",
@@ -328,6 +350,23 @@ export const ContentPackSchema = z
                 });
             });
         });
+        const itemIds = new Set<string>();
+        pack.items.forEach((item, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["items", i, ...path], message });
+            if (itemIds.has(item.id)) {
+                issue(["id"], `duplicate item "${item.id}"`);
+            }
+            itemIds.add(item.id);
+            const e = item.effect;
+            if (e.type === "resources") {
+                for (const rid of Object.keys(e.amounts)) {
+                    if (!resourceIds.has(rid)) {
+                        issue(["effect", "amounts", rid], `unknown resource "${rid}"`);
+                    }
+                }
+            }
+        });
         const encounterIds = new Set<string>();
         pack.encounters.forEach((enc, i) => {
             const issue = (path: (string | number)[], message: string) =>
@@ -348,6 +387,11 @@ export const ContentPackSchema = z
                 for (const rid of Object.keys(lvl.reward)) {
                     if (!resourceIds.has(rid)) {
                         issue(["levels", j, "reward", rid], `unknown resource "${rid}"`);
+                    }
+                }
+                for (const iid of Object.keys(lvl.items)) {
+                    if (!itemIds.has(iid)) {
+                        issue(["levels", j, "items", iid], `unknown item "${iid}"`);
                     }
                 }
             });
@@ -401,6 +445,8 @@ export type Grants = {
     trainingQueues: number;
     researchQueues: number;
 };
+export type ItemEffect = z.infer<typeof ItemEffectSchema>;
+export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -421,6 +467,8 @@ export function parseContentPack(files: {
     colony?: unknown;
     /** Optional: a pack without research.json passes undefined. */
     research?: unknown;
+    /** Optional: a pack without items.json passes undefined. */
+    items?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
 }): ContentPack {
