@@ -516,6 +516,24 @@ describe("colony flow against Postgres", () => {
         expect((await second.get()).units).toEqual({ "unit-a": 3 });
     });
 
+    it("picks a role once, and its grants count", async () => {
+        const headers = await signUp();
+        const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+        const choose = (roleId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${id}/role`,
+                headers,
+                payload: { roleId },
+            });
+        const picked = await choose("role-a");
+        expect(picked.json()).toMatchObject({ role: "role-a", marchLimit: 2 });
+        expect((await choose("role-b")).json().error).toBe("ROLE_ALREADY_CHOSEN");
+        expect((await choose("nope")).statusCode).toBe(400);
+        const read = await app.inject({ method: "GET", url: `/colonies/${id}`, headers });
+        expect(read.json().role).toBe("role-a");
+    });
+
     it("requires auth and hides other accounts' colonies", async () => {
         const owner = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers: owner })).json()

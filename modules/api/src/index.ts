@@ -71,6 +71,7 @@ const UseItemBody = z
             .optional(),
     })
     .optional();
+const ChooseRoleBody = z.object({ roleId: z.string().min(1) });
 const ItemParams = z.object({ colonyId: z.uuid(), itemId: z.string().min(1) });
 const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
@@ -161,6 +162,12 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         const { colonyId, itemId } = ItemParams.parse(req.params);
         const use = UseItemBody.parse(req.body) ?? {};
         return services.useItem.execute(await accountOf(req), colonyId, itemId, use);
+    });
+
+    app.post("/colonies/:colonyId/role", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { roleId } = ChooseRoleBody.parse(req.body);
+        return services.chooseRole.execute(await accountOf(req), colonyId, roleId);
     });
 
     app.get("/colonies/:colonyId/reports", async (req) => {

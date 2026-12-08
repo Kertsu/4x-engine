@@ -168,6 +168,16 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
 
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
 
+/**
+ * An account class: a colony picks one. Its `grants` add to the colony's like a building's, and
+ * its `modifiers` apply to the colony's units in every fight, filtered by `when`.
+ */
+export const RoleDefSchema = z.object({
+    id,
+    grants: GrantsSchema.default({}),
+    modifiers: z.array(CombatModifierSchema).default([]),
+});
+
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
     /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
@@ -224,6 +234,7 @@ export const ContentPackSchema = z
         encounters: z.array(EncounterDefSchema).default([]),
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
+        roles: z.array(RoleDefSchema).default([]),
         colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
@@ -405,6 +416,20 @@ export const ContentPackSchema = z
                 });
             }
         });
+        const roleIds = new Set<string>();
+        pack.roles.forEach((role, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["roles", i, ...path], message });
+            if (roleIds.has(role.id)) {
+                issue(["id"], `duplicate role "${role.id}"`);
+            }
+            roleIds.add(role.id);
+            role.modifiers.forEach((m, k) => {
+                if (m.class !== undefined && !classIds.has(m.class)) {
+                    issue(["modifiers", k, "class"], `no unit has class "${m.class}"`);
+                }
+            });
+        });
         const checkItemCost = (cost: Record<string, number>, path: (string | number)[]) => {
             for (const iid of Object.keys(cost)) {
                 if (!itemIds.has(iid)) {
@@ -503,6 +528,7 @@ export type Grants = {
 };
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
+export type RoleDef = z.infer<typeof RoleDefSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -525,6 +551,8 @@ export function parseContentPack(files: {
     research?: unknown;
     /** Optional: a pack without items.json passes undefined. */
     items?: unknown;
+    /** Optional: a pack without roles.json passes undefined. */
+    roles?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
 }): ContentPack {

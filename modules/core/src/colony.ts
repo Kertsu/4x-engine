@@ -50,6 +50,11 @@ export const ItemErrors = defineErrors({
     INVALID_TARGET: "invalid",
 });
 
+export const RoleErrors = defineErrors({
+    UNKNOWN_ROLE: "invalid",
+    ROLE_ALREADY_CHOSEN: "conflict",
+});
+
 /** A building or research that is already in its queue can't be queued again until it ends. */
 export const QueueErrors = defineErrors({ ALREADY_QUEUED: "conflict" });
 
@@ -123,6 +128,8 @@ export type Colony = {
     accountId: string;
     /** The colony's anchor (top-left) tile, fixed when it is founded. See placeColony. */
     position: Tile;
+    /** The role (account class) the colony picked, or null until it picks one. */
+    role: string | null;
     resources: Amounts;
     resourcesAt: Date;
     buildings: Record<string, number>;
@@ -154,6 +161,7 @@ export function foundColony(
     return {
         ...ids,
         position: placeColony(pack, ids.id, occupied),
+        role: null,
         resources: Object.fromEntries(pack.resources.map((r) => [r.id, r.starting])),
         resourcesAt: now,
         buildings: Object.fromEntries(pack.buildings.map((b) => [b.id, b.startingLevel])),
@@ -700,15 +708,38 @@ export function sumGrants(sources: GrantSource[]): Grants {
  */
 export function grantsFor(
     pack: ContentPack,
-    c: Pick<Colony, "buildings" | "research">,
+    c: Pick<Colony, "buildings" | "research"> & { role?: string | null },
     extra: GrantSource[] = []
 ): Grants {
     return sumGrants([
         pack.colony.grants,
+        roleOf(pack, c)?.grants ?? {},
         ...levelDefs(pack, c.buildings).map((d) => d.grants),
         ...researchDefs(pack, c.research).map((d) => d.grants),
         ...extra,
     ]);
+}
+
+const roleOf = (pack: ContentPack, c: { role?: string | null }) =>
+    pack.roles.find((r) => r.id === c.role);
+
+/** The modifiers of the colony's role, for both attacking and defending (filtered by `when`). */
+export const roleModifiers = (pack: ContentPack, c: { role?: string | null }) =>
+    roleOf(pack, c)?.modifiers ?? [];
+
+/**
+ * Picks the colony's role. A role is chosen once: switching is not supported yet
+ * (ROLE_ALREADY_CHOSEN). Throws UNKNOWN_ROLE for an id the pack doesn't have.
+ */
+export function chooseRole(pack: ContentPack, colony: Colony, roleId: string, now: Date): Colony {
+    const c = settle(pack, colony, now);
+    if (!pack.roles.some((r) => r.id === roleId)) {
+        throw RoleErrors.UNKNOWN_ROLE(`unknown role "${roleId}"`);
+    }
+    if (c.role !== null) {
+        throw RoleErrors.ROLE_ALREADY_CHOSEN();
+    }
+    return { ...c, role: roleId };
 }
 
 export const activePerks = (c: Pick<Colony, "perks">, now: Date) =>
@@ -813,6 +844,7 @@ export function startMarch(
                 army: { ...army },
                 modifiers: [
                     ...researchModifiers(pack, c.research),
+                    ...roleModifiers(pack, c),
                     ...perkEffects(pack, c, now).flatMap((e) => e.modifiers),
                 ],
                 startedAt: now,
