@@ -30,6 +30,7 @@ export const MarchErrors = defineErrors({
     INSUFFICIENT_UNITS: "conflict",
     MARCH_NOT_RECALLABLE: "conflict",
     UNKNOWN_COLONY: "invalid",
+    TARGET_SHIELDED: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -490,6 +491,9 @@ export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): Combat
  */
 function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
     const a = c.incoming.find((x) => x.marchId === marchId)!;
+    if (grantsAt(pack, c, a.arrivesAt).shield > 0) {
+        return landed(c, a, { outcome: "no-target" }, {});
+    }
     const fight = resolveCombat(pack, a.army, garrison(pack, c, a.arrivesAt), {
         attacker: a.modifiers,
         defender: colonyModifiers(pack, c, a.arrivesAt),
@@ -515,18 +519,20 @@ function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
             }
         }
     }
-    const result: MarchResult = { outcome: "fought", ...fight, loot };
+    return landed({ ...c, units, resources }, a, { outcome: "fought", ...fight, loot }, loot);
+}
+
+/** Records a landed attack's result and files the defender's `colony.attacked` report. */
+function landed(c: Colony, a: IncomingAttack, result: MarchResult, lost: Amounts): Colony {
     const report: Report = {
         id: a.marchId,
         type: "colony.attacked",
         at: a.arrivesAt,
-        payload: { marchId: a.marchId, attackerColonyId: a.attackerColonyId, result, lost: loot },
+        payload: { marchId: a.marchId, attackerColonyId: a.attackerColonyId, result, lost },
         read: false,
     };
     return {
         ...c,
-        units,
-        resources,
         reports: [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS),
         incoming: c.incoming.map((x) => (x === a ? { ...a, result } : x)),
     };
@@ -826,12 +832,14 @@ export function sumGrants(sources: GrantSource[]): Grants {
         buildQueues: 0,
         trainingQueues: 0,
         researchQueues: 0,
+        shield: 0,
     };
     for (const g of sources) {
         total.marches += g.marches ?? 0;
         total.buildQueues += g.buildQueues ?? 0;
         total.trainingQueues += g.trainingQueues ?? 0;
         total.researchQueues += g.researchQueues ?? 0;
+        total.shield += g.shield ?? 0;
         if (g.marchSize !== undefined) {
             total.marchSize = (total.marchSize ?? 0) + g.marchSize;
         }
@@ -1027,14 +1035,15 @@ export function startMarch(
 }
 
 /**
- * Sends units from a settled colony to attack another colony, like startMarch. Travel is measured
- * centre to centre. The caller records `attackOf` on the target. Throws UNKNOWN_COLONY for the
- * colony itself.
+ * Sends units from a settled colony to attack another colony, settled to `now`, like startMarch.
+ * Travel is measured centre to centre. The caller records `attackOf` on the target. Throws
+ * UNKNOWN_COLONY for the colony itself and TARGET_SHIELDED while the target has a shield.
+ * Attacking ends the sender's own shield perks.
  */
 export function startAttack(
     pack: ContentPack,
     colony: Colony,
-    march: { id: string; target: Pick<Colony, "id" | "position"> },
+    march: { id: string; target: Colony },
     army: Army,
     now: Date
 ): Colony {
@@ -1042,9 +1051,17 @@ export function startAttack(
     if (target.id === colony.id) {
         throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
     }
+    if (grantsAt(pack, target, now).shield > 0) {
+        throw MarchErrors.TARGET_SHIELDED();
+    }
+    const shields = (p: Perk) => {
+        const e = pack.items.find((i) => i.id === p.itemId)?.effect;
+        return e?.type === "perk" && (e.grants.shield ?? 0) > 0;
+    };
+    const unshielded = { ...colony, perks: colony.perks.filter((p) => !shields(p)) };
     return launch(
         pack,
-        colony,
+        unshielded,
         {
             id,
             spawnId: null,

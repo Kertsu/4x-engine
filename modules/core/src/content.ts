@@ -37,6 +37,8 @@ export const GrantsSchema = z.strictObject({
     trainingQueues: z.number().int().nonnegative().optional(),
     /** Research jobs that may run at once. */
     researchQueues: z.number().int().nonnegative().optional(),
+    /** While the sum is above 0, attacks on the colony find no target (usually from a perk). */
+    shield: z.number().int().nonnegative().optional(),
 });
 
 /** Every queue holds one job unless a pack says otherwise; other sources add to these. */
@@ -540,6 +542,7 @@ export type Grants = {
     buildQueues: number;
     trainingQueues: number;
     researchQueues: number;
+    shield: number;
 };
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;

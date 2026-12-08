@@ -326,10 +326,12 @@ export class StartMarch {
                 await r.colonies.update(next);
                 return toView(this.d.pack, next);
             }
-            const target = await r.colonies.findById(to.colonyId);
-            if (!target) {
+            const found = await r.colonies.findById(to.colonyId);
+            if (!found) {
                 throw MarchErrors.UNKNOWN_COLONY(`unknown colony "${to.colonyId}"`);
             }
+            // Settled to now only to see whether it is shielded; not saved.
+            const target = await settleWith(this.d.pack, sources(r), found, now, "returns");
             const next = startAttack(this.d.pack, settled, { id, target }, army, now);
             // Recorded on the defender before it can land, so every later settle of it lands it.
             await r.attacks.add(target.id, attackOf(this.d.pack, next, next.marches.at(-1)!));

@@ -16,6 +16,7 @@ import {
     type Colony,
     type MarchResult,
     type SettleSources,
+    useItem,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -248,5 +249,53 @@ describe("attacking a colony", () => {
         world.set("b", { ...get("b"), incoming: [] });
         expect((await read("a", 60)).units).toEqual({ "unit-a": 2 });
         expect((await read("b", 60)).reports).toEqual([]);
+    });
+});
+
+/** Uses a one-hour shield perk on colony `id` at `s`. */
+const shield = async (id: string, s: number) =>
+    world.set(
+        id,
+        useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
+    );
+
+describe("shields", () => {
+    it("refuses an attack on a shielded colony", async () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        await shield("b", 0);
+        await expect(attack("a", "b", { "unit-a": 2 }, 10)).rejects.toMatchObject({
+            code: "TARGET_SHIELDED",
+        });
+        // Once it ends (after 3600 s), b can be attacked again.
+        await attack("a", "b", { "unit-a": 2 }, 3600);
+    });
+
+    it("turns an attack already on its way into no-target if it lands under a shield", async () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        await attack("a", "b", { "unit-a": 2 }, 0);
+        await shield("b", 30);
+        const b = await read("b", 60);
+        expect(b.incoming[0].result).toEqual({ outcome: "no-target" });
+        expect(b.reports.at(-1)).toMatchObject({
+            type: "colony.attacked",
+            payload: { result: { outcome: "no-target" }, lost: {} },
+        });
+        const a = await read("a", 120);
+        expect(a.units).toEqual({ "unit-a": 2 });
+        expect(a.reports.at(-1)).toMatchObject({
+            type: "march.no-target",
+            payload: { reward: {} },
+        });
+    });
+
+    it("ends the attacker's own shield", async () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        await shield("a", 0);
+        expect(get("a").perks).toHaveLength(1);
+        await attack("a", "b", { "unit-a": 2 }, 10);
+        expect(get("a").perks).toEqual([]);
     });
 });
