@@ -1,7 +1,22 @@
 {
-  "name": "@4x-engine/bootstrap",
-  "version": "0.0.0",
-  "type": "module",
-  "exports": { ".": "./dist/index.js" },
-  "dependencies": { "@4x-engine/api": "workspace:*","@4x-engine/application": "workspace:*","@4x-engine/persistence": "workspace:*","@4x-engine/core": "workspace:*" }
+    "name": "@4x-engine/bootstrap",
+    "version": "0.0.0",
+    "type": "module",
+    "exports": {
+        ".": "./dist/app.js"
+    },
+    "scripts": {
+        "start": "node dist/index.js",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@4x-engine/api": "workspace:*",
+        "@4x-engine/application": "workspace:*",
+        "@4x-engine/core": "workspace:*",
+        "@4x-engine/persistence": "workspace:*",
+        "fastify": "^5.12.8"
+    },
+    "devDependencies": {
+        "@testcontainers/postgresql": "^12.2.2"
+    }
 }

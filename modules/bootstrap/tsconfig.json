@@ -1,1 +1,11 @@
-{ "extends": "../../tsconfig.base.json", "compilerOptions": { "rootDir": "src", "outDir": "dist" }, "include": ["src"], "references": [ { "path": "../api" },{ "path": "../application" },{ "path": "../persistence" },{ "path": "../core" } ] }
+{
+    "extends": "../../tsconfig.base.json",
+    "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+    "include": ["src"],
+    "references": [
+        { "path": "../api" },
+        { "path": "../application" },
+        { "path": "../persistence" },
+        { "path": "../core" }
+    ]
+}

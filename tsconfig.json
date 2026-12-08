@@ -1,1 +1,10 @@
-{ "files": [], "references": [ { "path": "modules/core" },{ "path": "modules/persistence" },{ "path": "modules/application" },{ "path": "modules/api" },{ "path": "modules/bootstrap" } ] }
+{
+    "files": [],
+    "references": [
+        { "path": "modules/core" },
+        { "path": "modules/persistence" },
+        { "path": "modules/application" },
+        { "path": "modules/api" },
+        { "path": "modules/bootstrap" }
+    ]
+}

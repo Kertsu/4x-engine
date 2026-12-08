@@ -1,1 +1,97 @@
-export {};
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+import type { Services } from "@4x-engine/application";
+import { CommonErrors, DomainError, type Authenticator, type ErrorKind } from "@4x-engine/core";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
+
+/**
+ * Dev-only auth: the token is the account id signed with a server secret.
+ * It proves who you are but never expires; replace it with a real Authenticator before launch.
+ */
+export class DevAuthenticator implements Authenticator {
+    constructor(private secret: string) {}
+    private sign(id: string) {
+        return createHmac("sha256", this.secret).update(id).digest("base64url");
+    }
+    async issueToken(accountId: string) {
+        return `${accountId}.${this.sign(accountId)}`;
+    }
+    async verify(token: string) {
+        const [id, sig] = token.split(".");
+        if (!id || !sig) {
+            return null;
+        }
+        const expected = Buffer.from(this.sign(id));
+        const given = Buffer.from(sig);
+        return expected.length === given.length && timingSafeEqual(expected, given) ? id : null;
+    }
+}
+
+/** HTTP is an API concern, so the mapping lives here; core only says what kind of failure it is. */
+const STATUS: Record<ErrorKind, StatusCodes> = {
+    invalid: StatusCodes.BAD_REQUEST,
+    unauthorized: StatusCodes.UNAUTHORIZED,
+    not_found: StatusCodes.NOT_FOUND,
+    conflict: StatusCodes.CONFLICT,
+    internal: StatusCodes.INTERNAL_SERVER_ERROR,
+};
+
+const CreateAccountBody = z.object({ name: z.string().min(1).max(64) });
+const StartBuildBody = z.object({ buildingId: z.string().min(1) });
+const ColonyParams = z.object({ colonyId: z.uuid() });
+
+export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
+    const app = Fastify({ logger: opts.logger ?? false });
+
+    app.setErrorHandler((err, _req, reply) => {
+        if (err instanceof DomainError) {
+            return reply.status(STATUS[err.kind]).send({ error: err.code, message: err.message });
+        }
+        if (err instanceof z.ZodError) {
+            return reply
+                .status(StatusCodes.BAD_REQUEST)
+                .send({ error: "BAD_REQUEST", message: z.prettifyError(err) });
+        }
+        app.log.error(err);
+        return reply.status(StatusCodes.INTERNAL_SERVER_ERROR).send({ error: "INTERNAL" });
+    });
+
+    const accountOf = async (req: FastifyRequest) => {
+        const header = req.headers.authorization ?? "";
+        const id = header.startsWith("Bearer ")
+            ? await services.auth.verify(header.slice(7))
+            : null;
+        if (!id) {
+            throw CommonErrors.UNAUTHORIZED();
+        }
+        return id;
+    };
+
+    app.post("/accounts", async (req, reply) => {
+        const { name } = CreateAccountBody.parse(req.body);
+        return reply.status(StatusCodes.CREATED).send(await services.createAccount.execute(name));
+    });
+
+    app.post("/colonies", async (req, reply) => {
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.foundColony.execute(await accountOf(req)));
+    });
+
+    app.get("/colonies/:colonyId", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        return services.getColony.execute(await accountOf(req), colonyId);
+    });
+
+    app.post("/colonies/:colonyId/builds", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { buildingId } = StartBuildBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.startUpgrade.execute(await accountOf(req), colonyId, buildingId));
+    });
+
+    return app;
+}
