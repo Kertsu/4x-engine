@@ -149,6 +149,38 @@ describe("colony flow against Postgres", () => {
         expect(after.resources.beta.amount).toBe(150); // cost deducted exactly once
     });
 
+    it("trains units and completes them lazily", async () => {
+        const headers = await signUp();
+        const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+        const train = (payload: object) =>
+            app.inject({ method: "POST", url: `/colonies/${id}/training`, headers, payload });
+
+        expect((await train({ unitId: "unit-a", count: 0 })).statusCode).toBe(400);
+        expect((await train({ unitId: "nope", count: 1 })).json().error).toBe("UNKNOWN_UNIT");
+        expect((await train({ unitId: "unit-a", count: 2 })).json().error).toBe(
+            "TRAINING_BUILDING_NOT_BUILT"
+        );
+
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${id}/builds`,
+            headers,
+            payload: { buildingId: "storehouse" },
+        }); // alpha 500 -> 200
+        clock.advance(120); // alpha 212
+        const started = await train({ unitId: "unit-a", count: 2 });
+        expect(started.statusCode).toBe(201);
+        expect(started.json().resources.alpha.amount).toBe(112);
+        expect(started.json().resources.beta.amount).toBe(160);
+        expect(started.json().trainingQueue).toMatchObject({ unitId: "unit-a", count: 2 });
+        expect((await train({ unitId: "unit-a", count: 1 })).json().error).toBe("TRAINING_BUSY");
+
+        clock.advance(60);
+        const view = (await app.inject({ method: "GET", url: `/colonies/${id}`, headers })).json();
+        expect(view.units).toEqual({ "unit-a": 2 });
+        expect(view.trainingQueue).toBeNull();
+    });
+
     it("requires auth and hides other accounts' colonies", async () => {
         const owner = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers: owner })).json()

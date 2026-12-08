@@ -18,16 +18,13 @@ content/<game>/
 ```
 
 ```jsonc
-// units.json (one entry)
+// units.json (one entry); the file is optional
 {
     "id": "knight",
-    "role": "melee",
-    "hp": 1200,
-    "atk": 300,
-    "speed": 1.4,
     "trainCost": { "food": 400, "gold": 10 },
     "trainSeconds": 90,
-    "housedIn": "barracks",
+    "trainedIn": "barracks",
+    "requires": [{ "buildingId": "hall", "level": 2 }],
 }
 ```
 
@@ -39,11 +36,14 @@ content/<game>/
     "productionPerHour": { "bread": 720 },
     "consumptionPerHour": { "food": 1080 },
     "storage": { "bread": 1000 },
+    "trainCapacity": 50,
     "requires": [{ "buildingId": "hall", "level": 3 }],
 }
 ```
 
 `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
+
+A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Each colony has one training queue, separate from the build queue. Combat stats, upkeep and housing aren't part of the pack yet.
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
@@ -101,12 +101,13 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 ### API
 
-| Method | Path                   | Notes                                                                                                                               |
-| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/accounts`            | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                           |
-| `POST` | `/colonies`            | Founds the caller's one colony with the pack's starting resources.                                                                  |
-| `GET`  | `/colonies/:id`        | State settled to now: resources (`perHour` is net of consumption), caps, buildings, queue.                                          |
-| `POST` | `/colonies/:id/builds` | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't. |
+| Method | Path                     | Notes                                                                                                                                                                                                          |
+| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/accounts`              | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                      |
+| `POST` | `/colonies`              | Founds the caller's one colony with the pack's starting resources.                                                                                                                                             |
+| `GET`  | `/colonies/:id`          | State settled to now: resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`.                                                                                    |
+| `POST` | `/colonies/:id/builds`   | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                            |
+| `POST` | `/colonies/:id/training` | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`. |
 
 Send `Authorization: Bearer <token>` on every colony route.
 
