@@ -12,7 +12,8 @@
             {
                 "cost": { "alpha": 400, "beta": 200 },
                 "buildSeconds": 300,
-                "productionPerHour": { "alpha": 1440 }
+                "productionPerHour": { "alpha": 1440 },
+                "requires": [{ "buildingId": "storehouse", "level": 1 }]
             }
         ]
     },

@@ -89,24 +89,27 @@ describe("colony flow against Postgres", () => {
         expect(after.resources.alpha.perHour).toBe(720);
     });
 
-    it("rejects insufficient resources", async () => {
+    it("rejects unmet prerequisites, then insufficient resources once they are met", async () => {
         const headers = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
-        await app.inject({
-            method: "POST",
-            url: `/colonies/${id}/builds`,
-            headers,
-            payload: { buildingId: "alpha-producer" },
-        });
+        const build = (buildingId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${id}/builds`,
+                headers,
+                payload: { buildingId },
+            });
+        expect((await build("alpha-producer")).statusCode).toBe(201);
         clock.advance(60);
-        // level 3 costs 400 alpha / 200 beta; only 150 beta left
-        const res = await app.inject({
-            method: "POST",
-            url: `/colonies/${id}/builds`,
-            headers,
-            payload: { buildingId: "alpha-producer" },
-        });
-        expect(res.json().error).toBe("INSUFFICIENT_RESOURCES");
+        // level 3 requires storehouse level 1
+        const blocked = await build("alpha-producer");
+        expect(blocked.statusCode).toBe(409);
+        expect(blocked.json().error).toBe("PREREQUISITE_NOT_MET");
+
+        expect((await build("storehouse")).statusCode).toBe(201); // alpha 406 -> 106
+        clock.advance(120);
+        // prerequisite met, but level 3 costs 400 alpha
+        expect((await build("alpha-producer")).json().error).toBe("INSUFFICIENT_RESOURCES");
     });
 
     it("serialises concurrent builds on one colony", async () => {

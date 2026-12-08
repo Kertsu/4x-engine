@@ -31,6 +31,19 @@ content/<game>/
 }
 ```
 
+```jsonc
+// buildings.json (one level of a building): levels[i] describes level i + 1
+{
+    "cost": { "food": 400 },
+    "buildSeconds": 300,
+    "productionPerHour": { "bread": 720 },
+    "storage": { "bread": 1000 },
+    "requires": [{ "buildingId": "hall", "level": 3 }],
+}
+```
+
+`requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher.
+
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
 ## Project structure
@@ -85,14 +98,14 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
 
-### API (first slice)
+### API
 
-| Method | Path                   | Notes                                                                                                       |
-| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `POST` | `/accounts`            | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                   |
-| `POST` | `/colonies`            | Founds the caller's one colony with the pack's starting resources.                                          |
-| `GET`  | `/colonies/:id`        | State settled to now: resources, caps, rates, buildings, queue.                                             |
-| `POST` | `/colonies/:id/builds` | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY` or `INSUFFICIENT_RESOURCES` when it can't. |
+| Method | Path                   | Notes                                                                                                                               |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/accounts`            | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                           |
+| `POST` | `/colonies`            | Founds the caller's one colony with the pack's starting resources.                                                                  |
+| `GET`  | `/colonies/:id`        | State settled to now: resources, caps, buildings, queue.                                                                            |
+| `POST` | `/colonies/:id/builds` | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't. |
 
 Send `Authorization: Bearer <token>` on every colony route.
 
