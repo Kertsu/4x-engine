@@ -19,8 +19,16 @@ content/<game>/
 
 ```jsonc
 // units.json (one entry)
-{ "id": "knight", "role": "melee", "hp": 1200, "atk": 300, "speed": 1.4,
-  "trainCost": { "food": 400, "gold": 10 }, "trainSeconds": 90, "housedIn": "barracks" }
+{
+    "id": "knight",
+    "role": "melee",
+    "hp": 1200,
+    "atk": 300,
+    "speed": 1.4,
+    "trainCost": { "food": 400, "gold": 10 },
+    "trainSeconds": 90,
+    "housedIn": "barracks",
+}
 ```
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
@@ -29,13 +37,13 @@ The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance c
 
 A pnpm workspace. Each module is a package, so an import that breaks the dependency graph fails the build.
 
-| Module | Responsibility |
-|---|---|
-| `@4x-engine/core` | Domain types and rules: production, timers, combat maths. Content-pack schemas, error codes, ports (interfaces) for storage and clock. Pure TypeScript, no I/O. |
-| `@4x-engine/persistence` | Drizzle schema, migrations and repositories that implement core's storage ports on Postgres. |
-| `@4x-engine/application` | One service per use case: start a build, train units, collect resources, send a march. Orchestrates core rules and repositories. |
-| `@4x-engine/api` | Fastify routes, auth, request validation and the error handler. Pushes events over WebSocket. |
-| `@4x-engine/bootstrap` | The composition root and the only runnable module. Loads config, loads and validates the content pack, wires everything together and starts the server. |
+| Module                   | Responsibility                                                                                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@4x-engine/core`        | Domain types and rules: production, timers, combat maths. Content-pack schemas, error codes, ports (interfaces) for storage and clock. Pure TypeScript, no I/O. |
+| `@4x-engine/persistence` | Drizzle schema, migrations and repositories that implement core's storage ports on Postgres.                                                                    |
+| `@4x-engine/application` | One service per use case: start a build, train units, collect resources, send a march. Orchestrates core rules and repositories.                                |
+| `@4x-engine/api`         | Fastify routes, auth, request validation and the error handler. Pushes events over WebSocket.                                                                   |
+| `@4x-engine/bootstrap`   | The composition root and the only runnable module. Loads config, loads and validates the content pack, wires everything together and starts the server.         |
 
 ### Module dependencies
 
@@ -62,8 +70,31 @@ TypeScript (Node 24), Fastify, Postgres 17 via Drizzle, Zod, WebSocket. Tests ru
 ```bash
 pnpm install
 pnpm build      # tsc -b over every module, in dependency order
-pnpm test
+pnpm test       # builds, then unit tests (core) and integration tests (bootstrap)
+pnpm check      # oxfmt --check, type-aware oxlint (warnings fail), tsc
+pnpm fmt        # format in place; `oxlint --type-aware --fix` applies lint fixes
 ```
+
+Integration tests start a `postgres:17` container with Testcontainers, so Docker must be running. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
+
+Run the server against the fixture pack (migrations run on boot):
+
+```bash
+DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-engine/bootstrap start
+```
+
+`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
+
+### API (first slice)
+
+| Method | Path                   | Notes                                                                                                       |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `POST` | `/accounts`            | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                   |
+| `POST` | `/colonies`            | Founds the caller's one colony with the pack's starting resources.                                          |
+| `GET`  | `/colonies/:id`        | State settled to now: resources, caps, rates, buildings, queue.                                             |
+| `POST` | `/colonies/:id/builds` | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY` or `INSUFFICIENT_RESOURCES` when it can't. |
+
+Send `Authorization: Bearer <token>` on every colony route.
 
 ## Using it from a game
 
@@ -74,4 +105,3 @@ CONTENT_PACK=./content/my-game pnpm --filter @4x-engine/bootstrap start
 ```
 
 Engine fixes reach every game when the game upgrades its engine version, so nothing is copied between games.
-

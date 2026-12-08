@@ -1,7 +1,24 @@
 {
-  "name": "@4x-engine/persistence",
-  "version": "0.0.0",
-  "type": "module",
-  "exports": { ".": "./dist/index.js" },
-  "dependencies": { "@4x-engine/core": "workspace:*" }
+    "name": "@4x-engine/persistence",
+    "version": "0.0.0",
+    "files": [
+        "dist",
+        "drizzle"
+    ],
+    "type": "module",
+    "exports": {
+        ".": "./dist/index.js"
+    },
+    "scripts": {
+        "db:generate": "drizzle-kit generate --name"
+    },
+    "dependencies": {
+        "@4x-engine/core": "workspace:*",
+        "drizzle-orm": "^0.45.4",
+        "pg": "^8.23.1"
+    },
+    "devDependencies": {
+        "@types/pg": "^8.23.1",
+        "drizzle-kit": "^0.31.11"
+    }
 }

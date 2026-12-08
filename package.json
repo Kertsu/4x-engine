@@ -1,11 +1,23 @@
 {
-  "name": "4x-engine",
-  "private": true,
-  "packageManager": "pnpm@10.30.1",
-  "engines": { "node": ">=24" },
-  "scripts": {
-    "build": "tsc -b",
-    "test": "pnpm -r test"
-  },
-  "devDependencies": { "typescript": "^5.9.0" }
+    "name": "4x-engine",
+    "private": true,
+    "scripts": {
+        "build": "tsc -b",
+        "test": "tsc -b && pnpm -r test",
+        "lint": "oxlint --type-aware --deny-warnings",
+        "fmt": "oxfmt",
+        "check": "oxfmt --check && oxlint --type-aware --deny-warnings && tsc -b"
+    },
+    "devDependencies": {
+        "@types/node": "^24.19.4",
+        "oxfmt": "^0.82.0",
+        "oxlint": "^1.97.0",
+        "oxlint-tsgolint": "^7.0.2009",
+        "typescript": "^5.9.0",
+        "vitest": "^5.1.2"
+    },
+    "engines": {
+        "node": ">=24"
+    },
+    "packageManager": "pnpm@10.30.1"
 }
