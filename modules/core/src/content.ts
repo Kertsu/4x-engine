@@ -24,6 +24,11 @@ const requires = z
 export const GrantsSchema = z.strictObject({
     /** Marches that may be out at once. */
     marches: z.number().int().nonnegative().optional(),
+    /**
+     * Most units in total one march may carry. If no source sets it, marches have no size cap;
+     * once any source does, the cap is the sum of the sources that set it.
+     */
+    marchSize: z.number().int().nonnegative().optional(),
 });
 
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
@@ -243,7 +248,8 @@ export type ResourceDef = z.infer<typeof ResourceDefSchema>;
 export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
 export type BuildingDef = z.infer<typeof BuildingDefSchema>;
 export type UnitDef = z.infer<typeof UnitDefSchema>;
-export type Grants = Required<z.infer<typeof GrantsSchema>>;
+/** Summed grants. `marchSize` is null when no source sets it: no cap. */
+export type Grants = { marches: number; marchSize: number | null };
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;

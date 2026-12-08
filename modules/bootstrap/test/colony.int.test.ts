@@ -225,12 +225,17 @@ describe("colony flow against Postgres", () => {
             army: { "unit-a": 4 },
         });
         expect(tooMany.statusCode).toBe(409);
-        expect(tooMany.json().error).toBe("INSUFFICIENT_UNITS");
+        // The storehouse grants marchSize 3.
+        expect(tooMany.json().error).toBe("MARCH_SIZE_EXCEEDED");
+        const none = await march({ encounterId: "encounter-a", level: 1, army: { "unit-c": 1 } });
+        expect(none.statusCode).toBe(409);
+        expect(none.json().error).toBe("INSUFFICIENT_UNITS");
 
         const sent = await march({ encounterId: "encounter-a", level: 1, army: { "unit-a": 3 } });
         expect(sent.statusCode).toBe(201);
         expect(sent.json().units).toEqual({ "unit-a": 0 });
         expect(sent.json().marchLimit).toBe(1);
+        expect(sent.json().marchSize).toBe(3);
         expect(sent.json().marches).toHaveLength(1);
         expect(sent.json().marches[0]).toMatchObject({
             encounterId: "encounter-a",

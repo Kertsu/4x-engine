@@ -61,10 +61,13 @@ export type ColonyView = {
     }[];
     /** How many marches may be out at once. */
     marchLimit: number;
+    /** Most units in total one march may carry; null means no cap. */
+    marchSize: number | null;
 };
 
 export function toView(pack: ContentPack, c: Colony): ColonyView {
     const { ratePerSecond, caps } = economy(pack, c.buildings, c.resources);
+    const grants = grantsFor(pack, c.buildings);
     return {
         id: c.id,
         asOf: c.resourcesAt.toISOString(),
@@ -99,7 +102,8 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             returnsAt: m.returnsAt.toISOString(),
             result: m.result,
         })),
-        marchLimit: grantsFor(pack, c.buildings).marches,
+        marchLimit: grants.marches,
+        marchSize: grants.marchSize,
     };
 }
 

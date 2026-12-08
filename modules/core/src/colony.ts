@@ -17,6 +17,7 @@ export const MarchErrors = defineErrors({
     UNKNOWN_ENCOUNTER: "invalid",
     INVALID_LEVEL: "invalid",
     MARCH_LIMIT_REACHED: "conflict",
+    MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
 });
 
@@ -438,9 +439,13 @@ export function marchPhase(m: March, now: Date): MarchPhase {
  * building counts only its current level's grants.
  */
 export function grantsFor(pack: ContentPack, buildings: Record<string, number>): Grants {
-    const total: Grants = { marches: pack.colony.grants.marches ?? 0 };
-    for (const def of levelDefs(pack, buildings)) {
-        total.marches += def.grants.marches ?? 0;
+    const sources = [pack.colony.grants, ...levelDefs(pack, buildings).map((d) => d.grants)];
+    const total: Grants = { marches: 0, marchSize: null };
+    for (const g of sources) {
+        total.marches += g.marches ?? 0;
+        if (g.marchSize !== undefined) {
+            total.marchSize = (total.marchSize ?? 0) + g.marchSize;
+        }
     }
     return total;
 }
@@ -450,7 +455,8 @@ export const KEPT_RETURNED_MARCHES = 5;
 
 /**
  * Sends units from a settled colony to an encounter at `level` (1 to its number of levels).
- * Marches out at once are limited by the `marches` grant. Units leave the colony now; the fight
+ * Marches out at once are limited by the `marches` grant, and units in one march by the
+ * `marchSize` grant, if any source sets it. Units leave the colony now; the fight
  * is resolved on arrival.
  */
 export function startMarch(
@@ -486,9 +492,13 @@ export function startMarch(
         }
     }
     const out = c.marches.filter((m) => !m.returned).length;
-    const limit = grantsFor(pack, c.buildings).marches;
-    if (out >= limit) {
-        throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${limit} marches at once`);
+    const grants = grantsFor(pack, c.buildings);
+    if (out >= grants.marches) {
+        throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
+    }
+    const size = entries.reduce((n, [, count]) => n + count, 0);
+    if (grants.marchSize !== null && size > grants.marchSize) {
+        throw MarchErrors.MARCH_SIZE_EXCEEDED(`at most ${grants.marchSize} units in one march`);
     }
     const units = { ...c.units };
     for (const [uid, count] of entries) {
