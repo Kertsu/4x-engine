@@ -2,7 +2,7 @@ import { mapValues } from "es-toolkit";
 
 import { CombatErrors, type Army } from "./combat.js";
 import type { ContentPack, Grants } from "./content.js";
-import { defineErrors } from "./errors.js";
+import { CommonErrors, defineErrors } from "./errors.js";
 import {
     colonyCentre,
     placeColony,
@@ -28,6 +28,7 @@ export const MarchErrors = defineErrors({
     MARCH_LIMIT_REACHED: "conflict",
     MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
+    MARCH_NOT_RECALLABLE: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -57,7 +58,7 @@ export type TrainingJob = {
 
 /**
  * Units sent to a spawn on the map. The fight happens at arrivesAt; survivors come home at
- * returnsAt. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
+ * returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
  * reward, on a win) have been added back to the colony.
  */
@@ -75,6 +76,21 @@ export type March = {
     returned: boolean;
 };
 
+/**
+ * One entry in a colony's inbox. `type` is a generic string such as `march.fought`; `payload` is
+ * JSON whose shape depends on the type. `at` is when it happened, not when it was first read.
+ */
+export type Report = {
+    id: string;
+    type: string;
+    at: Date;
+    payload: Record<string, unknown>;
+    read: boolean;
+};
+
+/** Reports kept per colony; once past it, the oldest are dropped. */
+export const KEPT_REPORTS = 50;
+
 /** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
 export type Colony = {
     id: string;
@@ -89,6 +105,8 @@ export type Colony = {
     trainingQueue: TrainingJob | null;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
+    /** The inbox, oldest first, at most KEPT_REPORTS. */
+    reports: Report[];
     version: number;
 };
 
@@ -109,6 +127,7 @@ export function foundColony(
         units: {},
         trainingQueue: null,
         marches: [],
+        reports: [],
         version: 0,
     };
 }
@@ -274,12 +293,20 @@ export const arrivalOf = (m: March): SpawnArrival => ({
  */
 function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArrival[]): Colony {
     const m = c.marches.find((x) => x.id === id)!;
-    const all = [...c.marches.map(arrivalOf), ...others];
+    // A recalled march never reaches its spawn, so it is not an arrival there.
+    const all = [
+        ...c.marches.filter((x) => x.result?.outcome !== "recalled").map(arrivalOf),
+        ...others,
+    ];
     const result = replaySpawn(pack, m.spawnId, all, m.arrivesAt).results.get(m.id)!;
     return replaceMarch(c, { ...m, result });
 }
 
-/** Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps. */
+/**
+ * Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps.
+ * Files a `march.<outcome>` report dated returnsAt, with the reward actually added. Its id is the
+ * march id, so settling the same return twice gives the same report.
+ */
 function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const m = c.marches.find((x) => x.id === id)!;
     const result = m.result!;
@@ -292,15 +319,31 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
         }
     }
     const resources = { ...c.resources };
-    const reward = encounterLevel(pack, m)?.reward ?? {};
+    const added: Amounts = {};
     if (result.outcome === "fought" && result.winner === "attacker") {
         const caps = capsFor(pack, c.buildings);
-        for (const [rid, amount] of Object.entries(reward)) {
+        for (const [rid, amount] of Object.entries(encounterLevel(pack, m)?.reward ?? {})) {
             const room = Math.max(0, (caps[rid] ?? Infinity) - (resources[rid] ?? 0));
-            resources[rid] = (resources[rid] ?? 0) + Math.min(amount, room);
+            added[rid] = Math.min(amount, room);
+            resources[rid] = (resources[rid] ?? 0) + added[rid];
         }
     }
-    return replaceMarch({ ...c, units, resources }, { ...m, returned: true });
+    const report: Report = {
+        id: m.id,
+        type: `march.${result.outcome}`,
+        at: m.returnsAt,
+        payload: {
+            marchId: m.id,
+            spawnId: m.spawnId,
+            encounterId: m.encounterId,
+            level: m.level,
+            result,
+            reward: added,
+        },
+        read: false,
+    };
+    const reports = [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS);
+    return replaceMarch({ ...c, units, resources, reports }, { ...m, returned: true });
 }
 
 function dueCompletions(
@@ -571,5 +614,57 @@ export function startMarch(
                 returned: false,
             },
         ],
+    };
+}
+
+export type RecallMode = "walk" | "instant";
+
+/**
+ * Brings a march home early, on a settled colony.
+ *
+ * - `walk`: an outbound march turns around now and takes as long to come back as it has
+ *   travelled, so `returnsAt = now + (now - startedAt)`. It never arrives: its result is
+ *   `recalled`, `arrivesAt` becomes `now` (the turn-around), and every unit comes home.
+ * - `instant`: the march is home now, outbound or already returning. An outbound march becomes
+ *   `recalled` as with `walk`; a returning one keeps its result. The hook for a future teleport.
+ *
+ * Throws NOT_FOUND for an unknown march, and MARCH_NOT_RECALLABLE for one already home, or for
+ * `walk` once the march has arrived. The caller must forget the march's spawn arrival when the
+ * result becomes `recalled`.
+ */
+export function recallMarch(
+    pack: ContentPack,
+    colony: Colony,
+    marchId: string,
+    now: Date,
+    mode: RecallMode
+): Colony {
+    const c = settle(pack, colony, now);
+    const m = c.marches.find((x) => x.id === marchId);
+    if (!m) {
+        throw CommonErrors.NOT_FOUND("march not found");
+    }
+    if (m.returned || (mode === "walk" && m.result)) {
+        throw MarchErrors.MARCH_NOT_RECALLABLE();
+    }
+    const travelled = now.getTime() - m.startedAt.getTime();
+    const recalled: March = m.result
+        ? { ...m, returnsAt: now }
+        : {
+              ...m,
+              result: { outcome: "recalled" },
+              arrivesAt: now,
+              returnsAt: mode === "walk" ? new Date(now.getTime() + travelled) : now,
+          };
+    // An instant recall is due now, so settling brings the units home at once.
+    return settle(pack, replaceMarch(c, recalled), now);
+}
+
+/** Marks the given reports read, or every report with "all". Unknown ids are ignored. */
+export function markReportsRead(colony: Colony, ids: string[] | "all"): Colony {
+    const pick = ids === "all" ? () => true : (r: Report) => ids.includes(r.id);
+    return {
+        ...colony,
+        reports: colony.reports.map((r) => (pick(r) ? { ...r, read: true } : r)),
     };
 }
