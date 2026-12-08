@@ -4,7 +4,7 @@ A reusable backend for mobile 4X / colony-builder games. The engine knows how a 
 
 ## Principles
 
-- **Generic core, game content as data.** Engine code uses only generic nouns (player, colony, resource, building, timer, queue, unit, role, den, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
+- **Generic core, game content as data.** Engine code uses only generic nouns (player, colony, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
 - **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
 - **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
 - **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
@@ -14,7 +14,7 @@ A reusable backend for mobile 4X / colony-builder games. The engine knows how a 
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   roles.json   events.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   colony.json   roles.json   events.json
 ```
 
 ```jsonc
@@ -39,11 +39,14 @@ content/<game>/
     "consumptionPerHour": { "food": 1080 },
     "storage": { "bread": 1000 },
     "trainCapacity": 50,
+    "grants": { "marches": 1 },
     "requires": [{ "buildingId": "hall", "level": 3 }],
 }
 ```
 
 `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
+
+`grants` holds capacities the engine understands; today only `marches` (how many marches may be out at once). A colony's total is `colony.json`'s `grants` (default `{ "marches": 1 }`) plus the grants of each building's current level, like `storage`. Unknown keys fail validation. Later sources (research, items) will add to the same keys.
 
 A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Each colony has one training queue, separate from the build queue. `stats` is optional; a unit without it can be trained but can't fight (see Combat). Upkeep and housing aren't part of the pack.
 
@@ -59,7 +62,25 @@ A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires`
 
 `classDamage.json` is optional, e.g. `{ "ranged": { "heavy": 1.2 } }`. Every class in it must be used by some unit.
 
-Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance lives in the pack's numbers. There is no HTTP route yet: combat will be triggered by marches.
+Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance lives in the pack's numbers. Combat is reached through marches.
+
+### Encounters and marches
+
+```jsonc
+// encounters.json (one entry); the file is optional
+{
+    "id": "encounter-a",
+    "travelSeconds": 60,
+    "levels": [
+        { "army": { "unit-a": 2 }, "reward": { "alpha": 300 } },
+        { "army": { "unit-a": 5 }, "reward": { "alpha": 600 } },
+    ],
+}
+```
+
+An encounter is a hostile army to fight (PvE); each game names and themes its own. `levels[i]` is level i + 1, so the pack sets the max level (15 in one game, 30 in another). Each level's `army` units must exist and have `stats`; `reward` resources must exist. Encounters aren't on a map or depleted yet: every march meets the full army of the chosen level.
+
+Sending a march takes the units out of the colony at once; at most `marches` (see `grants`) can be out together (`MARCH_LIMIT_REACHED`). Each march runs its own timers. At `arrivesAt` (`startedAt + travelSeconds`) the fight is `resolveCombat(pack, army, levels[level - 1].army)`. At `returnsAt` (another `travelSeconds` later) survivors rejoin the colony and, on a win, the reward is added up to the storage caps (a draw or loss gives nothing). Losses are permanent. The phase is `outbound`, `returning` or `done`, computed on read. The last 5 returned marches are kept as battle reports. `travelSeconds` stands in for distance until there is a map.
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
@@ -117,13 +138,16 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 ### API
 
-| Method | Path                     | Notes                                                                                                                                                                                                          |
-| ------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/accounts`              | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                      |
-| `POST` | `/colonies`              | Founds the caller's one colony with the pack's starting resources.                                                                                                                                             |
-| `GET`  | `/colonies/:id`          | State settled to now: resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`.                                                                                    |
-| `POST` | `/colonies/:id/builds`   | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                            |
-| `POST` | `/colonies/:id/training` | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`. |
+| Method | Path                     | Notes                                                                                                                                                                                                               |
+| ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/accounts`              | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                           |
+| `POST` | `/colonies`              | Founds the caller's one colony with the pack's starting resources.                                                                                                                                                  |
+| `GET`  | `/colonies/:id`          | State settled to now: resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`, `marches`, `marchLimit` (see below).                                                    |
+| `POST` | `/colonies/:id/builds`   | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                                 |
+| `POST` | `/colonies/:id/marches`  | `{ encounterId, level, army: { unitId: count } }` sends a march. 400 `UNKNOWN_ENCOUNTER`, `INVALID_LEVEL`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED` or `INSUFFICIENT_UNITS`. |
+| `POST` | `/colonies/:id/training` | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.      |
+
+`marches` is a list, oldest first, of `{ id, encounterId, level, army, phase, startedAt, arrivesAt, returnsAt, result }`; `result` is null until arrival, then `{ winner, rounds, attackerLosses, defenderLosses }`.
 
 Send `Authorization: Bearer <token>` on every colony route.
 
