@@ -179,6 +179,7 @@ export class PgColonyRepository implements ColonyRepository {
                 level: m.level,
                 target: { x: m.targetX, y: m.targetY },
                 army: m.army,
+                modifiers: m.modifiers,
                 startedAt: m.startedAt,
                 arrivesAt: m.arrivesAt,
                 returnsAt: m.returnsAt,

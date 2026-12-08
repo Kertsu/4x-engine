@@ -1,4 +1,4 @@
-import type { MarchResult } from "@4x-engine/core";
+import type { CombatModifier, MarchResult } from "@4x-engine/core";
 import {
     boolean,
     index,
@@ -53,6 +53,7 @@ export const marches = pgTable(
         targetX: integer("target_x").notNull(),
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull().default([]),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -74,6 +75,7 @@ export const spawnArrivals = pgTable(
         marchId: uuid("march_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull().default([]),
     },
     (t) => [
         primaryKey({ columns: [t.marchId] }),
