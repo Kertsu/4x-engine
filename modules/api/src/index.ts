@@ -47,11 +47,12 @@ const StartTrainingBody = z.object({
     count: z.number().int().positive().max(MAX_TRAIN_COUNT),
 });
 const StartResearchBody = z.object({ researchId: z.string().min(1) });
-const StartMarchBody = z.object({
-    spawnId: z.string().min(1),
-    // Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
-    army: z.record(z.string().min(1), z.number()),
-});
+// Counts are checked by core so a bad count gets INVALID_COUNT like any other caller.
+const armyBody = z.record(z.string().min(1), z.number());
+const StartMarchBody = z.union([
+    z.object({ spawnId: z.string().min(1), army: armyBody }),
+    z.object({ colonyId: z.uuid(), army: armyBody }),
+]);
 const MAX_READ_IDS = 100;
 const MarkReadBody = z.union([
     z.object({ ids: z.array(z.string().min(1)).max(MAX_READ_IDS) }),
@@ -71,6 +72,13 @@ const UseItemBody = z
             .optional(),
     })
     .optional();
+const ChooseRoleBody = z.object({ roleId: z.string().min(1) });
+const SetFormationBody = z.object({
+    // Counts are checked by core, as for marches.
+    army: armyBody,
+    defends: z.boolean(),
+});
+const FormationParams = z.object({ colonyId: z.uuid(), slot: z.coerce.number().int() });
 const ItemParams = z.object({ colonyId: z.uuid(), itemId: z.string().min(1) });
 const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
@@ -145,10 +153,10 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
 
     app.post("/colonies/:colonyId/marches", async (req, reply) => {
         const { colonyId } = ColonyParams.parse(req.params);
-        const { spawnId, army } = StartMarchBody.parse(req.body);
+        const { army, ...to } = StartMarchBody.parse(req.body);
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.startMarch.execute(await accountOf(req), colonyId, spawnId, army));
+            .send(await services.startMarch.execute(await accountOf(req), colonyId, to, army));
     });
 
     // Only a walking recall is exposed; an instant one is core's hook for a future teleport.
@@ -161,6 +169,18 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         const { colonyId, itemId } = ItemParams.parse(req.params);
         const use = UseItemBody.parse(req.body) ?? {};
         return services.useItem.execute(await accountOf(req), colonyId, itemId, use);
+    });
+
+    app.post("/colonies/:colonyId/role", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { roleId } = ChooseRoleBody.parse(req.body);
+        return services.chooseRole.execute(await accountOf(req), colonyId, roleId);
+    });
+
+    app.put("/colonies/:colonyId/formations/:slot", async (req) => {
+        const { colonyId, slot } = FormationParams.parse(req.params);
+        const formation = SetFormationBody.parse(req.body);
+        return services.setFormation.execute(await accountOf(req), colonyId, slot, formation);
     });
 
     app.get("/colonies/:colonyId/reports", async (req) => {

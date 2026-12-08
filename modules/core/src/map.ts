@@ -12,7 +12,8 @@ export type Tile = { x: number; y: number };
  * target that can vanish before a march arrives ends the same way, and any march can be recalled.
  */
 export type MarchResult =
-    | ({ outcome: "fought" } & CombatResult)
+    /** `loot`: what a march that beat a colony's garrison takes from it (colony targets only). */
+    | ({ outcome: "fought"; loot?: Record<string, number> } & CombatResult)
     | { outcome: "no-target" }
     | { outcome: "recalled" };
 

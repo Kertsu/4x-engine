@@ -37,6 +37,8 @@ export const GrantsSchema = z.strictObject({
     trainingQueues: z.number().int().nonnegative().optional(),
     /** Research jobs that may run at once. */
     researchQueues: z.number().int().nonnegative().optional(),
+    /** While the sum is above 0, attacks on the colony find no target (usually from a perk). */
+    shield: z.number().int().nonnegative().optional(),
 });
 
 /** Every queue holds one job unless a pack says otherwise; other sources add to these. */
@@ -90,6 +92,8 @@ export const BuildingLevelSchema = z.object({
     /** Settled building levels the colony must have before this level can be started. */
     requires,
     storage: amounts.default({}),
+    /** Amounts an attacking colony can't take while this is the building's current level. */
+    protected: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
     /** Capacities this level grants while it is the building's current level. */
@@ -131,6 +135,8 @@ export const UnitDefSchema = z.object({
             def: z.number().nonnegative().default(0),
             /** Within a round, faster stacks strike first; equal speeds strike together. */
             speed: z.number().nonnegative().default(0),
+            /** Resources one unit carries home when it plunders a colony. Not a combat stat. */
+            load: z.number().nonnegative().default(0),
         })
         .optional(),
 });
@@ -167,6 +173,26 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
 ]);
 
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
+
+/**
+ * An account class: a colony picks one. Its `grants` add to the colony's like a building's, and
+ * its `modifiers` apply to the colony's units in every fight, filtered by `when`.
+ */
+/**
+ * Role effects beyond grants and modifiers. The set is fixed, like item effects: an unknown
+ * `type` fails validation.
+ */
+export const RoleEffectSchema = z.discriminatedUnion("type", [
+    /** Raises how much the colony's marches carry home from a colony they plunder. */
+    z.strictObject({ type: z.literal("load"), percent: z.number().min(-100) }),
+]);
+
+export const RoleDefSchema = z.object({
+    id,
+    grants: GrantsSchema.default({}),
+    modifiers: z.array(CombatModifierSchema).default([]),
+    effects: z.array(RoleEffectSchema).default([]),
+});
 
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
@@ -224,6 +250,7 @@ export const ContentPackSchema = z
         encounters: z.array(EncounterDefSchema).default([]),
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
+        roles: z.array(RoleDefSchema).default([]),
         colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
@@ -270,6 +297,7 @@ export const ContentPackSchema = z
                     "productionPerHour",
                     "consumptionPerHour",
                     "storage",
+                    "protected",
                 ] as const) {
                     for (const rid of Object.keys(lvl[field])) {
                         if (!resourceIds.has(rid)) {
@@ -405,6 +433,20 @@ export const ContentPackSchema = z
                 });
             }
         });
+        const roleIds = new Set<string>();
+        pack.roles.forEach((role, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["roles", i, ...path], message });
+            if (roleIds.has(role.id)) {
+                issue(["id"], `duplicate role "${role.id}"`);
+            }
+            roleIds.add(role.id);
+            role.modifiers.forEach((m, k) => {
+                if (m.class !== undefined && !classIds.has(m.class)) {
+                    issue(["modifiers", k, "class"], `no unit has class "${m.class}"`);
+                }
+            });
+        });
         const checkItemCost = (cost: Record<string, number>, path: (string | number)[]) => {
             for (const iid of Object.keys(cost)) {
                 if (!itemIds.has(iid)) {
@@ -500,9 +542,12 @@ export type Grants = {
     buildQueues: number;
     trainingQueues: number;
     researchQueues: number;
+    shield: number;
 };
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
+export type RoleDef = z.infer<typeof RoleDefSchema>;
+export type RoleEffect = z.infer<typeof RoleEffectSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -525,6 +570,8 @@ export function parseContentPack(files: {
     research?: unknown;
     /** Optional: a pack without items.json passes undefined. */
     items?: unknown;
+    /** Optional: a pack without roles.json passes undefined. */
+    roles?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
 }): ContentPack {
