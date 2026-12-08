@@ -1,7 +1,12 @@
 {
-  "name": "@4x-engine/api",
-  "version": "0.0.0",
-  "type": "module",
-  "exports": { ".": "./dist/index.js" },
-  "dependencies": { "@4x-engine/core": "workspace:*","@4x-engine/application": "workspace:*" }
+    "name": "@4x-engine/api",
+    "version": "0.0.0",
+    "type": "module",
+    "exports": {
+        ".": "./dist/index.js"
+    },
+    "dependencies": {
+        "@4x-engine/application": "workspace:*",
+        "@4x-engine/core": "workspace:*"
+    }
 }

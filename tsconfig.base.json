@@ -1,7 +1,13 @@
 {
-  "compilerOptions": {
-    "target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
-    "strict": true, "composite": true, "declaration": true, "sourceMap": true,
-    "verbatimModuleSyntax": true, "skipLibCheck": true
-  }
+    "compilerOptions": {
+        "target": "ES2023",
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "strict": true,
+        "composite": true,
+        "declaration": true,
+        "sourceMap": true,
+        "verbatimModuleSyntax": true,
+        "skipLibCheck": true
+    }
 }

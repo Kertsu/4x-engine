@@ -1,7 +1,14 @@
 {
-  "name": "@4x-engine/bootstrap",
-  "version": "0.0.0",
-  "type": "module",
-  "exports": { ".": "./dist/index.js" },
-  "dependencies": { "@4x-engine/api": "workspace:*","@4x-engine/application": "workspace:*","@4x-engine/persistence": "workspace:*","@4x-engine/core": "workspace:*" }
+    "name": "@4x-engine/bootstrap",
+    "version": "0.0.0",
+    "type": "module",
+    "exports": {
+        ".": "./dist/index.js"
+    },
+    "dependencies": {
+        "@4x-engine/api": "workspace:*",
+        "@4x-engine/application": "workspace:*",
+        "@4x-engine/core": "workspace:*",
+        "@4x-engine/persistence": "workspace:*"
+    }
 }
