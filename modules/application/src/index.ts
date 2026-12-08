@@ -3,19 +3,23 @@ import { randomUUID } from "node:crypto";
 import {
     CommonErrors,
     economy,
+    arrivalOf,
     foundColony,
     grantsFor,
     marchPhase,
+    replaySpawn,
     settle,
     startMarch,
     startTraining,
     startUpgrade,
     type Army,
     type Authenticator,
-    type CombatResult,
     type Clock,
     type Colony,
     type ContentPack,
+    type MarchResult,
+    type Repositories,
+    type Tile,
     type UnitOfWork,
 } from "@4x-engine/core";
 import { mapValues } from "es-toolkit";
@@ -31,6 +35,9 @@ export type Deps = {
 export type ColonyView = {
     id: string;
     asOf: string;
+    /** The colony's anchor (top-left) tile; it covers `size` × `size` tiles from there. */
+    position: Tile;
+    size: number;
     resources: Record<string, { amount: number; cap: number; perHour: number }>;
     buildings: Record<string, number>;
     buildQueue: {
@@ -49,15 +56,17 @@ export type ColonyView = {
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
     marches: {
         id: string;
+        spawnId: string;
         encounterId: string;
         level: number;
+        target: Tile;
         army: Record<string, number>;
         phase: "outbound" | "returning" | "done";
         startedAt: string;
         arrivesAt: string;
         returnsAt: string;
-        /** Null until the march reaches the encounter. */
-        result: CombatResult | null;
+        /** Null until the march reaches its spawn. */
+        result: MarchResult | null;
     }[];
     /** How many marches may be out at once. */
     marchLimit: number;
@@ -71,6 +80,8 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
     return {
         id: c.id,
         asOf: c.resourcesAt.toISOString(),
+        position: c.position,
+        size: pack.map.colonySize,
         resources: mapValues(c.resources, (amount, rid) => ({
             amount: Math.floor(amount),
             cap: caps[rid] ?? 0,
@@ -93,8 +104,10 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
         },
         marches: c.marches.map((m) => ({
             id: m.id,
+            spawnId: m.spawnId,
             encounterId: m.encounterId,
             level: m.level,
+            target: m.target,
             army: m.army,
             phase: marchPhase(m, c.resourcesAt),
             startedAt: m.startedAt.toISOString(),
@@ -106,6 +119,24 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
         marchSize: grants.marchSize,
     };
 }
+
+/** The map as a client sees it: the grid and every spawn, up or depleted, as of `asOf`. */
+export type MapView = {
+    asOf: string;
+    width: number;
+    height: number;
+    colonySize: number;
+    spawns: {
+        id: string;
+        encounterId: string;
+        level: number;
+        x: number;
+        y: number;
+        up: boolean;
+        /** When a depleted spawn comes back; null while it is up. */
+        respawnsAt: string | null;
+    }[];
+};
 
 export class CreateAccount {
     constructor(private d: Deps) {}
@@ -123,7 +154,8 @@ export class FoundColony {
             const colony = foundColony(
                 this.d.pack,
                 { id: randomUUID(), accountId },
-                this.d.clock.now()
+                this.d.clock.now(),
+                await r.colonies.positions()
             );
             await r.colonies.insert(colony);
             return toView(this.d.pack, colony);
@@ -138,13 +170,22 @@ function assertOwned(c: Colony | null, accountId: string): Colony {
     return c;
 }
 
+/**
+ * Settles a colony to now. Its unresolved marches' outcomes depend on every colony's arrivals at
+ * their spawns, so those are loaded first.
+ */
+async function settleAt(d: Deps, r: Repositories, c: Colony, now: Date): Promise<Colony> {
+    const spawnIds = [...new Set(c.marches.filter((m) => !m.result).map((m) => m.spawnId))];
+    return settle(d.pack, c, now, await r.spawns.arrivals(now, spawnIds));
+}
+
 /** Read-only: state is derived on read and not written back. */
 export class GetColony {
     constructor(private d: Deps) {}
     execute(accountId: string, colonyId: string): Promise<ColonyView> {
         return this.d.uow.run(async (r) => {
             const c = assertOwned(await r.colonies.findById(colonyId), accountId);
-            return toView(this.d.pack, settle(this.d.pack, c, this.d.clock.now()));
+            return toView(this.d.pack, await settleAt(this.d, r, c, this.d.clock.now()));
         });
     }
 }
@@ -157,7 +198,9 @@ export class StartUpgrade {
             // request sees the first one's queue and gets QUEUE_BUSY. `now` is read after the
             // lock so time never runs backwards relative to the write we waited for.
             const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
-            const next = startUpgrade(this.d.pack, c, buildingId, this.d.clock.now());
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = startUpgrade(this.d.pack, settled, buildingId, now);
             await r.colonies.update(next);
             return toView(this.d.pack, next);
         });
@@ -175,7 +218,9 @@ export class StartTraining {
         return this.d.uow.run(async (r) => {
             // Same locking as StartUpgrade: serialise commands, then read the clock.
             const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
-            const next = startTraining(this.d.pack, c, unitId, count, this.d.clock.now());
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = startTraining(this.d.pack, settled, unitId, count, now);
             await r.colonies.update(next);
             return toView(this.d.pack, next);
         });
@@ -184,24 +229,48 @@ export class StartTraining {
 
 export class StartMarch {
     constructor(private d: Deps) {}
-    execute(
-        accountId: string,
-        colonyId: string,
-        target: { encounterId: string; level: number },
-        army: Army
-    ): Promise<ColonyView> {
+    execute(accountId: string, colonyId: string, spawnId: string, army: Army): Promise<ColonyView> {
         return this.d.uow.run(async (r) => {
             // Same locking as StartUpgrade: serialise commands, then read the clock.
             const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
-            const next = startMarch(
-                this.d.pack,
-                c,
-                { id: randomUUID(), ...target },
-                army,
-                this.d.clock.now()
-            );
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = startMarch(this.d.pack, settled, { id: randomUUID(), spawnId }, army, now);
+            const sent = next.marches.at(-1)!;
+            // Recorded before it can happen, so every later read of the spawn replays it.
+            await r.spawns.addArrival(arrivalOf(sent));
             await r.colonies.update(next);
             return toView(this.d.pack, next);
+        });
+    }
+}
+
+/** Read-only: each spawn's state is replayed from every arrival up to now. */
+export class GetMap {
+    constructor(private d: Deps) {}
+    execute(): Promise<MapView> {
+        return this.d.uow.run(async (r) => {
+            const now = this.d.clock.now();
+            const arrivals = await r.spawns.arrivals(now);
+            const { width, height, colonySize, spawns } = this.d.pack.map;
+            return {
+                asOf: now.toISOString(),
+                width,
+                height,
+                colonySize,
+                spawns: spawns.map((s) => {
+                    const state = replaySpawn(this.d.pack, s.id, arrivals, now);
+                    return {
+                        id: s.id,
+                        encounterId: s.encounterId,
+                        level: s.level,
+                        x: s.x,
+                        y: s.y,
+                        up: state.up,
+                        respawnsAt: state.respawnsAt?.toISOString() ?? null,
+                    };
+                }),
+            };
         });
     }
 }
@@ -215,6 +284,7 @@ export function createServices(d: Deps) {
         startUpgrade: new StartUpgrade(d),
         startTraining: new StartTraining(d),
         startMarch: new StartMarch(d),
+        getMap: new GetMap(d),
     };
 }
 export type Services = ReturnType<typeof createServices>;

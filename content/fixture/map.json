@@ -1,0 +1,32 @@
+{
+    "width": 20,
+    "height": 20,
+    "secondsPerTile": 10,
+    "colonySize": 2,
+    "spawns": [
+        {
+            "id": "spawn-1",
+            "encounterId": "encounter-a",
+            "level": 1,
+            "x": 10,
+            "y": 10,
+            "respawnSeconds": 300
+        },
+        {
+            "id": "spawn-2",
+            "encounterId": "encounter-a",
+            "level": 2,
+            "x": 14,
+            "y": 10,
+            "respawnSeconds": 300
+        },
+        {
+            "id": "spawn-3",
+            "encounterId": "encounter-a",
+            "level": 3,
+            "x": 10,
+            "y": 16,
+            "respawnSeconds": 300
+        }
+    ]
+}

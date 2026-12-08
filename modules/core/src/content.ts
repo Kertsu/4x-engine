@@ -96,14 +96,37 @@ export const EncounterLevelSchema = z.object({
 
 /**
  * A hostile army colonies can march to and fight (PvE). Each game names and themes its own.
- * The number of levels is the pack's max level. Not depleted: every march meets the full army.
+ * The number of levels is the pack's max level. Encounters are placed on the map by spawns.
  */
 export const EncounterDefSchema = z.object({
     id,
-    /** One-way travel time; a march returns after the same time again. */
-    travelSeconds: z.number().int().positive(),
     levels: z.array(EncounterLevelSchema).min(1),
 });
+
+const coord = z.number().int().nonnegative();
+
+/** One encounter at one level on one tile. Defeated, it is gone for `respawnSeconds`. */
+export const SpawnDefSchema = z.object({
+    id,
+    encounterId: id,
+    level: z.number().int().positive(),
+    x: coord,
+    y: coord,
+    respawnSeconds: z.number().int().nonnegative(),
+});
+
+/** A rectangular grid of integer tiles, 0 ≤ x < width and 0 ≤ y < height. */
+export const MapDefSchema = z.object({
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    /** One-way travel time per tile of straight-line distance. */
+    secondsPerTile: z.number().positive(),
+    /** A colony covers colonySize × colonySize tiles, on blocks aligned to multiples of it. */
+    colonySize: z.number().int().positive().default(2),
+    spawns: z.array(SpawnDefSchema).default([]),
+});
+
+const DEFAULT_MAP = { width: 100, height: 100, secondsPerTile: 10, colonySize: 2, spawns: [] };
 
 export const ContentPackSchema = z
     .object({
@@ -114,6 +137,7 @@ export const ContentPackSchema = z
         classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
         encounters: z.array(EncounterDefSchema).default([]),
         colony: ColonySettingsSchema.default({ grants: { marches: 1 } }),
+        map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
@@ -242,6 +266,37 @@ export const ContentPackSchema = z
                 }
             });
         });
+        if (pack.map.colonySize > Math.min(pack.map.width, pack.map.height)) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["map", "colonySize"],
+                message: "a colony must fit on the map",
+            });
+        }
+        const spawnIds = new Set<string>();
+        const spawnTiles = new Set<string>();
+        pack.map.spawns.forEach((sp, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["map", "spawns", i, ...path], message });
+            if (spawnIds.has(sp.id)) {
+                issue(["id"], `duplicate spawn "${sp.id}"`);
+            }
+            spawnIds.add(sp.id);
+            const enc = pack.encounters.find((e) => e.id === sp.encounterId);
+            if (!enc) {
+                issue(["encounterId"], `unknown encounter "${sp.encounterId}"`);
+            } else if (sp.level > enc.levels.length) {
+                issue(["level"], `"${sp.encounterId}" has levels 1-${enc.levels.length}`);
+            }
+            if (sp.x >= pack.map.width || sp.y >= pack.map.height) {
+                issue(["x"], "spawn is off the map");
+            }
+            const tile = `${sp.x},${sp.y}`;
+            if (spawnTiles.has(tile)) {
+                issue(["x"], `two spawns on tile ${tile}`);
+            }
+            spawnTiles.add(tile);
+        });
     });
 
 export type ResourceDef = z.infer<typeof ResourceDefSchema>;
@@ -252,6 +307,8 @@ export type UnitDef = z.infer<typeof UnitDefSchema>;
 export type Grants = { marches: number; marchSize: number | null };
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
+export type SpawnDef = z.infer<typeof SpawnDefSchema>;
+export type MapDef = z.infer<typeof MapDefSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O). */
@@ -266,6 +323,8 @@ export function parseContentPack(files: {
     encounters?: unknown;
     /** Optional: a pack without colony.json passes undefined. */
     colony?: unknown;
+    /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
+    map?: unknown;
 }): ContentPack {
     const result = ContentPackSchema.safeParse(files);
     if (!result.success) {

@@ -1,10 +1,12 @@
-import type { CombatResult } from "@4x-engine/core";
+import type { MarchResult } from "@4x-engine/core";
 import {
     boolean,
     index,
     integer,
+    unique,
     jsonb,
     pgTable,
+    primaryKey,
     text,
     timestamp,
     uuid,
@@ -16,26 +18,33 @@ export const accounts = pgTable("accounts", {
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
-export const colonies = pgTable("colonies", {
-    id: uuid("id").primaryKey(),
-    accountId: uuid("account_id")
-        .notNull()
-        .unique()
-        .references(() => accounts.id),
-    resources: jsonb("resources").$type<Record<string, number>>().notNull(),
-    resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
-    buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
-    buildBuildingId: text("build_building_id"),
-    buildTargetLevel: integer("build_target_level"),
-    buildStartedAt: timestamp("build_started_at", { withTimezone: true, mode: "date" }),
-    buildEndsAt: timestamp("build_ends_at", { withTimezone: true, mode: "date" }),
-    units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
-    trainUnitId: text("train_unit_id"),
-    trainCount: integer("train_count"),
-    trainStartedAt: timestamp("train_started_at", { withTimezone: true, mode: "date" }),
-    trainEndsAt: timestamp("train_ends_at", { withTimezone: true, mode: "date" }),
-    version: integer("version").notNull(),
-});
+export const colonies = pgTable(
+    "colonies",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .unique()
+            .references(() => accounts.id),
+        resources: jsonb("resources").$type<Record<string, number>>().notNull(),
+        resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
+        buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
+        buildBuildingId: text("build_building_id"),
+        buildTargetLevel: integer("build_target_level"),
+        buildStartedAt: timestamp("build_started_at", { withTimezone: true, mode: "date" }),
+        buildEndsAt: timestamp("build_ends_at", { withTimezone: true, mode: "date" }),
+        units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
+        trainUnitId: text("train_unit_id"),
+        trainCount: integer("train_count"),
+        trainStartedAt: timestamp("train_started_at", { withTimezone: true, mode: "date" }),
+        trainEndsAt: timestamp("train_ends_at", { withTimezone: true, mode: "date" }),
+        x: integer("x").notNull(),
+        y: integer("y").notNull(),
+        version: integer("version").notNull(),
+    },
+    // One colony per tile; two colonies founded at once on the same tile: one fails, retries.
+    (t) => [unique("colonies_position_key").on(t.x, t.y)]
+);
 
 /** Marches out now plus the last few returned ones; written as a set with their colony. */
 export const marches = pgTable(
@@ -45,14 +54,35 @@ export const marches = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
+        spawnId: text("spawn_id").notNull(),
         encounterId: text("encounter_id").notNull(),
         level: integer("level").notNull(),
+        targetX: integer("target_x").notNull(),
+        targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
-        result: jsonb("result").$type<CombatResult>(),
+        result: jsonb("result").$type<MarchResult>(),
         returned: boolean("returned").notNull(),
     },
     (t) => [index("marches_colony_id_idx").on(t.colonyId)]
+);
+
+/**
+ * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
+ * arrival order, so rows are written once when a march is sent and never updated. Not pruned yet.
+ */
+export const spawnArrivals = pgTable(
+    "spawn_arrivals",
+    {
+        spawnId: text("spawn_id").notNull(),
+        marchId: uuid("march_id").notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        army: jsonb("army").$type<Record<string, number>>().notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.marchId] }),
+        index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
+    ]
 );
