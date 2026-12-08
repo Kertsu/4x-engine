@@ -8,6 +8,9 @@ import {
     parseContentPack,
     settle,
     startMarch,
+    startUpgrade,
+    startResearch,
+    startTraining,
     useItem,
     type Colony,
 } from "../src/index.js";
@@ -93,13 +96,88 @@ describe("using items", () => {
     it("refuses unknown items and items the colony doesn't have", () => {
         expect(code(() => useItem(pack, ready(), "nope", t0))).toBe("UNKNOWN_ITEM");
         expect(code(() => useItem(pack, ready(), "crate-alpha", t0))).toBe("INSUFFICIENT_ITEMS");
-        const none = ready({ items: { "crate-alpha": 0 } });
+        const none = ready({ items: { "crate-alpha": 0, "speedup-1m": 1 } });
         expect(code(() => useItem(pack, none, "crate-alpha", t0))).toBe("INSUFFICIENT_ITEMS");
     });
     it("brings a won march's items home", () => {
         const c = ready({ units: { "unit-a": 3 }, position: { x: 10, y: 4 } });
         const sent = startMarch(pack, c, { id: "m1", spawnId: "spawn-1" }, { "unit-a": 3 }, t0);
         expect(settle(pack, sent, at(119)).items).toEqual({});
-        expect(settle(pack, sent, at(120)).items).toEqual({ "crate-alpha": 1 });
+        expect(settle(pack, sent, at(120)).items).toEqual({ "crate-alpha": 1, "speedup-1m": 1 });
+    });
+});
+
+/** A 60 s alpha-producer build, started at t0. */
+const building = () =>
+    startUpgrade(
+        pack,
+        ready({ items: { "speedup-1m": 2, "speedup-build-1h": 1 } }),
+        "alpha-producer",
+        t0
+    );
+
+describe("speed-ups", () => {
+    it("shortens a job, which then completes lazily", () => {
+        const c = building();
+        expect(c.buildQueue[0].endsAt).toEqual(at(60));
+        const sped = useItem(pack, c, "speedup-1m", at(10), {
+            target: { queue: "build", index: 0 },
+        });
+        expect(sped.items["speedup-1m"]).toBe(1);
+        // 60 s sooner than 60 s is now, so it is done at once.
+        expect(sped.buildQueue).toEqual([]);
+        expect(sped.buildings["alpha-producer"]).toBe(2);
+
+        // 5 × 30 s of training ends at 150 s; 60 s sooner is 90 s, picked up lazily.
+        const long = startTraining(pack, c, "unit-a", 5, t0);
+        const shorter = useItem(pack, long, "speedup-1m", t0, {
+            target: { queue: "training", index: 0 },
+        });
+        expect(shorter.trainingQueue[0].endsAt).toEqual(at(90));
+        expect(settle(pack, shorter, at(89)).units["unit-a"]).toBeUndefined();
+        expect(settle(pack, shorter, at(90)).units["unit-a"]).toBe(5);
+    });
+    it("uses several at once, spending all of them even past the end", () => {
+        // 5 × 30 s of training ends at 150 s; two 60 s speed-ups make it 30 s.
+        const c = startTraining(pack, building(), "unit-a", 5, t0);
+        const two = useItem(pack, c, "speedup-1m", t0, {
+            count: 2,
+            target: { queue: "training", index: 0 },
+        });
+        expect(two.trainingQueue[0].endsAt).toEqual(at(30));
+        expect(two.items["speedup-1m"]).toBe(0);
+        const rich = { ...c, items: { "speedup-1m": 300 } };
+        const all = useItem(pack, rich, "speedup-1m", t0, {
+            count: 300,
+            target: { queue: "training", index: 0 },
+        });
+        expect(all.items["speedup-1m"]).toBe(0);
+        expect(all.units["unit-a"]).toBe(5);
+    });
+    it("never ends a job before now, and finishes it on the next settle", () => {
+        const c = building();
+        const sped = useItem(pack, c, "speedup-build-1h", at(30), {
+            target: { queue: "build", index: 0 },
+        });
+        expect(sped.buildQueue).toEqual([]);
+        expect(sped.resourcesAt).toEqual(at(30));
+        expect(sped.buildings["alpha-producer"]).toBe(2);
+    });
+    it("needs a running job in its queue", () => {
+        const c = building();
+        for (const target of [
+            undefined,
+            { queue: "build" as const, index: 1 },
+            { queue: "training" as const, index: 0 },
+        ]) {
+            expect(code(() => useItem(pack, c, "speedup-1m", t0, { target }))).toBe(
+                "INVALID_TARGET"
+            );
+        }
+        const research = startResearch(pack, c, "research-a", t0);
+        const wrong = { queue: "research" as const, index: 0 };
+        expect(code(() => useItem(pack, research, "speedup-build-1h", t0, { target: wrong }))).toBe(
+            "INVALID_TARGET"
+        );
     });
 });

@@ -5,7 +5,7 @@
             {
                 "army": { "unit-a": 2 },
                 "reward": { "alpha": 300, "beta": 100 },
-                "items": { "crate-alpha": 1 }
+                "items": { "crate-alpha": 1, "speedup-1m": 1 }
             },
             { "army": { "unit-a": 5 }, "reward": { "alpha": 600, "beta": 200 } },
             { "army": { "unit-b": 20, "unit-c": 10 }, "reward": { "alpha": 2000 } }

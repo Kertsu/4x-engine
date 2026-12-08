@@ -386,7 +386,7 @@ describe("colony flow against Postgres", () => {
         expect(home.marches[0].phase).toBe("done");
         expect(home.units["unit-a"]).toBe(3 - arrived.result.attackerLosses["unit-a"]);
         expect(home.resources.alpha.amount).toBeGreaterThanOrEqual(before + 300);
-        expect(home.items).toEqual({ "crate-alpha": 1 });
+        expect(home.items).toEqual({ "crate-alpha": 1, "speedup-1m": 1 });
         const use = (itemId: string) =>
             app.inject({
                 method: "POST",
@@ -396,12 +396,44 @@ describe("colony flow against Postgres", () => {
             });
         const used = await use("crate-alpha");
         expect(used.statusCode).toBe(200);
-        expect(used.json().items).toEqual({ "crate-alpha": 0 });
+        expect(used.json().items).toEqual({ "crate-alpha": 0, "speedup-1m": 1 });
         expect((await use("crate-alpha")).json().error).toBe("INSUFFICIENT_ITEMS");
         expect((await use("nope")).statusCode).toBe(400);
 
         advanceTo(depleted.respawnsAt);
         expect(await spawn1(headers)).toMatchObject({ up: true, respawnsAt: null });
+    });
+
+    it("wins a speed-up and uses it to finish a build early", async () => {
+        const { headers, id, march, get } = await armedColony();
+        await untilSpawn1Up(headers);
+        const m = (await march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
+        advanceTo(m.returnsAt);
+        expect((await get()).items).toMatchObject({ "speedup-1m": 1 });
+
+        // alpha-producer level 2 takes 60 s.
+        const build = await app.inject({
+            method: "POST",
+            url: `/colonies/${id}/builds`,
+            headers,
+            payload: { buildingId: "alpha-producer" },
+        });
+        expect(build.json().buildQueue).toHaveLength(1);
+        clock.advance(10);
+        const use = (payload: object) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${id}/items/speedup-1m/use`,
+                headers,
+                payload,
+            });
+        expect((await use({})).json().error).toBe("INVALID_TARGET");
+        const sped = await use({ target: { queue: "build", index: 0 } });
+        expect(sped.statusCode).toBe(200);
+        expect(sped.json().buildQueue).toEqual([]);
+        expect(sped.json().buildings["alpha-producer"]).toBe(2);
+        expect(sped.json().items["speedup-1m"]).toBe(0);
+        expect((await get()).buildings["alpha-producer"]).toBe(2);
     });
 
     it("recalls a march so it never reaches its spawn", async () => {
