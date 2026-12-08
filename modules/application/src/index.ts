@@ -16,6 +16,7 @@ import {
     startTraining,
     startUpgrade,
     useItem,
+    chooseRole,
     activePerks,
     perkGrants,
     type Army,
@@ -45,6 +46,8 @@ export type ColonyView = {
     /** The colony's anchor (top-left) tile; it covers `size` × `size` tiles from there. */
     position: Tile;
     size: number;
+    /** The role (account class) picked, or null. */
+    role: string | null;
     resources: Record<string, { amount: number; cap: number; perHour: number }>;
     buildings: Record<string, number>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
@@ -94,6 +97,7 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
         asOf: c.resourcesAt.toISOString(),
         position: c.position,
         size: pack.map.colonySize,
+        role: c.role,
         resources: mapValues(c.resources, (amount, rid) => ({
             amount: Math.floor(amount),
             cap: caps[rid] ?? 0,
@@ -323,6 +327,20 @@ export class UseItem {
     }
 }
 
+export class ChooseRole {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, roleId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const now = this.d.clock.now();
+            const next = chooseRole(this.d.pack, await settleAt(this.d, r, c, now), roleId, now);
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 /** A colony's inbox as a client sees it, newest first. */
 export type ReportsView = {
     reports: {
@@ -418,6 +436,7 @@ export function createServices(d: Deps) {
         startMarch: new StartMarch(d),
         recallMarch: new RecallMarch(d),
         useItem: new UseItem(d),
+        chooseRole: new ChooseRole(d),
         getReports: new GetReports(d),
         markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),

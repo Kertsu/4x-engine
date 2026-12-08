@@ -78,6 +78,13 @@
       "when": 1796744835329,
       "tag": "20261208154715_add_perks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796748005432,
+      "tag": "20261208164005_add_colony_role",
+      "breakpoints": true
     }
   ]
 }

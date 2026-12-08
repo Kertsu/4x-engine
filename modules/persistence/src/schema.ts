@@ -37,6 +37,7 @@ export const colonies = pgTable(
             .$type<{ itemId: string; startedAt: string; endsAt: string }[]>()
             .notNull()
             .default([]),
+        role: text("role"),
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),

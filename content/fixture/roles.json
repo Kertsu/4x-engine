@@ -1,0 +1,11 @@
+[
+    {
+        "id": "role-a",
+        "grants": { "marches": 1 },
+        "modifiers": [{ "stat": "atk", "percent": 50, "when": "attacking" }]
+    },
+    {
+        "id": "role-b",
+        "modifiers": [{ "stat": "def", "percent": 100, "when": "defending" }]
+    }
+]
