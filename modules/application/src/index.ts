@@ -15,6 +15,7 @@ import {
     startResearch,
     startTraining,
     startUpgrade,
+    useItem,
     type Army,
     type Authenticator,
     type Clock,
@@ -24,6 +25,7 @@ import {
     type Repositories,
     type Tile,
     type UnitOfWork,
+    type UseItemOptions,
 } from "@4x-engine/core";
 import { mapValues } from "es-toolkit";
 
@@ -50,6 +52,8 @@ export type ColonyView = {
     /** Finished research levels by research id. */
     research: Record<string, number>;
     researchQueue: { researchId: string; targetLevel: number; startedAt: string; endsAt: string }[];
+    /** Inventory: `{ itemId: count }`. */
+    items: Record<string, number>;
     /** How many jobs each queue may run at once, from grants; `training` is per training building. */
     queueLimits: { build: number; training: number; research: number };
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
@@ -110,6 +114,7 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             targetLevel: j.targetLevel,
             ...times(j),
         })),
+        items: c.items,
         queueLimits: {
             build: grants.buildQueues,
             training: grants.trainingQueues,
@@ -293,6 +298,26 @@ export class RecallMarch {
     }
 }
 
+export class UseItem {
+    constructor(private d: Deps) {}
+    execute(
+        accountId: string,
+        colonyId: string,
+        itemId: string,
+        use: UseItemOptions
+    ): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = useItem(this.d.pack, settled, itemId, now, use);
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 /** A colony's inbox as a client sees it, newest first. */
 export type ReportsView = {
     reports: {
@@ -387,6 +412,7 @@ export function createServices(d: Deps) {
         startResearch: new StartResearch(d),
         startMarch: new StartMarch(d),
         recallMarch: new RecallMarch(d),
+        useItem: new UseItem(d),
         getReports: new GetReports(d),
         markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),

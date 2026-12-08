@@ -25,6 +25,7 @@ const files = {
     buildings: load("buildings.json"),
     units: load("units.json"),
     encounters: load("encounters.json"),
+    items: load("items.json"),
     research: load("research.json"),
     map: { ...load("map.json"), colonySize: 1 },
 };

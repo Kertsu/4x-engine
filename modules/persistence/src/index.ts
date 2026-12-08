@@ -74,6 +74,7 @@ function toRow(c: Omit<Colony, Children>): ColonyRow {
         version: c.version,
         units: c.units,
         research: c.research,
+        items: c.items,
     };
 }
 
@@ -88,6 +89,7 @@ function fromRow(r: ColonyRow): Omit<Colony, Children> {
         version: r.version,
         units: r.units,
         research: r.research,
+        items: r.items,
     };
 }
 
