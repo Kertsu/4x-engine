@@ -3,6 +3,7 @@ import { mapValues } from "es-toolkit";
 import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
+import { carryCapacity, GatherErrors, replayNode, type NodeArrival } from "./gather.js";
 import {
     colonyCentre,
     type MarchResult,
@@ -90,7 +91,9 @@ export type ResearchJob = {
  * Units sent to a spawn or to another colony. The fight happens at arrivesAt; survivors come home
  * at returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around.
  * A march has either `spawnId` (with `encounterId` and `level` copied from the spawn when it is
- * sent) or `targetColonyId`; `target` is the spawn's tile or the colony's anchor tile.
+ * sent), `targetColonyId` or `nodeId`; `target` is the spawn's or node's tile or the colony's
+ * anchor tile. A march on a node has no result while it gathers, and its returnsAt is an estimate
+ * until it leaves the node (see replayNode).
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
  * reward, on a win) have been added back to the colony.
  */
@@ -100,16 +103,21 @@ export type March = {
     encounterId: string | null;
     level: number | null;
     targetColonyId: string | null;
+    nodeId: string | null;
     target: Tile;
     army: Army;
     /** The attacker's modifiers when the march was sent; its fight uses these, not later ones. */
     modifiers: CombatModifier[];
+    /** A node march's snapshot for its arrival row (see NodeArrival); null for other marches. */
+    gather: GatherSnapshot | null;
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
     result: MarchResult | null;
     returned: boolean;
 };
+
+export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | "recalledAt">;
 
 /**
  * One entry in a colony's inbox. `type` is a generic string such as `march.fought`; `payload` is
@@ -375,6 +383,20 @@ const replaceMarch = (c: Colony, m: March): Colony => ({
     marches: c.marches.map((x) => (x.id === m.id ? m : x)),
 });
 
+/** A node march's arrival row. */
+export const nodeArrivalOf = (colonyId: string, m: March): NodeArrival => ({
+    nodeId: m.nodeId!,
+    marchId: m.id,
+    colonyId,
+    arrivesAt: m.arrivesAt,
+    army: m.army,
+    modifiers: m.modifiers,
+    ...m.gather!,
+});
+
+/** Whether a march is on its node now: arrived, not yet left, not recalled before arriving. */
+const gathering = (m: March, now: Date) => m.nodeId !== null && !m.result && m.arrivesAt <= now;
+
 /** A spawn march's arrival row. */
 export const arrivalOf = (m: March): SpawnArrival => ({
     spawnId: m.spawnId!,
@@ -441,8 +463,14 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
         throw new Error(`march ${m.id} returns without a result`);
     }
     const units = { ...c.units };
+    const losses =
+        result.outcome === "fought"
+            ? result.attackerLosses
+            : result.outcome === "gathered"
+              ? result.losses
+              : {};
     for (const [uid, count] of Object.entries(m.army)) {
-        const lost = result.outcome === "fought" ? (result.attackerLosses[uid] ?? 0) : 0;
+        const lost = losses[uid] ?? 0;
         const survivors = count - lost;
         if (survivors > 0) {
             units[uid] = (units[uid] ?? 0) + survivors;
@@ -451,7 +479,8 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const won = result.outcome === "fought" && result.winner === "attacker";
     const level = won ? encounterLevel(pack, m) : undefined;
     const loot = won && result.outcome === "fought" ? (result.loot ?? {}) : {};
-    const { resources, added } = addCapped(pack, c, level?.reward ?? loot);
+    const gathered = result.outcome === "gathered" ? result.gathered : {};
+    const { resources, added } = addCapped(pack, c, level?.reward ?? { ...loot, ...gathered });
     const wonItems = level?.items ?? {};
     const items = addItems(c.items, wonItems);
     const reward = Object.keys(wonItems).length > 0 ? { ...added, items: wonItems } : added;
@@ -465,6 +494,7 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             encounterId: m.encounterId,
             level: m.level,
             targetColonyId: m.targetColonyId,
+            nodeId: m.nodeId,
             result,
             reward,
         },
@@ -538,12 +568,49 @@ function landed(c: Colony, a: IncomingAttack, result: MarchResult, lost: Amounts
     };
 }
 
+/**
+ * A node march that has arrived: replays its node to `now` (see replayNode). If it has left, its
+ * result is final and its return is due one leg later; if it is still there, its returnsAt is
+ * updated to the current estimate.
+ */
+function nodeCompletions(
+    pack: ContentPack,
+    c: Colony,
+    m: March,
+    now: Date,
+    others: NodeArrival[]
+): Completion[] {
+    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication.
+    const own = c.marches
+        .filter((x) => x.nodeId !== null && x.result?.outcome !== "recalled")
+        .map((x) => nodeArrivalOf(c.id, x));
+    const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
+    const leg = m.arrivesAt.getTime() - m.startedAt.getTime();
+    const visit = state.visits.get(m.id);
+    if (!visit) {
+        const departsAt = state.occupant?.marchId === m.id ? state.occupant.departsAt : now;
+        const returnsAt = new Date(departsAt.getTime() + leg);
+        return [{ at: m.arrivesAt, apply: (x) => replaceMarch(x, { ...m, returnsAt }) }];
+    }
+    const left = {
+        ...m,
+        result: visit.result,
+        returnsAt: new Date(visit.departsAt.getTime() + leg),
+    };
+    const due: Completion[] = [{ at: visit.departsAt, apply: (x) => replaceMarch(x, left) }];
+    if (left.returnsAt <= now) {
+        due.push({ at: left.returnsAt, apply: (x) => marchReturns(pack, x, m.id) });
+    }
+    return due;
+}
+
 function dueCompletions(
     pack: ContentPack,
     c: Colony,
     now: Date,
     arrivals: SpawnArrival[],
-    attacks: ReadonlyMap<string, MarchResult>
+    attacks: ReadonlyMap<string, MarchResult>,
+    nodeArrivals: NodeArrival[] | undefined
 ): Completion[] {
     const due: Completion[] = [];
     for (const build of c.buildQueue.filter((j) => j.endsAt <= now)) {
@@ -581,6 +648,12 @@ function dueCompletions(
         });
     }
     for (const m of c.marches) {
+        if (m.nodeId !== null && !m.result && m.arrivesAt <= now) {
+            if (nodeArrivals) {
+                due.push(...nodeCompletions(pack, c, m, now, nodeArrivals));
+            }
+            continue;
+        }
         if (!m.result && m.arrivesAt <= now) {
             if (m.spawnId !== null) {
                 due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, arrivals) });
@@ -618,16 +691,21 @@ function dueCompletions(
  * `attacks` holds the results of this colony's marches on other colonies, by march id: they
  * depend on the target's state, so the caller works them out (see settleWith). A march on a
  * colony without one stays unresolved; one whose return is due must have one.
+ *
+ * `nodeArrivals` are every arrival, up to `now`, at the nodes this colony's marches gather from.
+ * Without them, marches that have reached a node are left as they are, so re-settling a colony
+ * that was settled with them never undoes their progress.
  */
 export function settle(
     pack: ContentPack,
     colony: Colony,
     now: Date,
     arrivals: SpawnArrival[] = [],
-    attacks: ReadonlyMap<string, MarchResult> = new Map()
+    attacks: ReadonlyMap<string, MarchResult> = new Map(),
+    nodeArrivals?: NodeArrival[]
 ): Colony {
     let c = colony;
-    for (const job of dueCompletions(pack, colony, now, arrivals, attacks)) {
+    for (const job of dueCompletions(pack, colony, now, arrivals, attacks, nodeArrivals)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     c = now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -810,10 +888,16 @@ export function startResearch(
     };
 }
 
-export type MarchPhase = "outbound" | "returning" | "done";
+export type MarchPhase = "outbound" | "gathering" | "returning" | "done";
 
 export function marchPhase(m: March, now: Date): MarchPhase {
-    return now < m.arrivesAt ? "outbound" : now < m.returnsAt ? "returning" : "done";
+    if (now < m.arrivesAt) {
+        return "outbound";
+    }
+    if (gathering(m, now)) {
+        return "gathering";
+    }
+    return now < m.returnsAt ? "returning" : "done";
 }
 
 /** Current levels of finished research, like levelDefs for buildings. */
@@ -878,15 +962,6 @@ export const roleLoadPercent = (pack: ContentPack, c: { role?: string | null }) 
     (roleOf(pack, c)?.effects ?? [])
         .filter((e) => e.type === "load")
         .reduce((sum, e) => sum + e.percent, 0);
-
-/** What an army can carry: Σ count × the unit's `load`, × (1 + percent / 100). */
-export function carryCapacity(pack: ContentPack, army: Army, percent = 0): number {
-    const base = Object.entries(army).reduce(
-        (sum, [uid, n]) => sum + n * (pack.units.find((u) => u.id === uid)?.stats?.load ?? 0),
-        0
-    );
-    return Math.max(0, base * (1 + percent / 100));
-}
 
 /**
  * Picks the colony's role. A role is chosen once: switching is not supported yet
@@ -1027,6 +1102,8 @@ export function startMarch(
             encounterId: spawn.encounterId,
             level: spawn.level,
             targetColonyId: null,
+            nodeId: null,
+            gather: null,
             target: { x: spawn.x, y: spawn.y },
         },
         army,
@@ -1068,6 +1145,8 @@ export function startAttack(
             encounterId: null,
             level: null,
             targetColonyId: target.id,
+            nodeId: null,
+            gather: null,
             target: target.position,
         },
         army,
@@ -1087,9 +1166,46 @@ export const attackOf = (pack: ContentPack, attacker: Colony, march: March): Inc
     result: null,
 });
 
+/**
+ * Sends units from a settled colony to gather at a resource node, like startMarch. The march
+ * carries the role's `load` percent with it. The caller records `nodeArrivalOf` for it.
+ */
+export function startGather(
+    pack: ContentPack,
+    colony: Colony,
+    march: { id: string; nodeId: string },
+    army: Army,
+    now: Date
+): Colony {
+    const node = pack.map.nodes.find((n) => n.id === march.nodeId);
+    if (!node) {
+        throw GatherErrors.UNKNOWN_NODE(`unknown node "${march.nodeId}"`);
+    }
+    return launch(
+        pack,
+        colony,
+        {
+            id: march.id,
+            spawnId: null,
+            encounterId: null,
+            level: null,
+            targetColonyId: null,
+            nodeId: node.id,
+            gather: {
+                loadPercent: roleLoadPercent(pack, colony),
+                speedPercent: 0,
+                recalledAt: null,
+            },
+            target: { x: node.x, y: node.y },
+        },
+        army,
+        now
+    );
+}
+
 type MarchTarget = Pick<
     March,
-    "id" | "spawnId" | "encounterId" | "level" | "targetColonyId" | "target"
+    "id" | "spawnId" | "encounterId" | "level" | "targetColonyId" | "nodeId" | "gather" | "target"
 >;
 
 function launch(
@@ -1158,21 +1274,37 @@ export type RecallMode = "walk" | "instant";
  * - `instant`: the march is home now, outbound or already returning. An outbound march becomes
  *   `recalled` as with `walk`; a returning one keeps its result. The hook for a future teleport.
  *
+ * A march gathering at a node leaves it now with what it has gathered and walks home one leg
+ * (`instant`: is home now); `nodeArrivals` must hold every arrival at its node up to now, and the
+ * caller records `recalledAt` on its arrival row.
+ *
  * Throws NOT_FOUND for an unknown march, and MARCH_NOT_RECALLABLE for one already home, or for
- * `walk` once the march has arrived. The caller must forget the march's spawn arrival when the
- * result becomes `recalled`.
+ * `walk` once the march has arrived (except while it gathers). The caller must forget the march's
+ * spawn or node arrival when the result becomes `recalled`.
  */
 export function recallMarch(
     pack: ContentPack,
     colony: Colony,
     marchId: string,
     now: Date,
-    mode: RecallMode
+    mode: RecallMode,
+    nodeArrivals: NodeArrival[] = []
 ): Colony {
     const c = settle(pack, colony, now);
     const m = c.marches.find((x) => x.id === marchId);
     if (!m) {
         throw CommonErrors.NOT_FOUND("march not found");
+    }
+    if (gathering(m, now)) {
+        const left = settle(
+            pack,
+            replaceMarch(c, { ...m, gather: { ...m.gather!, recalledAt: now } }),
+            now,
+            [],
+            new Map(),
+            nodeArrivals
+        );
+        return mode === "walk" ? left : recallMarch(pack, left, marchId, now, "instant");
     }
     if (m.returned || (mode === "walk" && m.result)) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();

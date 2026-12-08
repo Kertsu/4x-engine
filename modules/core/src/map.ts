@@ -15,7 +15,14 @@ export type MarchResult =
     /** `loot`: what a march that beat a colony's garrison takes from it (colony targets only). */
     | ({ outcome: "fought"; loot?: Record<string, number> } & CombatResult)
     | { outcome: "no-target" }
-    | { outcome: "recalled" };
+    | { outcome: "recalled" }
+    /**
+     * A march that held a resource node: what it carried home and the units it lost defending the
+     * node. A march driven off the node by another one carries nothing.
+     */
+    | { outcome: "gathered"; gathered: Record<string, number>; losses: Record<string, number> }
+    /** The node was held by an allied march, so this one came home without a fight. */
+    | { outcome: "occupied" };
 
 /** A march due at a spawn. Spawn state is a pure function of every arrival at it. */
 export type SpawnArrival = {

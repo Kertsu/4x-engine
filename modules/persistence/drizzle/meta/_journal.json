@@ -99,6 +99,13 @@
       "when": 1796748339066,
       "tag": "20261208164539_add_colony_attacks",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796750320906,
+      "tag": "20261208171840_add_gathering",
+      "breakpoints": true
     }
   ]
 }
