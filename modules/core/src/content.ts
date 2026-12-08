@@ -18,6 +18,8 @@ export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
     buildSeconds: z.number().int().nonnegative(),
     productionPerHour: amounts.default({}),
+    /** Settled building levels the colony must have before this level can be started. */
+    requires: z.array(z.object({ buildingId: id, level: z.number().int().positive() })).default([]),
     storage: amounts.default({}),
 });
 
@@ -73,6 +75,27 @@ export const ContentPackSchema = z
                         }
                     }
                 }
+            });
+        });
+        pack.buildings.forEach((b, i) => {
+            b.levels.forEach((lvl, j) => {
+                lvl.requires.forEach((req, k) => {
+                    const path = ["buildings", i, "levels", j, "requires", k];
+                    if (!buildingIds.has(req.buildingId)) {
+                        ctx.addIssue({
+                            code: "custom",
+                            path,
+                            message: `unknown building "${req.buildingId}"`,
+                        });
+                    } else if (req.buildingId === b.id && req.level >= j + 1) {
+                        ctx.addIssue({
+                            code: "custom",
+                            path,
+                            message:
+                                "a level cannot require its own building at that level or higher",
+                        });
+                    }
+                });
             });
         });
     });

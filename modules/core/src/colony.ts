@@ -9,6 +9,7 @@ export const ColonyErrors = defineErrors({
     MAX_LEVEL_REACHED: "conflict",
     QUEUE_BUSY: "conflict",
     INSUFFICIENT_RESOURCES: "conflict",
+    PREREQUISITE_NOT_MET: "conflict",
 });
 
 export type Amounts = Record<string, number>;
@@ -135,6 +136,13 @@ export function startUpgrade(
     const level = def.levels[targetLevel - 1];
     if (!level) {
         throw ColonyErrors.MAX_LEVEL_REACHED();
+    }
+    for (const req of level.requires) {
+        if ((c.buildings[req.buildingId] ?? 0) < req.level) {
+            throw ColonyErrors.PREREQUISITE_NOT_MET(
+                `requires ${req.buildingId} level ${req.level}`
+            );
+        }
     }
 
     const resources = { ...c.resources };
