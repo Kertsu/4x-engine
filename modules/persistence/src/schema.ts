@@ -30,6 +30,7 @@ export const colonies = pgTable(
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
         buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
+        research: jsonb("research").$type<Record<string, number>>().notNull().default({}),
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
@@ -97,8 +98,8 @@ export const reports = pgTable(
 );
 
 /**
- * Running build and training jobs; written as a set with their colony. `kind` is the
- * queue, `target` the building or unit id, and `amount` its target level or unit count.
+ * Running build, training and research jobs; written as a set with their colony. `kind` is the
+ * queue, `target` the building, unit or research id, and `amount` its target level or unit count.
  */
 export const queueJobs = pgTable(
     "queue_jobs",
@@ -106,7 +107,7 @@ export const queueJobs = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        kind: text("kind").$type<"build" | "training">().notNull(),
+        kind: text("kind").$type<"build" | "training" | "research">().notNull(),
         position: integer("position").notNull(),
         target: text("target").notNull(),
         amount: integer("amount").notNull(),

@@ -12,6 +12,7 @@ import {
     startMarch,
     recallMarch,
     markReportsRead,
+    startResearch,
     startTraining,
     startUpgrade,
     type Army,
@@ -46,8 +47,11 @@ export type ColonyView = {
     buildQueue: { buildingId: string; targetLevel: number; startedAt: string; endsAt: string }[];
     units: Record<string, number>;
     trainingQueue: { unitId: string; count: number; startedAt: string; endsAt: string }[];
+    /** Finished research levels by research id. */
+    research: Record<string, number>;
+    researchQueue: { researchId: string; targetLevel: number; startedAt: string; endsAt: string }[];
     /** How many jobs each queue may run at once, from grants; `training` is per training building. */
-    queueLimits: { build: number; training: number };
+    queueLimits: { build: number; training: number; research: number };
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
     marches: {
         id: string;
@@ -100,9 +104,16 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             count: j.count,
             ...times(j),
         })),
+        research: c.research,
+        researchQueue: c.researchQueue.map((j) => ({
+            researchId: j.researchId,
+            targetLevel: j.targetLevel,
+            ...times(j),
+        })),
         queueLimits: {
             build: grants.buildQueues,
             training: grants.trainingQueues,
+            research: grants.researchQueues,
         },
         marches: c.marches.map((m) => ({
             id: m.id,
@@ -223,6 +234,21 @@ export class StartTraining {
             const now = this.d.clock.now();
             const settled = await settleAt(this.d, r, c, now);
             const next = startTraining(this.d.pack, settled, unitId, count, now);
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
+export class StartResearch {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, researchId: string): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const now = this.d.clock.now();
+            const settled = await settleAt(this.d, r, c, now);
+            const next = startResearch(this.d.pack, settled, researchId, now);
             await r.colonies.update(next);
             return toView(this.d.pack, next);
         });
@@ -358,6 +384,7 @@ export function createServices(d: Deps) {
         getColony: new GetColony(d),
         startUpgrade: new StartUpgrade(d),
         startTraining: new StartTraining(d),
+        startResearch: new StartResearch(d),
         startMarch: new StartMarch(d),
         recallMarch: new RecallMarch(d),
         getReports: new GetReports(d),

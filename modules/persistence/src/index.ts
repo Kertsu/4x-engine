@@ -60,7 +60,7 @@ function uniqueViolation(e: unknown): string | null {
 type ColonyRow = typeof schema.colonies.$inferSelect;
 
 /** Parts of a colony stored in their own tables. */
-type Children = "marches" | "reports" | "buildQueue" | "trainingQueue";
+type Children = "marches" | "reports" | "buildQueue" | "trainingQueue" | "researchQueue";
 
 function toRow(c: Omit<Colony, Children>): ColonyRow {
     return {
@@ -73,6 +73,7 @@ function toRow(c: Omit<Colony, Children>): ColonyRow {
         buildings: c.buildings,
         version: c.version,
         units: c.units,
+        research: c.research,
     };
 }
 
@@ -86,6 +87,7 @@ function fromRow(r: ColonyRow): Omit<Colony, Children> {
         buildings: r.buildings,
         version: r.version,
         units: r.units,
+        research: r.research,
     };
 }
 
@@ -110,10 +112,20 @@ function jobRows(c: Colony): JobRow[] {
             "training",
             c.trainingQueue.map((j) => ({ target: j.unitId, amount: j.count, ...times(j) }))
         ),
+        ...rows(
+            "research",
+            c.researchQueue.map((j) => ({
+                target: j.researchId,
+                amount: j.targetLevel,
+                ...times(j),
+            }))
+        ),
     ];
 }
 
-function queuesFrom(rows: JobRow[]): Pick<Colony, "buildQueue" | "trainingQueue"> {
+function queuesFrom(
+    rows: JobRow[]
+): Pick<Colony, "buildQueue" | "trainingQueue" | "researchQueue"> {
     const of = (kind: JobRow["kind"]) => rows.filter((j) => j.kind === kind);
     return {
         buildQueue: of("build").map((j) => ({
@@ -124,6 +136,11 @@ function queuesFrom(rows: JobRow[]): Pick<Colony, "buildQueue" | "trainingQueue"
         trainingQueue: of("training").map((j) => ({
             unitId: j.target,
             count: j.amount,
+            ...times(j),
+        })),
+        researchQueue: of("research").map((j) => ({
+            researchId: j.target,
+            targetLevel: j.amount,
             ...times(j),
         })),
     };
