@@ -1,15 +1,15 @@
 import { mapValues } from "es-toolkit";
 
-import { CombatErrors, type Army, type CombatModifier } from "./combat.js";
+import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
 import {
     colonyCentre,
+    type MarchResult,
     placeColony,
     replaySpawn,
     travelSeconds,
     levelOf,
-    type MarchResult,
     type SpawnArrival,
     type Tile,
 } from "./map.js";
@@ -29,6 +29,7 @@ export const MarchErrors = defineErrors({
     MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
     MARCH_NOT_RECALLABLE: "conflict",
+    UNKNOWN_COLONY: "invalid",
 });
 
 export const TrainingErrors = defineErrors({
@@ -85,16 +86,19 @@ export type ResearchJob = {
 };
 
 /**
- * Units sent to a spawn on the map. The fight happens at arrivesAt; survivors come home at
- * returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around. `encounterId`, `level` and `target` are copied from the spawn when the march is sent.
+ * Units sent to a spawn or to another colony. The fight happens at arrivesAt; survivors come home
+ * at returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around.
+ * A march has either `spawnId` (with `encounterId` and `level` copied from the spawn when it is
+ * sent) or `targetColonyId`; `target` is the spawn's tile or the colony's anchor tile.
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
  * reward, on a win) have been added back to the colony.
  */
 export type March = {
     id: string;
-    spawnId: string;
-    encounterId: string;
-    level: number;
+    spawnId: string | null;
+    encounterId: string | null;
+    level: number | null;
+    targetColonyId: string | null;
     target: Tile;
     army: Army;
     /** The attacker's modifiers when the march was sent; its fight uses these, not later ones. */
@@ -120,6 +124,22 @@ export type Report = {
 
 /** Reports kept per colony; once past it, the oldest are dropped. */
 export const KEPT_REPORTS = 50;
+
+/**
+ * Another colony's march on its way to this one, recorded on this colony (the defender) when it
+ * is sent. `army`, `modifiers` and `loadPercent` are the attacker's, snapshotted then, so landing
+ * it never needs the attacker's state. `result` is null until a settle passes arrivesAt; the
+ * attacker's march gets the same result.
+ */
+export type IncomingAttack = {
+    marchId: string;
+    attackerColonyId: string;
+    arrivesAt: Date;
+    army: Army;
+    modifiers: CombatModifier[];
+    loadPercent: number;
+    result: MarchResult | null;
+};
 
 /** A perk item in use: its effect counts while startedAt ≤ now < endsAt. */
 export type Perk = { itemId: string; startedAt: Date; endsAt: Date };
@@ -158,6 +178,8 @@ export type Colony = {
     marches: March[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
     reports: Report[];
+    /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
+    incoming: IncomingAttack[];
     version: number;
 };
 
@@ -185,6 +207,7 @@ export function foundColony(
         formations: [],
         marches: [],
         reports: [],
+        incoming: [],
         version: 0,
     };
 }
@@ -208,6 +231,17 @@ export function capsFor(pack: ContentPack, buildings: Record<string, number>): A
         }
     }
     return caps;
+}
+
+/** Amounts an attacker can't take, from the current building levels. */
+export function protectedFor(pack: ContentPack, buildings: Record<string, number>): Amounts {
+    const out: Amounts = {};
+    for (const def of levelDefs(pack, buildings)) {
+        for (const [rid, n] of Object.entries(def.protected)) {
+            out[rid] = (out[rid] ?? 0) + n;
+        }
+    }
+    return out;
 }
 
 /**
@@ -328,6 +362,9 @@ function advance(pack: ContentPack, colony: Colony, to: Date): Colony {
 type Completion = { at: Date; apply: (c: Colony) => Colony };
 
 const encounterLevel = (pack: ContentPack, m: March) => {
+    if (m.spawnId === null) {
+        return undefined;
+    }
     const spawn = pack.map.spawns.find((s) => s.id === m.spawnId);
     return spawn && levelOf(pack, spawn);
 };
@@ -337,8 +374,9 @@ const replaceMarch = (c: Colony, m: March): Colony => ({
     marches: c.marches.map((x) => (x.id === m.id ? m : x)),
 });
 
+/** A spawn march's arrival row. */
 export const arrivalOf = (m: March): SpawnArrival => ({
-    spawnId: m.spawnId,
+    spawnId: m.spawnId!,
     marchId: m.id,
     arrivesAt: m.arrivesAt,
     army: m.army,
@@ -353,10 +391,12 @@ function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArr
     const m = c.marches.find((x) => x.id === id)!;
     // A recalled march never reaches its spawn, so it is not an arrival there.
     const all = [
-        ...c.marches.filter((x) => x.result?.outcome !== "recalled").map(arrivalOf),
+        ...c.marches
+            .filter((x) => x.spawnId !== null && x.result?.outcome !== "recalled")
+            .map(arrivalOf),
         ...others,
     ];
-    const result = replaySpawn(pack, m.spawnId, all, m.arrivesAt).results.get(m.id)!;
+    const result = replaySpawn(pack, m.spawnId!, all, m.arrivesAt).results.get(m.id)!;
     return replaceMarch(c, { ...m, result });
 }
 
@@ -394,7 +434,11 @@ export function addItems(items: Record<string, number>, counts: Record<string, n
  */
 function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     const m = c.marches.find((x) => x.id === id)!;
-    const result = m.result!;
+    const result = m.result;
+    if (!result) {
+        // settleWith resolves every attack a return needs; a plain settle must be given them.
+        throw new Error(`march ${m.id} returns without a result`);
+    }
     const units = { ...c.units };
     for (const [uid, count] of Object.entries(m.army)) {
         const lost = result.outcome === "fought" ? (result.attackerLosses[uid] ?? 0) : 0;
@@ -405,7 +449,8 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     }
     const won = result.outcome === "fought" && result.winner === "attacker";
     const level = won ? encounterLevel(pack, m) : undefined;
-    const { resources, added } = addCapped(pack, c, level?.reward ?? {});
+    const loot = won && result.outcome === "fought" ? (result.loot ?? {}) : {};
+    const { resources, added } = addCapped(pack, c, level?.reward ?? loot);
     const wonItems = level?.items ?? {};
     const items = addItems(c.items, wonItems);
     const reward = Object.keys(wonItems).length > 0 ? { ...added, items: wonItems } : added;
@@ -418,6 +463,7 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             spawnId: m.spawnId,
             encounterId: m.encounterId,
             level: m.level,
+            targetColonyId: m.targetColonyId,
             result,
             reward,
         },
@@ -427,11 +473,71 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
     return replaceMarch({ ...c, units, resources, items, reports }, { ...m, returned: true });
 }
 
+/** The modifiers the colony's units fight with at `now`: research, role and active perks. */
+export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): CombatModifier[] {
+    return [
+        ...researchModifiers(pack, c.research),
+        ...roleModifiers(pack, c),
+        ...perkEffects(pack, c, now).flatMap((e) => e.modifiers),
+    ];
+}
+
+/**
+ * Another colony's march lands, at its arrivesAt. It fights the garrison at that moment, with the
+ * defender's modifiers at that moment and the attacker's snapshotted ones. Garrison losses are
+ * permanent. If the attacker wins, its survivors take resources above the protected amounts, up to
+ * their carrying capacity, the same share of each. Files a `colony.attacked` report dated arrivesAt.
+ */
+function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
+    const a = c.incoming.find((x) => x.marchId === marchId)!;
+    const fight = resolveCombat(pack, a.army, garrison(pack, c, a.arrivesAt), {
+        attacker: a.modifiers,
+        defender: colonyModifiers(pack, c, a.arrivesAt),
+    });
+    const units = { ...c.units };
+    for (const [uid, n] of Object.entries(fight.defenderLosses)) {
+        units[uid] -= n;
+    }
+    const loot: Amounts = {};
+    const resources = { ...c.resources };
+    if (fight.winner === "attacker") {
+        const survivors = mapValues(a.army, (n, uid) => n - (fight.attackerLosses[uid] ?? 0));
+        const capacity = carryCapacity(pack, survivors, a.loadPercent);
+        const safe = protectedFor(pack, c.buildings);
+        const lootable = mapValues(resources, (n, rid) => Math.max(0, n - (safe[rid] ?? 0)));
+        const total = Object.values(lootable).reduce((x, y) => x + y, 0);
+        const share = total > 0 ? Math.min(1, capacity / total) : 0;
+        for (const [rid, n] of Object.entries(lootable)) {
+            const taken = Math.floor(n * share);
+            if (taken > 0) {
+                loot[rid] = taken;
+                resources[rid] -= taken;
+            }
+        }
+    }
+    const result: MarchResult = { outcome: "fought", ...fight, loot };
+    const report: Report = {
+        id: a.marchId,
+        type: "colony.attacked",
+        at: a.arrivesAt,
+        payload: { marchId: a.marchId, attackerColonyId: a.attackerColonyId, result, lost: loot },
+        read: false,
+    };
+    return {
+        ...c,
+        units,
+        resources,
+        reports: [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS),
+        incoming: c.incoming.map((x) => (x === a ? { ...a, result } : x)),
+    };
+}
+
 function dueCompletions(
     pack: ContentPack,
     c: Colony,
     now: Date,
-    arrivals: SpawnArrival[]
+    arrivals: SpawnArrival[],
+    attacks: ReadonlyMap<string, MarchResult>
 ): Completion[] {
     const due: Completion[] = [];
     for (const build of c.buildQueue.filter((j) => j.endsAt <= now)) {
@@ -470,11 +576,27 @@ function dueCompletions(
     }
     for (const m of c.marches) {
         if (!m.result && m.arrivesAt <= now) {
-            due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, arrivals) });
+            if (m.spawnId !== null) {
+                due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, arrivals) });
+            } else if (attacks.has(m.id)) {
+                const result = attacks.get(m.id)!;
+                due.push({ at: m.arrivesAt, apply: (x) => replaceMarch(x, { ...m, result }) });
+            }
         }
         if (!m.returned && m.returnsAt <= now) {
             due.push({ at: m.returnsAt, apply: (x) => marchReturns(pack, x, m.id) });
         }
+    }
+    // Attacks land after the colony's own changes due at the same moment, in arrival order
+    // (ties by march id), so every reader lands them in the same order. The sort is stable.
+    const landing = c.incoming
+        .filter((a) => !a.result && a.arrivesAt <= now)
+        .toSorted(
+            (a, b) =>
+                a.arrivesAt.getTime() - b.arrivesAt.getTime() || (a.marchId < b.marchId ? -1 : 1)
+        );
+    for (const a of landing) {
+        due.push({ at: a.arrivesAt, apply: (x) => attackLands(pack, x, a.marchId) });
     }
     return due.toSorted((a, b) => a.at.getTime() - b.at.getTime());
 }
@@ -486,15 +608,20 @@ function dueCompletions(
  * `arrivals` are other colonies' arrivals at the spawns this colony's marches target, up to
  * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
  * results; the colony's own marches are always included.
+ *
+ * `attacks` holds the results of this colony's marches on other colonies, by march id: they
+ * depend on the target's state, so the caller works them out (see settleWith). A march on a
+ * colony without one stays unresolved; one whose return is due must have one.
  */
 export function settle(
     pack: ContentPack,
     colony: Colony,
     now: Date,
-    arrivals: SpawnArrival[] = []
+    arrivals: SpawnArrival[] = [],
+    attacks: ReadonlyMap<string, MarchResult> = new Map()
 ): Colony {
     let c = colony;
-    for (const job of dueCompletions(pack, colony, now, arrivals)) {
+    for (const job of dueCompletions(pack, colony, now, arrivals, attacks)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     c = now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -879,11 +1006,85 @@ export function startMarch(
     now: Date
 ): Colony {
     const { id, spawnId } = march;
-    const c = settle(pack, colony, now);
     const spawn = pack.map.spawns.find((s) => s.id === spawnId);
     if (!spawn) {
         throw MarchErrors.UNKNOWN_SPAWN(`unknown spawn "${spawnId}"`);
     }
+    return launch(
+        pack,
+        colony,
+        {
+            id,
+            spawnId,
+            encounterId: spawn.encounterId,
+            level: spawn.level,
+            targetColonyId: null,
+            target: { x: spawn.x, y: spawn.y },
+        },
+        army,
+        now
+    );
+}
+
+/**
+ * Sends units from a settled colony to attack another colony, like startMarch. Travel is measured
+ * centre to centre. The caller records `attackOf` on the target. Throws UNKNOWN_COLONY for the
+ * colony itself.
+ */
+export function startAttack(
+    pack: ContentPack,
+    colony: Colony,
+    march: { id: string; target: Pick<Colony, "id" | "position"> },
+    army: Army,
+    now: Date
+): Colony {
+    const { id, target } = march;
+    if (target.id === colony.id) {
+        throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
+    }
+    return launch(
+        pack,
+        colony,
+        {
+            id,
+            spawnId: null,
+            encounterId: null,
+            level: null,
+            targetColonyId: target.id,
+            target: target.position,
+        },
+        army,
+        now,
+        colonyCentre(pack, target.position)
+    );
+}
+
+/** What the defender records when `march` (just sent by `attacker`) is on its way. */
+export const attackOf = (pack: ContentPack, attacker: Colony, march: March): IncomingAttack => ({
+    marchId: march.id,
+    attackerColonyId: attacker.id,
+    arrivesAt: march.arrivesAt,
+    army: march.army,
+    modifiers: march.modifiers,
+    loadPercent: roleLoadPercent(pack, attacker),
+    result: null,
+});
+
+type MarchTarget = Pick<
+    March,
+    "id" | "spawnId" | "encounterId" | "level" | "targetColonyId" | "target"
+>;
+
+function launch(
+    pack: ContentPack,
+    colony: Colony,
+    to: MarchTarget,
+    army: Army,
+    now: Date,
+    /** Where travel is measured to, if not `to.target`: a colony's centre. */
+    aim: Tile = to.target
+): Colony {
+    const c = settle(pack, colony, now);
     const entries = Object.entries(army);
     if (entries.length === 0) {
         throw CombatErrors.INVALID_COUNT("a march needs at least one unit");
@@ -909,25 +1110,16 @@ export function startMarch(
     const dropped = new Set(
         returned.slice(0, Math.max(0, returned.length - KEPT_RETURNED_MARCHES + 1)).map((m) => m.id)
     );
-    const target = { x: spawn.x, y: spawn.y };
-    const leg = travelSeconds(pack, colonyCentre(pack, c.position), target) * 1000;
+    const leg = travelSeconds(pack, colonyCentre(pack, c.position), aim) * 1000;
     return {
         ...c,
         units,
         marches: [
             ...c.marches.filter((m) => !dropped.has(m.id)),
             {
-                id,
-                spawnId,
-                encounterId: spawn.encounterId,
-                level: spawn.level,
-                target,
+                ...to,
                 army: { ...army },
-                modifiers: [
-                    ...researchModifiers(pack, c.research),
-                    ...roleModifiers(pack, c),
-                    ...perkEffects(pack, c, now).flatMap((e) => e.modifiers),
-                ],
+                modifiers: colonyModifiers(pack, c, now),
                 startedAt: now,
                 arrivesAt: new Date(now.getTime() + leg),
                 returnsAt: new Date(now.getTime() + 2 * leg),

@@ -7,12 +7,15 @@ import {
     type AccountRepository,
     type Colony,
     type ColonyRepository,
+    type AttackRepository,
+    type IncomingAttack,
+    type MarchResult,
     type Repositories,
     type SpawnArrival,
     type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -60,7 +63,13 @@ function uniqueViolation(e: unknown): string | null {
 type ColonyRow = typeof schema.colonies.$inferSelect;
 
 /** Parts of a colony stored in their own tables. */
-type Children = "marches" | "reports" | "buildQueue" | "trainingQueue" | "researchQueue";
+type Children =
+    | "marches"
+    | "reports"
+    | "buildQueue"
+    | "trainingQueue"
+    | "researchQueue"
+    | "incoming";
 
 function toRow(c: Omit<Colony, Children>): ColonyRow {
     return {
@@ -185,6 +194,15 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.queueJobs)
             .where(eq(schema.queueJobs.colonyId, row.id))
             .orderBy(asc(schema.queueJobs.position));
+        const attacks = await this.db
+            .select()
+            .from(schema.colonyAttacks)
+            .where(
+                and(
+                    eq(schema.colonyAttacks.defenderColonyId, row.id),
+                    isNull(schema.colonyAttacks.result)
+                )
+            );
         return {
             ...fromRow(row),
             ...queuesFrom(jobs),
@@ -193,6 +211,7 @@ export class PgColonyRepository implements ColonyRepository {
                 spawnId: m.spawnId,
                 encounterId: m.encounterId,
                 level: m.level,
+                targetColonyId: m.targetColonyId,
                 target: { x: m.targetX, y: m.targetY },
                 army: m.army,
                 modifiers: m.modifiers,
@@ -208,6 +227,15 @@ export class PgColonyRepository implements ColonyRepository {
                 at: r.at,
                 payload: r.payload,
                 read: r.read,
+            })),
+            incoming: attacks.map((a) => ({
+                marchId: a.marchId,
+                attackerColonyId: a.attackerColonyId,
+                arrivesAt: a.arrivesAt,
+                army: a.army,
+                modifiers: a.modifiers,
+                loadPercent: a.loadPercent,
+                result: a.result,
             })),
         };
     }
@@ -242,7 +270,22 @@ export class PgColonyRepository implements ColonyRepository {
             await this.db.insert(schema.queueJobs).values(rows);
         }
     }
+    /** Stores the result of each attack this colony's settle has landed; set once, never changed. */
+    private async saveLanded(c: Colony) {
+        for (const a of c.incoming.filter((x) => x.result)) {
+            await this.db
+                .update(schema.colonyAttacks)
+                .set({ result: a.result })
+                .where(
+                    and(
+                        eq(schema.colonyAttacks.marchId, a.marchId),
+                        isNull(schema.colonyAttacks.result)
+                    )
+                );
+        }
+    }
     private async saveChildren(c: Colony) {
+        await this.saveLanded(c);
         await this.saveMarches(c);
         await this.saveReports(c);
         await this.saveJobs(c);
@@ -289,7 +332,9 @@ export class PgColonyRepository implements ColonyRepository {
         await this.saveChildren(c);
     }
     positions() {
-        return this.db.select({ x: schema.colonies.x, y: schema.colonies.y }).from(schema.colonies);
+        return this.db
+            .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
+            .from(schema.colonies);
     }
 }
 
@@ -313,6 +358,31 @@ export class PgSpawnRepository implements SpawnRepository {
     }
 }
 
+export class PgAttackRepository implements AttackRepository {
+    constructor(private db: Executor) {}
+    async add(defenderColonyId: string, a: IncomingAttack) {
+        await this.db.insert(schema.colonyAttacks).values({
+            marchId: a.marchId,
+            defenderColonyId,
+            attackerColonyId: a.attackerColonyId,
+            arrivesAt: a.arrivesAt,
+            army: a.army,
+            modifiers: a.modifiers,
+            loadPercent: a.loadPercent,
+        });
+    }
+    async remove(marchId: string) {
+        await this.db.delete(schema.colonyAttacks).where(eq(schema.colonyAttacks.marchId, marchId));
+    }
+    async result(marchId: string): Promise<MarchResult | null> {
+        const [row] = await this.db
+            .select({ result: schema.colonyAttacks.result })
+            .from(schema.colonyAttacks)
+            .where(eq(schema.colonyAttacks.marchId, marchId));
+        return row?.result ?? null;
+    }
+}
+
 export class PgUnitOfWork implements UnitOfWork {
     constructor(private db: Db) {}
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
@@ -321,6 +391,7 @@ export class PgUnitOfWork implements UnitOfWork {
                 accounts: new PgAccountRepository(tx),
                 colonies: new PgColonyRepository(tx),
                 spawns: new PgSpawnRepository(tx),
+                attacks: new PgAttackRepository(tx),
             })
         );
     }

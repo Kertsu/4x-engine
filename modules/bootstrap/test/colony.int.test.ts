@@ -550,6 +550,58 @@ describe("colony flow against Postgres", () => {
         expect((await c.get()).formations[0].defends).toBe(true);
     });
 
+    it("attacks another colony: the garrison fights and loot comes home", async () => {
+        const attacker = await armedColony();
+        const defender = await armedColony();
+        await app.inject({
+            method: "PUT",
+            url: `/colonies/${defender.id}/formations/0`,
+            headers: defender.headers,
+            payload: { army: { "unit-a": 1 }, defends: true },
+        });
+        const map = await getMap(attacker.headers);
+        expect(map.colonies).toContainEqual({ id: defender.id, ...defender.position });
+
+        const sent = await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } });
+        expect(sent.statusCode).toBe(201);
+        const m = sent.json().marches.at(-1);
+        expect(m).toMatchObject({ targetColonyId: defender.id, spawnId: null });
+        expect((await defender.get()).incoming).toEqual([
+            { marchId: m.id, attackerColonyId: attacker.id, arrivesAt: m.arrivesAt },
+        ]);
+        const before = await defender.get();
+
+        // The attacker reads first: its result comes from replaying the defender.
+        advanceTo(m.arrivesAt);
+        const result = (await attacker.get()).marches.at(-1).result;
+        expect(result).toMatchObject({ outcome: "fought", winner: "attacker" });
+        expect(result.defenderLosses).toEqual({ "unit-a": 1 });
+        const survivors = 3 - (result.attackerLosses["unit-a"] ?? 0);
+        const looted: number[] = Object.values(result.loot);
+        expect(looted.reduce((x, y) => x + y, 0)).toBeLessThanOrEqual(survivors * 100);
+        expect(looted.reduce((x, y) => x + y, 0)).toBeGreaterThan(0);
+
+        const [attacked] = await inbox(defender);
+        expect(attacked).toMatchObject({
+            id: m.id,
+            type: "colony.attacked",
+            at: m.arrivesAt,
+            payload: { attackerColonyId: attacker.id, result, lost: result.loot },
+        });
+        const hit = await defender.get();
+        expect(hit.units).toEqual({ "unit-a": 2 });
+        expect(hit.incoming).toEqual([]);
+        expect(hit.resources.beta.amount).toBe(before.resources.beta.amount - result.loot.beta);
+
+        advanceTo(m.returnsAt);
+        const [fought] = await inbox(attacker);
+        expect(fought).toMatchObject({
+            type: "march.fought",
+            payload: { targetColonyId: defender.id, result, reward: result.loot },
+        });
+        expect((await attacker.get()).units).toEqual({ "unit-a": survivors });
+    });
+
     it("requires auth and hides other accounts' colonies", async () => {
         const owner = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers: owner })).json()

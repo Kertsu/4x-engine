@@ -55,6 +55,9 @@
                 "trainCapacity": 5,
                 "grants": {
                     "marchSize": 3
+                },
+                "protected": {
+                    "alpha": 200
                 }
             }
         ]
