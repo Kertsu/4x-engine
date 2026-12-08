@@ -71,6 +71,9 @@ importers:
       '@4x-engine/persistence':
         specifier: workspace:*
         version: link:../persistence
+      fastify:
+        specifier: ^5.12.8
+        version: 5.12.8
     devDependencies:
       '@testcontainers/postgresql':
         specifier: ^12.2.2

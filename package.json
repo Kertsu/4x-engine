@@ -3,7 +3,7 @@
     "private": true,
     "scripts": {
         "build": "tsc -b",
-        "test": "pnpm -r test",
+        "test": "tsc -b && pnpm -r test",
         "lint": "oxlint --type-aware --deny-warnings",
         "fmt": "oxfmt",
         "check": "oxfmt --check && oxlint --type-aware --deny-warnings && tsc -b"
