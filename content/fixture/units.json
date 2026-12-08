@@ -1,15 +1,35 @@
 [
     {
         "id": "unit-a",
-        "trainCost": { "alpha": 50, "beta": 20 },
+        "trainCost": {
+            "alpha": 50,
+            "beta": 20
+        },
         "trainSeconds": 30,
-        "trainedIn": "storehouse"
+        "trainedIn": "storehouse",
+        "stats": {
+            "hp": 10,
+            "atk": 4,
+            "def": 0
+        }
     },
     {
         "id": "unit-b",
-        "trainCost": { "beta": 100 },
+        "trainCost": {
+            "beta": 100
+        },
         "trainSeconds": 60,
         "trainedIn": "storehouse",
-        "requires": [{ "buildingId": "processor", "level": 1 }]
+        "requires": [
+            {
+                "buildingId": "processor",
+                "level": 1
+            }
+        ],
+        "stats": {
+            "hp": 30,
+            "atk": 6,
+            "def": 50
+        }
     }
 ]
