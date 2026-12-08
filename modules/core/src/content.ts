@@ -6,6 +6,8 @@ export const ContentErrors = defineErrors({ INVALID_CONTENT_PACK: "internal" });
 
 const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
 const amounts = z.record(id, z.number().nonnegative());
+/** Items spent with `cost`, `{ itemId: count }`. */
+const itemCost = z.record(id, z.number().int().positive()).default({});
 
 export const ResourceDefSchema = z.object({
     id,
@@ -61,6 +63,7 @@ const researchRequires = z
 /** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
 export const ResearchLevelSchema = z.object({
     cost: amounts.default({}),
+    itemCost,
     researchSeconds: z.number().int().nonnegative(),
     requires: researchRequires,
     /** Capacities this level grants while it is the research's current level. */
@@ -79,6 +82,7 @@ export const ResearchDefSchema = z.object({
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
 export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
+    itemCost,
     buildSeconds: z.number().int().nonnegative(),
     productionPerHour: amounts.default({}),
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
@@ -108,6 +112,8 @@ export const UnitDefSchema = z.object({
     id,
     /** Cost of one unit; training `count` units costs `count` times this. */
     trainCost: amounts.default({}),
+    /** Items per unit, spent with trainCost. */
+    itemCost,
     /** Seconds per unit; a job of `count` units takes `count` times this. */
     trainSeconds: z.number().int().positive(),
     /** Building that must be at level 1 or higher to train this unit. */
@@ -399,6 +405,24 @@ export const ContentPackSchema = z
                 });
             }
         });
+        const checkItemCost = (cost: Record<string, number>, path: (string | number)[]) => {
+            for (const iid of Object.keys(cost)) {
+                if (!itemIds.has(iid)) {
+                    ctx.addIssue({
+                        code: "custom",
+                        path: [...path, "itemCost", iid],
+                        message: `unknown item "${iid}"`,
+                    });
+                }
+            }
+        };
+        pack.buildings.forEach((b, i) =>
+            b.levels.forEach((l, j) => checkItemCost(l.itemCost, ["buildings", i, "levels", j]))
+        );
+        pack.research.forEach((r, i) =>
+            r.levels.forEach((l, j) => checkItemCost(l.itemCost, ["research", i, "levels", j]))
+        );
+        pack.units.forEach((u, i) => checkItemCost(u.itemCost, ["units", i]));
         const encounterIds = new Set<string>();
         pack.encounters.forEach((enc, i) => {
             const issue = (path: (string | number)[], message: string) =>

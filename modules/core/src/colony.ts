@@ -44,6 +44,12 @@ export const ResearchErrors = defineErrors({
     RESEARCH_BUSY: "conflict",
 });
 
+export const ItemErrors = defineErrors({
+    UNKNOWN_ITEM: "invalid",
+    INSUFFICIENT_ITEMS: "conflict",
+    INVALID_TARGET: "invalid",
+});
+
 /** A building or research that is already in its queue can't be queued again until it ends. */
 export const QueueErrors = defineErrors({ ALREADY_QUEUED: "conflict" });
 
@@ -505,6 +511,22 @@ function deduct(resources: Amounts, cost: Amounts, times = 1): Amounts {
     return next;
 }
 
+/** Returns items minus `times` × cost, or throws INSUFFICIENT_ITEMS. Counts never go below 0. */
+export function deductItems(
+    items: Record<string, number>,
+    cost: Record<string, number>,
+    times = 1
+): Record<string, number> {
+    const next = { ...items };
+    for (const [iid, n] of Object.entries(cost)) {
+        if ((next[iid] ?? 0) < n * times) {
+            throw ItemErrors.INSUFFICIENT_ITEMS(`not enough ${iid}`);
+        }
+        next[iid] -= n * times;
+    }
+    return next;
+}
+
 /** Starts an upgrade on a settled colony: validates, deducts the cost and occupies the queue. */
 export function startUpgrade(
     pack: ContentPack,
@@ -532,6 +554,7 @@ export function startUpgrade(
     return {
         ...c,
         resources: deduct(c.resources, level.cost),
+        items: deductItems(c.items, level.itemCost),
         buildQueue: [
             ...c.buildQueue,
             {
@@ -582,6 +605,7 @@ export function startTraining(
     return {
         ...c,
         resources: deduct(c.resources, def.trainCost, count),
+        items: deductItems(c.items, def.itemCost, count),
         trainingQueue: [
             ...c.trainingQueue,
             {
@@ -621,6 +645,7 @@ export function startResearch(
     return {
         ...c,
         resources: deduct(c.resources, level.cost),
+        items: deductItems(c.items, level.itemCost),
         researchQueue: [
             ...c.researchQueue,
             {
