@@ -15,6 +15,10 @@
             {
                 "type": "load",
                 "percent": 150
+            },
+            {
+                "type": "gatherSpeed",
+                "percent": 100
             }
         ]
     },

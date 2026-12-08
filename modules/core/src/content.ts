@@ -185,6 +185,8 @@ export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
 export const RoleEffectSchema = z.discriminatedUnion("type", [
     /** Raises how much the colony's marches carry home from a colony they plunder. */
     z.strictObject({ type: z.literal("load"), percent: z.number().min(-100) }),
+    /** Speeds up how fast the colony's marches gather at a node. */
+    z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-100) }),
 ]);
 
 export const RoleDefSchema = z.object({

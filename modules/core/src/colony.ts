@@ -1,7 +1,7 @@
 import { mapValues } from "es-toolkit";
 
 import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
-import type { ContentPack, GrantSource, Grants } from "./content.js";
+import type { ContentPack, GrantSource, Grants, RoleEffect } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
 import { carryCapacity, GatherErrors, replayNode, type NodeArrival } from "./gather.js";
 import {
@@ -957,11 +957,19 @@ const roleOf = (pack: ContentPack, c: { role?: string | null }) =>
 export const roleModifiers = (pack: ContentPack, c: { role?: string | null }) =>
     roleOf(pack, c)?.modifiers ?? [];
 
+/** The summed percent of the colony's role effects of one type. */
+const roleEffectPercent = (
+    pack: ContentPack,
+    c: { role?: string | null },
+    type: RoleEffect["type"]
+) =>
+    (roleOf(pack, c)?.effects ?? [])
+        .filter((e) => e.type === type)
+        .reduce((sum, e) => sum + e.percent, 0);
+
 /** The summed `load` effect percent of the colony's role. */
 export const roleLoadPercent = (pack: ContentPack, c: { role?: string | null }) =>
-    (roleOf(pack, c)?.effects ?? [])
-        .filter((e) => e.type === "load")
-        .reduce((sum, e) => sum + e.percent, 0);
+    roleEffectPercent(pack, c, "load");
 
 /**
  * Picks the colony's role. A role is chosen once: switching is not supported yet
@@ -1168,7 +1176,7 @@ export const attackOf = (pack: ContentPack, attacker: Colony, march: March): Inc
 
 /**
  * Sends units from a settled colony to gather at a resource node, like startMarch. The march
- * carries the role's `load` percent with it. The caller records `nodeArrivalOf` for it.
+ * carries the role's `load` and `gatherSpeed` percents with it. The caller records `nodeArrivalOf` for it.
  */
 export function startGather(
     pack: ContentPack,
@@ -1193,7 +1201,7 @@ export function startGather(
             nodeId: node.id,
             gather: {
                 loadPercent: roleLoadPercent(pack, colony),
-                speedPercent: 0,
+                speedPercent: roleEffectPercent(pack, colony, "gatherSpeed"),
                 recalledAt: null,
             },
             target: { x: node.x, y: node.y },
