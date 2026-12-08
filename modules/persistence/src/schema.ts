@@ -32,6 +32,11 @@ export const colonies = pgTable(
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
         research: jsonb("research").$type<Record<string, number>>().notNull().default({}),
         items: jsonb("items").$type<Record<string, number>>().notNull().default({}),
+        /** Perks in use; times are ISO strings, as jsonb has no dates. */
+        perks: jsonb("perks")
+            .$type<{ itemId: string; startedAt: string; endsAt: string }[]>()
+            .notNull()
+            .default([]),
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
