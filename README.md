@@ -25,6 +25,7 @@ content/<game>/
     "trainSeconds": 90,
     "trainedIn": "barracks",
     "requires": [{ "buildingId": "hall", "level": 2 }],
+    "stats": { "hp": 30, "atk": 6, "def": 50 },
 }
 ```
 
@@ -43,7 +44,18 @@ content/<game>/
 
 `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
 
-A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Each colony has one training queue, separate from the build queue. Combat stats, upkeep and housing aren't part of the pack yet.
+A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Each colony has one training queue, separate from the build queue. `stats` is optional; a unit without it can be trained but can't fight (see Combat). Upkeep and housing aren't part of the pack.
+
+### Combat
+
+`resolveCombat(pack, attacker, defender)` in core takes two armies (`{ unitId: count }`) and returns `winner` (`attacker`, `defender` or `draw`), `rounds` and each side's losses. It is pure and deterministic: no randomness.
+
+- Each stack starts with an hp pool of `count × hp`. Units standing = `ceil(pool / hp)`, so a damaged unit still fights.
+- Each round both sides strike at once. A side deals `Σ standing × atk`.
+- That damage is split over the target's stacks by their share of remaining hp, and each stack takes `share × 100 / (100 + def)`.
+- The fight ends when a side has no units standing, or after 20 rounds (a draw). Both sides wiped out, or both armies empty, is a draw; an empty side loses to any army.
+
+Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance lives in the pack's numbers. There is no HTTP route yet: combat will be triggered by marches.
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
