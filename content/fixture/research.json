@@ -1,0 +1,66 @@
+[
+    {
+        "id": "research-a",
+        "tab": "tab-a",
+        "levels": [
+            {
+                "cost": {
+                    "alpha": 100
+                },
+                "researchSeconds": 60,
+                "requires": [
+                    {
+                        "buildingId": "storehouse",
+                        "level": 1
+                    }
+                ],
+                "grants": {
+                    "marches": 1
+                }
+            },
+            {
+                "cost": {
+                    "alpha": 200
+                },
+                "researchSeconds": 120,
+                "requires": [
+                    {
+                        "researchId": "research-a",
+                        "level": 1
+                    }
+                ],
+                "grants": {
+                    "marches": 1,
+                    "researchQueues": 1
+                }
+            },
+            {
+                "cost": {
+                    "alpha": 400
+                },
+                "researchSeconds": 240
+            }
+        ]
+    },
+    {
+        "id": "research-b",
+        "levels": [
+            {
+                "cost": {
+                    "beta": 50
+                },
+                "researchSeconds": 30,
+                "requires": [
+                    {
+                        "researchId": "research-a",
+                        "level": 1
+                    }
+                ],
+                "grants": {
+                    "buildQueues": 1,
+                    "trainingQueues": 1
+                }
+            }
+        ]
+    }
+]

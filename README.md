@@ -14,7 +14,7 @@ A reusable backend for mobile 4X / colony-builder games. The engine knows how a 
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   roles.json   events.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   research.json   roles.json   events.json
 ```
 
 ```jsonc
@@ -46,9 +46,34 @@ content/<game>/
 
 `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
 
-`grants` holds capacities the engine understands: `marches` (how many marches may be out at once), `marchSize` (the most units in total one march may carry), and `buildQueues` and `trainingQueues` (how many jobs each queue may run at once; `trainingQueues` counts per training building). A colony's total is `colony.json`'s `grants` plus the grants of each building's current level, like `storage`. `colony.json`'s `grants` defaults to `{ "marches": 1 }`, and each queue key in it defaults to 1 whether or not the file sets other keys. If no source sets `marchSize`, marches have no size cap; once any source sets it, the cap is the sum of the sources that do, so existing packs keep working. Unknown keys fail validation. `grantsFor(pack, colony, extra)` sums every source, and `extra` takes any other source with the same keys that the caller finds active (a perk or an item, say), so a new source needs no engine change.
+`grants` holds capacities the engine understands: `marches` (how many marches may be out at once), `marchSize` (the most units in total one march may carry), and `buildQueues`, `trainingQueues` and `researchQueues` (how many jobs each queue may run at once; `trainingQueues` counts per training building). A colony's total is `colony.json`'s `grants` plus the grants of each building's current level and each research's current level, like `storage`. `colony.json`'s `grants` defaults to `{ "marches": 1 }`, and each queue key in it defaults to 1 whether or not the file sets other keys. If no source sets `marchSize`, marches have no size cap; once any source sets it, the cap is the sum of the sources that do, so existing packs keep working. Unknown keys fail validation. `grantsFor(pack, colony, extra)` sums every source, and `extra` takes any other source with the same keys that the caller finds active (a perk or an item, say), so a new source needs no engine change.
 
 A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see Combat). Upkeep and housing aren't part of the pack.
+
+### Research
+
+```jsonc
+// research.json (one entry); the file is optional
+{
+    "id": "research-a",
+    "tab": "tab-a",
+    "levels": [
+        {
+            "cost": { "food": 400 },
+            "researchSeconds": 600,
+            "requires": [
+                { "buildingId": "hall", "level": 2 },
+                { "researchId": "research-b", "level": 1 },
+            ],
+            "grants": { "marches": 1, "researchQueues": 1 },
+        },
+    ],
+}
+```
+
+`levels[i]` is level i + 1. Starting a level deducts its `cost` and takes `researchSeconds`; it finishes lazily, like a build. `requires` lists settled building and research levels (a level can't require its own research at that level or higher). The research queue runs up to `researchQueues` jobs at once (`RESEARCH_BUSY`), and the same research can't be queued twice (`ALREADY_QUEUED`). Finished research files no report. `tab` is an optional, opaque group id for clients that show research in tabs, each holding a tree; the engine ignores it. A tree is expressed through `requires`, and gating a tab or the whole screen behind a research building is done by listing that building in each level's `requires`. Layout (icons, positions) belongs to the client.
+
+Like a building, a research counts only its current level: its `grants` add to the colony's. Packs write each level's full bonus, not the step from the level before.
 
 ### Combat
 
@@ -171,18 +196,19 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 ### API
 
-| Method | Path                                    | Notes                                                                                                                                                                                                                                                                             |
-| ------ | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/accounts`                             | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                                                                                         |
-| `POST` | `/colonies`                             | Founds the caller's one colony with the pack's starting resources, on a tile chosen as described above. 409 `COLONY_LIMIT_REACHED`, `MAP_FULL` or `CONFLICT`.                                                                                                                     |
-| `GET`  | `/colonies/:id`                         | State settled to now: `position` (`{ x, y }`, the top-left tile) and `size`, resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`, `queueLimits`, `marches`, `marchLimit` and `marchSize` (null when there is no cap; see below). |
-| `POST` | `/colonies/:id/builds`                  | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `ALREADY_QUEUED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                                                                             |
-| `POST` | `/colonies/:id/marches`                 | `{ spawnId, army: { unitId: count } }` sends a march. 400 `UNKNOWN_SPAWN`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED` or `INSUFFICIENT_UNITS`.                                                                        |
-| `POST` | `/colonies/:id/marches/:marchId/recall` | Walks an outbound march home (see Recall) and returns the colony. 404 `NOT_FOUND`; 409 `MARCH_NOT_RECALLABLE`.                                                                                                                                                                    |
-| `GET`  | `/map`                                  | `{ asOf, width, height, colonySize, spawns }`; each spawn is `{ id, encounterId, level, x, y, up, respawnsAt }` (`respawnsAt` is null while it is up).                                                                                                                            |
-| `POST` | `/colonies/:id/training`                | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                                    |
+| Method | Path                                    | Notes                                                                                                                                                                                                                                                                                                          |
+| ------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/accounts`                             | `{ name }` returns `{ accountId, token }`. Dev auth only.                                                                                                                                                                                                                                                      |
+| `POST` | `/colonies`                             | Founds the caller's one colony with the pack's starting resources, on a tile chosen as described above. 409 `COLONY_LIMIT_REACHED`, `MAP_FULL` or `CONFLICT`.                                                                                                                                                  |
+| `GET`  | `/colonies/:id`                         | State settled to now: `position` (`{ x, y }`, the top-left tile) and `size`, resources (`perHour` is net of consumption), caps, buildings, `buildQueue`, `units`, `trainingQueue`, `research`, `researchQueue`, `queueLimits`, `marches`, `marchLimit` and `marchSize` (null when there is no cap; see below). |
+| `POST` | `/colonies/:id/builds`                  | `{ buildingId }` starts the next level. Returns 409 `QUEUE_BUSY`, `ALREADY_QUEUED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES` when it can't.                                                                                                                                                          |
+| `POST` | `/colonies/:id/research`                | `{ researchId }` starts the next level. 400 `UNKNOWN_RESEARCH`; 409 `RESEARCH_BUSY`, `ALREADY_QUEUED`, `MAX_LEVEL_REACHED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                                                                                                |
+| `POST` | `/colonies/:id/marches`                 | `{ spawnId, army: { unitId: count } }` sends a march. 400 `UNKNOWN_SPAWN`, `UNKNOWN_UNIT`, `INVALID_COUNT`, `UNIT_CANNOT_FIGHT`; 409 `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED` or `INSUFFICIENT_UNITS`.                                                                                                     |
+| `POST` | `/colonies/:id/marches/:marchId/recall` | Walks an outbound march home (see Recall) and returns the colony. 404 `NOT_FOUND`; 409 `MARCH_NOT_RECALLABLE`.                                                                                                                                                                                                 |
+| `GET`  | `/map`                                  | `{ asOf, width, height, colonySize, spawns }`; each spawn is `{ id, encounterId, level, x, y, up, respawnsAt }` (`respawnsAt` is null while it is up).                                                                                                                                                         |
+| `POST` | `/colonies/:id/training`                | `{ unitId, count }` (count 1–10000) starts training. 400 `UNKNOWN_UNIT`; 409 `TRAINING_BUSY`, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED`, `PREREQUISITE_NOT_MET` or `INSUFFICIENT_RESOURCES`.                                                                                                 |
 
-`buildQueue` and `trainingQueue` are lists of running jobs, oldest first: `{ buildingId, targetLevel, startedAt, endsAt }` and `{ unitId, count, startedAt, endsAt }`. An empty queue is `[]`. Before queue grants, `buildQueue` and `trainingQueue` were one job or `null`; clients must read them as lists now. `queueLimits` is `{ build, training }`, the jobs each queue may run at once (`training` is per training building).
+`buildQueue`, `trainingQueue` and `researchQueue` are lists of running jobs, oldest first: `{ buildingId, targetLevel, startedAt, endsAt }`, `{ unitId, count, startedAt, endsAt }` and `{ researchId, targetLevel, startedAt, endsAt }`. An empty queue is `[]`. Before queue grants, `buildQueue` and `trainingQueue` were one job or `null`; clients must read them as lists now. `research` is `{ researchId: level }` for finished levels, and `queueLimits` is `{ build, training, research }`, the jobs each queue may run at once (`training` is per training building).
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `result` is null until arrival, then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }`, `{ outcome: "no-target" }` or `{ outcome: "recalled" }`.
 

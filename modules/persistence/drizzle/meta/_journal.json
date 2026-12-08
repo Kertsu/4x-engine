@@ -50,6 +50,13 @@
       "when": 1796742560858,
       "tag": "20261208150920_drop_single_job_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796742584836,
+      "tag": "20261208150944_add_research",
+      "breakpoints": true
     }
   ]
 }
