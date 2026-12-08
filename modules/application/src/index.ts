@@ -5,6 +5,7 @@ import {
     economy,
     foundColony,
     settle,
+    startTraining,
     startUpgrade,
     type Authenticator,
     type Clock,
@@ -33,6 +34,13 @@ export type ColonyView = {
         startedAt: string;
         endsAt: string;
     } | null;
+    units: Record<string, number>;
+    trainingQueue: {
+        unitId: string;
+        count: number;
+        startedAt: string;
+        endsAt: string;
+    } | null;
 };
 
 export function toView(pack: ContentPack, c: Colony): ColonyView {
@@ -52,6 +60,13 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             targetLevel: c.buildQueue.targetLevel,
             startedAt: c.buildQueue.startedAt.toISOString(),
             endsAt: c.buildQueue.endsAt.toISOString(),
+        },
+        units: c.units,
+        trainingQueue: c.trainingQueue && {
+            unitId: c.trainingQueue.unitId,
+            count: c.trainingQueue.count,
+            startedAt: c.trainingQueue.startedAt.toISOString(),
+            endsAt: c.trainingQueue.endsAt.toISOString(),
         },
     };
 }
@@ -113,6 +128,24 @@ export class StartUpgrade {
     }
 }
 
+export class StartTraining {
+    constructor(private d: Deps) {}
+    execute(
+        accountId: string,
+        colonyId: string,
+        unitId: string,
+        count: number
+    ): Promise<ColonyView> {
+        return this.d.uow.run(async (r) => {
+            // Same locking as StartUpgrade: serialise commands, then read the clock.
+            const c = assertOwned(await r.colonies.findByIdForUpdate(colonyId), accountId);
+            const next = startTraining(this.d.pack, c, unitId, count, this.d.clock.now());
+            await r.colonies.update(next);
+            return toView(this.d.pack, next);
+        });
+    }
+}
+
 export function createServices(d: Deps) {
     return {
         auth: d.auth,
@@ -120,6 +153,7 @@ export function createServices(d: Deps) {
         foundColony: new FoundColony(d),
         getColony: new GetColony(d),
         startUpgrade: new StartUpgrade(d),
+        startTraining: new StartTraining(d),
     };
 }
 export type Services = ReturnType<typeof createServices>;

@@ -40,6 +40,12 @@ const STATUS: Record<ErrorKind, StatusCodes> = {
 
 const CreateAccountBody = z.object({ name: z.string().min(1).max(64) });
 const StartBuildBody = z.object({ buildingId: z.string().min(1) });
+/** Caps one request so count × cost and count × seconds stay sane. */
+const MAX_TRAIN_COUNT = 10_000;
+const StartTrainingBody = z.object({
+    unitId: z.string().min(1),
+    count: z.number().int().positive().max(MAX_TRAIN_COUNT),
+});
 const ColonyParams = z.object({ colonyId: z.uuid() });
 
 export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
@@ -91,6 +97,16 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         return reply
             .status(StatusCodes.CREATED)
             .send(await services.startUpgrade.execute(await accountOf(req), colonyId, buildingId));
+    });
+
+    app.post("/colonies/:colonyId/training", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { unitId, count } = StartTrainingBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(
+                await services.startTraining.execute(await accountOf(req), colonyId, unitId, count)
+            );
     });
 
     return app;

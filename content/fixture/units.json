@@ -1,0 +1,15 @@
+[
+    {
+        "id": "unit-a",
+        "trainCost": { "alpha": 50, "beta": 20 },
+        "trainSeconds": 30,
+        "trainedIn": "storehouse"
+    },
+    {
+        "id": "unit-b",
+        "trainCost": { "beta": 100 },
+        "trainSeconds": 60,
+        "trainedIn": "storehouse",
+        "requires": [{ "buildingId": "processor", "level": 1 }]
+    }
+]

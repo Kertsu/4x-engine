@@ -13,6 +13,10 @@ export const ResourceDefSchema = z.object({
     baseStorage: z.number().nonnegative(),
 });
 
+const requires = z
+    .array(z.object({ buildingId: id, level: z.number().int().positive() }))
+    .default([]);
+
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
 export const BuildingLevelSchema = z.object({
     cost: amounts.default({}),
@@ -21,8 +25,10 @@ export const BuildingLevelSchema = z.object({
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
     consumptionPerHour: amounts.default({}),
     /** Settled building levels the colony must have before this level can be started. */
-    requires: z.array(z.object({ buildingId: id, level: z.number().int().positive() })).default([]),
+    requires,
     storage: amounts.default({}),
+    /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
+    trainCapacity: z.number().int().positive().optional(),
 });
 
 export const BuildingDefSchema = z.object({
@@ -31,10 +37,23 @@ export const BuildingDefSchema = z.object({
     levels: z.array(BuildingLevelSchema).min(1),
 });
 
+export const UnitDefSchema = z.object({
+    id,
+    /** Cost of one unit; training `count` units costs `count` times this. */
+    trainCost: amounts.default({}),
+    /** Seconds per unit; a job of `count` units takes `count` times this. */
+    trainSeconds: z.number().int().positive(),
+    /** Building that must be at level 1 or higher to train this unit. */
+    trainedIn: id,
+    /** Settled building levels the colony must have before training can start. */
+    requires,
+});
+
 export const ContentPackSchema = z
     .object({
         resources: z.array(ResourceDefSchema).min(1),
         buildings: z.array(BuildingDefSchema),
+        units: z.array(UnitDefSchema).default([]),
     })
     .superRefine((pack, ctx) => {
         const resourceIds = new Set<string>();
@@ -105,15 +124,43 @@ export const ContentPackSchema = z
                 });
             });
         });
+        const unitIds = new Set<string>();
+        pack.units.forEach((u, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["units", i, ...path], message });
+            if (unitIds.has(u.id)) {
+                issue(["id"], `duplicate unit "${u.id}"`);
+            }
+            unitIds.add(u.id);
+            for (const rid of Object.keys(u.trainCost)) {
+                if (!resourceIds.has(rid)) {
+                    issue(["trainCost", rid], `unknown resource "${rid}"`);
+                }
+            }
+            if (!buildingIds.has(u.trainedIn)) {
+                issue(["trainedIn"], `unknown building "${u.trainedIn}"`);
+            }
+            u.requires.forEach((req, k) => {
+                if (!buildingIds.has(req.buildingId)) {
+                    issue(["requires", k], `unknown building "${req.buildingId}"`);
+                }
+            });
+        });
     });
 
 export type ResourceDef = z.infer<typeof ResourceDefSchema>;
 export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
 export type BuildingDef = z.infer<typeof BuildingDefSchema>;
+export type UnitDef = z.infer<typeof UnitDefSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O). */
-export function parseContentPack(files: { resources: unknown; buildings: unknown }): ContentPack {
+export function parseContentPack(files: {
+    resources: unknown;
+    buildings: unknown;
+    /** Optional: a pack without units.json passes undefined. */
+    units?: unknown;
+}): ContentPack {
     const result = ContentPackSchema.safeParse(files);
     if (!result.success) {
         throw ContentErrors.INVALID_CONTENT_PACK(

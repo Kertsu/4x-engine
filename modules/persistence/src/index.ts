@@ -59,6 +59,7 @@ type ColonyRow = typeof schema.colonies.$inferSelect;
 
 function toRow(c: Colony): ColonyRow {
     const q = c.buildQueue;
+    const t = c.trainingQueue;
     return {
         id: c.id,
         accountId: c.accountId,
@@ -70,6 +71,11 @@ function toRow(c: Colony): ColonyRow {
         buildTargetLevel: q?.targetLevel ?? null,
         buildStartedAt: q?.startedAt ?? null,
         buildEndsAt: q?.endsAt ?? null,
+        units: c.units,
+        trainUnitId: t?.unitId ?? null,
+        trainCount: t?.count ?? null,
+        trainStartedAt: t?.startedAt ?? null,
+        trainEndsAt: t?.endsAt ?? null,
     };
 }
 
@@ -87,6 +93,15 @@ function fromRow(r: ColonyRow): Colony {
                   targetLevel: r.buildTargetLevel!,
                   startedAt: r.buildStartedAt!,
                   endsAt: r.buildEndsAt!,
+              }
+            : null,
+        units: r.units,
+        trainingQueue: r.trainUnitId
+            ? {
+                  unitId: r.trainUnitId,
+                  count: r.trainCount!,
+                  startedAt: r.trainStartedAt!,
+                  endsAt: r.trainEndsAt!,
               }
             : null,
     };
