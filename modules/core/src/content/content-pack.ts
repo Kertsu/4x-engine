@@ -1,0 +1,117 @@
+import { z } from "zod";
+
+import { defineErrors } from "../shared/domain-error.js";
+import type {
+    BuildingLevelSchema,
+    EncounterLevelSchema,
+    GrantsSchema,
+    ItemEffectSchema,
+    NodeDefSchema,
+    ResearchLevelSchema,
+    RoleEffectSchema,
+    SpawnDefSchema,
+} from "./content-schemas.js";
+import {
+    BuildingDefSchema,
+    ColonySettingsSchema,
+    DEFAULT_HEAL,
+    DEFAULT_MAP,
+    EncounterDefSchema,
+    id,
+    ItemDefSchema,
+    MapDefSchema,
+    QUEUE_DEFAULTS,
+    ResearchDefSchema,
+    ResourceDefSchema,
+    RoleDefSchema,
+    UnitDefSchema,
+} from "./content-schemas.js";
+import { validateContentPack } from "./content-validation.js";
+
+export const ContentErrors = defineErrors({ INVALID_CONTENT_PACK: "internal" });
+
+export const ContentPackSchema = z
+    .object({
+        resources: z.array(ResourceDefSchema).min(1),
+        buildings: z.array(BuildingDefSchema),
+        units: z.array(UnitDefSchema).default([]),
+        /** Damage multiplier by attacker class, then target class. A missing entry means 1. */
+        classDamage: z.record(id, z.record(id, z.number().nonnegative())).default({}),
+        encounters: z.array(EncounterDefSchema).default([]),
+        research: z.array(ResearchDefSchema).default([]),
+        items: z.array(ItemDefSchema).default([]),
+        roles: z.array(RoleDefSchema).default([]),
+        colony: ColonySettingsSchema.default({
+            grants: { marches: 1, ...QUEUE_DEFAULTS },
+            heal: DEFAULT_HEAL,
+        }),
+        map: MapDefSchema.default(DEFAULT_MAP),
+    })
+    .superRefine(validateContentPack);
+
+export type ResourceDef = z.infer<typeof ResourceDefSchema>;
+export type BuildingLevel = z.infer<typeof BuildingLevelSchema>;
+export type BuildingDef = z.infer<typeof BuildingDefSchema>;
+export type UnitDef = z.infer<typeof UnitDefSchema>;
+export type ResearchLevel = z.infer<typeof ResearchLevelSchema>;
+export type ResearchDef = z.infer<typeof ResearchDefSchema>;
+/** One source of grants (colony settings, a building or research level, later perks or items). */
+export type GrantSource = z.infer<typeof GrantsSchema>;
+/** Summed grants. `marchSize` is null when no source sets it: no cap. */
+export type Grants = {
+    marches: number;
+    marchSize: number | null;
+    buildQueues: number;
+    trainingQueues: number;
+    researchQueues: number;
+    shield: number;
+};
+export type ItemEffect = z.infer<typeof ItemEffectSchema>;
+export type ItemDef = z.infer<typeof ItemDefSchema>;
+export type RoleDef = z.infer<typeof RoleDefSchema>;
+export type RoleEffect = z.infer<typeof RoleEffectSchema>;
+export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
+export type EncounterDef = z.infer<typeof EncounterDefSchema>;
+export type SpawnDef = z.infer<typeof SpawnDefSchema>;
+export type NodeDef = z.infer<typeof NodeDefSchema>;
+export type MapDef = z.infer<typeof MapDefSchema>;
+export type ContentPack = z.infer<typeof ContentPackSchema>;
+
+/** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */
+export type ContentPackFiles = {
+    resources: unknown;
+    buildings: unknown;
+    /** Optional: a pack without units.json passes undefined. */
+    units?: unknown;
+    /** Optional: a pack without classDamage.json passes undefined. */
+    classDamage?: unknown;
+    /** Optional: a pack without encounters.json passes undefined. */
+    encounters?: unknown;
+    /** Optional: a pack without colony.json passes undefined. */
+    colony?: unknown;
+    /** Optional: a pack without research.json passes undefined. */
+    research?: unknown;
+    /** Optional: a pack without items.json passes undefined. */
+    items?: unknown;
+    /** Optional: a pack without roles.json passes undefined. */
+    roles?: unknown;
+    /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
+    map?: unknown;
+};
+
+/**
+ * Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O).
+ *
+ * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation.
+ */
+export function parseContentPack(files: ContentPackFiles): ContentPack {
+    const result = ContentPackSchema.safeParse(files);
+
+    if (!result.success) {
+        throw ContentErrors.INVALID_CONTENT_PACK(
+            `invalid content pack:\n${z.prettifyError(result.error)}`
+        );
+    }
+
+    return result.data;
+}
