@@ -1,0 +1,270 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import {
+    foundColony,
+    nodeArrivalOf,
+    nodePruneBefore,
+    parseContentPack,
+    replayNode,
+    replaySpawn,
+    settle,
+    spawnPruneBefore,
+    startGather,
+    startMarch,
+    type Colony,
+    type NodeArrival,
+    type SpawnArrival,
+} from "../src/index.js";
+
+const dir = new URL("../../../content/fixture/", import.meta.url);
+const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
+const files = {
+    resources: load("resources.json"),
+    buildings: load("buildings.json"),
+    units: load("units.json"),
+    encounters: load("encounters.json"),
+    items: load("items.json"),
+    roles: load("roles.json"),
+    map: { ...load("map.json"), colonySize: 1 },
+};
+// spawn-1: 2 × unit-a, back 300 s after a win.
+const pack = parseContentPack(files);
+
+const t0 = new Date("2026-01-01T00:00:00Z");
+const at = (s: number) => new Date(t0.getTime() + s * 1000);
+
+/** A small deterministic generator, so the cases are random-looking but repeatable. */
+function rng(seed: number) {
+    let s = seed;
+    return (n: number) => {
+        s = (s * 1103515245 + 12345) % 2 ** 31;
+        return s % n;
+    };
+}
+
+// Armies of 1 lose to the spawn, 3 or more win, 2 draw: a mix of wins, losses and no-targets.
+const spawnRows = (seed: number): SpawnArrival[] => {
+    const r = rng(seed);
+    return Array.from({ length: 40 }, (_, i) => ({
+        spawnId: "spawn-1",
+        marchId: `m${String(i).padStart(2, "0")}`,
+        // Some share a moment, so ties by march id are covered.
+        arrivesAt: at(r(4000)),
+        army: { "unit-a": 1 + r(4) },
+        modifiers: [],
+    }));
+};
+
+const rowsOf = (...cs: Colony[]): SpawnArrival[] =>
+    cs.flatMap((x) =>
+        x.marches.map((m) => ({
+            spawnId: "spawn-1",
+            marchId: m.id,
+            arrivesAt: m.arrivesAt,
+            army: m.army,
+            modifiers: m.modifiers,
+        }))
+    );
+
+describe("pruning spawn arrivals", () => {
+    it("gives every row it keeps the same result, at any limit", () => {
+        for (let seed = 1; seed <= 20; seed++) {
+            const all = spawnRows(seed);
+            const full = replaySpawn(pack, "spawn-1", all, at(5000));
+            for (let limit = 0; limit <= 4000; limit += 50) {
+                const cut = spawnPruneBefore(pack, "spawn-1", all, at(limit));
+                if (!cut) {
+                    continue;
+                }
+                const kept = all.filter((a) => a.arrivesAt >= cut);
+                for (const now of [cut, at(limit), at(4100), at(5000)]) {
+                    const before = replaySpawn(pack, "spawn-1", all, now);
+                    const after = replaySpawn(pack, "spawn-1", kept, now);
+                    expect(after.up).toBe(before.up);
+                    expect(after.respawnsAt).toEqual(before.respawnsAt);
+                    for (const a of kept.filter((x) => x.arrivesAt <= now)) {
+                        expect(after.results.get(a.marchId)).toEqual(before.results.get(a.marchId));
+                    }
+                }
+                expect(cut <= at(limit)).toBe(true);
+                expect(full.results.size).toBe(all.length);
+            }
+        }
+    });
+
+    it("never cuts inside a respawn wait", () => {
+        const rows: SpawnArrival[] = [
+            {
+                spawnId: "spawn-1",
+                marchId: "a",
+                arrivesAt: at(0),
+                army: { "unit-a": 5 },
+                modifiers: [],
+            },
+            {
+                spawnId: "spawn-1",
+                marchId: "b",
+                arrivesAt: at(100),
+                army: { "unit-a": 5 },
+                modifiers: [],
+            },
+            {
+                spawnId: "spawn-1",
+                marchId: "c",
+                arrivesAt: at(400),
+                army: { "unit-a": 5 },
+                modifiers: [],
+            },
+        ];
+        // b finds no-target: cutting at b would let it fight.
+        expect(spawnPruneBefore(pack, "spawn-1", rows, at(399))).toEqual(at(0));
+        expect(spawnPruneBefore(pack, "spawn-1", rows, at(400))).toEqual(at(400));
+    });
+
+    it("settles every colony the same with or without the pruned rows, whichever is read first", () => {
+        // 6 tiles from spawn-1: 60 s each way. a1 wins at 60 and depletes the spawn until 360; b1
+        // arrives at 120 and finds nothing; c1 arrives at 420 and a2 at 520, after the respawn.
+        const colony = (id: string): Colony => ({
+            ...foundColony(pack, { id, accountId: id }, t0),
+            position: { x: 10, y: 4 },
+            units: { "unit-a": 20 },
+        });
+        const send = (c: Colony, id: string, now: Date) =>
+            startMarch(pack, c, { id, spawnId: "spawn-1" }, { "unit-a": 5 }, now);
+        let a = send(colony("a"), "a1", at(0));
+        let b = send(colony("b"), "b1", at(60));
+        let c = colony("c");
+        const rows = () => rowsOf(a, b, c);
+
+        // a and b save results for a1 and b1; c sends c1, then a sends a2.
+        a = settle(pack, a, at(200), rows());
+        b = settle(pack, b, at(200), rows());
+        c = send(c, "c1", at(360));
+        a = send(a, "a2", at(460));
+        expect(a.marches.map((m) => m.result?.outcome ?? null)).toEqual(["fought", null]);
+        expect(b.marches[0].result).toEqual({ outcome: "no-target" });
+
+        const all = rows();
+        // The earliest arrival of a march without a result is c1's, at 420.
+        expect(spawnPruneBefore(pack, "spawn-1", all, at(120))).toEqual(at(60));
+        const cut = spawnPruneBefore(pack, "spawn-1", all, at(420))!;
+        expect(cut).toEqual(at(420));
+        const kept = all.filter((r) => r.arrivesAt >= cut);
+        expect(kept.map((r) => r.marchId).toSorted()).toEqual(["a2", "c1"]);
+
+        for (const order of [
+            [a, b, c],
+            [c, b, a],
+        ]) {
+            const full = order.map((x) => settle(pack, x, at(1000), all));
+            const pruned = order.map((x) => settle(pack, x, at(1000), kept));
+            expect(pruned).toEqual(full);
+        }
+        expect(settle(pack, c, at(1000), kept).marches[0].result?.outcome).toBe("fought");
+    });
+});
+
+// node-1: 300 beta at 1 per second, back 600 s after it empties. unit-a carries 100.
+const nodeRows = (seed: number): NodeArrival[] => {
+    const r = rng(seed);
+    return Array.from({ length: 30 }, (_, i) => {
+        const arrivesAt = at(r(8000));
+        return {
+            nodeId: "node-1",
+            marchId: `m${String(i).padStart(2, "0")}`,
+            // Three colonies, so some arrivals fight and some find the node occupied.
+            colonyId: `c${r(3)}`,
+            arrivesAt,
+            army: { "unit-a": 1 + r(3) },
+            modifiers: [],
+            loadPercent: 0,
+            speedPercent: r(2) * 50,
+            recalledAt: r(5) === 0 ? new Date(arrivesAt.getTime() + (1 + r(200)) * 1000) : null,
+        };
+    });
+};
+const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
+    nodeId: "node-1",
+    marchId,
+    colonyId,
+    arrivesAt: at(s),
+    army: { "unit-a": 1 },
+    modifiers: [],
+    loadPercent: 0,
+    speedPercent: 0,
+    recalledAt: null,
+});
+const nodeRowsOf = (...cs: Colony[]) =>
+    cs.flatMap((x) => x.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(x.id, m)));
+
+describe("pruning node arrivals", () => {
+    it("gives every row it keeps the same result, at any limit", () => {
+        let cuts = 0;
+        for (let seed = 1; seed <= 20; seed++) {
+            const all = nodeRows(seed);
+            for (let limit = 0; limit <= 8000; limit += 100) {
+                const cut = nodePruneBefore(pack, "node-1", all, at(limit));
+                if (!cut) {
+                    continue;
+                }
+                const kept = all.filter((a) => a.arrivesAt >= cut);
+                cuts += all.length - kept.length;
+                for (const now of [cut, at(limit), at(8100), at(10_000)]) {
+                    const before = replayNode(pack, "node-1", all, now);
+                    const after = replayNode(pack, "node-1", kept, now);
+                    expect(after.occupant).toEqual(before.occupant);
+                    expect(after.left).toBe(before.left);
+                    expect(after.respawnsAt).toEqual(before.respawnsAt);
+                    expect(after.defences).toEqual(before.defences.filter((d) => d.at >= cut));
+                    for (const a of kept) {
+                        expect(after.visits.get(a.marchId)).toEqual(before.visits.get(a.marchId));
+                    }
+                }
+            }
+        }
+        // The cases do cut rows, so the comparison means something.
+        expect(cuts).toBeGreaterThan(100);
+    });
+
+    it("never cuts while the node is held or not yet full again", () => {
+        // a holds the node from 0 until it carries 100, at 100 (b, of the same colony, finds it
+        // occupied); the pool then holds 200, and c takes 100 more, so it is never full again.
+        const rows = [nodeRow("a", 0), nodeRow("b", 50), nodeRow("c", 150), nodeRow("d", 2000)];
+        expect(nodePruneBefore(pack, "node-1", rows, at(150))).toEqual(at(0));
+        expect(nodePruneBefore(pack, "node-1", rows, at(2000))).toEqual(at(0));
+    });
+
+    it("settles every colony the same with or without the pruned rows, whichever is read first", () => {
+        const colony = (id: string): Colony => ({
+            ...foundColony(pack, { id, accountId: id }, t0),
+            position: { x: 6, y: 4 },
+            units: { "unit-a": 5 },
+        });
+        const gather = (c: Colony, id: string, units: number, now: Date) =>
+            startGather(pack, c, { id, nodeId: "node-1" }, { "unit-a": units }, now);
+        // 6 tiles away: 60 s each way. a's 3 units empty the node (300) at 360, home at 420; it
+        // refills at 960. b arrives at 1060 and c at 1100, after the refill.
+        let a = gather(colony("a"), "a1", 3, at(0));
+        let b = colony("b");
+        let c = colony("c");
+        a = settle(pack, a, at(500), [], new Map(), nodeRowsOf(a, b, c));
+        expect(a.marches[0].result).toMatchObject({ outcome: "gathered", gathered: { beta: 300 } });
+        b = gather(b, "b1", 1, at(1000));
+        c = gather(c, "c1", 2, at(1040));
+        const all = nodeRowsOf(a, b, c);
+        const cut = nodePruneBefore(pack, "node-1", all, at(1060))!;
+        expect(cut).toEqual(at(1060));
+        const kept = all.filter((r) => r.arrivesAt >= cut);
+        expect(kept.map((r) => r.marchId)).toEqual(["b1", "c1"]);
+        for (const order of [
+            [a, b, c],
+            [c, b, a],
+        ]) {
+            const full = order.map((x) => settle(pack, x, at(2000), [], new Map(), all));
+            const pruned = order.map((x) => settle(pack, x, at(2000), [], new Map(), kept));
+            expect(pruned).toEqual(full);
+        }
+    });
+});

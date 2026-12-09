@@ -9,7 +9,9 @@ import {
     hospitalFor,
     marchPhase,
     replaySpawn,
+    spawnPruneBefore,
     replayNode,
+    nodePruneBefore,
     nodeArrivalOf,
     nodeArrivalsFor,
     startGather,
@@ -588,6 +590,76 @@ export class GetMap {
     }
 }
 
+/** How many arrival rows a prune deleted, by table. */
+export type PruneCounts = {
+    /** Colonies settled and saved because they still waited on something past the margin. */
+    settledColonies: number;
+    spawnArrivals: number;
+    nodeArrivals: number;
+    colonyAttacks: number;
+};
+
+/**
+ * Deletes arrival rows no replay can need again (see the README's "Pruning arrival rows"). A
+ * spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to
+ * `margin` before now and to the earliest arrival of any saved march that has no result yet; an
+ * attack goes once both sides have saved past it. Each step (one target, or the attacks) runs
+ * alone (see UnitOfWork.runAlone), so no request is part-way through a read when rows it loads
+ * go: one that loaded a march without a result, just before another saved it, finishes first.
+ * Requests wait only for one short step. Safe to run at any time and from several servers.
+ */
+export class PruneArrivals {
+    constructor(private d: Deps) {}
+    async execute(marginMs: number): Promise<PruneCounts> {
+        const counts: PruneCounts = {
+            settledColonies: 0,
+            spawnArrivals: 0,
+            nodeArrivals: 0,
+            colonyAttacks: 0,
+        };
+        const horizon = new Date(this.d.clock.now().getTime() - marginMs);
+        // A colony nobody reads keeps its marches without a result, and those would hold every
+        // later row at their targets forever. Settle and save each such colony, exactly as its
+        // player's next request would: the same results, saved now instead.
+        const stale = await this.d.uow.run((r) => r.colonies.staleIds(horizon));
+        for (const id of stale) {
+            // Locked for update, as a player's write path does, so no save races it.
+            counts.settledColonies += await this.d.uow.run(async (r) => {
+                const c = await r.colonies.findByIdForUpdate(id);
+                if (!c) {
+                    return 0;
+                }
+                await r.colonies.update(await settleAt(this.d, r, c, this.d.clock.now()));
+                return 1;
+            });
+        }
+        const limitFor = (pending: Map<string, Date>, id: string) => {
+            const p = pending.get(id);
+            return p && p < horizon ? p : horizon;
+        };
+        for (const s of this.d.pack.map.spawns) {
+            counts.spawnArrivals += await this.d.uow.runAlone(async (r) => {
+                const limit = limitFor(await r.colonies.pendingSince("spawn"), s.id);
+                const rows = await r.spawns.arrivals(limit, [s.id]);
+                const cut = spawnPruneBefore(this.d.pack, s.id, rows, limit);
+                return cut ? r.spawns.removeBefore(s.id, cut) : 0;
+            });
+        }
+        for (const n of this.d.pack.map.nodes) {
+            counts.nodeArrivals += await this.d.uow.runAlone(async (r) => {
+                const limit = limitFor(await r.colonies.pendingSince("node"), n.id);
+                const rows = await r.nodes.arrivals(limit, [n.id]);
+                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit);
+                return cut ? r.nodes.removeBefore(n.id, cut) : 0;
+            });
+        }
+        // An attack is needed until the defender has stored its result and the attacker's march
+        // has saved one too: only then can neither side ask for it again.
+        counts.colonyAttacks = await this.d.uow.runAlone((r) => r.attacks.prune(horizon));
+        return counts;
+    }
+}
+
 export function createServices(d: Deps) {
     return {
         auth: d.auth,
@@ -606,6 +678,7 @@ export function createServices(d: Deps) {
         getReports: new GetReports(d),
         markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),
+        pruneArrivals: new PruneArrivals(d),
     };
 }
 export type Services = ReturnType<typeof createServices>;

@@ -34,39 +34,59 @@ export type ColonyRepository = {
     update(colony: Colony): Promise<void>;
     /** Every colony's id and tile. */
     positions(): Promise<(Tile & { id: string })[]>;
+    /**
+     * For each spawn (or node) that saved marches without a result target, the earliest of their
+     * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
+     */
+    pendingSince(target: "spawn" | "node"): Promise<Map<string, Date>>;
+    /**
+     * Colonies whose saved state still waits on something that happened before `before`: a march
+     * without a result that arrived then, or an attack on it that landed then with no result.
+     */
+    staleIds(before: Date): Promise<string[]>;
 };
 
 /**
  * Arrivals at spawns, shared by every colony. Written once when a march is sent, never updated,
- * and removed only when the march is recalled before it arrives.
+ * and removed when the march is recalled before it arrives, or by pruning (see PruneArrivals).
  */
 export type SpawnRepository = {
     addArrival(arrival: SpawnArrival): Promise<void>;
     removeArrival(marchId: string): Promise<void>;
+    /** Deletes the spawn's arrivals before `before`; returns how many. */
+    removeBefore(spawnId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
 };
 
 /**
  * Arrivals at resource nodes, shared by every colony. Written once when a march is sent; the only
- * change is `recalledAt`, set when the march is recalled while it gathers. Removed only when the
- * march is recalled before it arrives.
+ * change is `recalledAt`, set when the march is recalled while it gathers. Removed when the
+ * march is recalled before it arrives, or by pruning (see PruneArrivals).
  */
 export type NodeRepository = {
     addArrival(arrival: NodeArrival): Promise<void>;
     removeArrival(marchId: string): Promise<void>;
     recall(marchId: string, at: Date): Promise<void>;
+    /** Deletes the node's arrivals before `before`; returns how many. */
+    removeBefore(nodeId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given nodes, or at every node if omitted. */
     arrivals(upTo: Date, nodeIds?: string[]): Promise<NodeArrival[]>;
 };
 
 /**
  * Attacks on colonies, written once when a march is sent. The result is filled in once, by the
- * defender's first save past the landing, and the row is removed only by a recall before arrival.
+ * defender's first save past the landing, and the row is removed by a recall before arrival or
+ * by pruning.
  */
 export type AttackRepository = {
     add(defenderColonyId: string, attack: IncomingAttack): Promise<void>;
     remove(marchId: string): Promise<void>;
+    /**
+     * Deletes attacks that landed before `before` whose result the defender has stored and whose
+     * march the attacker has saved with a result (or no longer keeps); returns how many.
+     */
+    prune(before: Date): Promise<number>;
     result(marchId: string): Promise<MarchResult | null>;
 };
 
@@ -84,6 +104,12 @@ export type Repositories = {
  */
 export type UnitOfWork = {
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T>;
+    /**
+     * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
+     * ones wait for it. For housekeeping that deletes rows a running read might still be about to
+     * use (see PruneArrivals); keep it short.
+     */
+    runAlone<T>(work: (repos: Repositories) => Promise<T>): Promise<T>;
 };
 
 /** Turns credentials into an account id. The dev implementation can be swapped for real auth. */

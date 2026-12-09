@@ -90,7 +90,7 @@ export const marches = pgTable(
 /**
  * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
  * arrival order, so rows are written once when a march is sent and never updated. A row is
- * deleted only when its march is recalled before arriving. Not pruned yet.
+ * deleted when its march is recalled before arriving, or by pruning once no replay needs it.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
@@ -110,7 +110,8 @@ export const spawnArrivals = pgTable(
 /**
  * Every march sent to a resource node, shared by all colonies, replayed like spawn arrivals.
  * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
- * gathers; deleted only when the march is recalled before arriving. Not pruned yet.
+ * gathers; deleted when the march is recalled before arriving, or by pruning once no replay
+ * needs it.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",
@@ -131,7 +132,8 @@ export const nodeArrivals = pgTable(
 /**
  * Every march sent against a colony, read by the defender as its `incoming` attacks. Written once
  * when the march is sent; `result` is filled in once, by the defender's first save past the
- * landing; deleted only when the march is recalled before arriving. Not pruned yet.
+ * landing; deleted when the march is recalled before arriving, or by pruning once both sides
+ * have saved past it.
  */
 export const colonyAttacks = pgTable(
     "colony_attacks",

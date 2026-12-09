@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
 import { parseContentPack, type Clock, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
@@ -32,6 +32,12 @@ export type AppConfig = {
     authSecret: string;
     clock?: Clock;
     logger?: boolean;
+    /** Enables `POST /maintenance/prune` with this bearer token. */
+    maintenanceToken?: string;
+    /** If set, the server prunes arrival rows itself this often. */
+    pruneIntervalMs?: number;
+    /** Kept this long past the point they are unneeded; default 24 h. */
+    pruneMarginMs?: number;
 };
 
 /** Composition root: validates the pack, migrates the database and wires every layer. */
@@ -45,7 +51,24 @@ export async function createApp(cfg: AppConfig): Promise<FastifyInstance> {
         uow: new PgUnitOfWork(db),
         auth: new DevAuthenticator(cfg.authSecret),
     });
-    const app = buildApi(services, { logger: cfg.logger });
+    const pruneMarginMs = cfg.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
+    const app = buildApi(services, {
+        logger: cfg.logger,
+        maintenanceToken: cfg.maintenanceToken,
+        pruneMarginMs,
+    });
+    if (cfg.pruneIntervalMs) {
+        // Housekeeping only: no result depends on it, so a missed or failed run just leaves rows
+        // for the next one. unref() keeps the timer from holding the process open.
+        const timer = setInterval(() => {
+            services.pruneArrivals
+                .execute(pruneMarginMs)
+                .then((counts) => app.log.info({ counts }, "pruned arrival rows"))
+                .catch((err: unknown) => app.log.error(err, "pruning failed"));
+        }, cfg.pruneIntervalMs);
+        timer.unref();
+        app.addHook("onClose", async () => clearInterval(timer));
+    }
     app.addHook("onClose", close);
     return app;
 }
