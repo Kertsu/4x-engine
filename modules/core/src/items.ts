@@ -4,7 +4,7 @@ import { activePerks, addCapped, deductItems, ItemErrors, settle, type Colony } 
 import { CombatErrors } from "./combat.js";
 import type { ContentPack, ItemDef } from "./content.js";
 
-export type QueueKind = "build" | "training" | "research";
+export type QueueKind = "build" | "training" | "heal" | "research";
 
 /** A running job: its queue and its index in that queue, oldest first. */
 export type JobTarget = { queue: QueueKind; index: number };
@@ -12,6 +12,7 @@ export type JobTarget = { queue: QueueKind; index: number };
 const QUEUES = {
     build: "buildQueue",
     training: "trainingQueue",
+    heal: "healQueue",
     research: "researchQueue",
 } as const satisfies Record<QueueKind, keyof Colony>;
 

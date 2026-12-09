@@ -25,6 +25,14 @@
         }
     },
     {
+        "id": "speedup-heal-1m",
+        "effect": {
+            "type": "speedup",
+            "seconds": 60,
+            "queue": "heal"
+        }
+    },
+    {
         "id": "builder-1h",
         "effect": {
             "type": "perk",

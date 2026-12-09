@@ -96,6 +96,17 @@ export const BuildingLevelSchema = z.object({
     protected: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
+    /**
+     * While this is the building's current level, `woundedPercent` % of the colony's combat losses
+     * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
+     * up; the percent is capped at 100. No hospital means every loss is permanent.
+     */
+    hospital: z
+        .object({
+            capacity: z.number().int().nonnegative(),
+            woundedPercent: z.number().min(0).max(100),
+        })
+        .optional(),
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
 });
@@ -104,6 +115,13 @@ export const BuildingLevelSchema = z.object({
 export const ColonySettingsSchema = z.object({
     /** Base capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
+    /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
+    heal: z
+        .object({
+            costPercent: z.number().nonnegative().default(50),
+            timePercent: z.number().nonnegative().default(50),
+        })
+        .default({ costPercent: 50, timePercent: 50 }),
 });
 
 export const BuildingDefSchema = z.object({
@@ -152,7 +170,7 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({
         type: z.literal("speedup"),
         seconds: z.number().int().positive(),
-        queue: z.enum(["build", "training", "research", "any"]),
+        queue: z.enum(["build", "training", "heal", "research", "any"]),
     }),
     /**
      * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
@@ -276,7 +294,10 @@ export const ContentPackSchema = z
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
         roles: z.array(RoleDefSchema).default([]),
-        colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
+        colony: ColonySettingsSchema.default({
+            grants: { marches: 1, ...QUEUE_DEFAULTS },
+            heal: { costPercent: 50, timePercent: 50 },
+        }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {

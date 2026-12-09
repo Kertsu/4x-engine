@@ -31,6 +31,7 @@ export const colonies = pgTable(
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
         buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
+        wounded: jsonb("wounded").$type<Record<string, number>>().notNull().default({}),
         research: jsonb("research").$type<Record<string, number>>().notNull().default({}),
         items: jsonb("items").$type<Record<string, number>>().notNull().default({}),
         /** Perks in use; times are ISO strings, as jsonb has no dates. */
@@ -175,7 +176,7 @@ export const queueJobs = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        kind: text("kind").$type<"build" | "training" | "research">().notNull(),
+        kind: text("kind").$type<"build" | "training" | "heal" | "research">().notNull(),
         position: integer("position").notNull(),
         target: text("target").notNull(),
         amount: integer("amount").notNull(),
