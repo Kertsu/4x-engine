@@ -113,6 +113,13 @@
       "when": 1796783250716,
       "tag": "20261209022730_add_wounded",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796797198232,
+      "tag": "20261209061958_add_alliances",
+      "breakpoints": true
     }
   ]
 }

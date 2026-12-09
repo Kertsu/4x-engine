@@ -791,3 +791,65 @@ describe("colony flow against Postgres", () => {
         ).toBe(404);
     });
 });
+
+/** A new colony with helpers to call its alliance routes. */
+async function member() {
+    const headers = await signUp();
+    const id: string = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+    const post = (path: string, payload?: object) =>
+        app.inject({
+            method: "POST",
+            url: `/colonies/${id}/alliance${path}`,
+            headers,
+            ...(payload ? { payload } : {}),
+        });
+    return { id, headers, post };
+}
+
+describe("alliances against Postgres", () => {
+    it("creates, joins, kicks, hands over and disbands", async () => {
+        const a = await member();
+        const b = await member();
+        const c = await member();
+        const created = await a.post("", { name: "first" });
+        expect(created.statusCode).toBe(201);
+        const allianceId: string = created.json().id;
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALREADY_IN_ALLIANCE");
+
+        await b.post("/join", { allianceId });
+        const joined = (await c.post("/join", { allianceId })).json();
+        expect(joined.members.map((m: { colonyId: string }) => m.colonyId)).toEqual([
+            a.id,
+            b.id,
+            c.id,
+        ]);
+        const mine = await app.inject({
+            method: "GET",
+            url: `/colonies/${b.id}/alliance`,
+            headers: b.headers,
+        });
+        expect(mine.json().alliance.leaderColonyId).toBe(a.id);
+
+        expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
+        expect((await a.post("/kick", { colonyId: c.id })).json().members).toHaveLength(2);
+
+        expect((await a.post("/leave")).json()).toEqual({ alliance: null });
+        const after = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: b.headers,
+        });
+        expect(after.json().leaderColonyId).toBe(b.id);
+        expect((await a.post("/leave")).json().error).toBe("NOT_IN_ALLIANCE");
+
+        await b.post("/leave");
+        const gone = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: b.headers,
+        });
+        expect(gone.statusCode).toBe(404);
+        // A disbanded alliance frees its members to found or join another.
+        expect((await b.post("", { name: "second" })).statusCode).toBe(201);
+    });
+});

@@ -1,10 +1,12 @@
 import type { CombatModifier, MarchResult } from "@4x-engine/core";
+import { sql } from "drizzle-orm";
 import {
     boolean,
     doublePrecision,
     index,
     integer,
     unique,
+    uniqueIndex,
     jsonb,
     pgTable,
     primaryKey,
@@ -186,4 +188,36 @@ export const queueJobs = pgTable(
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
+);
+
+/** Alliances; members are the open rows of `alliance_memberships`. */
+export const alliances = pgTable("alliances", {
+    id: uuid("id").primaryKey(),
+    name: text("name").notNull(),
+    leaderColonyId: uuid("leader_colony_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
+ * Every stint of a colony in an alliance, kept after it ends: node replays ask who was allied at
+ * each arrival. `left_at` is null while the colony is still a member, and at most one such row
+ * per colony keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ */
+export const allianceMemberships = pgTable(
+    "alliance_memberships",
+    {
+        id: uuid("id").primaryKey().defaultRandom(),
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        allianceId: uuid("alliance_id").notNull(),
+        joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
+        leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [
+        uniqueIndex("alliance_memberships_current_key")
+            .on(t.colonyId)
+            .where(sql`${t.leftAt} is null`),
+        index("alliance_memberships_alliance_id_idx").on(t.allianceId),
+    ]
 );

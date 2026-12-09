@@ -7,3 +7,4 @@ export * from "./ports.js";
 export * from "./items.js";
 export * from "./attack.js";
 export * from "./gather.js";
+export * from "./alliance.js";
