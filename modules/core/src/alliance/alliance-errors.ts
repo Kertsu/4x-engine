@@ -14,4 +14,5 @@ export const AllianceErrors = defineErrors({
     UNKNOWN_REQUEST: "not_found",
     UNKNOWN_RANK: "invalid",
     UNKNOWN_TITLE: "invalid",
+    DESCRIPTION_TOO_LONG: "invalid",
 });

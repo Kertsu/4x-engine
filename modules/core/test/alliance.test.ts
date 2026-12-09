@@ -13,8 +13,11 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    MAX_ALLIANCE_DESCRIPTION_LENGTH,
+    setDescription,
     setMemberRank,
     setMemberTitle,
+    transferLeadership,
     type Alliance,
 } from "../src/index.js";
 
@@ -309,6 +312,35 @@ describe("alliance ranks", () => {
         expect(after.leaderColonyId).toBe("c");
         expect(rankOf(after, "c")).toBeNull();
         expect(leaveAlliance(ranked, four, "a")!.leaderColonyId).toBe("b");
+    });
+
+    it("hands the lead over by choice, swapping ranks", () => {
+        const titled = setMemberTitle(ranked, promote(four, "c", "r3"), "a", "c", "officer");
+        const handed = transferLeadership(titled, "a", "c");
+        expect(handed.leaderColonyId).toBe("c");
+        expect(handed.members.map((m) => [m.rankId, m.titleId])).toEqual([
+            ["r3", null],
+            ["r1", null],
+            [null, null],
+            ["r1", null],
+        ]);
+        expect(() => transferLeadership(handed, "a", "b")).toThrow(denied);
+        expect(() => transferLeadership(handed, "c", "c")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+        expect(() => transferLeadership(handed, "c", "z")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+    });
+
+    it("lets only the leader set a description, up to the length cap", () => {
+        const longest = "x".repeat(MAX_ALLIANCE_DESCRIPTION_LENGTH);
+        expect(four.description).toBe("");
+        expect(setDescription(four, "a", longest).description).toBe(longest);
+        expect(() => setDescription(four, "a", `${longest}x`)).toThrow(
+            expect.objectContaining({ code: "DESCRIPTION_TOO_LONG" })
+        );
+        expect(() => setDescription(four, "b", "hi")).toThrow(denied);
     });
 
     it("frees a leaving member's rank, and a rejoin starts at the lowest", () => {

@@ -2,6 +2,9 @@ import type { AlliancePermission, ContentPack } from "../content/content-pack.js
 import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
+/** The longest description an alliance may have, in characters. */
+export const MAX_ALLIANCE_DESCRIPTION_LENGTH = 500;
+
 /**
  * `rankId` is one of the pack's allianceRanks, or null for the leader and when the pack has none.
  * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
@@ -20,6 +23,8 @@ export type AllianceMember = {
 export type Alliance = {
     id: string;
     name: string;
+    /** Set by the leader; empty at first. */
+    description: string;
     leaderColonyId: string;
     members: AllianceMember[];
     createdAt: Date;
@@ -154,6 +159,7 @@ export function createAlliance(
 ): Alliance {
     return {
         ...details,
+        description: "",
         leaderColonyId: founderColonyId,
         members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
@@ -353,6 +359,56 @@ export function setMemberTitle(
     }
 
     return replaceMember(alliance, { ...target, titleId });
+}
+
+/**
+ * The leader hands the lead to another member, which leaves its rank and title. The old leader
+ * takes that rank, without a title.
+ *
+ * Throws `NOT_PERMITTED` for anyone but the leader, and `UNKNOWN_MEMBER` for the leader itself or
+ * a non-member.
+ */
+export function transferLeadership(
+    alliance: Alliance,
+    byColonyId: string,
+    colonyId: string
+): Alliance {
+    requireLeader(alliance, byColonyId);
+    const successor = getOtherMember(alliance, byColonyId, colonyId);
+
+    return {
+        ...alliance,
+        leaderColonyId: colonyId,
+        members: alliance.members.map((member) => {
+            if (member === successor) {
+                return { ...member, rankId: null, titleId: null };
+            }
+            return member.colonyId === byColonyId
+                ? { ...member, rankId: successor.rankId, titleId: null }
+                : member;
+        }),
+    };
+}
+
+/**
+ * The leader sets the alliance's description.
+ *
+ * Throws `NOT_PERMITTED` for anyone but the leader, and `DESCRIPTION_TOO_LONG` past
+ * MAX_ALLIANCE_DESCRIPTION_LENGTH characters.
+ */
+export function setDescription(
+    alliance: Alliance,
+    byColonyId: string,
+    description: string
+): Alliance {
+    requireLeader(alliance, byColonyId);
+    if (description.length > MAX_ALLIANCE_DESCRIPTION_LENGTH) {
+        throw AllianceErrors.DESCRIPTION_TOO_LONG(
+            `at most ${MAX_ALLIANCE_DESCRIPTION_LENGTH} characters`
+        );
+    }
+
+    return { ...alliance, description };
 }
 
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */

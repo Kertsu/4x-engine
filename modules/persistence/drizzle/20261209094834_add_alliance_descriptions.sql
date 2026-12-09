@@ -1,0 +1,1 @@
+ALTER TABLE "alliances" ADD COLUMN "description" text DEFAULT '' NOT NULL;
