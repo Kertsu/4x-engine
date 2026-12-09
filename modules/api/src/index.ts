@@ -67,7 +67,7 @@ const UseItemBody = z
         count: z.number().int().positive().max(MAX_USE_COUNT).optional(),
         target: z
             .object({
-                queue: z.enum(["build", "training", "research"]),
+                queue: z.enum(["build", "training", "heal", "research"]),
                 index: z.number().int().nonnegative(),
             })
             .optional(),
