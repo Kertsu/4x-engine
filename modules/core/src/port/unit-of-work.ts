@@ -25,7 +25,7 @@ export type UnitOfWork = {
     /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
      * ones wait for it. For housekeeping that deletes rows a running read might still be about to
-     * use (see PruneArrivals); keep it short.
+     * use (see PruneService); keep it short.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
 };

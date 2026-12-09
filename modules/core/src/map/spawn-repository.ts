@@ -2,7 +2,7 @@ import type { SpawnArrival } from "./spawn.js";
 
 /**
  * Arrivals at spawns, shared by every colony. Written once when a march is sent, never updated,
- * and removed when the march is recalled before it arrives, or by pruning (see PruneArrivals).
+ * and removed when the march is recalled before it arrives, or by pruning (see PruneService).
  */
 export type SpawnRepository = {
     addArrival(arrival: SpawnArrival): Promise<void>;
