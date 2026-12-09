@@ -14,7 +14,7 @@ export type AllianceRepository = {
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
     /**
-     * Saves the leader and members: a stint ends at `at` for each member no longer listed, and
+     * Saves the leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one. Same failure as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;

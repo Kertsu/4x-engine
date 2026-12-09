@@ -923,7 +923,7 @@ describe("alliances against Postgres", () => {
         });
         expect(mine.json().alliance.leaderColonyId).toBe(a.id);
 
-        expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
+        expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_PERMITTED");
         expect((await a.post("/kick", { colonyId: c.id })).json().members).toHaveLength(2);
 
         expect((await a.post("/leave")).json()).toEqual({ alliance: null, request: null });
@@ -1019,7 +1019,7 @@ describe("alliances against Postgres", () => {
         await b.post("/request", { allianceId });
         await c.post("/request", { allianceId });
         expect((await a.post("/approve", { colonyId: b.id })).json().members).toHaveLength(2);
-        expect((await b.post("/approve", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
+        expect((await b.post("/approve", { colonyId: c.id })).json().error).toBe("NOT_PERMITTED");
         expect(
             (await list(b)).json().requests.map((r: { colonyId: string }) => r.colonyId)
         ).toEqual([c.id]);
@@ -1037,5 +1037,101 @@ describe("alliances against Postgres", () => {
             headers: c.headers,
         });
         expect(stale.json()).toEqual({ alliance: null, request: null });
+    });
+
+    it("lets ranks the pack grants kick and approve, and only the leader rank members", async () => {
+        const a = await member();
+        const b = await member();
+        const c = await member();
+        const d = await member();
+        const allianceId: string = (await a.post("", { name: "ranked" })).json().id;
+        clock.advance(1);
+        await join(a, b, allianceId);
+        clock.advance(1);
+        const joined = (await join(a, c, allianceId)).json();
+        expect(joined.members.map((m: { rankId: string | null }) => m.rankId)).toEqual([
+            null,
+            "rank-1",
+            "rank-1",
+        ]);
+
+        // A lowest-rank member can't approve, kick or rank anyone.
+        await d.post("/request", { allianceId });
+        expect((await b.post("/approve", { colonyId: d.id })).json().error).toBe("NOT_PERMITTED");
+        expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_PERMITTED");
+        expect((await b.post("/rank", { colonyId: c.id, rankId: "rank-2" })).json().error).toBe(
+            "NOT_PERMITTED"
+        );
+
+        // Promoted, it approves and kicks lower ranks, but never the leader; the rank is capped.
+        expect((await a.post("/rank", { colonyId: b.id, rankId: "rank-2" })).statusCode).toBe(200);
+        expect((await a.post("/rank", { colonyId: c.id, rankId: "rank-2" })).json().error).toBe(
+            "RANK_FULL"
+        );
+        expect((await a.post("/rank", { colonyId: c.id, rankId: "nope" })).statusCode).toBe(400);
+        expect((await b.post("/approve", { colonyId: d.id })).json().members).toHaveLength(4);
+        expect((await b.post("/kick", { colonyId: a.id })).json().error).toBe("NOT_PERMITTED");
+        expect((await b.post("/kick", { colonyId: d.id })).json().members).toHaveLength(3);
+
+        // Titles need the minimum rank and are seat-capped; both are stored.
+        expect((await a.post("/title", { colonyId: c.id, titleId: "seat" })).json().error).toBe(
+            "RANK_TOO_LOW"
+        );
+        expect((await a.post("/title", { colonyId: b.id, titleId: "seat" })).statusCode).toBe(200);
+        const read = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: c.headers,
+        });
+        expect(read.json().members[1]).toMatchObject({ rankId: "rank-2", titleId: "seat" });
+
+        // The leader leaving hands over to the highest rank, not the longest-standing.
+        clock.advance(1);
+        await a.post("/leave");
+        const after = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: c.headers,
+        });
+        expect(after.json().leaderColonyId).toBe(b.id);
+        expect(after.json().members[0]).toMatchObject({ rankId: null, titleId: null });
+    });
+
+    it("lets the leader describe, hand over and disband, which starts every cooldown", async () => {
+        const a = await member();
+        const b = await member();
+        const allianceId: string = (await a.post("", { name: "controlled" })).json().id;
+        clock.advance(1);
+        await join(a, b, allianceId);
+        const setDescription = (who: typeof a, description: string) =>
+            app.inject({
+                method: "PUT",
+                url: `/colonies/${who.id}/alliance/description`,
+                headers: who.headers,
+                payload: { description },
+            });
+
+        expect((await setDescription(a, "hello")).json().description).toBe("hello");
+        expect((await setDescription(b, "mine")).json().error).toBe("NOT_PERMITTED");
+        expect((await setDescription(a, "x".repeat(501))).json().error).toBe(
+            "DESCRIPTION_TOO_LONG"
+        );
+
+        expect((await b.post("/leader", { colonyId: a.id })).json().error).toBe("NOT_PERMITTED");
+        const handed = (await a.post("/leader", { colonyId: b.id })).json();
+        expect(handed).toMatchObject({ leaderColonyId: b.id, description: "hello" });
+        expect(handed.members[0].rankId).toBe("rank-1");
+
+        await a.post("/request", { allianceId });
+        expect((await a.post("/disband")).json().error).toBe("NOT_PERMITTED");
+        expect((await b.post("/disband")).json()).toEqual({ alliance: null, request: null });
+        const gone = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: a.headers,
+        });
+        expect(gone.statusCode).toBe(404);
+        expect((await a.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        expect((await b.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
     });
 });

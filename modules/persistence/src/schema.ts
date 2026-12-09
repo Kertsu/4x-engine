@@ -194,6 +194,7 @@ export const queueJobs = pgTable(
 export const alliances = pgTable("alliances", {
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
+    description: text("description").notNull().default(""),
     leaderColonyId: uuid("leader_colony_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
@@ -209,6 +210,23 @@ export const allianceJoinRequests = pgTable(
         requestedAt: timestamp("requested_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (t) => [index("alliance_join_requests_alliance_id_idx").on(t.allianceId)]
+);
+
+/**
+ * The rank and title of a current alliance member, kept apart from its stints so they never touch
+ * membership history. A row goes when the colony leaves; a member without one has neither.
+ */
+export const allianceMemberRanks = pgTable(
+    "alliance_member_ranks",
+    {
+        colonyId: uuid("colony_id")
+            .primaryKey()
+            .references(() => colonies.id),
+        allianceId: uuid("alliance_id").notNull(),
+        rankId: text("rank_id"),
+        titleId: text("title_id"),
+    },
+    (t) => [index("alliance_member_ranks_alliance_id_idx").on(t.allianceId)]
 );
 
 /**
