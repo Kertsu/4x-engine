@@ -8,6 +8,8 @@ import {
     leaveAlliance,
     requireCooldownOver,
     requireRequestTo,
+    setMemberRank,
+    setMemberTitle,
     type Alliance,
     type Clock,
     type ContentPack,
@@ -144,10 +146,10 @@ export class AllianceService {
     }
 
     /**
-     * The leader admits a colony that asked to join, under the alliance's lock so two approvals
+     * A member with `approveRequests` admits a colony that asked to join, under the alliance's lock so two approvals
      * can't pass the size cap together. A full alliance keeps the request.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_LEADER`, `UNKNOWN_REQUEST` and `ALLIANCE_FULL`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST` and `ALLIANCE_FULL`.
      */
     approveRequest(
         accountId: string,
@@ -168,9 +170,9 @@ export class AllianceService {
     }
 
     /**
-     * The leader turns down a colony's request; returns the requests left.
+     * A member with `approveRequests` turns down a colony's request; returns the requests left.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_LEADER` and `UNKNOWN_REQUEST`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_REQUEST`.
      */
     rejectRequest(
         accountId: string,
@@ -181,7 +183,7 @@ export class AllianceService {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const request = await repositories.alliances.findRequest(requesterColonyId);
-            requireRequestTo(alliance, ownedId, request);
+            requireRequestTo(this.pack, alliance, ownedId, request);
 
             await repositories.alliances.deleteRequest(requesterColonyId);
 
@@ -198,7 +200,7 @@ export class AllianceService {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const remaining = leaveAlliance(alliance, ownedId);
+            const remaining = leaveAlliance(this.pack, alliance, ownedId);
             const now = this.clock.now();
 
             if (remaining) {
@@ -212,19 +214,63 @@ export class AllianceService {
     }
 
     /**
-     * The leader removes a member from the colony's alliance.
+     * A member with `kick` removes a lower-ranked member from the colony's alliance.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_LEADER` and `UNKNOWN_MEMBER`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
     kickMember(accountId: string, colonyId: string, memberColonyId: string): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            kickMember(this.pack, alliance, ownedId, memberColonyId)
+        );
+    }
+
+    /**
+     * The leader moves a member to a rank.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_MEMBER`, `UNKNOWN_RANK` and `RANK_FULL`.
+     */
+    setMemberRank(
+        accountId: string,
+        colonyId: string,
+        memberColonyId: string,
+        rankId: string
+    ): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            setMemberRank(this.pack, alliance, ownedId, memberColonyId, rankId)
+        );
+    }
+
+    /**
+     * The leader gives a member a title, or takes it away with null.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_MEMBER`, `UNKNOWN_TITLE`, `RANK_TOO_LOW`
+     * and `TITLE_FULL`.
+     */
+    setMemberTitle(
+        accountId: string,
+        colonyId: string,
+        memberColonyId: string,
+        titleId: string | null
+    ): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            setMemberTitle(this.pack, alliance, ownedId, memberColonyId, titleId)
+        );
+    }
+
+    /** Applies `change` to the colony's locked alliance and saves it. */
+    private changeAlliance(
+        accountId: string,
+        colonyId: string,
+        change: (alliance: Alliance, ownedId: string) => Alliance
+    ): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const remaining = kickMember(alliance, ownedId, memberColonyId);
+            const changed = change(alliance, ownedId);
 
-            await repositories.alliances.update(remaining, this.clock.now());
+            await repositories.alliances.update(changed, this.clock.now());
 
-            return toAllianceView(remaining);
+            return toAllianceView(changed);
         });
     }
 

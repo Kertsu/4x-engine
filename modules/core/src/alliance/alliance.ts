@@ -1,12 +1,21 @@
-import type { ContentPack } from "../content/content-pack.js";
+import type { AlliancePermission, ContentPack } from "../content/content-pack.js";
 import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
-export type AllianceMember = { colonyId: string; joinedAt: Date };
+/**
+ * `rankId` is one of the pack's allianceRanks, or null for the leader and when the pack has none.
+ * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
+ */
+export type AllianceMember = {
+    colonyId: string;
+    joinedAt: Date;
+    rankId: string | null;
+    titleId: string | null;
+};
 
 /**
  * A group of colonies that don't fight each other. A colony is in at most one alliance. Members
- * are in join order; the leader is one of them and is the only one who can kick.
+ * are in join order; the leader is one of them, above every rank, and can do everything.
  */
 export type Alliance = {
     id: string;
@@ -146,17 +155,17 @@ export function createAlliance(
     return {
         ...details,
         leaderColonyId: founderColonyId,
-        members: [{ colonyId: founderColonyId, joinedAt: now }],
+        members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
     };
 }
 
 /**
- * Adds a colony that is in no alliance (the caller checks). Only the leader admits a colony, by
- * approving its request (see approveRequest).
+ * Adds a colony that is in no alliance (the caller checks) at the lowest rank, with no title. A
+ * colony is admitted by approving its request (see approveRequest).
  *
- * Throws `ALREADY_IN_ALLIANCE` for a member, and `ALLIANCE_FULL` once the alliance has the pack's
- * `allianceSize` members, if set.
+ * Throws `ALREADY_IN_ALLIANCE` for a member, `ALLIANCE_FULL` once the alliance has the pack's
+ * `allianceSize` members, if set, and `RANK_FULL` when the lowest rank is at its cap.
  */
 export function joinAlliance(
     pack: ContentPack,
@@ -173,14 +182,20 @@ export function joinAlliance(
         throw AllianceErrors.ALLIANCE_FULL(`at most ${maxMembers} members`);
     }
 
-    return { ...alliance, members: [...alliance.members, { colonyId, joinedAt: now }] };
+    const rankId = pack.colony.allianceRanks[0]?.id ?? null;
+    requireRankRoom(pack, alliance, rankId);
+
+    return {
+        ...alliance,
+        members: [...alliance.members, { colonyId, joinedAt: now, rankId, titleId: null }],
+    };
 }
 
 /**
- * The leader admits the colony behind `request` (null when it has none).
+ * A member with `approveRequests` admits the colony behind `request` (null when it has none).
  *
- * Throws `NOT_LEADER` when `byColonyId` doesn't lead the alliance, `UNKNOWN_REQUEST` when the
- * request is missing or for another alliance, and what joinAlliance throws.
+ * Throws `NOT_PERMITTED` when `byColonyId` may not, `UNKNOWN_REQUEST` when the request is missing
+ * or for another alliance, and what joinAlliance throws.
  */
 export function approveRequest(
     pack: ContentPack,
@@ -189,69 +204,250 @@ export function approveRequest(
     request: JoinRequest | null,
     now: Date
 ): Alliance {
-    requireRequestTo(alliance, byColonyId, request);
+    requireRequestTo(pack, alliance, byColonyId, request);
 
     return joinAlliance(pack, alliance, request!.colonyId, now);
 }
 
 /**
- * Checks that `byColonyId` leads the alliance and that `request` asks to join it.
+ * Checks that `byColonyId` may approve and reject requests, and that `request` asks to join.
  *
- * Throws `NOT_LEADER` and `UNKNOWN_REQUEST` as approveRequest does.
+ * Throws `NOT_PERMITTED` and `UNKNOWN_REQUEST` as approveRequest does.
  */
 export function requireRequestTo(
+    pack: ContentPack,
     alliance: Alliance,
     byColonyId: string,
     request: JoinRequest | null
 ): void {
-    if (alliance.leaderColonyId !== byColonyId) {
-        throw AllianceErrors.NOT_LEADER();
-    }
+    requirePermission(pack, alliance, byColonyId, "approveRequests");
     if (request === null || request.allianceId !== alliance.id) {
         throw AllianceErrors.UNKNOWN_REQUEST("no request from that colony to this alliance");
     }
 }
 
 /**
- * Removes a member. A leaving leader hands over to the longest-standing member left; the last
- * member leaving disbands the alliance (null).
+ * Removes a member, freeing its rank and title. A leaving leader hands over to the highest-ranked
+ * member left, the longest-standing of them on a tie, who leaves its rank and title for the lead.
+ * The last member leaving disbands the alliance (null).
  *
  * Throws `NOT_IN_ALLIANCE` for a colony that is not a member.
  */
-export function leaveAlliance(alliance: Alliance, colonyId: string): Alliance | null {
+export function leaveAlliance(
+    pack: ContentPack,
+    alliance: Alliance,
+    colonyId: string
+): Alliance | null {
     if (!isMember(alliance, colonyId)) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
 
-    const members = alliance.members.filter((member) => member.colonyId !== colonyId);
-    if (members.length === 0) {
+    const left = {
+        ...alliance,
+        members: alliance.members.filter((member) => member.colonyId !== colonyId),
+    };
+    if (left.members.length === 0) {
         return null;
     }
+    if (alliance.leaderColonyId !== colonyId) {
+        return left;
+    }
 
-    const leaderColonyId =
-        alliance.leaderColonyId === colonyId ? members[0].colonyId : alliance.leaderColonyId;
+    // Members are in join order, so the first of the highest rank has stood longest.
+    const successor = left.members.reduce((best, member) =>
+        rankIndex(pack, left, member) > rankIndex(pack, left, best) ? member : best
+    );
 
-    return { ...alliance, members, leaderColonyId };
+    return {
+        ...left,
+        leaderColonyId: successor.colonyId,
+        members: left.members.map((member) =>
+            member === successor ? { ...member, rankId: null, titleId: null } : member
+        ),
+    };
 }
 
 /**
- * The leader removes another member.
+ * A member with `kick` removes a member of a lower rank; the leader can remove anyone else.
  *
- * Throws `NOT_LEADER` when `byColonyId` doesn't lead the alliance, and `UNKNOWN_MEMBER` for the
- * leader itself or a colony that is not a member.
+ * Throws `NOT_PERMITTED` when `byColonyId` may not kick or the member isn't ranked below it, and
+ * `UNKNOWN_MEMBER` for `byColonyId` itself or a colony that is not a member.
  */
-export function kickMember(alliance: Alliance, byColonyId: string, colonyId: string): Alliance {
-    if (alliance.leaderColonyId !== byColonyId) {
-        throw AllianceErrors.NOT_LEADER();
-    }
-    if (colonyId === byColonyId || !isMember(alliance, colonyId)) {
-        throw AllianceErrors.UNKNOWN_MEMBER("not a member the leader can kick");
+export function kickMember(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    colonyId: string
+): Alliance {
+    requirePermission(pack, alliance, byColonyId, "kick");
+    const target = getOtherMember(alliance, byColonyId, colonyId);
+    const byRank = rankIndex(pack, alliance, getMember(alliance, byColonyId));
+    if (rankIndex(pack, alliance, target) >= byRank) {
+        throw AllianceErrors.NOT_PERMITTED("can only kick a lower rank");
     }
 
-    // The kicked colony is a member and not the last one (the leader stays), so this is never null.
-    return leaveAlliance(alliance, colonyId)!;
+    // The kicked colony is ranked below the kicker, so it is not the leader and not the last one.
+    return leaveAlliance(pack, alliance, colonyId)!;
+}
+
+/**
+ * The leader moves another member to a rank. A title whose minRank the new rank is below is lost.
+ *
+ * Throws `NOT_PERMITTED` for anyone but the leader, `UNKNOWN_MEMBER` for the leader itself or a
+ * non-member, `UNKNOWN_RANK` for a rank the pack doesn't list, and `RANK_FULL` when it is at its
+ * cap.
+ */
+export function setMemberRank(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    colonyId: string,
+    rankId: string
+): Alliance {
+    requireLeader(alliance, byColonyId);
+    const target = getOtherMember(alliance, byColonyId, colonyId);
+    if (!pack.colony.allianceRanks.some((rank) => rank.id === rankId)) {
+        throw AllianceErrors.UNKNOWN_RANK();
+    }
+    if (target.rankId === rankId) {
+        return alliance;
+    }
+    requireRankRoom(pack, alliance, rankId);
+
+    const moved = { ...target, rankId };
+    const titleId = meetsMinRank(pack, alliance, moved, target.titleId) ? target.titleId : null;
+
+    return replaceMember(alliance, { ...moved, titleId });
+}
+
+/**
+ * The leader gives another member a title, or takes it away with null.
+ *
+ * Throws `NOT_PERMITTED` for anyone but the leader, `UNKNOWN_MEMBER` for the leader itself or a
+ * non-member, `UNKNOWN_TITLE` for a title the pack doesn't list, `RANK_TOO_LOW` when the member is
+ * ranked below its minRank, and `TITLE_FULL` when its seats are taken.
+ */
+export function setMemberTitle(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    colonyId: string,
+    titleId: string | null
+): Alliance {
+    requireLeader(alliance, byColonyId);
+    const target = getOtherMember(alliance, byColonyId, colonyId);
+    if (titleId === null || target.titleId === titleId) {
+        return replaceMember(alliance, { ...target, titleId });
+    }
+
+    const title = pack.colony.allianceTitles.find((candidate) => candidate.id === titleId);
+    if (!title) {
+        throw AllianceErrors.UNKNOWN_TITLE();
+    }
+    if (!meetsMinRank(pack, alliance, target, titleId)) {
+        throw AllianceErrors.RANK_TOO_LOW(`needs rank ${title.minRank}`);
+    }
+    const holders = alliance.members.filter((member) => member.titleId === titleId).length;
+    if (holders >= title.seats) {
+        throw AllianceErrors.TITLE_FULL(`at most ${title.seats}`);
+    }
+
+    return replaceMember(alliance, { ...target, titleId });
+}
+
+/** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */
+export function requireLeader(alliance: Alliance, colonyId: string): void {
+    if (alliance.leaderColonyId !== colonyId) {
+        throw AllianceErrors.NOT_PERMITTED("only the leader can");
+    }
+}
+
+/**
+ * Throws `NOT_PERMITTED` unless `colonyId` leads the alliance or holds a rank granting
+ * `permission`.
+ */
+export function requirePermission(
+    pack: ContentPack,
+    alliance: Alliance,
+    colonyId: string,
+    permission: AlliancePermission
+): void {
+    if (alliance.leaderColonyId === colonyId) {
+        return;
+    }
+
+    const rankId = alliance.members.find((member) => member.colonyId === colonyId)?.rankId;
+    const rank = pack.colony.allianceRanks.find((candidate) => candidate.id === rankId);
+    if (!rank?.permissions.includes(permission)) {
+        throw AllianceErrors.NOT_PERMITTED(`needs ${permission}`);
+    }
+}
+
+/**
+ * Where a member stands: the leader above every rank, then ranks by their place in the pack. A
+ * rank the pack no longer lists counts as the lowest.
+ */
+function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
+    if (member.colonyId === alliance.leaderColonyId) {
+        return Infinity;
+    }
+
+    return Math.max(
+        pack.colony.allianceRanks.findIndex((rank) => rank.id === member.rankId),
+        0
+    );
+}
+
+function meetsMinRank(
+    pack: ContentPack,
+    alliance: Alliance,
+    member: AllianceMember,
+    titleId: string | null
+): boolean {
+    const minRank = pack.colony.allianceTitles.find((title) => title.id === titleId)?.minRank;
+    const minimum = pack.colony.allianceRanks.findIndex((rank) => rank.id === minRank);
+
+    return minRank === undefined || rankIndex(pack, alliance, member) >= minimum;
+}
+
+/** Throws `RANK_FULL` when `rankId` already has its cap of members. */
+function requireRankRoom(pack: ContentPack, alliance: Alliance, rankId: string | null): void {
+    const cap = pack.colony.allianceRanks.find((rank) => rank.id === rankId)?.cap;
+    const holders = alliance.members.filter((member) => member.rankId === rankId).length;
+    if (cap !== undefined && holders >= cap) {
+        throw AllianceErrors.RANK_FULL(`at most ${cap}`);
+    }
 }
 
 function isMember(alliance: Alliance, colonyId: string): boolean {
     return alliance.members.some((member) => member.colonyId === colonyId);
+}
+
+/** Throws `NOT_IN_ALLIANCE` for a colony that is not a member. */
+function getMember(alliance: Alliance, colonyId: string): AllianceMember {
+    const member = alliance.members.find((candidate) => candidate.colonyId === colonyId);
+    if (!member) {
+        throw AllianceErrors.NOT_IN_ALLIANCE();
+    }
+
+    return member;
+}
+
+/** Throws `UNKNOWN_MEMBER` for `byColonyId` itself or a colony that is not a member. */
+function getOtherMember(alliance: Alliance, byColonyId: string, colonyId: string): AllianceMember {
+    const member = alliance.members.find((candidate) => candidate.colonyId === colonyId);
+    if (!member || colonyId === byColonyId) {
+        throw AllianceErrors.UNKNOWN_MEMBER("not another member");
+    }
+
+    return member;
+}
+
+function replaceMember(alliance: Alliance, changed: AllianceMember): Alliance {
+    return {
+        ...alliance,
+        members: alliance.members.map((member) =>
+            member.colonyId === changed.colonyId ? changed : member
+        ),
+    };
 }

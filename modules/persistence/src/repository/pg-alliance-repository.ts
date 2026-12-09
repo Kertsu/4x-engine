@@ -26,6 +26,7 @@ export class PgAllianceRepository implements AllianceRepository {
 
         await this.db.insert(schema.alliances).values(row);
         await this.startStints(alliance.id, members);
+        await this.saveRanks(alliance);
     }
 
     async findById(id: string): Promise<Alliance | null> {
@@ -77,6 +78,7 @@ export class PgAllianceRepository implements AllianceRepository {
             alliance.id,
             alliance.members.filter((member) => !formerMemberIds.has(member.colonyId))
         );
+        await this.saveRanks(alliance);
     }
 
     async remove(id: string, at: Date): Promise<void> {
@@ -84,6 +86,9 @@ export class PgAllianceRepository implements AllianceRepository {
         await this.db
             .delete(schema.allianceJoinRequests)
             .where(eq(schema.allianceJoinRequests.allianceId, id));
+        await this.db
+            .delete(schema.allianceMemberRanks)
+            .where(eq(schema.allianceMemberRanks.allianceId, id));
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
     }
 
@@ -158,13 +163,43 @@ export class PgAllianceRepository implements AllianceRepository {
         }
 
         const memberships = schema.allianceMemberships;
+        const ranks = schema.allianceMemberRanks;
         const members = await this.db
-            .select({ colonyId: memberships.colonyId, joinedAt: memberships.joinedAt })
+            .select({
+                colonyId: memberships.colonyId,
+                joinedAt: memberships.joinedAt,
+                rankId: ranks.rankId,
+                titleId: ranks.titleId,
+            })
             .from(memberships)
+            .leftJoin(
+                ranks,
+                and(eq(ranks.colonyId, memberships.colonyId), eq(ranks.allianceId, row.id))
+            )
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
         return { ...row, members };
+    }
+
+    /** Replaces the alliance's rank rows with its members' ranks and titles. */
+    private async saveRanks(alliance: Alliance) {
+        const ranks = schema.allianceMemberRanks;
+        const ranked = alliance.members.filter(
+            (member) => member.rankId !== null || member.titleId !== null
+        );
+
+        await this.db.delete(ranks).where(eq(ranks.allianceId, alliance.id));
+        if (ranked.length > 0) {
+            await this.db.insert(ranks).values(
+                ranked.map(({ colonyId, rankId, titleId }) => ({
+                    colonyId,
+                    allianceId: alliance.id,
+                    rankId,
+                    titleId,
+                }))
+            );
+        }
     }
 
     /**
@@ -182,7 +217,9 @@ export class PgAllianceRepository implements AllianceRepository {
         try {
             await this.db
                 .insert(schema.allianceMemberships)
-                .values(members.map((member) => ({ ...member, allianceId })));
+                .values(
+                    members.map(({ colonyId, joinedAt }) => ({ colonyId, joinedAt, allianceId }))
+                );
         } catch (error) {
             if (uniqueViolation(error) !== null) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
