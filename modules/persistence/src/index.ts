@@ -17,7 +17,7 @@ import {
     type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, min } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -350,6 +350,15 @@ export class PgColonyRepository implements ColonyRepository {
         }
         await this.saveChildren(c);
     }
+    async pendingSince(target: "spawn" | "node") {
+        const id = target === "spawn" ? schema.marches.spawnId : schema.marches.nodeId;
+        const rows = await this.db
+            .select({ id, at: min(schema.marches.arrivesAt) })
+            .from(schema.marches)
+            .where(and(isNotNull(id), isNull(schema.marches.result)))
+            .groupBy(id);
+        return new Map(rows.map((r) => [r.id!, r.at!]));
+    }
     positions() {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
@@ -364,6 +373,18 @@ export class PgSpawnRepository implements SpawnRepository {
     }
     async removeArrival(marchId: string) {
         await this.db.delete(schema.spawnArrivals).where(eq(schema.spawnArrivals.marchId, marchId));
+    }
+    async removeBefore(spawnId: string, before: Date) {
+        const gone = await this.db
+            .delete(schema.spawnArrivals)
+            .where(
+                and(
+                    eq(schema.spawnArrivals.spawnId, spawnId),
+                    lt(schema.spawnArrivals.arrivesAt, before)
+                )
+            )
+            .returning({ id: schema.spawnArrivals.marchId });
+        return gone.length;
     }
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]> {
         if (spawnIds?.length === 0) {

@@ -196,7 +196,7 @@ Settling stays lazy, and `GET /colonies/:id` stays read-only. A report a read wo
 
 **Recall.** `recallMarch(pack, colony, marchId, now, mode)` brings a march home early. In `walk` mode an outbound march turns around at once and takes as long to come back as it has travelled: `returnsAt = now + (now - startedAt)`. It never arrives: `arrivesAt` becomes the turn-around time, its result is `{ "outcome": "recalled" }`, and every unit comes home with no reward. In `instant` mode the march is home now (`returnsAt = now`), whether outbound (it becomes `recalled` too) or already returning (it keeps its result and reward). Only `walk` is exposed by the API; `instant` is the hook for a future teleport. Recalling a march that is already home, or a march in `walk` mode once it has arrived, fails with `MARCH_NOT_RECALLABLE` (409); an unknown march is `NOT_FOUND`. A recall deletes the march's arrival row in the same transaction. Arrival rows are otherwise append-only, but this one is safe to remove: the march hadn't arrived, so its arrival is still in the future, no reader can have seen an outcome that depends on it, and later replays simply never see it.
 
-**Shared spawns, lazily.** Spawn state is never stored and nothing ticks. When a march is sent, the server writes an arrival row `(spawnId, marchId, arrivesAt, army, modifiers)`, and that row never changes. `modifiers` are the attacker's research modifiers at the moment the march was sent, so research that finishes later never changes the fight, and no reader needs another colony's state to replay it. A spawn's state at any moment comes from replaying its arrivals up to that moment, ordered by `arrivesAt` then march id: an arrival while the spawn is up fights its full army, and a win depletes it. Combat is pure and every arrival is recorded before it happens, so every reader replays the same list and gets the same results, whichever colony is read first. If colony B's player opens the app before colony A's, but A's march arrived first, A still wins and B still finds nothing. A newly sent march always arrives in the future, so it can only change outcomes that haven't happened yet. No locks are needed. Arrival rows aren't pruned yet.
+**Shared spawns, lazily.** Spawn state is never stored and nothing ticks. When a march is sent, the server writes an arrival row `(spawnId, marchId, arrivesAt, army, modifiers)`, and that row never changes. `modifiers` are the attacker's research modifiers at the moment the march was sent, so research that finishes later never changes the fight, and no reader needs another colony's state to replay it. A spawn's state at any moment comes from replaying its arrivals up to that moment, ordered by `arrivesAt` then march id: an arrival while the spawn is up fights its full army, and a win depletes it. Combat is pure and every arrival is recorded before it happens, so every reader replays the same list and gets the same results, whichever colony is read first. If colony B's player opens the app before colony A's, but A's march arrived first, A still wins and B still finds nothing. A newly sent march always arrives in the future, so it can only change outcomes that haven't happened yet. No locks are needed. Rows no replay can need again are pruned (see Pruning arrival rows).
 
 ### Attacking colonies
 
@@ -251,6 +251,14 @@ A node fight's losses are the march's `result` from replaying the node's rows, s
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
 
+### Pruning arrival rows
+
+Shared state is replayed from append-only rows, so without pruning every march ever sent stays in the database and busy targets get slower to read. Pruning deletes rows no reader can need again, and changes no result. It runs as housekeeping, outside every player request: `PruneArrivals` in the application, reached by `POST /maintenance/prune` and, if `PRUNE_INTERVAL_MINUTES` is set, by a timer in the server. Nothing depends on it running: a missed or failed run only leaves rows for the next one, and runs from several servers at once are safe. A row is kept for a margin (`PRUNE_MARGIN_HOURS`, default 24) past the point it is no longer needed, at the cost of a little storage.
+
+A row can go only when two things hold. No march without a saved result still replays it: each target's cut is at or before the earliest arrival of any saved march on it with `result` null (`pendingSince`), and before `now - margin`. A colony settle adds only its own marches that had no result when it was loaded, so an older own march never comes back into a pruned replay. And the replay from the rows that are left gives every remaining row the same result:
+
+- **Spawns.** A spawn's state depends on earlier arrivals only back to the last moment it was up. `spawnPruneBefore` returns the latest arrival time up to the limit at which the spawn was up just before its first arrival then (`SpawnState.restartAt`); rows before it go. A replay from there starts with the spawn up, as the full one does.
+
 ## Project structure
 
 A pnpm workspace. Each module is a package, so an import that breaks the dependency graph fails the build.
@@ -301,7 +309,7 @@ Run the server against the fixture pack (migrations run on boot):
 DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-engine/bootstrap start
 ```
 
-`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
+`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`; `PRUNE_INTERVAL_MINUTES` makes the server prune on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
 
 ### API
 
@@ -326,6 +334,8 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetColonyId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a colony), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
 
 Send `Authorization: Bearer <token>` on every colony route and on `/map`.
+
+`POST /maintenance/prune` prunes arrival rows (see Pruning arrival rows) and returns how many it deleted from each table. It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
 
 ## Using it from a game
 

@@ -83,7 +83,20 @@ const FormationParams = z.object({ colonyId: z.uuid(), slot: z.coerce.number().i
 const ItemParams = z.object({ colonyId: z.uuid(), itemId: z.string().min(1) });
 const MarchParams = z.object({ colonyId: z.uuid(), marchId: z.string().min(1) });
 
-export function buildApi(services: Services, opts: { logger?: boolean } = {}): FastifyInstance {
+export type ApiOptions = {
+    logger?: boolean;
+    /**
+     * Enables `POST /maintenance/prune` for callers that send it as a bearer token. Without it
+     * the route doesn't exist.
+     */
+    maintenanceToken?: string;
+    /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
+    pruneMarginMs?: number;
+};
+
+export const DEFAULT_PRUNE_MARGIN_MS = 24 * 3_600_000;
+
+export function buildApi(services: Services, opts: ApiOptions = {}): FastifyInstance {
     const app = Fastify({ logger: opts.logger ?? false });
 
     app.setErrorHandler((err, _req, reply) => {
@@ -208,6 +221,18 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
         await accountOf(req);
         return services.getMap.execute();
     });
+
+    const token = opts.maintenanceToken;
+    if (token) {
+        app.post("/maintenance/prune", async (req) => {
+            const given = Buffer.from(req.headers.authorization ?? "");
+            const want = Buffer.from(`Bearer ${token}`);
+            if (given.length !== want.length || !timingSafeEqual(given, want)) {
+                throw CommonErrors.UNAUTHORIZED();
+            }
+            return services.pruneArrivals.execute(opts.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS);
+        });
+    }
 
     return app;
 }

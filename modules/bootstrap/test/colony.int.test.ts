@@ -20,6 +20,7 @@ class FakeClock {
 // TEST_DATABASE_URL points at an existing (disposable) Postgres; otherwise a postgres:17 container is started.
 let container: StartedPostgreSqlContainer | undefined;
 let app: FastifyInstance;
+let databaseUrl: string;
 const clock = new FakeClock();
 
 beforeAll(async () => {
@@ -33,7 +34,9 @@ beforeAll(async () => {
         contentPackDir: fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
         authSecret: "test",
         clock,
+        maintenanceToken: "maintenance",
     });
+    databaseUrl = url;
     // Spawn state is shared by every colony and the clock restarts each run, so a reused test
     // database would replay the previous run's arrivals. Migrations have run by now.
     const { db, close } = connect(url);
@@ -97,6 +100,12 @@ const markRead = (c: { id: string; headers: object }, payload: object) =>
         url: `/colonies/${c.id}/reports/read`,
         headers: c.headers,
         payload,
+    });
+const prune = (token = "maintenance") =>
+    app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: `Bearer ${token}` },
     });
 /** Moves the clock to `iso`, or leaves it if that is already past. */
 const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
@@ -702,6 +711,32 @@ describe("colony flow against Postgres", () => {
         // Read again: still one report, same content.
         const again = (await inbox(holder)).filter((r) => r.id === m.id);
         expect(again).toEqual([report]);
+    });
+
+    it("prunes arrival rows nobody can need again, and keeps the rest", async () => {
+        expect((await prune("wrong")).statusCode).toBe(401);
+        const { db, close } = connect(databaseUrl);
+        const rowsOf = async (...ids: string[]) =>
+            (await db.select().from(schema.spawnArrivals)).filter((r) => ids.includes(r.marchId));
+
+        // spawn-2's 5 unit-a beat 3, so it stays up and every arrival can be cut at the next.
+        const a = await armedColony();
+        const b = await armedColony();
+        const ma = (await a.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
+        advanceTo(ma.returnsAt);
+        clock.advance(1);
+        const mb = (await b.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
+        // a saves its result; b's march has none saved yet, so its row and later ones stay.
+        await inbox(a);
+        clock.advance(25 * 3600);
+        const res = await prune();
+        expect(res.statusCode).toBe(200);
+        expect(res.json().spawnArrivals).toBeGreaterThanOrEqual(1);
+        expect((await rowsOf(ma.id, mb.id)).map((r) => r.marchId)).toEqual([mb.id]);
+
+        // b still gets its result after the prune, then saves it.
+        expect((await b.get()).marches[0].result).toMatchObject({ outcome: "fought" });
+        await close();
     });
 
     it("requires auth and hides other accounts' colonies", async () => {
