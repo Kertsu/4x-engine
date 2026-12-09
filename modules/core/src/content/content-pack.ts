@@ -4,6 +4,7 @@ import { defineErrors } from "../shared/domain-error.js";
 import type {
     ALLIANCE_PERMISSIONS,
     AllianceRankSchema,
+    AllianceRewardSchema,
     AllianceTitleSchema,
     BuildingLevelSchema,
     EncounterLevelSchema,
@@ -72,6 +73,7 @@ export type Grants = {
     shield: number;
 };
 export type AllianceRank = z.infer<typeof AllianceRankSchema>;
+export type AllianceReward = z.infer<typeof AllianceRewardSchema>;
 export type AllianceTitle = z.infer<typeof AllianceTitleSchema>;
 export type AlliancePermission = (typeof ALLIANCE_PERMISSIONS)[number];
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;

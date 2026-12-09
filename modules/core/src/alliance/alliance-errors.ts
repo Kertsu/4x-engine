@@ -12,6 +12,7 @@ export const AllianceErrors = defineErrors({
     UNKNOWN_ALLIANCE: "not_found",
     UNKNOWN_MEMBER: "invalid",
     UNKNOWN_REQUEST: "not_found",
+    UNKNOWN_ALLIANCE_REWARD: "not_found",
     UNKNOWN_RANK: "invalid",
     UNKNOWN_TITLE: "invalid",
     DESCRIPTION_TOO_LONG: "invalid",

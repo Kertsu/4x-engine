@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 
+import type { AllianceRewardsView } from "@4x-engine/application";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -896,6 +897,23 @@ async function member() {
     return { id, headers, post };
 }
 
+function rewards(colony: Awaited<ReturnType<typeof member>>, after?: string) {
+    return app.inject({
+        method: "GET",
+        url: `/colonies/${colony.id}/alliance/rewards`,
+        headers: colony.headers,
+        query: after ? { after } : undefined,
+    });
+}
+
+function payoutId({ stintId, interval }: AllianceRewardsView["rewards"][number]) {
+    return { stintId, interval };
+}
+
+function colonyView({ id, headers }: Awaited<ReturnType<typeof member>>) {
+    return app.inject({ method: "GET", url: `/colonies/${id}`, headers });
+}
+
 describe("alliances against Postgres", () => {
     it("creates, joins, kicks, hands over and disbands", async () => {
         const a = await member();
@@ -1133,5 +1151,147 @@ describe("alliances against Postgres", () => {
         expect(gone.statusCode).toBe(404);
         expect((await a.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
         expect((await b.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
+    });
+});
+
+describe("alliance rewards against Postgres", () => {
+    it("lists independent seats and credits a single payout once, then claims the rest after leaving", async () => {
+        const leader = await member();
+        const holder = await member();
+        const allianceId: string = (await leader.post("", { name: "rewards" })).json().id;
+        await join(leader, holder, allianceId);
+
+        clock.advance(5);
+        const promotedAt = clock.t;
+        const promote = () => leader.post("/rank", { colonyId: holder.id, rankId: "rank-2" });
+        const title = () => leader.post("/title", { colonyId: holder.id, titleId: "seat" });
+        expect((await promote()).statusCode).toBe(200);
+        clock.advance(2);
+        expect((await title()).statusCode).toBe(200);
+        clock.advance(5);
+        expect((await promote()).statusCode).toBe(200);
+        expect((await title()).statusCode).toBe(200);
+        clock.advance(7);
+
+        const before = (await colonyView(holder)).json();
+        const list = (await rewards(holder)).json<AllianceRewardsView>();
+        expect(
+            list.rewards.map(({ kind, interval, earnedAt }) => [
+                kind,
+                interval,
+                Date.parse(earnedAt),
+            ])
+        ).toEqual([
+            ["title", 1, promotedAt + 8000],
+            ["rank", 1, promotedAt + 10000],
+            ["title", 2, promotedAt + 14000],
+        ]);
+        expect((await rewards(leader)).json()).toEqual({ rewards: [], next: null });
+        expect((await colonyView(holder)).json().items).toEqual(before.items);
+        expect((await colonyView(holder)).json().resources).toEqual(before.resources);
+        expect((await rewards({ ...holder, headers: leader.headers })).statusCode).toBe(404);
+        expect((await leader.post("/rewards/claim", payoutId(list.rewards[2]))).json().error).toBe(
+            "UNKNOWN_ALLIANCE_REWARD"
+        );
+        expect(
+            (await holder.post("/rewards/claim", { all: true, ...payoutId(list.rewards[2]) }))
+                .statusCode
+        ).toBe(400);
+
+        const claimOne = () => holder.post("/rewards/claim", payoutId(list.rewards[2]));
+        const concurrent = await Promise.all([claimOne(), claimOne()]);
+        expect(
+            concurrent.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+        ).toEqual([200, 404]);
+        expect(concurrent.find(({ statusCode }) => statusCode === 200)?.json()).toEqual({
+            resources: {},
+            items: { "crate-alpha": 1 },
+        });
+
+        const demoted = await leader.post("/rank", { colonyId: holder.id, rankId: "rank-1" });
+        expect(demoted.json().members[1]).toMatchObject({ rankId: "rank-1", titleId: null });
+        clock.advance(11);
+        expect((await holder.post("/leave")).statusCode).toBe(200);
+        clock.advance(10);
+        expect((await prune()).statusCode).toBe(200);
+        const balance = (await colonyView(holder)).json();
+        const claimAll = () => holder.post("/rewards/claim", { all: true });
+        expect((await claimAll()).json()).toEqual({
+            resources: { alpha: 18 },
+            items: { "crate-alpha": 1 },
+        });
+        expect((await claimAll()).json()).toEqual({ resources: {}, items: {} });
+        expect((await rewards(holder)).json()).toEqual({ rewards: [], next: null });
+        expect((await colonyView(holder)).json()).toMatchObject({
+            resources: { alpha: { amount: Number(balance.resources.alpha.amount) + 18 } },
+            items: { "crate-alpha": Number(before.items["crate-alpha"] ?? 0) + 2 },
+        });
+    });
+
+    it("pages unexpired payouts, closes seats on succession and prunes them apart from memberships", async () => {
+        const leader = await member();
+        const holder = await member();
+        const allianceId: string = (await leader.post("", { name: "expiry" })).json().id;
+        await join(leader, holder, allianceId);
+        expect(
+            (await leader.post("/rank", { colonyId: holder.id, rankId: "rank-2" })).statusCode
+        ).toBe(200);
+        expect(
+            (await leader.post("/title", { colonyId: holder.id, titleId: "seat" })).statusCode
+        ).toBe(200);
+
+        clock.advance(10);
+        const early = (await rewards(holder))
+            .json<AllianceRewardsView>()
+            .rewards.find(({ kind }) => kind === "rank")!;
+        expect(early.interval).toBe(1);
+        clock.advance(300);
+        expect((await holder.post("/rewards/claim", payoutId(early))).json().error).toBe(
+            "UNKNOWN_ALLIANCE_REWARD"
+        );
+
+        const first = (await rewards(holder)).json<AllianceRewardsView>();
+        expect(first.rewards).toHaveLength(50);
+        expect(first.next).toEqual(expect.any(String));
+        const second = (await rewards(holder, first.next!)).json<AllianceRewardsView>();
+        expect(second.next).toBeNull();
+        const listed = [...first.rewards, ...second.rewards];
+        expect(listed).toHaveLength(80);
+        expect(new Set(listed.map(({ stintId, interval }) => `${stintId}:${interval}`)).size).toBe(
+            80
+        );
+        expect(listed.every(({ expiresAt }) => Date.parse(expiresAt) > clock.t)).toBe(true);
+
+        expect((await leader.post("/leader", { colonyId: holder.id })).statusCode).toBe(200);
+        clock.advance(10);
+        expect((await holder.post("/rewards/claim", { all: true })).json()).toEqual({
+            resources: { alpha: 319 },
+            items: { "crate-alpha": 48 },
+        });
+        expect((await holder.post("/disband")).statusCode).toBe(200);
+        expect((await leader.post("/rewards/claim", { all: true })).json()).toEqual({
+            resources: { alpha: 11 },
+            items: {},
+        });
+
+        const roleRows = async () => {
+            const { db, close } = connect(databaseUrl);
+            try {
+                return await new PgUnitOfWork(db).run((repositories) =>
+                    repositories.alliances.roleStints(leader.id, new Date(0))
+                );
+            } finally {
+                await close();
+            }
+        };
+        clock.advance(299);
+        expect((await prune()).statusCode).toBe(200);
+        expect(await roleRows()).toHaveLength(1);
+        clock.advance(1);
+        expect((await prune()).json().roleStints).toBeGreaterThanOrEqual(1);
+        expect(await roleRows()).toEqual([]);
+        expect((await leader.post("", { name: "still cooling" })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
     });
 });

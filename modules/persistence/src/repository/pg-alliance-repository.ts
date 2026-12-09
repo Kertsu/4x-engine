@@ -3,16 +3,21 @@ import {
     type Alliance,
     type AllianceMember,
     type AllianceRepository,
+    type AllianceRewardClaims,
+    type AllianceRoleStint,
     type JoinRequest,
     type Membership,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, isNull, lt, notInArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, lte, notInArray, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
 import * as schema from "../schema.js";
 
 type AllianceRow = typeof schema.alliances.$inferSelect;
+type RoleStintRow = typeof schema.allianceRoleStints.$inferSelect;
+type RoleSeat = Pick<RoleStintRow, "colonyId" | "kind" | "roleId">;
 
 /**
  * Alliances, with members as the open rows of alliance_memberships. A membership row is never
@@ -26,7 +31,7 @@ export class PgAllianceRepository implements AllianceRepository {
 
         await this.db.insert(schema.alliances).values(row);
         await this.startStints(alliance.id, members);
-        await this.saveRanks(alliance);
+        await this.saveRoles(alliance, alliance.createdAt, []);
     }
 
     async findById(id: string): Promise<Alliance | null> {
@@ -44,6 +49,9 @@ export class PgAllianceRepository implements AllianceRepository {
             .from(schema.alliances)
             .where(eq(schema.alliances.id, id))
             .for("update");
+        if (row) {
+            await this.activeRoleStints(id).for("update");
+        }
 
         return this.withMembers(row);
     }
@@ -78,7 +86,7 @@ export class PgAllianceRepository implements AllianceRepository {
             alliance.id,
             alliance.members.filter((member) => !formerMemberIds.has(member.colonyId))
         );
-        await this.saveRanks(alliance);
+        await this.saveRoles(alliance, at, await this.activeRoleStints(alliance.id));
     }
 
     async remove(id: string, at: Date): Promise<void> {
@@ -86,9 +94,11 @@ export class PgAllianceRepository implements AllianceRepository {
         await this.db
             .delete(schema.allianceJoinRequests)
             .where(eq(schema.allianceJoinRequests.allianceId, id));
+        const roles = schema.allianceRoleStints;
         await this.db
-            .delete(schema.allianceMemberRanks)
-            .where(eq(schema.allianceMemberRanks.allianceId, id));
+            .update(roles)
+            .set({ endedAt: at })
+            .where(and(eq(roles.allianceId, id), isNull(roles.endedAt)));
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
     }
 
@@ -157,24 +167,70 @@ export class PgAllianceRepository implements AllianceRepository {
         return removed.length;
     }
 
+    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<AllianceRoleStint[]> {
+        const roles = schema.allianceRoleStints;
+        const query = this.db
+            .select()
+            .from(roles)
+            .where(
+                and(
+                    eq(roles.colonyId, colonyId),
+                    or(isNull(roles.endedAt), gt(roles.endedAt, cutoff))
+                )
+            )
+            .orderBy(asc(roles.id));
+
+        return forClaim ? query.for("update") : query;
+    }
+
+    async saveRewardClaims(stintId: string, claims: AllianceRewardClaims): Promise<void> {
+        const roles = schema.allianceRoleStints;
+        await this.db.update(roles).set({ claims }).where(eq(roles.id, stintId));
+    }
+
+    async pruneRoleStints(cutoff: Date): Promise<number> {
+        const roles = schema.allianceRoleStints;
+        const removed = await this.db
+            .delete(roles)
+            .where(lte(roles.endedAt, cutoff))
+            .returning({ id: roles.id });
+
+        return removed.length;
+    }
+
     private async withMembers(row: AllianceRow | undefined): Promise<Alliance | null> {
         if (!row) {
             return null;
         }
 
         const memberships = schema.allianceMemberships;
-        const ranks = schema.allianceMemberRanks;
+        const ranks = alias(schema.allianceRoleStints, "ranks");
+        const titles = alias(schema.allianceRoleStints, "titles");
         const members = await this.db
             .select({
                 colonyId: memberships.colonyId,
                 joinedAt: memberships.joinedAt,
-                rankId: ranks.rankId,
-                titleId: ranks.titleId,
+                rankId: ranks.roleId,
+                titleId: titles.roleId,
             })
             .from(memberships)
             .leftJoin(
                 ranks,
-                and(eq(ranks.colonyId, memberships.colonyId), eq(ranks.allianceId, row.id))
+                and(
+                    eq(ranks.colonyId, memberships.colonyId),
+                    eq(ranks.allianceId, row.id),
+                    eq(ranks.kind, "rank"),
+                    isNull(ranks.endedAt)
+                )
+            )
+            .leftJoin(
+                titles,
+                and(
+                    eq(titles.colonyId, memberships.colonyId),
+                    eq(titles.allianceId, row.id),
+                    eq(titles.kind, "title"),
+                    isNull(titles.endedAt)
+                )
             )
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
@@ -182,24 +238,58 @@ export class PgAllianceRepository implements AllianceRepository {
         return { ...row, members };
     }
 
-    /** Replaces the alliance's rank rows with its members' ranks and titles. */
-    private async saveRanks(alliance: Alliance) {
-        const ranks = schema.allianceMemberRanks;
-        const ranked = alliance.members.filter(
-            (member) => member.rankId !== null || member.titleId !== null
-        );
-
-        await this.db.delete(ranks).where(eq(ranks.allianceId, alliance.id));
-        if (ranked.length > 0) {
-            await this.db.insert(ranks).values(
-                ranked.map(({ colonyId, rankId, titleId }) => ({
-                    colonyId,
-                    allianceId: alliance.id,
-                    rankId,
-                    titleId,
-                }))
-            );
+    /** Changes only the seats that moved, so one seat never restarts another's clock. */
+    private async saveRoles(alliance: Alliance, at: Date, active: (RoleSeat & { id: string })[]) {
+        const roles = schema.allianceRoleStints;
+        const desired: RoleSeat[] = [];
+        for (const { colonyId, rankId, titleId } of alliance.members) {
+            if (rankId !== null) {
+                desired.push({ colonyId, kind: "rank", roleId: rankId });
+            }
+            if (titleId !== null) {
+                desired.push({ colonyId, kind: "title", roleId: titleId });
+            }
         }
+
+        const seatKey = ({ colonyId, kind, roleId }: RoleSeat) => `${colonyId}:${kind}:${roleId}`;
+        const desiredKeys = new Set(desired.map(seatKey));
+        const activeKeys = new Set(active.map(seatKey));
+        const ended = active.filter((stint) => !desiredKeys.has(seatKey(stint)));
+        const started = desired.filter((seat) => !activeKeys.has(seatKey(seat)));
+
+        if (ended.length > 0) {
+            await this.db
+                .update(roles)
+                .set({ endedAt: at })
+                .where(
+                    inArray(
+                        roles.id,
+                        ended.map((stint) => stint.id)
+                    )
+                );
+        }
+        if (started.length > 0) {
+            await this.db
+                .insert(roles)
+                .values(
+                    started.map((seat) => ({ ...seat, allianceId: alliance.id, startedAt: at }))
+                );
+        }
+    }
+
+    /** Uses the same lock order as roleStints when an alliance is about to change seats. */
+    private activeRoleStints(allianceId: string) {
+        const roles = schema.allianceRoleStints;
+        return this.db
+            .select({
+                id: roles.id,
+                colonyId: roles.colonyId,
+                kind: roles.kind,
+                roleId: roles.roleId,
+            })
+            .from(roles)
+            .where(and(eq(roles.allianceId, allianceId), isNull(roles.endedAt)))
+            .orderBy(asc(roles.id));
     }
 
     /**

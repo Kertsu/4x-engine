@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { AllianceReward } from "./content-pack.js";
 import type {
     BuildingDefSchema,
     ColonySettingsSchema,
@@ -72,11 +73,11 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateItemCosts(pack, known, report);
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
-    validateAllianceRanks(pack, report);
+    validateAllianceRanks(pack, known, report);
 }
 
 /** Rank and title ids are unique, a rank lists each permission once, and minRank is a rank. */
-function validateAllianceRanks(pack: UncheckedPack, report: ReportIssue) {
+function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const rankIds = new Set<string>();
     const titleIds = new Set<string>();
 
@@ -86,6 +87,7 @@ function validateAllianceRanks(pack: UncheckedPack, report: ReportIssue) {
         if (new Set(rank.permissions).size !== rank.permissions.length) {
             report([...path, "permissions"], "a permission is listed twice");
         }
+        validateAllianceReward(rank.reward, known, [...path, "reward"], report);
     });
     pack.colony.allianceTitles.forEach((title, index) => {
         const path = ["colony", "allianceTitles", index];
@@ -93,7 +95,27 @@ function validateAllianceRanks(pack: UncheckedPack, report: ReportIssue) {
         if (title.minRank !== undefined && !rankIds.has(title.minRank)) {
             report([...path, "minRank"], `unknown alliance rank "${title.minRank}"`);
         }
+        validateAllianceReward(title.reward, known, [...path, "reward"], report);
     });
+
+    if (
+        pack.colony.allianceRewardExpirySeconds === undefined &&
+        [...pack.colony.allianceRanks, ...pack.colony.allianceTitles].some((seat) => seat.reward)
+    ) {
+        report(["colony", "allianceRewardExpirySeconds"], "required for alliance rewards");
+    }
+}
+
+function validateAllianceReward(
+    reward: AllianceReward | undefined,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    if (reward) {
+        requireKnownResources(reward.resources, known, [...path, "resources"], report);
+        requireKnownItems(reward.items, known, [...path, "items"], report);
+    }
 }
 
 /** Reports `id` if `seenIds` already holds it, then adds it. */
@@ -335,25 +357,33 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
 }
 
 function validateItemCosts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
-    const requireKnownItems = (itemCost: Record<string, number>, path: IssuePath) => {
-        for (const itemId of Object.keys(itemCost)) {
-            if (!known.items.has(itemId)) {
-                report([...path, "itemCost", itemId], `unknown item "${itemId}"`);
-            }
-        }
-    };
+    const checkCost = (cost: Record<string, number>, path: IssuePath) =>
+        requireKnownItems(cost, known, [...path, "itemCost"], report);
 
     pack.buildings.forEach((building, buildingIndex) =>
         building.levels.forEach((level, levelIndex) =>
-            requireKnownItems(level.itemCost, ["buildings", buildingIndex, "levels", levelIndex])
+            checkCost(level.itemCost, ["buildings", buildingIndex, "levels", levelIndex])
         )
     );
     pack.research.forEach((research, researchIndex) =>
         research.levels.forEach((level, levelIndex) =>
-            requireKnownItems(level.itemCost, ["research", researchIndex, "levels", levelIndex])
+            checkCost(level.itemCost, ["research", researchIndex, "levels", levelIndex])
         )
     );
-    pack.units.forEach((unit, unitIndex) => requireKnownItems(unit.itemCost, ["units", unitIndex]));
+    pack.units.forEach((unit, unitIndex) => checkCost(unit.itemCost, ["units", unitIndex]));
+}
+
+function requireKnownItems(
+    amounts: Record<string, number>,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    for (const itemId of Object.keys(amounts)) {
+        if (!known.items.has(itemId)) {
+            report([...path, itemId], `unknown item "${itemId}"`);
+        }
+    }
 }
 
 function validateEncounters(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {

@@ -1,4 +1,5 @@
 import {
+    allianceRewardCutoff,
     alliesAt,
     membershipPruneBefore,
     nodePruneBefore,
@@ -21,6 +22,7 @@ export type PruneCounts = {
     colonyAttacks: number;
     /** Alliance stints that ended before every node arrival left and every cooldown. */
     memberships: number;
+    roleStints: number;
 };
 
 /**
@@ -47,6 +49,11 @@ export class PruneService {
         const spawnArrivals = await this.pruneSpawnArrivals(horizon);
         const nodeArrivals = await this.pruneNodeArrivals(horizon);
         const memberships = await this.pruneMemberships(horizon);
+        const roleStints = await this.unitOfWork.runAlone((repositories) =>
+            repositories.alliances.pruneRoleStints(
+                allianceRewardCutoff(this.pack, this.clock.now())
+            )
+        );
 
         // An attack is needed until the defender has stored its result and the attacker's march
         // has saved one too: only then can neither side ask for it again.
@@ -54,7 +61,14 @@ export class PruneService {
             repositories.attacks.prune(horizon)
         );
 
-        return { settledColonies, spawnArrivals, nodeArrivals, colonyAttacks, memberships };
+        return {
+            settledColonies,
+            spawnArrivals,
+            nodeArrivals,
+            colonyAttacks,
+            memberships,
+            roleStints,
+        };
     }
 
     /**
