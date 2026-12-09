@@ -734,7 +734,10 @@ describe("colony flow against Postgres", () => {
         expect(res.json().spawnArrivals).toBeGreaterThanOrEqual(1);
         expect((await rowsOf(ma.id, mb.id)).map((r) => r.marchId)).toEqual([mb.id]);
         // Every attack left is still needed by one side.
-        expect(typeof res.json().colonyAttacks).toBe("number");
+        expect(res.json()).toMatchObject({
+            colonyAttacks: expect.any(Number),
+            nodeArrivals: expect.any(Number),
+        });
         const marches = await db.select().from(schema.marches);
         for (const row of await db.select().from(schema.colonyAttacks)) {
             const m = marches.find((x) => x.id === row.marchId);

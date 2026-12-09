@@ -406,6 +406,18 @@ export class PgNodeRepository implements NodeRepository {
     async removeArrival(marchId: string) {
         await this.db.delete(schema.nodeArrivals).where(eq(schema.nodeArrivals.marchId, marchId));
     }
+    async removeBefore(nodeId: string, before: Date) {
+        const gone = await this.db
+            .delete(schema.nodeArrivals)
+            .where(
+                and(
+                    eq(schema.nodeArrivals.nodeId, nodeId),
+                    lt(schema.nodeArrivals.arrivesAt, before)
+                )
+            )
+            .returning({ id: schema.nodeArrivals.marchId });
+        return gone.length;
+    }
     async recall(marchId: string, at: Date) {
         await this.db
             .update(schema.nodeArrivals)

@@ -110,7 +110,8 @@ export const spawnArrivals = pgTable(
 /**
  * Every march sent to a resource node, shared by all colonies, replayed like spawn arrivals.
  * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
- * gathers; deleted only when the march is recalled before arriving. Not pruned yet.
+ * gathers; deleted when the march is recalled before arriving, or by pruning once no replay
+ * needs it.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",
