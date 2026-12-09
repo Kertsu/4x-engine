@@ -427,15 +427,8 @@ export const arrivalOf = (m: March): SpawnArrival => ({
  * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
  * resolving it once and storing it equals resolving it on read.
  */
-function marchArrives(pack: ContentPack, c: Colony, id: string, others: SpawnArrival[]): Colony {
+function marchArrives(pack: ContentPack, c: Colony, id: string, all: SpawnArrival[]): Colony {
     const m = c.marches.find((x) => x.id === id)!;
-    // A recalled march never reaches its spawn, so it is not an arrival there.
-    const all = [
-        ...c.marches
-            .filter((x) => x.spawnId !== null && x.result?.outcome !== "recalled")
-            .map(arrivalOf),
-        ...others,
-    ];
     const result = replaySpawn(pack, m.spawnId!, all, m.arrivesAt).results.get(m.id)!;
     return replaceMarch(c, { ...m, result });
 }
@@ -684,9 +677,10 @@ function nodeCompletions(
     now: Date,
     others: NodeArrival[]
 ): Completion[] {
-    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication.
+    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
+    // marches without a result: older ones come from the rows alone (see nodePruneBefore).
     const own = c.marches
-        .filter((x) => x.nodeId !== null && x.result?.outcome !== "recalled")
+        .filter((x) => x.nodeId !== null && !x.result)
         .map((x) => nodeArrivalOf(c.id, x));
     const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
     const leg = m.arrivesAt.getTime() - m.startedAt.getTime();
@@ -726,6 +720,13 @@ function dueCompletions(
     nodeArrivals: NodeArrival[] | undefined
 ): Completion[] {
     const due: Completion[] = [];
+    // The colony's own marches without a result as of the last save, then everyone's rows. A
+    // recalled march never arrives, and older own marches come from the rows alone, so a replay
+    // of rows with an unneeded prefix pruned (see spawnPruneBefore) can't bring one back.
+    const spawnRows = [
+        ...c.marches.filter((x) => x.spawnId !== null && !x.result).map(arrivalOf),
+        ...arrivals,
+    ];
     for (const build of c.buildQueue.filter((j) => j.endsAt <= now)) {
         due.push({
             at: build.endsAt,
@@ -779,7 +780,7 @@ function dueCompletions(
         }
         if (!m.result && m.arrivesAt <= now) {
             if (m.spawnId !== null) {
-                due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, arrivals) });
+                due.push({ at: m.arrivesAt, apply: (x) => marchArrives(pack, x, m.id, spawnRows) });
             } else if (attacks.has(m.id)) {
                 const result = attacks.get(m.id)!;
                 due.push({ at: m.arrivesAt, apply: (x) => replaceMarch(x, { ...m, result }) });

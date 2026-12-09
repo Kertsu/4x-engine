@@ -54,6 +54,11 @@ export type NodeState = {
     left: number;
     /** When an emptied node refills; null while it holds something. */
     respawnsAt: Date | null;
+    /**
+     * The latest arrival time at which the node was full and unoccupied just before its first
+     * arrival then: a replay of only the arrivals from this time on gives the same results.
+     */
+    restartAt: Date | null;
 };
 
 /**
@@ -126,7 +131,8 @@ export function replayNode(
         visits.set(a.marchId, { result, departsAt: at });
     if (!node) {
         due.forEach((a) => leave(a, { outcome: "no-target" }, a.arrivesAt));
-        return { visits, defences: [], occupant: null, left: 0, respawnsAt: null };
+        const restartAt = due.at(-1)?.arrivesAt ?? null;
+        return { visits, defences: [], occupant: null, left: 0, respawnsAt: null, restartAt };
     }
     let left = node.amount;
     let respawnsAt = null as Date | null;
@@ -170,7 +176,8 @@ export function replayNode(
             (node.ratePerHour * (1 + Math.max(MIN_SPEED_PERCENT, a.speedPercent) / 100)) /
             3_600_000,
     });
-    for (const a of due) {
+    let restartAt = null as Date | null;
+    for (const [i, a] of due.entries()) {
         const t = a.arrivesAt.getTime();
         // A march leaving at the moment another arrives is gone before it gets there.
         if (occ && departure(occ) <= t) {
@@ -179,6 +186,10 @@ export function replayNode(
         if (respawnsAt && t >= respawnsAt.getTime()) {
             respawnsAt = null;
             left = node.amount;
+        }
+        const first = i === 0 || due[i - 1].arrivesAt.getTime() < t;
+        if (first && !occ && !respawnsAt && left === node.amount) {
+            restartAt = a.arrivesAt;
         }
         if (respawnsAt) {
             leave(a, { outcome: "no-target" }, a.arrivesAt);
@@ -229,5 +240,21 @@ export function replayNode(
         },
         left,
         respawnsAt,
+        restartAt,
     };
+}
+
+/**
+ * Where a node's arrival rows can be cut, like spawnPruneBefore: the latest arrival time up to
+ * `limit` at which the node was full and nobody held it, so a replay that starts there starts the
+ * same way. Pass the earliest arrival of a march without a stored result as `limit` (or less).
+ */
+export function nodePruneBefore(
+    pack: ContentPack,
+    nodeId: string,
+    arrivals: NodeArrival[],
+    limit: Date,
+    allied: Allied = sameColony
+): Date | null {
+    return replayNode(pack, nodeId, arrivals, limit, allied).restartAt;
 }

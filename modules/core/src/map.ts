@@ -55,6 +55,11 @@ export type SpawnState = {
     up: boolean;
     /** When a depleted spawn comes back; null while it is up. */
     respawnsAt: Date | null;
+    /**
+     * The latest arrival time at which the spawn was up just before its first arrival then: a
+     * replay of only the arrivals from this time on gives the same results for each of them.
+     */
+    restartAt: Date | null;
 };
 
 const byArrival = (a: SpawnArrival, b: SpawnArrival) =>
@@ -82,7 +87,12 @@ export function replaySpawn(
         .toSorted(byArrival);
     const results = new Map<string, MarchResult>();
     let respawnsAt: Date | null = null;
-    for (const a of due) {
+    let restartAt: Date | null = null;
+    for (const [i, a] of due.entries()) {
+        const first = i === 0 || due[i - 1].arrivesAt < a.arrivesAt;
+        if (first && (!respawnsAt || a.arrivesAt >= respawnsAt)) {
+            restartAt = a.arrivesAt;
+        }
         if (!spawn || !level || (respawnsAt && a.arrivesAt < respawnsAt)) {
             results.set(a.marchId, { outcome: "no-target" });
             continue;
@@ -94,7 +104,23 @@ export function replaySpawn(
         }
     }
     const up = !!spawn && (!respawnsAt || now >= respawnsAt);
-    return { results, up, respawnsAt: up ? null : respawnsAt };
+    return { results, up, respawnsAt: up ? null : respawnsAt, restartAt };
+}
+
+/**
+ * Where a spawn's arrival rows can be cut: every row before the returned time can be deleted
+ * without changing any later replay, if no reader still needs a deleted row's own result. Pass
+ * the earliest arrival of a march without a stored result as `limit` (or less): the cut is the
+ * latest time up to `limit` at which the spawn was up (see SpawnState.restartAt), so a replay
+ * that starts there sees it up too. Null: nothing can be cut.
+ */
+export function spawnPruneBefore(
+    pack: ContentPack,
+    spawnId: string,
+    arrivals: SpawnArrival[],
+    limit: Date
+): Date | null {
+    return replaySpawn(pack, spawnId, arrivals, limit).restartAt;
 }
 
 export function levelOf(pack: ContentPack, spawn: SpawnDef) {

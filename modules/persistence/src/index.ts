@@ -17,7 +17,19 @@ import {
     type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, isNull, lte } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    min,
+    notExists,
+    sql,
+} from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -350,6 +362,30 @@ export class PgColonyRepository implements ColonyRepository {
         }
         await this.saveChildren(c);
     }
+    async pendingSince(target: "spawn" | "node") {
+        const id = target === "spawn" ? schema.marches.spawnId : schema.marches.nodeId;
+        const rows = await this.db
+            .select({ id, at: min(schema.marches.arrivesAt) })
+            .from(schema.marches)
+            .where(and(isNotNull(id), isNull(schema.marches.result)))
+            .groupBy(id);
+        return new Map(rows.map((r) => [r.id!, r.at!]));
+    }
+    async staleIds(before: Date) {
+        const m = schema.marches;
+        const a = schema.colonyAttacks;
+        const rows = await this.db
+            .select({ id: m.colonyId })
+            .from(m)
+            .where(and(isNull(m.result), lt(m.arrivesAt, before)))
+            .union(
+                this.db
+                    .select({ id: a.defenderColonyId })
+                    .from(a)
+                    .where(and(isNull(a.result), lt(a.arrivesAt, before)))
+            );
+        return rows.map((r) => r.id);
+    }
     positions() {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
@@ -364,6 +400,18 @@ export class PgSpawnRepository implements SpawnRepository {
     }
     async removeArrival(marchId: string) {
         await this.db.delete(schema.spawnArrivals).where(eq(schema.spawnArrivals.marchId, marchId));
+    }
+    async removeBefore(spawnId: string, before: Date) {
+        const gone = await this.db
+            .delete(schema.spawnArrivals)
+            .where(
+                and(
+                    eq(schema.spawnArrivals.spawnId, spawnId),
+                    lt(schema.spawnArrivals.arrivesAt, before)
+                )
+            )
+            .returning({ id: schema.spawnArrivals.marchId });
+        return gone.length;
     }
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]> {
         if (spawnIds?.length === 0) {
@@ -384,6 +432,18 @@ export class PgNodeRepository implements NodeRepository {
     }
     async removeArrival(marchId: string) {
         await this.db.delete(schema.nodeArrivals).where(eq(schema.nodeArrivals.marchId, marchId));
+    }
+    async removeBefore(nodeId: string, before: Date) {
+        const gone = await this.db
+            .delete(schema.nodeArrivals)
+            .where(
+                and(
+                    eq(schema.nodeArrivals.nodeId, nodeId),
+                    lt(schema.nodeArrivals.arrivesAt, before)
+                )
+            )
+            .returning({ id: schema.nodeArrivals.marchId });
+        return gone.length;
     }
     async recall(marchId: string, at: Date) {
         await this.db
@@ -419,6 +479,18 @@ export class PgAttackRepository implements AttackRepository {
     async remove(marchId: string) {
         await this.db.delete(schema.colonyAttacks).where(eq(schema.colonyAttacks.marchId, marchId));
     }
+    async prune(before: Date) {
+        const a = schema.colonyAttacks;
+        const unresolved = this.db
+            .select({ id: schema.marches.id })
+            .from(schema.marches)
+            .where(and(eq(schema.marches.id, a.marchId), isNull(schema.marches.result)));
+        const gone = await this.db
+            .delete(a)
+            .where(and(isNotNull(a.result), lt(a.arrivesAt, before), notExists(unresolved)))
+            .returning({ id: a.marchId });
+        return gone.length;
+    }
     async result(marchId: string): Promise<MarchResult | null> {
         const [row] = await this.db
             .select({ result: schema.colonyAttacks.result })
@@ -428,17 +500,30 @@ export class PgAttackRepository implements AttackRepository {
     }
 }
 
+/** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
+const WORK_LOCK = 4_000_000_001;
+
 export class PgUnitOfWork implements UnitOfWork {
     constructor(private db: Db) {}
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
-        return this.db.transaction((tx) =>
-            work({
+        return this.locked("pg_advisory_xact_lock_shared", work);
+    }
+    runAlone<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
+        return this.locked("pg_advisory_xact_lock", work);
+    }
+    private locked<T>(
+        fn: "pg_advisory_xact_lock_shared" | "pg_advisory_xact_lock",
+        work: (repos: Repositories) => Promise<T>
+    ): Promise<T> {
+        return this.db.transaction(async (tx) => {
+            await tx.execute(sql`select ${sql.raw(fn)}(${WORK_LOCK})`);
+            return work({
                 accounts: new PgAccountRepository(tx),
                 colonies: new PgColonyRepository(tx),
                 spawns: new PgSpawnRepository(tx),
                 nodes: new PgNodeRepository(tx),
                 attacks: new PgAttackRepository(tx),
-            })
-        );
+            });
+        });
     }
 }
