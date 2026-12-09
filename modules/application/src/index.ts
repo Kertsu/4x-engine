@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import {
+    AllianceErrors,
     CommonErrors,
+    createAlliance,
+    joinAlliance,
+    leaveAlliance,
+    kickMember,
+    type Alliance,
     economy,
     arrivalOf,
     foundColony,
@@ -14,6 +20,7 @@ import {
     nodePruneBefore,
     nodeArrivalOf,
     nodeArrivalsFor,
+    alliesAt,
     startGather,
     settleWith,
     startMarch,
@@ -262,6 +269,7 @@ const sources = (r: Repositories): SettleSources => ({
     spawnArrivals: (upTo, spawnIds) => r.spawns.arrivals(upTo, spawnIds),
     nodeArrivals: (upTo, nodeIds) => r.nodes.arrivals(upTo, nodeIds),
     attackResult: (marchId) => r.attacks.result(marchId),
+    memberships: (colonyIds) => r.alliances.memberships(colonyIds),
 });
 
 /**
@@ -399,7 +407,9 @@ export class StartMarch {
             }
             // Settled to now only to see whether it is shielded; not saved.
             const target = await settleWith(this.d.pack, sources(r), found, now, "returns");
-            const next = startAttack(this.d.pack, settled, { id, target }, army, now);
+            const mine = await r.alliances.allianceOf(c.id);
+            const allied = mine !== null && mine === (await r.alliances.allianceOf(target.id));
+            const next = startAttack(this.d.pack, settled, { id, target, allied }, army, now);
             // Recorded on the defender before it can land, so every later settle of it lands it.
             await r.attacks.add(target.id, attackOf(this.d.pack, next, next.marches.at(-1)!));
             await r.colonies.update(next);
@@ -418,7 +428,15 @@ export class RecallMarch {
             const settled = await settleAt(this.d, r, c, now);
             const m = settled.marches.find((x) => x.id === marchId);
             const nodeArrivals = await nodeArrivalsFor(sources(r), settled, now);
-            const next = recallMarch(this.d.pack, settled, marchId, now, "walk", nodeArrivals);
+            const next = recallMarch(
+                this.d.pack,
+                settled,
+                marchId,
+                now,
+                "walk",
+                nodeArrivals,
+                await alliesAt(sources(r), nodeArrivals)
+            );
             if (m?.nodeId && marchPhase(m, now) === "gathering") {
                 // It leaves the node now, so only replays from now on see the change.
                 await r.nodes.recall(marchId, now);
@@ -554,6 +572,7 @@ export class GetMap {
             const now = this.d.clock.now();
             const arrivals = await r.spawns.arrivals(now);
             const nodeArrivals = await r.nodes.arrivals(now);
+            const allied = await alliesAt(sources(r), nodeArrivals);
             const { width, height, colonySize, spawns, nodes } = this.d.pack.map;
             return {
                 asOf: now.toISOString(),
@@ -574,7 +593,7 @@ export class GetMap {
                     };
                 }),
                 nodes: nodes.map((n) => {
-                    const state = replayNode(this.d.pack, n.id, nodeArrivals, now);
+                    const state = replayNode(this.d.pack, n.id, nodeArrivals, now, allied);
                     return {
                         id: n.id,
                         resource: n.resource,
@@ -590,6 +609,129 @@ export class GetMap {
     }
 }
 
+/** An alliance as a client sees it; members in join order. */
+export type AllianceView = {
+    id: string;
+    name: string;
+    leaderColonyId: string;
+    members: { colonyId: string; joinedAt: string }[];
+    createdAt: string;
+};
+
+const toAllianceView = (a: Alliance): AllianceView => ({
+    id: a.id,
+    name: a.name,
+    leaderColonyId: a.leaderColonyId,
+    members: a.members.map((m) => ({ colonyId: m.colonyId, joinedAt: m.joinedAt.toISOString() })),
+    createdAt: a.createdAt.toISOString(),
+});
+
+/** The caller's colony's alliance, or null. */
+export type MembershipView = { alliance: AllianceView | null };
+
+async function ownedColonyId(r: Repositories, accountId: string, colonyId: string) {
+    return assertOwned(await r.colonies.findById(colonyId), accountId).id;
+}
+
+/** The colony's alliance, locked: NOT_IN_ALLIANCE if it has none. */
+async function lockedAllianceOf(r: Repositories, colonyId: string) {
+    const id = await r.alliances.allianceOf(colonyId);
+    const a = id ? await r.alliances.findByIdForUpdate(id) : null;
+    if (!a) {
+        throw AllianceErrors.NOT_IN_ALLIANCE();
+    }
+    return a;
+}
+
+export class GetAlliance {
+    constructor(private d: Deps) {}
+    execute(allianceId: string): Promise<AllianceView> {
+        return this.d.uow.run(async (r) => {
+            const a = await r.alliances.findById(allianceId);
+            if (!a) {
+                throw AllianceErrors.UNKNOWN_ALLIANCE();
+            }
+            return toAllianceView(a);
+        });
+    }
+}
+
+export class GetMembership {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string): Promise<MembershipView> {
+        return this.d.uow.run(async (r) => {
+            const id = await r.alliances.allianceOf(await ownedColonyId(r, accountId, colonyId));
+            const a = id ? await r.alliances.findById(id) : null;
+            return { alliance: a && toAllianceView(a) };
+        });
+    }
+}
+
+/** Founds an alliance led by the colony. ALREADY_IN_ALLIANCE if it is in one. */
+export class CreateAlliance {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
+        return this.d.uow.run(async (r) => {
+            const id = await ownedColonyId(r, accountId, colonyId);
+            if (await r.alliances.allianceOf(id)) {
+                throw AllianceErrors.ALREADY_IN_ALLIANCE();
+            }
+            const a = createAlliance({ id: randomUUID(), name }, id, this.d.clock.now());
+            await r.alliances.insert(a);
+            return toAllianceView(a);
+        });
+    }
+}
+
+/** Joins an alliance, under its lock so two joins can't pass the size cap together. */
+export class JoinAlliance {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, allianceId: string): Promise<AllianceView> {
+        return this.d.uow.run(async (r) => {
+            const id = await ownedColonyId(r, accountId, colonyId);
+            const a = await r.alliances.findByIdForUpdate(allianceId);
+            if (!a) {
+                throw AllianceErrors.UNKNOWN_ALLIANCE();
+            }
+            if (await r.alliances.allianceOf(id)) {
+                throw AllianceErrors.ALREADY_IN_ALLIANCE();
+            }
+            const now = this.d.clock.now();
+            const next = joinAlliance(this.d.pack, a, id, now);
+            await r.alliances.update(next, now);
+            return toAllianceView(next);
+        });
+    }
+}
+
+/** Leaves the colony's alliance; the last member out disbands it. */
+export class LeaveAlliance {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string): Promise<MembershipView> {
+        return this.d.uow.run(async (r) => {
+            const id = await ownedColonyId(r, accountId, colonyId);
+            const a = await lockedAllianceOf(r, id);
+            const next = leaveAlliance(a, id);
+            const now = this.d.clock.now();
+            await (next ? r.alliances.update(next, now) : r.alliances.remove(a.id, now));
+            return { alliance: null };
+        });
+    }
+}
+
+/** The leader removes a member from the colony's alliance. */
+export class KickMember {
+    constructor(private d: Deps) {}
+    execute(accountId: string, colonyId: string, memberColonyId: string): Promise<AllianceView> {
+        return this.d.uow.run(async (r) => {
+            const id = await ownedColonyId(r, accountId, colonyId);
+            const next = kickMember(await lockedAllianceOf(r, id), id, memberColonyId);
+            await r.alliances.update(next, this.d.clock.now());
+            return toAllianceView(next);
+        });
+    }
+}
+
 /** How many arrival rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Colonies settled and saved because they still waited on something past the margin. */
@@ -597,6 +739,8 @@ export type PruneCounts = {
     spawnArrivals: number;
     nodeArrivals: number;
     colonyAttacks: number;
+    /** Alliance stints that ended before every node arrival left. */
+    memberships: number;
 };
 
 /**
@@ -616,6 +760,7 @@ export class PruneArrivals {
             spawnArrivals: 0,
             nodeArrivals: 0,
             colonyAttacks: 0,
+            memberships: 0,
         };
         const horizon = new Date(this.d.clock.now().getTime() - marginMs);
         // A colony nobody reads keeps its marches without a result, and those would hold every
@@ -649,10 +794,18 @@ export class PruneArrivals {
             counts.nodeArrivals += await this.d.uow.runAlone(async (r) => {
                 const limit = limitFor(await r.colonies.pendingSince("node"), n.id);
                 const rows = await r.nodes.arrivals(limit, [n.id]);
-                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit);
+                const allied = await alliesAt(sources(r), rows);
+                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit, allied);
                 return cut ? r.nodes.removeBefore(n.id, cut) : 0;
             });
         }
+        // Replays only ask who was allied at the node arrivals left and at attacks whose result
+        // isn't stored yet, so a stint that ended before all of them can't matter again.
+        counts.memberships = await this.d.uow.runAlone(async (r) => {
+            const needed = [await r.nodes.earliest(), await r.attacks.earliestPending(), horizon];
+            const before = Math.min(...needed.flatMap((d) => (d ? [d.getTime()] : [])));
+            return r.alliances.pruneMemberships(new Date(before));
+        });
         // An attack is needed until the defender has stored its result and the attacker's march
         // has saved one too: only then can neither side ask for it again.
         counts.colonyAttacks = await this.d.uow.runAlone((r) => r.attacks.prune(horizon));
@@ -679,6 +832,12 @@ export function createServices(d: Deps) {
         markReportsRead: new MarkReportsRead(d),
         getMap: new GetMap(d),
         pruneArrivals: new PruneArrivals(d),
+        getAlliance: new GetAlliance(d),
+        getMembership: new GetMembership(d),
+        createAlliance: new CreateAlliance(d),
+        joinAlliance: new JoinAlliance(d),
+        leaveAlliance: new LeaveAlliance(d),
+        kickMember: new KickMember(d),
     };
 }
 export type Services = ReturnType<typeof createServices>;

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    alliedBy,
     foundColony,
     nodeArrivalOf,
     nodePruneBefore,
@@ -14,6 +15,7 @@ import {
     startGather,
     startMarch,
     type Colony,
+    type Membership,
     type NodeArrival,
     type SpawnArrival,
 } from "../src/index.js";
@@ -199,21 +201,55 @@ const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
 const nodeRowsOf = (...cs: Colony[]) =>
     cs.flatMap((x) => x.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(x.id, m)));
 
+/** Colonies c0–c2 joining and leaving alliances x and y at random moments. */
+const histories = (seed: number): Membership[] => {
+    const r = rng(seed * 7919);
+    return ["c0", "c1", "c2"].flatMap((colonyId) => {
+        const out: Membership[] = [];
+        for (let t = r(1000); t < 8000; t += 1 + r(3000)) {
+            const end = t + 1 + r(3000);
+            out.push({
+                colonyId,
+                allianceId: r(2) === 0 ? "x" : "y",
+                joinedAt: at(t),
+                leftAt: end < 8000 ? at(end) : null,
+            });
+            t = end;
+        }
+        return out;
+    });
+};
+
 describe("pruning node arrivals", () => {
     it("gives every row it keeps the same result, at any limit", () => {
         let cuts = 0;
+        let occupiedByAllies = 0;
         for (let seed = 1; seed <= 20; seed++) {
             const all = nodeRows(seed);
+            // Odd seeds replay with alliances changing over time; even ones without.
+            const history = seed % 2 ? histories(seed) : [];
+            const allied = alliedBy(history);
+            // Arrivals that find the node occupied only because of an alliance.
+            const withAllies = replayNode(pack, "node-1", all, at(10_000), allied).visits;
+            const alone = replayNode(pack, "node-1", all, at(10_000)).visits;
+            const occupied = (v: typeof alone, id: string) =>
+                v.get(id)?.result.outcome === "occupied";
+            const shared = all.filter(
+                (r) => occupied(withAllies, r.marchId) && !occupied(alone, r.marchId)
+            );
+            occupiedByAllies += shared.length;
             for (let limit = 0; limit <= 8000; limit += 100) {
-                const cut = nodePruneBefore(pack, "node-1", all, at(limit));
+                const cut = nodePruneBefore(pack, "node-1", all, at(limit), allied);
                 if (!cut) {
                     continue;
                 }
                 const kept = all.filter((a) => a.arrivesAt >= cut);
+                // Stints that ended before the cut go too, as PruneArrivals deletes them.
+                const keptHistory = history.filter((m) => !m.leftAt || m.leftAt >= cut);
                 cuts += all.length - kept.length;
                 for (const now of [cut, at(limit), at(8100), at(10_000)]) {
-                    const before = replayNode(pack, "node-1", all, now);
-                    const after = replayNode(pack, "node-1", kept, now);
+                    const before = replayNode(pack, "node-1", all, now, allied);
+                    const after = replayNode(pack, "node-1", kept, now, alliedBy(keptHistory));
                     expect(after.occupant).toEqual(before.occupant);
                     expect(after.left).toBe(before.left);
                     expect(after.respawnsAt).toEqual(before.respawnsAt);
@@ -224,8 +260,10 @@ describe("pruning node arrivals", () => {
                 }
             }
         }
-        // The cases do cut rows, so the comparison means something.
+        // The cases do cut rows, and alliances do spare some fights, so the comparison means
+        // something.
         expect(cuts).toBeGreaterThan(100);
+        expect(occupiedByAllies).toBeGreaterThan(5);
     });
 
     it("never cuts while the node is held or not yet full again", () => {

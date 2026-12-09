@@ -107,6 +107,14 @@ const prune = (token = "maintenance") =>
         url: "/maintenance/prune",
         headers: { authorization: `Bearer ${token}` },
     });
+/** Calls one of a colony's alliance routes. */
+const alliance = (c: { id: string; headers: object }, path: string, payload?: object) =>
+    app.inject({
+        method: "POST",
+        url: `/colonies/${c.id}/alliance${path}`,
+        headers: c.headers,
+        ...(payload ? { payload } : {}),
+    });
 /** Moves the clock to `iso`, or leaves it if that is already past. */
 const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
 /** Waits out any depletion left by an earlier test. */
@@ -713,6 +721,73 @@ describe("colony flow against Postgres", () => {
         expect(again).toEqual([report]);
     });
 
+    it("lets allies share a node, and fight again once one has left", async () => {
+        const one = await armedColony();
+        const two = await armedColony();
+        const allianceId = (await alliance(one, "", { name: "gatherers" })).json().id;
+        await alliance(two, "/join", { allianceId });
+        const refused = await one.march({ colonyId: two.id, army: { "unit-a": 1 } });
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().error).toBe("ALLIED_TARGET");
+        /** Both send 3 units to node-1 now; the march that arrives second, and its colony. */
+        const race = async () => {
+            // Wait out anything an earlier march left on the node.
+            clock.advance(3600);
+            const a = (await one.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
+            const b = (await two.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
+            const [ma, mb] = [a.marches.at(-1), b.marches.at(-1)];
+            // 3 units gather for 300 s, longer than any trip on the map, so the first is there.
+            const later = Date.parse(mb.arrivesAt) > Date.parse(ma.arrivesAt) ? 1 : 0;
+            advanceTo([ma, mb][later].arrivesAt);
+            return {
+                first: [one, two][1 - later],
+                second: [one, two][later],
+                march: [ma, mb][later],
+            };
+        };
+
+        const allied = await race();
+        const shared = (await allied.second.get()).marches.find(
+            (m: { id: string }) => m.id === allied.march.id
+        );
+        expect(shared.result).toEqual({ outcome: "occupied" });
+        expect((await inbox(allied.first)).some((r) => r.type === "march.attacked")).toBe(false);
+
+        // Left at the very moment the second march arrived, which a read has already replayed as
+        // allied: that result must stand.
+        await alliance(two, "/leave");
+        expect(
+            (await allied.second.get()).marches.find(
+                (m: { id: string }) => m.id === allied.march.id
+            ).result
+        ).toEqual({ outcome: "occupied" });
+        const apart = await race();
+        const report = (await inbox(apart.first)).find((r) => r.id === apart.march.id);
+        expect(report).toMatchObject({
+            type: "march.attacked",
+            payload: { attackerColonyId: apart.second.id },
+        });
+    });
+
+    it("turns an attack into no-target when the attacker joins the defender's alliance", async () => {
+        const defender = await armedColony();
+        const attacker = await armedColony();
+        const allianceId = (await alliance(defender, "", { name: "truce" })).json().id;
+        const sent = (await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } }))
+            .json()
+            .marches.at(-1);
+        clock.advance(1);
+        await alliance(attacker, "/join", { allianceId });
+        advanceTo(sent.returnsAt);
+        const back = (await attacker.get()).marches.find((m: { id: string }) => m.id === sent.id);
+        expect(back.result).toEqual({ outcome: "no-target" });
+        const report = (await inbox(defender)).find((r) => r.id === sent.id);
+        expect(report).toMatchObject({
+            type: "colony.attacked",
+            payload: { result: { outcome: "no-target" }, lost: {} },
+        });
+    });
+
     it("prunes arrival rows nobody can need again, and keeps the rest", async () => {
         expect((await prune("wrong")).statusCode).toBe(401);
         const { db, close } = connect(databaseUrl);
@@ -742,6 +817,7 @@ describe("colony flow against Postgres", () => {
         expect(res.json()).toMatchObject({
             colonyAttacks: expect.any(Number),
             nodeArrivals: expect.any(Number),
+            memberships: expect.any(Number),
         });
         const marches = await db.select().from(schema.marches);
         for (const row of await db.select().from(schema.colonyAttacks)) {
@@ -789,5 +865,70 @@ describe("colony flow against Postgres", () => {
         expect(
             (await app.inject({ method: "GET", url: `/colonies/${id}`, headers: other })).statusCode
         ).toBe(404);
+    });
+});
+
+/** A new colony with helpers to call its alliance routes. */
+async function member() {
+    const headers = await signUp();
+    const id: string = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+    const post = (path: string, payload?: object) =>
+        app.inject({
+            method: "POST",
+            url: `/colonies/${id}/alliance${path}`,
+            headers,
+            ...(payload ? { payload } : {}),
+        });
+    return { id, headers, post };
+}
+
+describe("alliances against Postgres", () => {
+    it("creates, joins, kicks, hands over and disbands", async () => {
+        const a = await member();
+        const b = await member();
+        const c = await member();
+        const created = await a.post("", { name: "first" });
+        expect(created.statusCode).toBe(201);
+        const allianceId: string = created.json().id;
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALREADY_IN_ALLIANCE");
+
+        // Joins a moment apart, so join order is plain.
+        clock.advance(1);
+        await b.post("/join", { allianceId });
+        clock.advance(1);
+        const joined = (await c.post("/join", { allianceId })).json();
+        expect(joined.members.map((m: { colonyId: string }) => m.colonyId)).toEqual([
+            a.id,
+            b.id,
+            c.id,
+        ]);
+        const mine = await app.inject({
+            method: "GET",
+            url: `/colonies/${b.id}/alliance`,
+            headers: b.headers,
+        });
+        expect(mine.json().alliance.leaderColonyId).toBe(a.id);
+
+        expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
+        expect((await a.post("/kick", { colonyId: c.id })).json().members).toHaveLength(2);
+
+        expect((await a.post("/leave")).json()).toEqual({ alliance: null });
+        const after = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: b.headers,
+        });
+        expect(after.json().leaderColonyId).toBe(b.id);
+        expect((await a.post("/leave")).json().error).toBe("NOT_IN_ALLIANCE");
+
+        await b.post("/leave");
+        const gone = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: b.headers,
+        });
+        expect(gone.statusCode).toBe(404);
+        // A disbanded alliance frees its members to found or join another.
+        expect((await b.post("", { name: "second" })).statusCode).toBe(201);
     });
 });
