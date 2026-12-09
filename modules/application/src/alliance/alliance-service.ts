@@ -6,6 +6,7 @@ import {
     createAlliance,
     kickMember,
     leaveAlliance,
+    requireCooldownOver,
     requireRequestTo,
     type Alliance,
     type Clock,
@@ -63,13 +64,19 @@ export class AllianceService {
         });
     }
 
-    /** Founds an alliance led by the colony. Throws `ALREADY_IN_ALLIANCE` if it is in one. */
+    /**
+     * Founds an alliance led by the colony.
+     *
+     * Throws `ALREADY_IN_ALLIANCE` if it is in one, and `ALLIANCE_COOLDOWN` while it waits out a
+     * past stint.
+     */
     createAlliance(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
+            await this.requireCooldownOver(repositories, ownedId);
 
             const alliance = createAlliance({ id: randomUUID(), name }, ownedId, this.clock.now());
             await repositories.alliances.insert(alliance);
@@ -79,9 +86,12 @@ export class AllianceService {
     }
 
     /**
-     * Asks to join an alliance, replacing the colony's earlier request if it has one.
+     * Asks to join an alliance, replacing the colony's earlier request if it has one. Approval
+     * needs no cooldown check: the colony can't leave an alliance while its request waits, since
+     * joining or founding one drops the request.
      *
-     * Throws `UNKNOWN_ALLIANCE`, and `ALREADY_IN_ALLIANCE` for a colony in one.
+     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, and
+     * `ALLIANCE_COOLDOWN` while it waits out a past stint.
      */
     requestToJoin(
         accountId: string,
@@ -96,6 +106,7 @@ export class AllianceService {
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
+            await this.requireCooldownOver(repositories, ownedId);
 
             const request = { colonyId: ownedId, allianceId, requestedAt: this.clock.now() };
             await repositories.alliances.saveRequest(request);
@@ -215,6 +226,11 @@ export class AllianceService {
 
             return toAllianceView(remaining);
         });
+    }
+
+    private async requireCooldownOver(repositories: Repositories, colonyId: string) {
+        const history = await repositories.alliances.memberships([colonyId]);
+        requireCooldownOver(this.pack, history, colonyId, this.clock.now());
     }
 
     private async requestViews(
