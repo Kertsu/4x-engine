@@ -17,7 +17,19 @@ import {
     type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, min, notExists } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    min,
+    notExists,
+    sql,
+} from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -473,17 +485,30 @@ export class PgAttackRepository implements AttackRepository {
     }
 }
 
+/** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
+const WORK_LOCK = 4_000_000_001;
+
 export class PgUnitOfWork implements UnitOfWork {
     constructor(private db: Db) {}
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
-        return this.db.transaction((tx) =>
-            work({
+        return this.locked("pg_advisory_xact_lock_shared", work);
+    }
+    runAlone<T>(work: (repos: Repositories) => Promise<T>): Promise<T> {
+        return this.locked("pg_advisory_xact_lock", work);
+    }
+    private locked<T>(
+        fn: "pg_advisory_xact_lock_shared" | "pg_advisory_xact_lock",
+        work: (repos: Repositories) => Promise<T>
+    ): Promise<T> {
+        return this.db.transaction(async (tx) => {
+            await tx.execute(sql`select ${sql.raw(fn)}(${WORK_LOCK})`);
+            return work({
                 accounts: new PgAccountRepository(tx),
                 colonies: new PgColonyRepository(tx),
                 spawns: new PgSpawnRepository(tx),
                 nodes: new PgNodeRepository(tx),
                 attacks: new PgAttackRepository(tx),
-            })
-        );
+            });
+        });
     }
 }

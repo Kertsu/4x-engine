@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { connect, schema } from "@4x-engine/persistence";
+import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -746,6 +746,32 @@ describe("colony flow against Postgres", () => {
 
         // b still gets its result after the prune, then saves it.
         expect((await b.get()).marches[0].result).toMatchObject({ outcome: "fought" });
+        await close();
+    });
+
+    it("runs a prune step only once no request is part-way through", async () => {
+        const { db, close } = connect(databaseUrl);
+        const uow = new PgUnitOfWork(db);
+        const log: string[] = [];
+        let finish!: () => void;
+        const held = new Promise<void>((resolve) => (finish = resolve));
+        let started!: () => void;
+        const inside = new Promise<void>((resolve) => (started = resolve));
+        const request = uow.run(async () => {
+            started();
+            await held;
+            log.push("request");
+        });
+        await inside;
+        const alone = uow.runAlone(async () => {
+            log.push("prune");
+        });
+        // The prune is queued behind the request, and stays there until it ends.
+        await new Promise((r) => setTimeout(r, 200));
+        expect(log).toEqual([]);
+        finish();
+        await Promise.all([request, alone]);
+        expect(log).toEqual(["request", "prune"]);
         await close();
     });
 
