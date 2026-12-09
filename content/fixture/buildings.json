@@ -78,5 +78,17 @@
                 }
             }
         ]
+    },
+    {
+        "id": "hospital",
+        "levels": [
+            {
+                "buildSeconds": 60,
+                "hospital": {
+                    "capacity": 10,
+                    "woundedPercent": 50
+                }
+            }
+        ]
     }
 ]
