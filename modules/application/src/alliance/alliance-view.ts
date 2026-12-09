@@ -12,6 +12,7 @@ export type AllianceMemberView = {
 export type AllianceView = {
     id: string;
     name: string;
+    description: string;
     leaderColonyId: string;
     members: AllianceMemberView[];
     createdAt: string;
@@ -33,6 +34,7 @@ export function toAllianceView(alliance: Alliance): AllianceView {
     return {
         id: alliance.id,
         name: alliance.name,
+        description: alliance.description,
         leaderColonyId: alliance.leaderColonyId,
         members: alliance.members.map((member) => ({
             ...member,

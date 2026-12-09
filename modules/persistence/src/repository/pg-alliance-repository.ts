@@ -67,7 +67,7 @@ export class PgAllianceRepository implements AllianceRepository {
 
         await this.db
             .update(schema.alliances)
-            .set({ leaderColonyId: alliance.leaderColonyId })
+            .set({ leaderColonyId: alliance.leaderColonyId, description: alliance.description })
             .where(eq(schema.alliances.id, alliance.id));
 
         const memberIds = alliance.members.map((member) => member.colonyId);

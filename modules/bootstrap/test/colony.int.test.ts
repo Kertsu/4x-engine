@@ -1096,4 +1096,42 @@ describe("alliances against Postgres", () => {
         expect(after.json().leaderColonyId).toBe(b.id);
         expect(after.json().members[0]).toMatchObject({ rankId: null, titleId: null });
     });
+
+    it("lets the leader describe, hand over and disband, which starts every cooldown", async () => {
+        const a = await member();
+        const b = await member();
+        const allianceId: string = (await a.post("", { name: "controlled" })).json().id;
+        clock.advance(1);
+        await join(a, b, allianceId);
+        const setDescription = (who: typeof a, description: string) =>
+            app.inject({
+                method: "PUT",
+                url: `/colonies/${who.id}/alliance/description`,
+                headers: who.headers,
+                payload: { description },
+            });
+
+        expect((await setDescription(a, "hello")).json().description).toBe("hello");
+        expect((await setDescription(b, "mine")).json().error).toBe("NOT_PERMITTED");
+        expect((await setDescription(a, "x".repeat(501))).json().error).toBe(
+            "DESCRIPTION_TOO_LONG"
+        );
+
+        expect((await b.post("/leader", { colonyId: a.id })).json().error).toBe("NOT_PERMITTED");
+        const handed = (await a.post("/leader", { colonyId: b.id })).json();
+        expect(handed).toMatchObject({ leaderColonyId: b.id, description: "hello" });
+        expect(handed.members[0].rankId).toBe("rank-1");
+
+        await a.post("/request", { allianceId });
+        expect((await a.post("/disband")).json().error).toBe("NOT_PERMITTED");
+        expect((await b.post("/disband")).json()).toEqual({ alliance: null, request: null });
+        const gone = await app.inject({
+            method: "GET",
+            url: `/alliances/${allianceId}`,
+            headers: a.headers,
+        });
+        expect(gone.statusCode).toBe(404);
+        expect((await a.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        expect((await b.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
+    });
 });

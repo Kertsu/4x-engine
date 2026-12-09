@@ -7,9 +7,12 @@ import {
     kickMember,
     leaveAlliance,
     requireCooldownOver,
+    requireLeader,
     requireRequestTo,
+    setDescription,
     setMemberRank,
     setMemberTitle,
+    transferLeadership,
     type Alliance,
     type Clock,
     type ContentPack,
@@ -255,6 +258,54 @@ export class AllianceService {
         return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
             setMemberTitle(this.pack, alliance, ownedId, memberColonyId, titleId)
         );
+    }
+
+    /**
+     * The leader hands the lead to another member.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
+     */
+    transferLeadership(
+        accountId: string,
+        colonyId: string,
+        memberColonyId: string
+    ): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            transferLeadership(alliance, ownedId, memberColonyId)
+        );
+    }
+
+    /**
+     * The leader sets the alliance's description.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `DESCRIPTION_TOO_LONG`.
+     */
+    setDescription(
+        accountId: string,
+        colonyId: string,
+        description: string
+    ): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            setDescription(alliance, ownedId, description)
+        );
+    }
+
+    /**
+     * The leader disbands the alliance at once: every stint ends now, so every member waits out
+     * the cooldown, and every request to it goes.
+     *
+     * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
+     */
+    disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            requireLeader(alliance, ownedId);
+
+            await repositories.alliances.remove(alliance.id, this.clock.now());
+
+            return { alliance: null, request: null };
+        });
     }
 
     /** Applies `change` to the colony's locked alliance and saves it. */
