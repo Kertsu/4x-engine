@@ -4,11 +4,15 @@ import { describe, expect, it } from "vitest";
 
 import {
     allianceAt,
+    approveRequest,
+    cooldownEndsAt,
     createAlliance,
     joinAlliance,
     kickMember,
     leaveAlliance,
+    membershipPruneBefore,
     parseContentPack,
+    requireCooldownOver,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -20,6 +24,7 @@ const files = {
 };
 const pack = parseContentPack(files);
 const capped = parseContentPack({ ...files, colony: { allianceSize: 2 } });
+const cooling = parseContentPack({ ...files, colony: { allianceCooldownSeconds: 60 } });
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
@@ -67,6 +72,27 @@ describe("alliances", () => {
         );
     });
 
+    it("admits a colony only when the leader approves its request to this alliance", () => {
+        const request = { colonyId: "b", allianceId: "x", requestedAt: t0 };
+        const two = approveRequest(capped, founded, "a", request, at(5));
+        expect(two.members).toEqual([
+            { colonyId: "a", joinedAt: t0 },
+            { colonyId: "b", joinedAt: at(5) },
+        ]);
+        expect(() => approveRequest(pack, two, "b", { ...request, colonyId: "c" }, t0)).toThrow(
+            expect.objectContaining({ code: "NOT_LEADER" })
+        );
+        expect(() => approveRequest(pack, founded, "a", null, t0)).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_REQUEST" })
+        );
+        expect(() =>
+            approveRequest(pack, founded, "a", { ...request, allianceId: "y" }, t0)
+        ).toThrow(expect.objectContaining({ code: "UNKNOWN_REQUEST" }));
+        expect(() => approveRequest(capped, two, "a", { ...request, colonyId: "c" }, t0)).toThrow(
+            expect.objectContaining({ code: "ALLIANCE_FULL" })
+        );
+    });
+
     it("answers who was in which alliance at a moment, from the history", () => {
         const history = [
             { colonyId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
@@ -80,5 +106,60 @@ describe("alliances", () => {
         expect(allianceAt(history, "a", at(150))).toBeNull();
         expect(allianceAt(history, "a", at(151))).toBe("y");
         expect(allianceAt(history, "b", at(50))).toBeNull();
+    });
+
+    describe("cooldown", () => {
+        const history = [
+            { colonyId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
+            { colonyId: "a", allianceId: "y", joinedAt: at(110), leftAt: at(200) },
+            { colonyId: "b", allianceId: "x", joinedAt: at(0), leftAt: at(500) },
+            { colonyId: "c", allianceId: "x", joinedAt: at(0), leftAt: null },
+        ];
+        const check =
+            (colonyId: string, now: Date, p = cooling) =>
+            () =>
+                requireCooldownOver(p, history, colonyId, now);
+
+        it("runs from the latest stint's end, whatever ended it", () => {
+            expect(cooldownEndsAt(cooling, history, "a")).toEqual(at(260));
+            expect(check("a", at(259))).toThrow(
+                expect.objectContaining({ code: "ALLIANCE_COOLDOWN" })
+            );
+            // Free from the very moment it ends.
+            expect(check("a", at(260))).not.toThrow();
+        });
+
+        it("doesn't hold a colony that never left, or any colony without the setting", () => {
+            expect(cooldownEndsAt(cooling, history, "c")).toBeNull();
+            expect(cooldownEndsAt(cooling, history, "z")).toBeNull();
+            expect(cooldownEndsAt(pack, history, "b")).toBeNull();
+            expect(check("b", at(500), pack)).not.toThrow();
+        });
+    });
+
+    describe("pruning stints", () => {
+        const limits = {
+            horizon: at(1000),
+            earliestNodeArrival: null,
+            earliestPendingAttack: null,
+        };
+
+        it("keeps every stint that ended within the cooldown", () => {
+            // Cooldown 60 s at 1030: a stint that ended at 970 still holds its colony until 1030.
+            expect(membershipPruneBefore(cooling, at(1030), limits)).toEqual(at(970));
+            // Once the cooldown is older than the horizon, the horizon cuts.
+            expect(membershipPruneBefore(cooling, at(1200), limits)).toEqual(at(1000));
+        });
+
+        it("cuts at the earliest replay still asking, or the horizon", () => {
+            expect(membershipPruneBefore(pack, at(2000), limits)).toEqual(at(1000));
+            expect(
+                membershipPruneBefore(pack, at(2000), {
+                    ...limits,
+                    earliestNodeArrival: at(800),
+                    earliestPendingAttack: at(900),
+                })
+            ).toEqual(at(800));
+        });
     });
 });

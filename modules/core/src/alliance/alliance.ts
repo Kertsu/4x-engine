@@ -1,4 +1,5 @@
 import type { ContentPack } from "../content/content-pack.js";
+import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
 export type AllianceMember = { colonyId: string; joinedAt: Date };
@@ -25,6 +26,13 @@ export type Membership = {
     joinedAt: Date;
     leftAt: Date | null;
 };
+
+/**
+ * A colony's ask to join an alliance, waiting for its leader. A colony has at most one; it goes
+ * when approved, rejected or cancelled, when the colony joins or founds any alliance, and when the
+ * alliance disbands.
+ */
+export type JoinRequest = { colonyId: string; allianceId: string; requestedAt: Date };
 
 /**
  * Whether two colonies are on the same side at `at`: then an arrival of one doesn't fight the
@@ -67,6 +75,68 @@ export function alliedBy(history: Membership[]): Allied {
     };
 }
 
+/**
+ * When the colony may next found, ask to join or join an alliance: the pack's
+ * `allianceCooldownSeconds` after its latest stint in `history` ended. Null when there is no wait:
+ * no cooldown set, or no ended stint.
+ */
+export function cooldownEndsAt(
+    pack: ContentPack,
+    history: Membership[],
+    colonyId: string
+): Date | null {
+    const seconds = pack.colony.allianceCooldownSeconds;
+    const lastLeftAt = Math.max(
+        ...history.flatMap((membership) =>
+            membership.colonyId === colonyId && membership.leftAt
+                ? [membership.leftAt.getTime()]
+                : []
+        )
+    );
+
+    return seconds === undefined || lastLeftAt === -Infinity
+        ? null
+        : addSeconds(new Date(lastLeftAt), seconds);
+}
+
+/**
+ * Throws `ALLIANCE_COOLDOWN` while `now` is before cooldownEndsAt; from that moment on the colony
+ * is free.
+ */
+export function requireCooldownOver(
+    pack: ContentPack,
+    history: Membership[],
+    colonyId: string,
+    now: Date
+): void {
+    const endsAt = cooldownEndsAt(pack, history, colonyId);
+    if (endsAt && now < endsAt) {
+        throw AllianceErrors.ALLIANCE_COOLDOWN(`until ${endsAt.toISOString()}`);
+    }
+}
+
+/**
+ * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
+ * was allied at the node arrivals left and at attacks whose result isn't stored yet, and a
+ * cooldown only reads stints that ended within it (from `now` minus `allianceCooldownSeconds`).
+ * The cut is the earliest of those and `horizon`.
+ */
+export function membershipPruneBefore(
+    pack: ContentPack,
+    now: Date,
+    limits: { horizon: Date; earliestNodeArrival: Date | null; earliestPendingAttack: Date | null }
+): Date {
+    const cooldownStart = addSeconds(now, -(pack.colony.allianceCooldownSeconds ?? 0));
+    const stillAsked = [
+        limits.horizon,
+        limits.earliestNodeArrival,
+        limits.earliestPendingAttack,
+        cooldownStart,
+    ];
+
+    return new Date(Math.min(...stillAsked.flatMap((date) => (date ? [date.getTime()] : []))));
+}
+
 /** A new alliance with its founder as the only member and leader. */
 export function createAlliance(
     details: { id: string; name: string },
@@ -82,7 +152,8 @@ export function createAlliance(
 }
 
 /**
- * Adds a colony that is in no alliance (the caller checks).
+ * Adds a colony that is in no alliance (the caller checks). Only the leader admits a colony, by
+ * approving its request (see approveRequest).
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, and `ALLIANCE_FULL` once the alliance has the pack's
  * `allianceSize` members, if set.
@@ -103,6 +174,42 @@ export function joinAlliance(
     }
 
     return { ...alliance, members: [...alliance.members, { colonyId, joinedAt: now }] };
+}
+
+/**
+ * The leader admits the colony behind `request` (null when it has none).
+ *
+ * Throws `NOT_LEADER` when `byColonyId` doesn't lead the alliance, `UNKNOWN_REQUEST` when the
+ * request is missing or for another alliance, and what joinAlliance throws.
+ */
+export function approveRequest(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    request: JoinRequest | null,
+    now: Date
+): Alliance {
+    requireRequestTo(alliance, byColonyId, request);
+
+    return joinAlliance(pack, alliance, request!.colonyId, now);
+}
+
+/**
+ * Checks that `byColonyId` leads the alliance and that `request` asks to join it.
+ *
+ * Throws `NOT_LEADER` and `UNKNOWN_REQUEST` as approveRequest does.
+ */
+export function requireRequestTo(
+    alliance: Alliance,
+    byColonyId: string,
+    request: JoinRequest | null
+): void {
+    if (alliance.leaderColonyId !== byColonyId) {
+        throw AllianceErrors.NOT_LEADER();
+    }
+    if (request === null || request.allianceId !== alliance.id) {
+        throw AllianceErrors.UNKNOWN_REQUEST("no request from that colony to this alliance");
+    }
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Alliance } from "@4x-engine/core";
+import type { Alliance, JoinRequest } from "@4x-engine/core";
 
 export type AllianceMemberView = { colonyId: string; joinedAt: string };
 
@@ -11,8 +11,17 @@ export type AllianceView = {
     createdAt: string;
 };
 
-/** The caller's colony's alliance, or null. */
-export type MembershipView = { alliance: AllianceView | null };
+export type JoinRequestView = { colonyId: string; allianceId: string; requestedAt: string };
+
+/** The caller's colony's alliance, or null, and its pending request to join one, or null. */
+export type MembershipView = { alliance: AllianceView | null; request: JoinRequestView | null };
+
+/** The requests to join an alliance, oldest first. */
+export type JoinRequestsView = { requests: JoinRequestView[] };
+
+export function toJoinRequestView(request: JoinRequest): JoinRequestView {
+    return { ...request, requestedAt: request.requestedAt.toISOString() };
+}
 
 export function toAllianceView(alliance: Alliance): AllianceView {
     return {

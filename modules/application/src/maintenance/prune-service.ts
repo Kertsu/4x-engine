@@ -1,5 +1,6 @@
 import {
     alliesAt,
+    membershipPruneBefore,
     nodePruneBefore,
     spawnPruneBefore,
     type ArrivalTarget,
@@ -18,7 +19,7 @@ export type PruneCounts = {
     spawnArrivals: number;
     nodeArrivals: number;
     colonyAttacks: number;
-    /** Alliance stints that ended before every node arrival left. */
+    /** Alliance stints that ended before every node arrival left and every cooldown. */
     memberships: number;
 };
 
@@ -118,22 +119,16 @@ export class PruneService {
         return removedCount;
     }
 
-    /**
-     * Replays only ask who was allied at the node arrivals left and at attacks whose result isn't
-     * stored yet, so a stint that ended before all of them can't matter again.
-     */
+    /** Deletes the stints no replay or cooldown can ask about again (see membershipPruneBefore). */
     private pruneMemberships(horizon: Date): Promise<number> {
         return this.unitOfWork.runAlone(async (repositories) => {
-            const stillAsked = [
-                await repositories.nodes.earliest(),
-                await repositories.attacks.earliestPending(),
+            const before = membershipPruneBefore(this.pack, this.clock.now(), {
                 horizon,
-            ];
-            const before = Math.min(
-                ...stillAsked.flatMap((date) => (date ? [date.getTime()] : []))
-            );
+                earliestNodeArrival: await repositories.nodes.earliest(),
+                earliestPendingAttack: await repositories.attacks.earliestPending(),
+            });
 
-            return repositories.alliances.pruneMemberships(new Date(before));
+            return repositories.alliances.pruneMemberships(before);
         });
     }
 
