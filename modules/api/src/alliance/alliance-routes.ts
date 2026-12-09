@@ -6,7 +6,9 @@ import type { RouteContext } from "../shared/route-context.js";
 
 const CreateAllianceRequest = z.object({ name: NameSchema });
 
-const JoinAllianceRequest = z.object({ allianceId: z.uuid() });
+const JoinRequestRequest = z.object({ allianceId: z.uuid() });
+
+const RequesterRequest = z.object({ colonyId: z.uuid() });
 
 const KickMemberRequest = z.object({ colonyId: z.uuid() });
 
@@ -31,11 +33,39 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
             .send(await alliances.createAlliance(accountId, colonyId, name));
     });
 
-    app.post("/colonies/:colonyId/alliance/join", async (request) => {
+    app.post("/colonies/:colonyId/alliance/request", async (request) => {
         const { colonyId } = ColonyParams.parse(request.params);
-        const { allianceId } = JoinAllianceRequest.parse(request.body);
+        const { allianceId } = JoinRequestRequest.parse(request.body);
 
-        return alliances.joinAlliance(await callers.accountIdOf(request), colonyId, allianceId);
+        return alliances.requestToJoin(await callers.accountIdOf(request), colonyId, allianceId);
+    });
+
+    app.delete("/colonies/:colonyId/alliance/request", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+
+        return alliances.cancelRequest(await callers.accountIdOf(request), colonyId);
+    });
+
+    app.get("/colonies/:colonyId/alliance/requests", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+
+        return alliances.listRequests(await callers.accountIdOf(request), colonyId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/approve", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { colonyId: requesterColonyId } = RequesterRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.approveRequest(accountId, colonyId, requesterColonyId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/reject", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { colonyId: requesterColonyId } = RequesterRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.rejectRequest(accountId, colonyId, requesterColonyId);
     });
 
     app.post("/colonies/:colonyId/alliance/leave", async (request) => {

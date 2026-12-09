@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     allianceAt,
+    approveRequest,
     createAlliance,
     joinAlliance,
     kickMember,
@@ -64,6 +65,27 @@ describe("alliances", () => {
         );
         expect(() => kickMember(two, "a", "z")).toThrow(
             expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+    });
+
+    it("admits a colony only when the leader approves its request to this alliance", () => {
+        const request = { colonyId: "b", allianceId: "x", requestedAt: t0 };
+        const two = approveRequest(capped, founded, "a", request, at(5));
+        expect(two.members).toEqual([
+            { colonyId: "a", joinedAt: t0 },
+            { colonyId: "b", joinedAt: at(5) },
+        ]);
+        expect(() => approveRequest(pack, two, "b", { ...request, colonyId: "c" }, t0)).toThrow(
+            expect.objectContaining({ code: "NOT_LEADER" })
+        );
+        expect(() => approveRequest(pack, founded, "a", null, t0)).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_REQUEST" })
+        );
+        expect(() =>
+            approveRequest(pack, founded, "a", { ...request, allianceId: "y" }, t0)
+        ).toThrow(expect.objectContaining({ code: "UNKNOWN_REQUEST" }));
+        expect(() => approveRequest(capped, two, "a", { ...request, colonyId: "c" }, t0)).toThrow(
+            expect.objectContaining({ code: "ALLIANCE_FULL" })
         );
     });
 

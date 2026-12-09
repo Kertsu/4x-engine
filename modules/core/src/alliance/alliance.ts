@@ -27,6 +27,13 @@ export type Membership = {
 };
 
 /**
+ * A colony's ask to join an alliance, waiting for its leader. A colony has at most one; it goes
+ * when approved, rejected or cancelled, when the colony joins or founds any alliance, and when the
+ * alliance disbands.
+ */
+export type JoinRequest = { colonyId: string; allianceId: string; requestedAt: Date };
+
+/**
  * Whether two colonies are on the same side at `at`: then an arrival of one doesn't fight the
  * other, at a node or at its colony.
  */
@@ -82,7 +89,8 @@ export function createAlliance(
 }
 
 /**
- * Adds a colony that is in no alliance (the caller checks).
+ * Adds a colony that is in no alliance (the caller checks). Only the leader admits a colony, by
+ * approving its request (see approveRequest).
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, and `ALLIANCE_FULL` once the alliance has the pack's
  * `allianceSize` members, if set.
@@ -103,6 +111,42 @@ export function joinAlliance(
     }
 
     return { ...alliance, members: [...alliance.members, { colonyId, joinedAt: now }] };
+}
+
+/**
+ * The leader admits the colony behind `request` (null when it has none).
+ *
+ * Throws `NOT_LEADER` when `byColonyId` doesn't lead the alliance, `UNKNOWN_REQUEST` when the
+ * request is missing or for another alliance, and what joinAlliance throws.
+ */
+export function approveRequest(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    request: JoinRequest | null,
+    now: Date
+): Alliance {
+    requireRequestTo(alliance, byColonyId, request);
+
+    return joinAlliance(pack, alliance, request!.colonyId, now);
+}
+
+/**
+ * Checks that `byColonyId` leads the alliance and that `request` asks to join it.
+ *
+ * Throws `NOT_LEADER` and `UNKNOWN_REQUEST` as approveRequest does.
+ */
+export function requireRequestTo(
+    alliance: Alliance,
+    byColonyId: string,
+    request: JoinRequest | null
+): void {
+    if (alliance.leaderColonyId !== byColonyId) {
+        throw AllianceErrors.NOT_LEADER();
+    }
+    if (request === null || request.allianceId !== alliance.id) {
+        throw AllianceErrors.UNKNOWN_REQUEST("no request from that colony to this alliance");
+    }
 }
 
 /**
