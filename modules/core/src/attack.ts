@@ -1,6 +1,7 @@
+import type { Membership } from "./alliance.js";
 import { settle, type Colony, type March } from "./colony.js";
 import type { ContentPack } from "./content.js";
-import type { NodeArrival } from "./gather.js";
+import { alliedBy, type Allied, type NodeArrival } from "./gather.js";
 import type { MarchResult, SpawnArrival } from "./map.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -12,6 +13,8 @@ export type SettleSources = {
     nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(marchId: string): Promise<MarchResult | null>;
+    /** Every alliance stint, past or current, of the given colonies. */
+    memberships(colonyIds: string[]): Promise<Membership[]>;
 };
 
 /**
@@ -50,7 +53,17 @@ export async function settleWith(
         ...new Set(c.marches.flatMap((m) => (!m.result && m.spawnId !== null ? [m.spawnId] : []))),
     ];
     const arrivals = spawnIds.length > 0 ? await src.spawnArrivals(now, spawnIds) : [];
-    return settle(pack, c, now, arrivals, attacks, await nodeArrivalsFor(src, c, now));
+    const nodeRows = await nodeArrivalsFor(src, c, now);
+    return settle(pack, c, now, arrivals, attacks, nodeRows, await alliesAt(src, nodeRows));
+}
+
+/** Who is allied at each of `rows`' arrivals: the history of every colony that sent one. */
+export async function alliesAt(
+    src: Pick<SettleSources, "memberships">,
+    rows: NodeArrival[]
+): Promise<Allied> {
+    const ids = [...new Set(rows.map((r) => r.colonyId))];
+    return alliedBy(ids.length > 1 ? await src.memberships(ids) : []);
 }
 
 /** Every arrival up to `now` at the nodes where the colony has marches without a result. */

@@ -7,6 +7,8 @@ import {
     carryCapacity,
     GatherErrors,
     replayNode,
+    sameColony,
+    type Allied,
     type NodeArrival,
     type NodeDefence,
 } from "./gather.js";
@@ -675,14 +677,15 @@ function nodeCompletions(
     c: Colony,
     m: March,
     now: Date,
-    others: NodeArrival[]
+    others: NodeArrival[],
+    allied: Allied
 ): Completion[] {
     // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
     // marches without a result: older ones come from the rows alone (see nodePruneBefore).
     const own = c.marches
         .filter((x) => x.nodeId !== null && !x.result)
         .map((x) => nodeArrivalOf(c.id, x));
-    const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
+    const state = replayNode(pack, m.nodeId!, [...own, ...others], now, allied);
     const leg = m.arrivesAt.getTime() - m.startedAt.getTime();
     const attacked: Completion[] = state.defences
         .filter((d) => d.marchId === m.id)
@@ -717,7 +720,8 @@ function dueCompletions(
     now: Date,
     arrivals: SpawnArrival[],
     attacks: ReadonlyMap<string, MarchResult>,
-    nodeArrivals: NodeArrival[] | undefined
+    nodeArrivals: NodeArrival[] | undefined,
+    allied: Allied
 ): Completion[] {
     const due: Completion[] = [];
     // The colony's own marches without a result as of the last save, then everyone's rows. A
@@ -774,7 +778,7 @@ function dueCompletions(
     for (const m of c.marches) {
         if (m.nodeId !== null && !m.result && m.arrivesAt <= now) {
             if (nodeArrivals) {
-                due.push(...nodeCompletions(pack, c, m, now, nodeArrivals));
+                due.push(...nodeCompletions(pack, c, m, now, nodeArrivals, allied));
             }
             continue;
         }
@@ -826,10 +830,12 @@ export function settle(
     now: Date,
     arrivals: SpawnArrival[] = [],
     attacks: ReadonlyMap<string, MarchResult> = new Map(),
-    nodeArrivals?: NodeArrival[]
+    nodeArrivals?: NodeArrival[],
+    /** Who is on the same side at a node; from membership history (see alliedBy). */
+    allied: Allied = sameColony
 ): Colony {
     let c = colony;
-    for (const job of dueCompletions(pack, colony, now, arrivals, attacks, nodeArrivals)) {
+    for (const job of dueCompletions(pack, colony, now, arrivals, attacks, nodeArrivals, allied)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     c = now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -1464,7 +1470,8 @@ export function recallMarch(
     marchId: string,
     now: Date,
     mode: RecallMode,
-    nodeArrivals: NodeArrival[] = []
+    nodeArrivals: NodeArrival[] = [],
+    allied: Allied = sameColony
 ): Colony {
     const c = settle(pack, colony, now);
     const m = c.marches.find((x) => x.id === marchId);
@@ -1478,7 +1485,8 @@ export function recallMarch(
             now,
             [],
             new Map(),
-            nodeArrivals
+            nodeArrivals,
+            allied
         );
         return mode === "walk" ? left : recallMarch(pack, left, marchId, now, "instant");
     }
