@@ -131,6 +131,11 @@ export const ColonySettingsSchema = z.object({
         .default(DEFAULT_HEAL),
     /** Most colonies one alliance may hold; no cap if unset. */
     allianceSize: z.number().int().positive().optional(),
+    /**
+     * Seconds after a colony's alliance stint ends (it left, was kicked, or the alliance
+     * disbanded) before it may found, ask to join or join an alliance; no wait if unset.
+     */
+    allianceCooldownSeconds: z.number().int().positive().optional(),
 });
 
 export const BuildingDefSchema = z.object({

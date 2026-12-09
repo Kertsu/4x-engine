@@ -1,4 +1,5 @@
 import type { ContentPack } from "../content/content-pack.js";
+import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
 export type AllianceMember = { colonyId: string; joinedAt: Date };
@@ -72,6 +73,68 @@ export function alliedBy(history: Membership[]): Allied {
 
         return alliance !== null && alliance === allianceAt(history, otherColonyId, at);
     };
+}
+
+/**
+ * When the colony may next found, ask to join or join an alliance: the pack's
+ * `allianceCooldownSeconds` after its latest stint in `history` ended. Null when there is no wait:
+ * no cooldown set, or no ended stint.
+ */
+export function cooldownEndsAt(
+    pack: ContentPack,
+    history: Membership[],
+    colonyId: string
+): Date | null {
+    const seconds = pack.colony.allianceCooldownSeconds;
+    const lastLeftAt = Math.max(
+        ...history.flatMap((membership) =>
+            membership.colonyId === colonyId && membership.leftAt
+                ? [membership.leftAt.getTime()]
+                : []
+        )
+    );
+
+    return seconds === undefined || lastLeftAt === -Infinity
+        ? null
+        : addSeconds(new Date(lastLeftAt), seconds);
+}
+
+/**
+ * Throws `ALLIANCE_COOLDOWN` while `now` is before cooldownEndsAt; from that moment on the colony
+ * is free.
+ */
+export function requireCooldownOver(
+    pack: ContentPack,
+    history: Membership[],
+    colonyId: string,
+    now: Date
+): void {
+    const endsAt = cooldownEndsAt(pack, history, colonyId);
+    if (endsAt && now < endsAt) {
+        throw AllianceErrors.ALLIANCE_COOLDOWN(`until ${endsAt.toISOString()}`);
+    }
+}
+
+/**
+ * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
+ * was allied at the node arrivals left and at attacks whose result isn't stored yet, and a
+ * cooldown only reads stints that ended within it (from `now` minus `allianceCooldownSeconds`).
+ * The cut is the earliest of those and `horizon`.
+ */
+export function membershipPruneBefore(
+    pack: ContentPack,
+    now: Date,
+    limits: { horizon: Date; earliestNodeArrival: Date | null; earliestPendingAttack: Date | null }
+): Date {
+    const cooldownStart = addSeconds(now, -(pack.colony.allianceCooldownSeconds ?? 0));
+    const stillAsked = [
+        limits.horizon,
+        limits.earliestNodeArrival,
+        limits.earliestPendingAttack,
+        cooldownStart,
+    ];
+
+    return new Date(Math.min(...stillAsked.flatMap((date) => (date ? [date.getTime()] : []))));
 }
 
 /** A new alliance with its founder as the only member and leader. */

@@ -879,6 +879,9 @@ describe("colony flow against Postgres", () => {
     });
 });
 
+/** The fixture pack's allianceCooldownSeconds. */
+const COOLDOWN_SECONDS = 172_800;
+
 /** A new colony with helpers to call its alliance routes. */
 async function member() {
     const headers = await signUp();
@@ -939,8 +942,36 @@ describe("alliances against Postgres", () => {
             headers: b.headers,
         });
         expect(gone.statusCode).toBe(404);
-        // A disbanded alliance frees its members to found or join another.
+        // A disbanded alliance frees its members to found or join another, after the cooldown.
+        clock.advance(COOLDOWN_SECONDS);
         expect((await b.post("", { name: "second" })).statusCode).toBe(201);
+    });
+
+    it("holds a colony out of alliances for the cooldown, through a prune", async () => {
+        const a = await member();
+        const b = await member();
+        const kicked = await member();
+        const allianceId: string = (await a.post("", { name: "cool" })).json().id;
+        await kicked.post("/request", { allianceId });
+        await a.post("/approve", { colonyId: kicked.id });
+        await a.post("/kick", { colonyId: kicked.id });
+        await a.post("/leave");
+        const leftAt = clock.t;
+
+        // Past the prune margin but inside the cooldown: the stints it rests on stay.
+        clock.advance((COOLDOWN_SECONDS * 3) / 4);
+        expect((await prune()).statusCode).toBe(200);
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        const other: string = (await b.post("", { name: "other" })).json().id;
+        expect((await kicked.post("/request", { allianceId: other })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
+
+        clock.t = leftAt + COOLDOWN_SECONDS * 1000 - 1000;
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        clock.advance(1);
+        expect((await a.post("", { name: "again" })).statusCode).toBe(201);
+        expect((await kicked.post("/request", { allianceId: other })).statusCode).toBe(200);
     });
 
     it("admits a colony only through a request the leader approves", async () => {
