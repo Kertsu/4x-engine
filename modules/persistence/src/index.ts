@@ -450,6 +450,12 @@ export class PgNodeRepository implements NodeRepository {
             .returning({ id: schema.nodeArrivals.marchId });
         return gone.length;
     }
+    async earliest() {
+        const [row] = await this.db
+            .select({ at: min(schema.nodeArrivals.arrivesAt) })
+            .from(schema.nodeArrivals);
+        return row?.at ?? null;
+    }
     async recall(marchId: string, at: Date) {
         await this.db
             .update(schema.nodeArrivals)

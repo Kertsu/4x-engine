@@ -20,6 +20,7 @@ import {
     nodePruneBefore,
     nodeArrivalOf,
     nodeArrivalsFor,
+    alliesAt,
     startGather,
     settleWith,
     startMarch,
@@ -268,6 +269,7 @@ const sources = (r: Repositories): SettleSources => ({
     spawnArrivals: (upTo, spawnIds) => r.spawns.arrivals(upTo, spawnIds),
     nodeArrivals: (upTo, nodeIds) => r.nodes.arrivals(upTo, nodeIds),
     attackResult: (marchId) => r.attacks.result(marchId),
+    memberships: (colonyIds) => r.alliances.memberships(colonyIds),
 });
 
 /**
@@ -424,7 +426,15 @@ export class RecallMarch {
             const settled = await settleAt(this.d, r, c, now);
             const m = settled.marches.find((x) => x.id === marchId);
             const nodeArrivals = await nodeArrivalsFor(sources(r), settled, now);
-            const next = recallMarch(this.d.pack, settled, marchId, now, "walk", nodeArrivals);
+            const next = recallMarch(
+                this.d.pack,
+                settled,
+                marchId,
+                now,
+                "walk",
+                nodeArrivals,
+                await alliesAt(sources(r), nodeArrivals)
+            );
             if (m?.nodeId && marchPhase(m, now) === "gathering") {
                 // It leaves the node now, so only replays from now on see the change.
                 await r.nodes.recall(marchId, now);
@@ -560,6 +570,7 @@ export class GetMap {
             const now = this.d.clock.now();
             const arrivals = await r.spawns.arrivals(now);
             const nodeArrivals = await r.nodes.arrivals(now);
+            const allied = await alliesAt(sources(r), nodeArrivals);
             const { width, height, colonySize, spawns, nodes } = this.d.pack.map;
             return {
                 asOf: now.toISOString(),
@@ -580,7 +591,7 @@ export class GetMap {
                     };
                 }),
                 nodes: nodes.map((n) => {
-                    const state = replayNode(this.d.pack, n.id, nodeArrivals, now);
+                    const state = replayNode(this.d.pack, n.id, nodeArrivals, now, allied);
                     return {
                         id: n.id,
                         resource: n.resource,
@@ -726,6 +737,8 @@ export type PruneCounts = {
     spawnArrivals: number;
     nodeArrivals: number;
     colonyAttacks: number;
+    /** Alliance stints that ended before every node arrival left. */
+    memberships: number;
 };
 
 /**
@@ -745,6 +758,7 @@ export class PruneArrivals {
             spawnArrivals: 0,
             nodeArrivals: 0,
             colonyAttacks: 0,
+            memberships: 0,
         };
         const horizon = new Date(this.d.clock.now().getTime() - marginMs);
         // A colony nobody reads keeps its marches without a result, and those would hold every
@@ -778,10 +792,19 @@ export class PruneArrivals {
             counts.nodeArrivals += await this.d.uow.runAlone(async (r) => {
                 const limit = limitFor(await r.colonies.pendingSince("node"), n.id);
                 const rows = await r.nodes.arrivals(limit, [n.id]);
-                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit);
+                const allied = await alliesAt(sources(r), rows);
+                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit, allied);
                 return cut ? r.nodes.removeBefore(n.id, cut) : 0;
             });
         }
+        // Replays only ask who was allied at the arrivals they hold, so a stint that ended before
+        // every node arrival left can't matter again.
+        counts.memberships = await this.d.uow.runAlone(async (r) => {
+            const earliest = await r.nodes.earliest();
+            return r.alliances.pruneMemberships(
+                earliest && earliest < horizon ? earliest : horizon
+            );
+        });
         // An attack is needed until the defender has stored its result and the attacker's march
         // has saved one too: only then can neither side ask for it again.
         counts.colonyAttacks = await this.d.uow.runAlone((r) => r.attacks.prune(horizon));
