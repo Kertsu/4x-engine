@@ -79,6 +79,7 @@ describe("colony rules", () => {
             "alpha-producer": 1,
             storehouse: 0,
             processor: 0,
+            hospital: 0,
         });
     });
 

@@ -67,7 +67,7 @@ const UseItemBody = z
         count: z.number().int().positive().max(MAX_USE_COUNT).optional(),
         target: z
             .object({
-                queue: z.enum(["build", "training", "research"]),
+                queue: z.enum(["build", "training", "heal", "research"]),
                 index: z.number().int().nonnegative(),
             })
             .optional(),
@@ -150,6 +150,14 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
             .send(
                 await services.startTraining.execute(await accountOf(req), colonyId, unitId, count)
             );
+    });
+
+    app.post("/colonies/:colonyId/heal", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { unitId, count } = StartTrainingBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.startHeal.execute(await accountOf(req), colonyId, unitId, count));
     });
 
     app.post("/colonies/:colonyId/marches", async (req, reply) => {

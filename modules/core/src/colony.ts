@@ -48,6 +48,11 @@ export const TrainingErrors = defineErrors({
     TRAINING_CAPACITY_EXCEEDED: "conflict",
 });
 
+export const HealErrors = defineErrors({
+    HEAL_BUSY: "conflict",
+    INSUFFICIENT_WOUNDED: "conflict",
+});
+
 export const ResearchErrors = defineErrors({
     UNKNOWN_RESEARCH: "invalid",
     RESEARCH_BUSY: "conflict",
@@ -179,6 +184,10 @@ export type Colony = {
     /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
     buildQueue: BuildJob[];
     units: Record<string, number>;
+    /** Units wounded in combat, in the colony's hospital (see hospitalFor). */
+    wounded: Record<string, number>;
+    /** At most one heal job; its units still take hospital room until it ends. */
+    healQueue: TrainingJob[];
     trainingQueue: TrainingJob[];
     /** Finished research levels by research id. */
     research: Record<string, number>;
@@ -214,6 +223,8 @@ export function foundColony(
         buildings: Object.fromEntries(pack.buildings.map((b) => [b.id, b.startingLevel])),
         buildQueue: [],
         units: {},
+        wounded: {},
+        healQueue: [],
         trainingQueue: [],
         research: {},
         researchQueue: [],
@@ -456,7 +467,7 @@ export function addItems(items: Record<string, number>, counts: Record<string, n
 }
 
 /**
- * Survivors rejoin the colony; a win adds the encounter level's reward, up to the storage caps,
+ * Survivors rejoin the colony and some losses may be wounded (see admitWounded); a win adds the encounter level's reward, up to the storage caps,
  * and its items. Files a `march.<outcome>` report dated returnsAt, with the reward actually added
  * (items under `reward.items`, only when some were won). Its id is the march id, so settling the
  * same return twice gives the same report.
@@ -482,6 +493,7 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             units[uid] = (units[uid] ?? 0) + survivors;
         }
     }
+    const { colony: home, admitted } = admitWounded(pack, c, losses);
     const won = result.outcome === "fought" && result.winner === "attacker";
     const level = won ? encounterLevel(pack, m) : undefined;
     const loot = won && result.outcome === "fought" ? (result.loot ?? {}) : {};
@@ -503,12 +515,58 @@ function marchReturns(pack: ContentPack, c: Colony, id: string): Colony {
             nodeId: m.nodeId,
             result,
             reward,
+            ...woundedField(admitted),
         },
         read: false,
     };
     const reports = [...c.reports.filter((r) => r.id !== report.id), report].slice(-KEPT_REPORTS);
-    return replaceMarch({ ...c, units, resources, items, reports }, { ...m, returned: true });
+    return replaceMarch({ ...home, units, resources, items, reports }, { ...m, returned: true });
 }
+
+/** The colony's hospital from its current building levels: summed capacity and wounded percent. */
+export function hospitalFor(pack: ContentPack, buildings: Record<string, number>) {
+    let capacity = 0;
+    let woundedPercent = 0;
+    for (const def of levelDefs(pack, buildings)) {
+        capacity += def.hospital?.capacity ?? 0;
+        woundedPercent += def.hospital?.woundedPercent ?? 0;
+    }
+    return { capacity, woundedPercent: Math.min(100, woundedPercent) };
+}
+
+/** Units taking hospital room: the wounded plus those being healed. */
+export function hospitalUsed(c: Pick<Colony, "wounded" | "healQueue">): number {
+    const wounded = Object.values(c.wounded).reduce((x, y) => x + y, 0);
+    return wounded + c.healQueue.reduce((x, j) => x + j.count, 0);
+}
+
+/**
+ * Some of the colony's combat `losses` become wounded instead of dying: `woundedPercent` % of
+ * each unit's losses, rounded down, while the hospital has room, unit ids in sorted order. The
+ * rest die. Returns the colony and the units it admitted.
+ */
+function admitWounded(
+    pack: ContentPack,
+    c: Colony,
+    losses: Army
+): { colony: Colony; admitted: Army } {
+    const { capacity, woundedPercent } = hospitalFor(pack, c.buildings);
+    let room = Math.max(0, capacity - hospitalUsed(c));
+    const wounded = { ...c.wounded };
+    const admitted: Army = {};
+    for (const uid of Object.keys(losses).toSorted()) {
+        const n = Math.min(room, Math.floor((losses[uid] * woundedPercent) / 100));
+        if (n > 0) {
+            wounded[uid] = (wounded[uid] ?? 0) + n;
+            admitted[uid] = n;
+            room -= n;
+        }
+    }
+    return { colony: { ...c, wounded }, admitted };
+}
+
+/** A report's `wounded` field, left out when none were wounded so reports without it stay as they were. */
+const woundedField = (wounded: Army) => (Object.keys(wounded).length > 0 ? { wounded } : {});
 
 /** The modifiers the colony's units fight with at `now`: research, role and active perks. */
 export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): CombatModifier[] {
@@ -521,9 +579,10 @@ export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): Combat
 
 /**
  * Another colony's march lands, at its arrivesAt. It fights the garrison at that moment, with the
- * defender's modifiers at that moment and the attacker's snapshotted ones. Garrison losses are
- * permanent. If the attacker wins, its survivors take resources above the protected amounts, up to
- * their carrying capacity, the same share of each. Files a `colony.attacked` report dated arrivesAt.
+ * defender's modifiers at that moment and the attacker's snapshotted ones. Some garrison losses
+ * may be wounded (see admitWounded); the rest are permanent. If the attacker wins, its survivors
+ * take resources above the protected amounts, up to their carrying capacity, the same share of
+ * each. Files a `colony.attacked` report dated arrivesAt.
  */
 function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
     const a = c.incoming.find((x) => x.marchId === marchId)!;
@@ -555,16 +614,30 @@ function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
             }
         }
     }
-    return landed({ ...c, units, resources }, a, { outcome: "fought", ...fight, loot }, loot);
+    const { colony: hurt, admitted } = admitWounded(pack, c, fight.defenderLosses);
+    const result: MarchResult = { outcome: "fought", ...fight, loot };
+    return landed({ ...hurt, units, resources }, a, result, loot, admitted);
 }
 
 /** Records a landed attack's result and files the defender's `colony.attacked` report. */
-function landed(c: Colony, a: IncomingAttack, result: MarchResult, lost: Amounts): Colony {
+function landed(
+    c: Colony,
+    a: IncomingAttack,
+    result: MarchResult,
+    lost: Amounts,
+    wounded: Army = {}
+): Colony {
     const report: Report = {
         id: a.marchId,
         type: "colony.attacked",
         at: a.arrivesAt,
-        payload: { marchId: a.marchId, attackerColonyId: a.attackerColonyId, result, lost },
+        payload: {
+            marchId: a.marchId,
+            attackerColonyId: a.attackerColonyId,
+            result,
+            lost,
+            ...woundedField(wounded),
+        },
         read: false,
     };
     return {
@@ -673,6 +746,16 @@ function dueCompletions(
                     [training.unitId]: (x.units[training.unitId] ?? 0) + training.count,
                 },
                 trainingQueue: x.trainingQueue.filter((j) => j !== training),
+            }),
+        });
+    }
+    for (const heal of c.healQueue.filter((j) => j.endsAt <= now)) {
+        due.push({
+            at: heal.endsAt,
+            apply: (x) => ({
+                ...x,
+                units: { ...x.units, [heal.unitId]: (x.units[heal.unitId] ?? 0) + heal.count },
+                healQueue: x.healQueue.filter((j) => j !== heal),
             }),
         });
     }
@@ -884,6 +967,50 @@ export function startTraining(
                 startedAt: now,
                 endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
             },
+        ],
+    };
+}
+
+/**
+ * Starts healing `count` wounded units of one kind on a settled colony. It costs the pack's
+ * `heal.costPercent` of their trainCost, rounded up, and takes `heal.timePercent` of their
+ * trainSeconds, rounded up; one heal job runs at a time. They rejoin the colony when it ends.
+ */
+export function startHeal(
+    pack: ContentPack,
+    colony: Colony,
+    unitId: string,
+    count: number,
+    now: Date
+): Colony {
+    const c = settle(pack, colony, now);
+    const def = pack.units.find((u) => u.id === unitId);
+    if (!def) {
+        throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${unitId}"`);
+    }
+    if (!Number.isInteger(count) || count < 1) {
+        throw TrainingErrors.INVALID_COUNT();
+    }
+    if (c.healQueue.length > 0) {
+        throw HealErrors.HEAL_BUSY();
+    }
+    if ((c.wounded[unitId] ?? 0) < count) {
+        throw HealErrors.INSUFFICIENT_WOUNDED(`only ${c.wounded[unitId] ?? 0} ${unitId} wounded`);
+    }
+    const { costPercent, timePercent } = pack.colony.heal;
+    const cost = mapValues(def.trainCost, (n) => Math.ceil((n * count * costPercent) / 100));
+    const seconds = Math.ceil((def.trainSeconds * count * timePercent) / 100);
+    const left = c.wounded[unitId] - count;
+    const wounded = { ...c.wounded, [unitId]: left };
+    if (left === 0) {
+        delete wounded[unitId];
+    }
+    return {
+        ...c,
+        resources: deduct(c.resources, cost),
+        wounded,
+        healQueue: [
+            { unitId, count, startedAt: now, endsAt: new Date(now.getTime() + seconds * 1000) },
         ],
     };
 }
