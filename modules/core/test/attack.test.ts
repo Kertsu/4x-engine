@@ -93,6 +93,30 @@ async function twoOnOne() {
     await attack("c", "b", { "unit-a": 4 }, 0);
 }
 
+/** Runs twoOnOne, saves b and a past the fights, optionally prunes, then reads all three. */
+const runPruned = async (prune: boolean) => {
+    await twoOnOne();
+    // b saves both landings; a saves its march's result, c hasn't been read since.
+    save(await read("b", 200));
+    save(await read("a", 200));
+    if (prune) {
+        // The rule: the defender stored the result and the attacker's saved march has one.
+        for (const id of stored.keys()) {
+            const m = [...world.values()].flatMap((x) => x.marches).find((x) => x.id === id);
+            if (!m || m.result) {
+                stored.delete(id);
+            }
+        }
+        expect([...stored.keys()]).toEqual(["c>b"]);
+    }
+    const order = prune ? ["c", "b", "a"] : ["a", "b", "c"];
+    const out = new Map<string, Colony>();
+    for (const id of order) {
+        out.set(id, await read(id, 300));
+    }
+    return ["a", "b", "c"].map((id) => out.get(id));
+};
+
 describe("attacking a colony", () => {
     it("travels centre to centre and refuses the colony itself", async () => {
         colony("a", 0, { "unit-a": 2 });
@@ -238,6 +262,11 @@ describe("attacking a colony", () => {
         expect(ra.units["unit-a"]).toBe(
             3 - (fought(ra.marches[0].result).attackerLosses["unit-a"] ?? 0)
         );
+    });
+
+    it("gives the same results after pruning attacks both sides have saved past", async () => {
+        const full = await runPruned(false);
+        expect(await runPruned(true)).toEqual(full);
     });
 
     it("never lands a recalled attack", async () => {

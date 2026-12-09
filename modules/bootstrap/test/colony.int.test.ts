@@ -733,6 +733,13 @@ describe("colony flow against Postgres", () => {
         expect(res.statusCode).toBe(200);
         expect(res.json().spawnArrivals).toBeGreaterThanOrEqual(1);
         expect((await rowsOf(ma.id, mb.id)).map((r) => r.marchId)).toEqual([mb.id]);
+        // Every attack left is still needed by one side.
+        expect(typeof res.json().colonyAttacks).toBe("number");
+        const marches = await db.select().from(schema.marches);
+        for (const row of await db.select().from(schema.colonyAttacks)) {
+            const m = marches.find((x) => x.id === row.marchId);
+            expect(row.result === null || (m !== undefined && m.result === null)).toBe(true);
+        }
 
         // b still gets its result after the prune, then saves it.
         expect((await b.get()).marches[0].result).toMatchObject({ outcome: "fought" });

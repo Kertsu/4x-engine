@@ -17,7 +17,7 @@ import {
     type SpawnRepository,
     type UnitOfWork,
 } from "@4x-engine/core";
-import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, min } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, lte, min, notExists } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -439,6 +439,18 @@ export class PgAttackRepository implements AttackRepository {
     }
     async remove(marchId: string) {
         await this.db.delete(schema.colonyAttacks).where(eq(schema.colonyAttacks.marchId, marchId));
+    }
+    async prune(before: Date) {
+        const a = schema.colonyAttacks;
+        const unresolved = this.db
+            .select({ id: schema.marches.id })
+            .from(schema.marches)
+            .where(and(eq(schema.marches.id, a.marchId), isNull(schema.marches.result)));
+        const gone = await this.db
+            .delete(a)
+            .where(and(isNotNull(a.result), lt(a.arrivesAt, before), notExists(unresolved)))
+            .returning({ id: a.marchId });
+        return gone.length;
     }
     async result(marchId: string): Promise<MarchResult | null> {
         const [row] = await this.db
