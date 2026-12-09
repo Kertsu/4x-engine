@@ -118,6 +118,30 @@ export const DEFAULT_HEAL = {
     timePercent: DEFAULT_HEAL_PERCENT,
 };
 
+/** What an alliance rank may let its holders do; the leader can always do all of them. */
+export const ALLIANCE_PERMISSIONS = ["approveRequests", "kick"] as const;
+
+/**
+ * One alliance rank. Ranks are listed lowest first; the leader is a single seat above them all.
+ * Display names belong to the client.
+ */
+export const AllianceRankSchema = z.object({
+    id,
+    /** Most members one alliance may have at this rank; no cap if unset. */
+    cap: z.number().int().positive().optional(),
+    /** `approveRequests` approves and rejects join requests; `kick` removes lower-ranked members. */
+    permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
+});
+
+/** A seat the leader gives to a member, such as an officer post. It grants nothing yet. */
+export const AllianceTitleSchema = z.object({
+    id,
+    /** How many members one alliance may give it at once. */
+    seats: z.number().int().positive(),
+    /** The rank a holder needs at least; any rank if unset. */
+    minRank: id.optional(),
+});
+
 /** Settings for every colony in the game. */
 export const ColonySettingsSchema = z.object({
     /** Base capacities before any building. Queue counts default to 1 each. */
@@ -136,6 +160,9 @@ export const ColonySettingsSchema = z.object({
      * disbanded) before it may found, ask to join or join an alliance; no wait if unset.
      */
     allianceCooldownSeconds: z.number().int().positive().optional(),
+    /** Alliance ranks, lowest first. None: the leader alone can do anything. */
+    allianceRanks: z.array(AllianceRankSchema).default([]),
+    allianceTitles: z.array(AllianceTitleSchema).default([]),
 });
 
 export const BuildingDefSchema = z.object({

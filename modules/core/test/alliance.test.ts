@@ -163,3 +163,50 @@ describe("alliances", () => {
         });
     });
 });
+
+const withColony = (colony: object) => () => parseContentPack({ ...files, colony });
+
+describe("alliance ranks in the pack", () => {
+    const invalid = expect.objectContaining({ code: "INVALID_CONTENT_PACK" });
+
+    it("defaults to no ranks or titles", () => {
+        expect(pack.colony.allianceRanks).toEqual([]);
+        expect(pack.colony.allianceTitles).toEqual([]);
+    });
+
+    it("accepts ranks lowest first, with caps, permissions and titles", () => {
+        const parsed = withColony({
+            allianceRanks: [{ id: "low" }, { id: "high", cap: 2, permissions: ["kick"] }],
+            allianceTitles: [{ id: "seat", seats: 1, minRank: "high" }],
+        })();
+        expect(parsed.colony.allianceRanks).toEqual([
+            { id: "low", permissions: [] },
+            { id: "high", cap: 2, permissions: ["kick"] },
+        ]);
+    });
+
+    it("rejects duplicate ids, bad caps, unknown permissions and unknown minRank", () => {
+        expect(withColony({ allianceRanks: [{ id: "a" }, { id: "a" }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", cap: 0 }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", cap: 1.5 }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["fly"] }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["kick", "kick"] }] })).toThrow(
+            invalid
+        );
+        expect(
+            withColony({
+                allianceTitles: [
+                    { id: "t", seats: 1 },
+                    { id: "t", seats: 1 },
+                ],
+            })
+        ).toThrow(invalid);
+        expect(withColony({ allianceTitles: [{ id: "t", seats: 0 }] })).toThrow(invalid);
+        expect(
+            withColony({
+                allianceRanks: [{ id: "a" }],
+                allianceTitles: [{ id: "t", seats: 1, minRank: "b" }],
+            })
+        ).toThrow(invalid);
+    });
+});
