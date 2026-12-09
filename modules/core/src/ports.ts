@@ -1,4 +1,5 @@
 import type { Colony, IncomingAttack } from "./colony.js";
+import type { NodeArrival } from "./gather.js";
 import type { MarchResult, SpawnArrival, Tile } from "./map.js";
 
 export type Clock = {
@@ -47,6 +48,19 @@ export type SpawnRepository = {
 };
 
 /**
+ * Arrivals at resource nodes, shared by every colony. Written once when a march is sent; the only
+ * change is `recalledAt`, set when the march is recalled while it gathers. Removed only when the
+ * march is recalled before it arrives.
+ */
+export type NodeRepository = {
+    addArrival(arrival: NodeArrival): Promise<void>;
+    removeArrival(marchId: string): Promise<void>;
+    recall(marchId: string, at: Date): Promise<void>;
+    /** Arrivals at or before `upTo`, at the given nodes, or at every node if omitted. */
+    arrivals(upTo: Date, nodeIds?: string[]): Promise<NodeArrival[]>;
+};
+
+/**
  * Attacks on colonies, written once when a march is sent. The result is filled in once, by the
  * defender's first save past the landing, and the row is removed only by a recall before arrival.
  */
@@ -60,6 +74,7 @@ export type Repositories = {
     accounts: AccountRepository;
     colonies: ColonyRepository;
     spawns: SpawnRepository;
+    nodes: NodeRepository;
     attacks: AttackRepository;
 };
 

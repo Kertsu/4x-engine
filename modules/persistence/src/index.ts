@@ -10,6 +10,8 @@ import {
     type AttackRepository,
     type IncomingAttack,
     type MarchResult,
+    type NodeArrival,
+    type NodeRepository,
     type Repositories,
     type SpawnArrival,
     type SpawnRepository,
@@ -212,9 +214,14 @@ export class PgColonyRepository implements ColonyRepository {
                 encounterId: m.encounterId,
                 level: m.level,
                 targetColonyId: m.targetColonyId,
+                nodeId: m.nodeId,
                 target: { x: m.targetX, y: m.targetY },
                 army: m.army,
                 modifiers: m.modifiers,
+                gather: m.gather && {
+                    ...m.gather,
+                    recalledAt: m.gather.recalledAt ? new Date(m.gather.recalledAt) : null,
+                },
                 startedAt: m.startedAt,
                 arrivesAt: m.arrivesAt,
                 returnsAt: m.returnsAt,
@@ -244,8 +251,12 @@ export class PgColonyRepository implements ColonyRepository {
         await this.db.delete(schema.marches).where(eq(schema.marches.colonyId, c.id));
         if (c.marches.length > 0) {
             await this.db.insert(schema.marches).values(
-                c.marches.map(({ target, ...m }) => ({
+                c.marches.map(({ target, gather, ...m }) => ({
                     ...m,
+                    gather: gather && {
+                        ...gather,
+                        recalledAt: gather.recalledAt?.toISOString() ?? null,
+                    },
                     targetX: target.x,
                     targetY: target.y,
                     colonyId: c.id,
@@ -358,6 +369,32 @@ export class PgSpawnRepository implements SpawnRepository {
     }
 }
 
+export class PgNodeRepository implements NodeRepository {
+    constructor(private db: Executor) {}
+    async addArrival(a: NodeArrival) {
+        await this.db.insert(schema.nodeArrivals).values(a);
+    }
+    async removeArrival(marchId: string) {
+        await this.db.delete(schema.nodeArrivals).where(eq(schema.nodeArrivals.marchId, marchId));
+    }
+    async recall(marchId: string, at: Date) {
+        await this.db
+            .update(schema.nodeArrivals)
+            .set({ recalledAt: at })
+            .where(eq(schema.nodeArrivals.marchId, marchId));
+    }
+    arrivals(upTo: Date, nodeIds?: string[]): Promise<NodeArrival[]> {
+        if (nodeIds?.length === 0) {
+            return Promise.resolve([]);
+        }
+        const at = lte(schema.nodeArrivals.arrivesAt, upTo);
+        return this.db
+            .select()
+            .from(schema.nodeArrivals)
+            .where(nodeIds ? and(at, inArray(schema.nodeArrivals.nodeId, nodeIds)) : at);
+    }
+}
+
 export class PgAttackRepository implements AttackRepository {
     constructor(private db: Executor) {}
     async add(defenderColonyId: string, a: IncomingAttack) {
@@ -391,6 +428,7 @@ export class PgUnitOfWork implements UnitOfWork {
                 accounts: new PgAccountRepository(tx),
                 colonies: new PgColonyRepository(tx),
                 spawns: new PgSpawnRepository(tx),
+                nodes: new PgNodeRepository(tx),
                 attacks: new PgAttackRepository(tx),
             })
         );

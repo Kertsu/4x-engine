@@ -15,7 +15,14 @@ export type MarchResult =
     /** `loot`: what a march that beat a colony's garrison takes from it (colony targets only). */
     | ({ outcome: "fought"; loot?: Record<string, number> } & CombatResult)
     | { outcome: "no-target" }
-    | { outcome: "recalled" };
+    | { outcome: "recalled" }
+    /**
+     * A march that held a resource node: what it carried home and the units it lost defending the
+     * node. A march driven off the node by another one carries nothing.
+     */
+    | { outcome: "gathered"; gathered: Record<string, number>; losses: Record<string, number> }
+    /** The node was held by an allied march, so this one came home without a fight. */
+    | { outcome: "occupied" };
 
 /** A march due at a spawn. Spawn state is a pure function of every arrival at it. */
 export type SpawnArrival = {
@@ -112,14 +119,14 @@ function hash(s: string): number {
  * so colonies never partly overlap. A strip at the right or bottom edge narrower than a block
  * holds no colony. The id's hash picks a start block in the edge band (the outer EDGE_BAND rings
  * of blocks, row-major); from there the colony takes the next free block along the band, then, if
- * the band is full, the first free inner block in row-major order. Blocks holding a spawn tile or
- * an `occupied` anchor are skipped. Deterministic: the same id and the same map give the same
+ * the band is full, the first free inner block in row-major order. Blocks holding a spawn or node
+ * tile or an `occupied` anchor are skipped. Deterministic: the same id and the same map give the same
  * tile. Throws MAP_FULL.
  */
 export function placeColony(pack: ContentPack, colonyId: string, occupied: Tile[]): Tile {
-    const { width, height, colonySize: k, spawns } = pack.map;
+    const { width, height, colonySize: k, spawns, nodes } = pack.map;
     const blockOf = (t: Tile) => `${Math.floor(t.x / k) * k},${Math.floor(t.y / k) * k}`;
-    const taken = new Set([...spawns, ...occupied].map(blockOf));
+    const taken = new Set([...spawns, ...nodes, ...occupied].map(blockOf));
     const cols = Math.floor(width / k);
     const rows = Math.floor(height / k);
     const band: Tile[] = [];
