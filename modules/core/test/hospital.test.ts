@@ -17,6 +17,7 @@ import {
     startHeal,
     DomainError,
     startMarch,
+    useItem,
     type Army,
     type Colony,
     type MarchResult,
@@ -246,5 +247,24 @@ describe("healing", () => {
         const healed = settle(free, startHeal(free, c, "unit-a", 4, t0), t0);
         expect(healed.units).toEqual({ "unit-a": 4 });
         expect(healed.resources).toEqual(c.resources);
+    });
+
+    it("is sped up by heal and universal speed-ups, not by other queues'", () => {
+        // 4 unit-a heal in 60 s.
+        const c = {
+            ...hurt({ "unit-a": 4 }),
+            items: { "speedup-1m": 1, "speedup-heal-1m": 1, "speedup-build-1h": 1 },
+        };
+        const healing = startHeal(pack, c, "unit-a", 4, t0);
+        expect(healing.healQueue[0].endsAt).toEqual(at(60));
+        const target = { queue: "heal" as const, index: 0 };
+        expect(code(() => useItem(pack, healing, "speedup-build-1h", t0, { target }))).toBe(
+            "INVALID_TARGET"
+        );
+        const half = useItem(pack, healing, "speedup-heal-1m", at(30), { target });
+        expect(half.units).toEqual({ "unit-a": 4 });
+        const any = useItem(pack, healing, "speedup-1m", t0, { target });
+        expect(any.units).toEqual({ "unit-a": 4 });
+        expect(any.healQueue).toEqual([]);
     });
 });

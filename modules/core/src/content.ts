@@ -170,7 +170,7 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({
         type: z.literal("speedup"),
         seconds: z.number().int().positive(),
-        queue: z.enum(["build", "training", "research", "any"]),
+        queue: z.enum(["build", "training", "heal", "research", "any"]),
     }),
     /**
      * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
