@@ -1,4 +1,4 @@
-import type { CombatModifier, MarchResult } from "@4x-engine/core";
+import type { AllianceRewardClaims, CombatModifier, MarchResult } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
     boolean,
@@ -213,20 +213,38 @@ export const allianceJoinRequests = pgTable(
 );
 
 /**
- * The rank and title of a current alliance member, kept apart from its stints so they never touch
- * membership history. A row goes when the colony leaves; a member without one has neither.
+ * Rank and title stints, tracked independently of each other and of membership history.
+ * The open rows are the member's current rank and title.
  */
-export const allianceMemberRanks = pgTable(
-    "alliance_member_ranks",
+export const allianceRoleStints = pgTable(
+    "alliance_role_stints",
     {
+        id: uuid("id").primaryKey().defaultRandom(),
         colonyId: uuid("colony_id")
-            .primaryKey()
+            .notNull()
             .references(() => colonies.id),
         allianceId: uuid("alliance_id").notNull(),
-        rankId: text("rank_id"),
-        titleId: text("title_id"),
+        kind: text("kind", { enum: ["rank", "title"] }).notNull(),
+        roleId: text("role_id").notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        endedAt: timestamp("ended_at", { withTimezone: true, mode: "date" }),
+        claims: jsonb("claims").$type<AllianceRewardClaims>().notNull().default({
+            through: 0,
+            individual: [],
+        }),
     },
-    (t) => [index("alliance_member_ranks_alliance_id_idx").on(t.allianceId)]
+    (t) => [
+        uniqueIndex("alliance_role_stints_current_key")
+            .on(t.colonyId, t.kind)
+            .where(sql`${t.endedAt} is null`),
+        index("alliance_role_stints_colony_end_idx").on(t.colonyId, t.endedAt),
+        index("alliance_role_stints_active_alliance_idx")
+            .on(t.allianceId)
+            .where(sql`${t.endedAt} is null`),
+        index("alliance_role_stints_end_idx")
+            .on(t.endedAt)
+            .where(sql`${t.endedAt} is not null`),
+    ]
 );
 
 /**
