@@ -1,8 +1,21 @@
 {
     "allianceCooldownSeconds": 172800,
+    "allianceRewardExpirySeconds": 300,
     "allianceRanks": [
-        { "id": "rank-1" },
-        { "id": "rank-2", "cap": 1, "permissions": ["kick", "approveRequests"] }
+        { "id": "rank-1", "reward": { "intervalSeconds": 10, "resources": { "alpha": 7 } } },
+        {
+            "id": "rank-2",
+            "cap": 1,
+            "permissions": ["kick", "approveRequests"],
+            "reward": { "intervalSeconds": 10, "resources": { "alpha": 11 } }
+        }
     ],
-    "allianceTitles": [{ "id": "seat", "seats": 1, "minRank": "rank-2" }]
+    "allianceTitles": [
+        {
+            "id": "seat",
+            "seats": 1,
+            "minRank": "rank-2",
+            "reward": { "intervalSeconds": 6, "items": { "crate-alpha": 1 } }
+        }
+    ]
 }

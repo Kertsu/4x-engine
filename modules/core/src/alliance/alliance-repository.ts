@@ -1,3 +1,4 @@
+import type { AllianceRewardClaims, AllianceRoleStint } from "./alliance-rewards.js";
 import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
 /**
@@ -9,7 +10,7 @@ export type AllianceRepository = {
     /** Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance. */
     insert(alliance: Alliance): Promise<void>;
     findById(id: string): Promise<Alliance | null>;
-    /** Like findById, but locks the alliance until the surrounding transaction ends. */
+    /** Locks the alliance and its open role stints until the surrounding transaction ends. */
     findByIdForUpdate(id: string): Promise<Alliance | null>;
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
@@ -31,4 +32,10 @@ export type AllianceRepository = {
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Deletes stints that ended before `before`; returns how many. */
     pruneMemberships(before: Date): Promise<number>;
+    /** Open role stints and those that ended after `cutoff`; optionally locks them for a claim. */
+    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<AllianceRoleStint[]>;
+    /** Saves claim progress on a locked stint in the same transaction as the payout. */
+    saveRewardClaims(stintId: string, claims: AllianceRewardClaims): Promise<void>;
+    /** Deletes role stints that ended by `cutoff`; returns how many. */
+    pruneRoleStints(cutoff: Date): Promise<number>;
 };

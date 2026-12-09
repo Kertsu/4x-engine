@@ -20,6 +20,19 @@ const TransferLeadershipRequest = z.object({ colonyId: z.uuid() });
 
 const SetDescriptionRequest = z.object({ description: z.string() });
 
+const ListRewardsRequest = z.object({
+    after: z
+        .string()
+        .transform((cursor) => cursor.split("/"))
+        .pipe(z.tuple([z.iso.datetime(), z.uuid()]))
+        .optional(),
+});
+
+const ClaimRewardsRequest = z.union([
+    z.strictObject({ all: z.literal(true) }),
+    z.strictObject({ stintId: z.uuid(), interval: z.number().int().positive() }),
+]);
+
 const AllianceParams = z.object({ allianceId: z.uuid() });
 
 export function registerAllianceRoutes({ app, services, callers }: RouteContext) {
@@ -125,6 +138,29 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         const { colonyId } = ColonyParams.parse(request.params);
 
         return alliances.disbandAlliance(await callers.accountIdOf(request), colonyId);
+    });
+
+    app.get("/colonies/:colonyId/alliance/rewards", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { after } = ListRewardsRequest.parse(request.query);
+        const cursor = after && { earnedAt: new Date(after[0]), stintId: after[1] };
+
+        return services.allianceRewards.getRewards(
+            await callers.accountIdOf(request),
+            colonyId,
+            cursor
+        );
+    });
+
+    app.post("/colonies/:colonyId/alliance/rewards/claim", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const selection = ClaimRewardsRequest.parse(request.body);
+
+        return services.allianceRewards.claimRewards(
+            await callers.accountIdOf(request),
+            colonyId,
+            selection
+        );
     });
 
     app.get("/alliances/:allianceId", async (request) => {

@@ -1,4 +1,4 @@
-import type { Alliance, JoinRequest } from "@4x-engine/core";
+import type { Alliance, AllianceRewardPayout, JoinRequest } from "@4x-engine/core";
 
 /** `rankId` is null for the leader and when the pack has no ranks. */
 export type AllianceMemberView = {
@@ -25,6 +25,32 @@ export type MembershipView = { alliance: AllianceView | null; request: JoinReque
 
 /** The requests to join an alliance, oldest first. */
 export type JoinRequestsView = { requests: JoinRequestView[] };
+
+export type AllianceRewardsView = {
+    rewards: (Omit<AllianceRewardPayout, "earnedAt" | "expiresAt"> & {
+        earnedAt: string;
+        expiresAt: string;
+    })[];
+    next: string | null;
+};
+
+export function toAllianceRewardsView(
+    payouts: AllianceRewardPayout[],
+    limit: number
+): AllianceRewardsView {
+    const last = payouts[limit - 1];
+    return {
+        rewards: payouts.slice(0, limit).map((payout) => ({
+            ...payout,
+            earnedAt: payout.earnedAt.toISOString(),
+            expiresAt: payout.expiresAt.toISOString(),
+        })),
+        next:
+            last && payouts.length > limit
+                ? `${last.earnedAt.toISOString()}/${last.stintId}`
+                : null,
+    };
+}
 
 export function toJoinRequestView(request: JoinRequest): JoinRequestView {
     return { ...request, requestedAt: request.requestedAt.toISOString() };

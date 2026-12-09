@@ -121,6 +121,17 @@ export const DEFAULT_HEAL = {
 /** What an alliance rank may let its holders do; the leader can always do all of them. */
 export const ALLIANCE_PERMISSIONS = ["approveRequests", "kick"] as const;
 
+export const AllianceRewardSchema = z
+    .strictObject({
+        intervalSeconds: z.number().int().positive(),
+        resources: z.record(id, z.number().int().positive()).default({}),
+        items: z.record(id, z.number().int().positive()).default({}),
+    })
+    .refine(
+        ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
+        "a reward must grant resources or items"
+    );
+
 /**
  * One alliance rank. Ranks are listed lowest first; the leader is a single seat above them all.
  * Display names belong to the client.
@@ -131,15 +142,17 @@ export const AllianceRankSchema = z.object({
     cap: z.number().int().positive().optional(),
     /** `approveRequests` approves and rejects join requests; `kick` removes lower-ranked members. */
     permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
+    reward: AllianceRewardSchema.optional(),
 });
 
-/** A seat the leader gives to a member, such as an officer post. It grants nothing yet. */
+/** A seat the leader gives to a member, such as an officer post. */
 export const AllianceTitleSchema = z.object({
     id,
     /** How many members one alliance may give it at once. */
     seats: z.number().int().positive(),
     /** The rank a holder needs at least; any rank if unset. */
     minRank: id.optional(),
+    reward: AllianceRewardSchema.optional(),
 });
 
 /** Settings for every colony in the game. */
@@ -163,6 +176,8 @@ export const ColonySettingsSchema = z.object({
     /** Alliance ranks, lowest first. None: the leader alone can do anything. */
     allianceRanks: z.array(AllianceRankSchema).default([]),
     allianceTitles: z.array(AllianceTitleSchema).default([]),
+    /** How long a completed rank or title reward remains claimable. Required for rewarded seats. */
+    allianceRewardExpirySeconds: z.number().int().positive().optional(),
 });
 
 export const BuildingDefSchema = z.object({
