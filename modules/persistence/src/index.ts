@@ -86,6 +86,7 @@ function toRow(c: Omit<Colony, Children>): ColonyRow {
         buildings: c.buildings,
         version: c.version,
         units: c.units,
+        wounded: c.wounded,
         research: c.research,
         items: c.items,
         perks: c.perks.map((p) => ({
@@ -108,6 +109,7 @@ function fromRow(r: ColonyRow): Omit<Colony, Children> {
         buildings: r.buildings,
         version: r.version,
         units: r.units,
+        wounded: r.wounded,
         research: r.research,
         items: r.items,
         perks: r.perks.map((p) => ({

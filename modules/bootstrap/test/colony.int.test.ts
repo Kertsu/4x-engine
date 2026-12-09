@@ -492,6 +492,28 @@ describe("colony flow against Postgres", () => {
         expect((await markRead(b, { all: true })).json().reports[0].read).toBe(true);
     });
 
+    it("brings wounded home to a hospital and keeps them", async () => {
+        const a = await armedColony();
+        const build = await app.inject({
+            method: "POST",
+            url: `/colonies/${a.id}/builds`,
+            headers: a.headers,
+            payload: { buildingId: "hospital" },
+        });
+        expect(build.json()).toMatchObject({ buildQueue: [{ buildingId: "hospital" }] });
+        clock.advance(60);
+        expect(await a.get()).toMatchObject({ wounded: {}, hospitalCapacity: 10 });
+        // spawn-2's 5 unit-a beat all 3: half the losses, rounded down, are wounded.
+        const m = (await a.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
+        advanceTo(m.returnsAt);
+        const home = await a.get();
+        expect(home.marches[0].result).toMatchObject({ winner: "defender" });
+        expect(home.wounded).toEqual({ "unit-a": 1 });
+        expect((await inbox(a))[0].payload).toMatchObject({ wounded: { "unit-a": 1 } });
+        clock.advance(1);
+        expect((await a.get()).wounded).toEqual({ "unit-a": 1 });
+    });
+
     it("lets only the first of two colonies to arrive fight a spawn", async () => {
         const a = await armedColony();
         const b = await armedColony();

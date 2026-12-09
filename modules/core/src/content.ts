@@ -96,6 +96,17 @@ export const BuildingLevelSchema = z.object({
     protected: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
+    /**
+     * While this is the building's current level, `woundedPercent` % of the colony's combat losses
+     * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
+     * up; the percent is capped at 100. No hospital means every loss is permanent.
+     */
+    hospital: z
+        .object({
+            capacity: z.number().int().nonnegative(),
+            woundedPercent: z.number().min(0).max(100),
+        })
+        .optional(),
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
 });

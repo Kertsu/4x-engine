@@ -6,6 +6,7 @@ import {
     arrivalOf,
     foundColony,
     grantsFor,
+    hospitalFor,
     marchPhase,
     replaySpawn,
     replayNode,
@@ -64,6 +65,9 @@ export type ColonyView = {
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
     buildQueue: { buildingId: string; targetLevel: number; startedAt: string; endsAt: string }[];
     units: Record<string, number>;
+    /** Wounded units in the hospital, and how many it holds in all (0 without one). */
+    wounded: Record<string, number>;
+    hospitalCapacity: number;
     trainingQueue: { unitId: string; count: number; startedAt: string; endsAt: string }[];
     /** Finished research levels by research id. */
     research: Record<string, number>;
@@ -134,6 +138,8 @@ export function toView(pack: ContentPack, c: Colony): ColonyView {
             ...times(j),
         })),
         units: c.units,
+        wounded: c.wounded,
+        hospitalCapacity: hospitalFor(pack, c.buildings).capacity,
         trainingQueue: c.trainingQueue.map((j) => ({
             unitId: j.unitId,
             count: j.count,
