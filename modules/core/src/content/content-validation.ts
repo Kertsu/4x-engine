@@ -2,6 +2,7 @@ import type { z } from "zod";
 
 import type {
     BuildingDefSchema,
+    ColonySettingsSchema,
     CombatModifierSchema,
     EncounterDefSchema,
     ItemDefSchema,
@@ -23,6 +24,7 @@ export type UncheckedPack = {
     items: z.infer<typeof ItemDefSchema>[];
     roles: z.infer<typeof RoleDefSchema>[];
     map: z.infer<typeof MapDefSchema>;
+    colony: z.infer<typeof ColonySettingsSchema>;
 };
 
 type IssuePath = (string | number)[];
@@ -70,6 +72,28 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateItemCosts(pack, known, report);
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
+    validateAllianceRanks(pack, report);
+}
+
+/** Rank and title ids are unique, a rank lists each permission once, and minRank is a rank. */
+function validateAllianceRanks(pack: UncheckedPack, report: ReportIssue) {
+    const rankIds = new Set<string>();
+    const titleIds = new Set<string>();
+
+    pack.colony.allianceRanks.forEach((rank, index) => {
+        const path = ["colony", "allianceRanks", index];
+        trackId(rankIds, rank.id, "alliance rank", path, report);
+        if (new Set(rank.permissions).size !== rank.permissions.length) {
+            report([...path, "permissions"], "a permission is listed twice");
+        }
+    });
+    pack.colony.allianceTitles.forEach((title, index) => {
+        const path = ["colony", "allianceTitles", index];
+        trackId(titleIds, title.id, "alliance title", path, report);
+        if (title.minRank !== undefined && !rankIds.has(title.minRank)) {
+            report([...path, "minRank"], `unknown alliance rank "${title.minRank}"`);
+        }
+    });
 }
 
 /** Reports `id` if `seenIds` already holds it, then adds it. */
