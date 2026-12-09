@@ -212,6 +212,23 @@ export const allianceJoinRequests = pgTable(
 );
 
 /**
+ * The rank and title of a current alliance member, kept apart from its stints so they never touch
+ * membership history. A row goes when the colony leaves; a member without one has neither.
+ */
+export const allianceMemberRanks = pgTable(
+    "alliance_member_ranks",
+    {
+        colonyId: uuid("colony_id")
+            .primaryKey()
+            .references(() => colonies.id),
+        allianceId: uuid("alliance_id").notNull(),
+        rankId: text("rank_id"),
+        titleId: text("title_id"),
+    },
+    (t) => [index("alliance_member_ranks_alliance_id_idx").on(t.allianceId)]
+);
+
+/**
  * Every stint of a colony in an alliance, kept after it ends: node replays ask who was allied at
  * each arrival. `left_at` is null while the colony is still a member, and at most one such row
  * per colony keeps it in one alliance. Rows that ended before every kept node arrival are pruned.

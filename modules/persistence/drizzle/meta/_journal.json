@@ -127,6 +127,13 @@
       "when": 1796806058562,
       "tag": "20261209084738_add_alliance_join_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796809575143,
+      "tag": "20261209094615_add_alliance_member_ranks",
+      "breakpoints": true
     }
   ]
 }

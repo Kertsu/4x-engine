@@ -1,6 +1,12 @@
 import type { Alliance, JoinRequest } from "@4x-engine/core";
 
-export type AllianceMemberView = { colonyId: string; joinedAt: string };
+/** `rankId` is null for the leader and when the pack has no ranks. */
+export type AllianceMemberView = {
+    colonyId: string;
+    joinedAt: string;
+    rankId: string | null;
+    titleId: string | null;
+};
 
 /** An alliance as a client sees it; members in join order. */
 export type AllianceView = {
@@ -29,7 +35,7 @@ export function toAllianceView(alliance: Alliance): AllianceView {
         name: alliance.name,
         leaderColonyId: alliance.leaderColonyId,
         members: alliance.members.map((member) => ({
-            colonyId: member.colonyId,
+            ...member,
             joinedAt: member.joinedAt.toISOString(),
         })),
         createdAt: alliance.createdAt.toISOString(),
