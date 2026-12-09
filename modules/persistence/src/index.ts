@@ -70,6 +70,7 @@ type Children =
     | "reports"
     | "buildQueue"
     | "trainingQueue"
+    | "healQueue"
     | "researchQueue"
     | "incoming";
 
@@ -142,6 +143,10 @@ function jobRows(c: Colony): JobRow[] {
             c.trainingQueue.map((j) => ({ target: j.unitId, amount: j.count, ...times(j) }))
         ),
         ...rows(
+            "heal",
+            c.healQueue.map((j) => ({ target: j.unitId, amount: j.count, ...times(j) }))
+        ),
+        ...rows(
             "research",
             c.researchQueue.map((j) => ({
                 target: j.researchId,
@@ -154,7 +159,7 @@ function jobRows(c: Colony): JobRow[] {
 
 function queuesFrom(
     rows: JobRow[]
-): Pick<Colony, "buildQueue" | "trainingQueue" | "researchQueue"> {
+): Pick<Colony, "buildQueue" | "trainingQueue" | "healQueue" | "researchQueue"> {
     const of = (kind: JobRow["kind"]) => rows.filter((j) => j.kind === kind);
     return {
         buildQueue: of("build").map((j) => ({
@@ -167,6 +172,7 @@ function queuesFrom(
             count: j.amount,
             ...times(j),
         })),
+        healQueue: of("heal").map((j) => ({ unitId: j.target, count: j.amount, ...times(j) })),
         researchQueue: of("research").map((j) => ({
             researchId: j.target,
             targetLevel: j.amount,

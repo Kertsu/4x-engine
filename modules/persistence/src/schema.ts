@@ -176,7 +176,7 @@ export const queueJobs = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        kind: text("kind").$type<"build" | "training" | "research">().notNull(),
+        kind: text("kind").$type<"build" | "training" | "heal" | "research">().notNull(),
         position: integer("position").notNull(),
         target: text("target").notNull(),
         amount: integer("amount").notNull(),

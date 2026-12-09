@@ -510,8 +510,24 @@ describe("colony flow against Postgres", () => {
         expect(home.marches[0].result).toMatchObject({ winner: "defender" });
         expect(home.wounded).toEqual({ "unit-a": 1 });
         expect((await inbox(a))[0].payload).toMatchObject({ wounded: { "unit-a": 1 } });
-        clock.advance(1);
-        expect((await a.get()).wounded).toEqual({ "unit-a": 1 });
+
+        // Healing one unit-a takes half its 30 s and comes back lazily.
+        const heal = (count: number) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${a.id}/heal`,
+                headers: a.headers,
+                payload: { unitId: "unit-a", count },
+            });
+        expect((await heal(2)).json().error).toBe("INSUFFICIENT_WOUNDED");
+        const started = await heal(1);
+        expect(started.statusCode).toBe(201);
+        expect(started.json()).toMatchObject({ wounded: {}, healQueue: [{ count: 1 }] });
+        expect((await heal(1)).json().error).toBe("HEAL_BUSY");
+        clock.advance(15);
+        const healed = await a.get();
+        expect(healed.units["unit-a"] ?? 0).toBe((home.units["unit-a"] ?? 0) + 1);
+        expect(healed.healQueue).toEqual([]);
     });
 
     it("lets only the first of two colonies to arrive fight a spawn", async () => {

@@ -115,6 +115,13 @@ export const BuildingLevelSchema = z.object({
 export const ColonySettingsSchema = z.object({
     /** Base capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
+    /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
+    heal: z
+        .object({
+            costPercent: z.number().nonnegative().default(50),
+            timePercent: z.number().nonnegative().default(50),
+        })
+        .default({ costPercent: 50, timePercent: 50 }),
 });
 
 export const BuildingDefSchema = z.object({
@@ -287,7 +294,10 @@ export const ContentPackSchema = z
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
         roles: z.array(RoleDefSchema).default([]),
-        colony: ColonySettingsSchema.default({ grants: { marches: 1, ...QUEUE_DEFAULTS } }),
+        colony: ColonySettingsSchema.default({
+            grants: { marches: 1, ...QUEUE_DEFAULTS },
+            heal: { costPercent: 50, timePercent: 50 },
+        }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
     .superRefine((pack, ctx) => {
