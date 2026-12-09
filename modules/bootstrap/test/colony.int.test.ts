@@ -115,6 +115,17 @@ const alliance = (c: { id: string; headers: object }, path: string, payload?: ob
         headers: c.headers,
         ...(payload ? { payload } : {}),
     });
+/** `colony` asks to join the alliance `leader` leads, and the leader approves. */
+async function join(
+    leader: { id: string; headers: object },
+    colony: { id: string; headers: object },
+    allianceId: string
+) {
+    await alliance(colony, "/request", { allianceId });
+    const approved = await alliance(leader, "/approve", { colonyId: colony.id });
+    expect(approved.statusCode).toBe(200);
+    return approved;
+}
 /** Moves the clock to `iso`, or leaves it if that is already past. */
 const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
 /** Waits out any depletion left by an earlier test. */
@@ -725,7 +736,7 @@ describe("colony flow against Postgres", () => {
         const one = await armedColony();
         const two = await armedColony();
         const allianceId = (await alliance(one, "", { name: "gatherers" })).json().id;
-        await alliance(two, "/join", { allianceId });
+        await join(one, two, allianceId);
         const refused = await one.march({ colonyId: two.id, army: { "unit-a": 1 } });
         expect(refused.statusCode).toBe(409);
         expect(refused.json().error).toBe("ALLIED_TARGET");
@@ -777,7 +788,7 @@ describe("colony flow against Postgres", () => {
             .json()
             .marches.at(-1);
         clock.advance(1);
-        await alliance(attacker, "/join", { allianceId });
+        await join(defender, attacker, allianceId);
         advanceTo(sent.returnsAt);
         const back = (await attacker.get()).marches.find((m: { id: string }) => m.id === sent.id);
         expect(back.result).toEqual({ outcome: "no-target" });
@@ -868,6 +879,9 @@ describe("colony flow against Postgres", () => {
     });
 });
 
+/** The fixture pack's allianceCooldownSeconds. */
+const COOLDOWN_SECONDS = 172_800;
+
 /** A new colony with helpers to call its alliance routes. */
 async function member() {
     const headers = await signUp();
@@ -894,9 +908,9 @@ describe("alliances against Postgres", () => {
 
         // Joins a moment apart, so join order is plain.
         clock.advance(1);
-        await b.post("/join", { allianceId });
+        await join(a, b, allianceId);
         clock.advance(1);
-        const joined = (await c.post("/join", { allianceId })).json();
+        const joined = (await join(a, c, allianceId)).json();
         expect(joined.members.map((m: { colonyId: string }) => m.colonyId)).toEqual([
             a.id,
             b.id,
@@ -912,7 +926,7 @@ describe("alliances against Postgres", () => {
         expect((await b.post("/kick", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
         expect((await a.post("/kick", { colonyId: c.id })).json().members).toHaveLength(2);
 
-        expect((await a.post("/leave")).json()).toEqual({ alliance: null });
+        expect((await a.post("/leave")).json()).toEqual({ alliance: null, request: null });
         const after = await app.inject({
             method: "GET",
             url: `/alliances/${allianceId}`,
@@ -928,7 +942,100 @@ describe("alliances against Postgres", () => {
             headers: b.headers,
         });
         expect(gone.statusCode).toBe(404);
-        // A disbanded alliance frees its members to found or join another.
+        // A disbanded alliance frees its members to found or join another, after the cooldown.
+        clock.advance(COOLDOWN_SECONDS);
         expect((await b.post("", { name: "second" })).statusCode).toBe(201);
+    });
+
+    it("holds a colony out of alliances for the cooldown, through a prune", async () => {
+        const a = await member();
+        const b = await member();
+        const kicked = await member();
+        const allianceId: string = (await a.post("", { name: "cool" })).json().id;
+        await kicked.post("/request", { allianceId });
+        await a.post("/approve", { colonyId: kicked.id });
+        await a.post("/kick", { colonyId: kicked.id });
+        await a.post("/leave");
+        const leftAt = clock.t;
+
+        // Past the prune margin but inside the cooldown: the stints it rests on stay.
+        clock.advance((COOLDOWN_SECONDS * 3) / 4);
+        expect((await prune()).statusCode).toBe(200);
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        const other: string = (await b.post("", { name: "other" })).json().id;
+        expect((await kicked.post("/request", { allianceId: other })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
+
+        clock.t = leftAt + COOLDOWN_SECONDS * 1000 - 1000;
+        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        clock.advance(1);
+        expect((await a.post("", { name: "again" })).statusCode).toBe(201);
+        expect((await kicked.post("/request", { allianceId: other })).statusCode).toBe(200);
+    });
+
+    it("admits a colony only through a request the leader approves", async () => {
+        const a = await member();
+        const b = await member();
+        const c = await member();
+        const allianceId: string = (await a.post("", { name: "gated" })).json().id;
+        const list = (who: typeof a) =>
+            app.inject({
+                method: "GET",
+                url: `/colonies/${who.id}/alliance/requests`,
+                headers: who.headers,
+            });
+
+        expect((await b.post("/join", { allianceId })).statusCode).toBe(404);
+        expect((await b.post("/approve", { colonyId: c.id })).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await a.post("/request", { allianceId })).json().error).toBe("ALREADY_IN_ALLIANCE");
+        const asked = await b.post("/request", { allianceId });
+        expect(asked.json()).toMatchObject({ colonyId: b.id, allianceId });
+        // A moment apart, so request order is plain.
+        clock.advance(1);
+        await c.post("/request", { allianceId });
+        const mine = await app.inject({
+            method: "GET",
+            url: `/colonies/${b.id}/alliance`,
+            headers: b.headers,
+        });
+        expect(mine.json()).toMatchObject({ alliance: null, request: { allianceId } });
+        expect(
+            (await list(a)).json().requests.map((r: { colonyId: string }) => r.colonyId)
+        ).toEqual([b.id, c.id]);
+
+        // Rejected and cancelled requests are gone; approving one then fails.
+        expect((await a.post("/reject", { colonyId: c.id })).json().requests).toHaveLength(1);
+        expect((await a.post("/approve", { colonyId: c.id })).json().error).toBe("UNKNOWN_REQUEST");
+        const cancel = await app.inject({
+            method: "DELETE",
+            url: `/colonies/${b.id}/alliance/request`,
+            headers: b.headers,
+        });
+        expect(cancel.json()).toEqual({ alliance: null, request: null });
+        expect((await a.post("/approve", { colonyId: b.id })).statusCode).toBe(404);
+
+        // Approval admits; the member's request is gone and only the leader can approve.
+        await b.post("/request", { allianceId });
+        await c.post("/request", { allianceId });
+        expect((await a.post("/approve", { colonyId: b.id })).json().members).toHaveLength(2);
+        expect((await b.post("/approve", { colonyId: c.id })).json().error).toBe("NOT_LEADER");
+        expect(
+            (await list(b)).json().requests.map((r: { colonyId: string }) => r.colonyId)
+        ).toEqual([c.id]);
+
+        // Founding an alliance clears a request, and disbanding clears requests to it.
+        const d = await member();
+        await d.post("/request", { allianceId });
+        await d.post("", { name: "own" });
+        expect((await list(a)).json().requests).toHaveLength(1);
+        await b.post("/leave");
+        await a.post("/leave");
+        const stale = await app.inject({
+            method: "GET",
+            url: `/colonies/${c.id}/alliance`,
+            headers: c.headers,
+        });
+        expect(stale.json()).toEqual({ alliance: null, request: null });
     });
 });
