@@ -1,0 +1,44 @@
+import {
+    CommonErrors,
+    settleWith,
+    type Colony,
+    type ContentPack,
+    type Repositories,
+    type SettleSources,
+} from "@4x-engine/core";
+
+/** Where settleWith reads other colonies' state: the repositories of the current unit of work. */
+export function settleSourcesOf(repositories: Repositories): SettleSources {
+    return {
+        colony: (id) => repositories.colonies.findById(id),
+        spawnArrivals: (upTo, spawnIds) => repositories.spawns.arrivals(upTo, spawnIds),
+        nodeArrivals: (upTo, nodeIds) => repositories.nodes.arrivals(upTo, nodeIds),
+        attackResult: (marchId) => repositories.attacks.result(marchId),
+        memberships: (colonyIds) => repositories.alliances.memberships(colonyIds),
+    };
+}
+
+/**
+ * Settles a colony to `now`. Its unresolved marches' outcomes depend on other colonies: arrivals
+ * at the same spawns, and the state of colonies it attacks (see settleWith).
+ */
+export function settleColony(
+    pack: ContentPack,
+    repositories: Repositories,
+    colony: Colony,
+    now: Date
+): Promise<Colony> {
+    return settleWith(pack, settleSourcesOf(repositories), colony, now);
+}
+
+/**
+ * Throws `NOT_FOUND` for a colony that doesn't exist or that another account owns, so a player
+ * can't tell the two apart.
+ */
+export function requireOwnedColony(colony: Colony | null, accountId: string): Colony {
+    if (!colony || colony.accountId !== accountId) {
+        throw CommonErrors.NOT_FOUND("colony not found");
+    }
+
+    return colony;
+}
