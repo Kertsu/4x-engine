@@ -185,6 +185,8 @@ export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
 export const RoleEffectSchema = z.discriminatedUnion("type", [
     /** Raises how much the colony's marches carry home from a colony they plunder. */
     z.strictObject({ type: z.literal("load"), percent: z.number().min(-100) }),
+    /** Speeds up how fast the colony's marches gather at a node. */
+    z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-100) }),
 ]);
 
 export const RoleDefSchema = z.object({
@@ -227,6 +229,21 @@ export const SpawnDefSchema = z.object({
     respawnSeconds: z.number().int().nonnegative(),
 });
 
+/**
+ * A resource node: `amount` of one resource that marches gather at `ratePerHour`. Its pool is
+ * shared by every march; once a march carries the last of it away it refills after
+ * `respawnSeconds`.
+ */
+export const NodeDefSchema = z.object({
+    id,
+    resource: id,
+    amount: z.number().positive(),
+    ratePerHour: z.number().positive(),
+    x: coord,
+    y: coord,
+    respawnSeconds: z.number().int().nonnegative(),
+});
+
 /** A rectangular grid of integer tiles, 0 ≤ x < width and 0 ≤ y < height. */
 export const MapDefSchema = z.object({
     width: z.number().int().positive(),
@@ -236,9 +253,17 @@ export const MapDefSchema = z.object({
     /** A colony covers colonySize × colonySize tiles, on blocks aligned to multiples of it. */
     colonySize: z.number().int().positive().default(2),
     spawns: z.array(SpawnDefSchema).default([]),
+    nodes: z.array(NodeDefSchema).default([]),
 });
 
-const DEFAULT_MAP = { width: 100, height: 100, secondsPerTile: 10, colonySize: 2, spawns: [] };
+const DEFAULT_MAP = {
+    width: 100,
+    height: 100,
+    secondsPerTile: 10,
+    colonySize: 2,
+    spawns: [],
+    nodes: [],
+};
 
 export const ContentPackSchema = z
     .object({
@@ -525,6 +550,26 @@ export const ContentPackSchema = z
             }
             spawnTiles.add(tile);
         });
+        const nodeIds = new Set<string>();
+        pack.map.nodes.forEach((n, i) => {
+            const issue = (path: (string | number)[], message: string) =>
+                ctx.addIssue({ code: "custom", path: ["map", "nodes", i, ...path], message });
+            if (nodeIds.has(n.id)) {
+                issue(["id"], `duplicate node "${n.id}"`);
+            }
+            nodeIds.add(n.id);
+            if (!resourceIds.has(n.resource)) {
+                issue(["resource"], `unknown resource "${n.resource}"`);
+            }
+            if (n.x >= pack.map.width || n.y >= pack.map.height) {
+                issue(["x"], "node is off the map");
+            }
+            const tile = `${n.x},${n.y}`;
+            if (spawnTiles.has(tile)) {
+                issue(["x"], `two spawns or nodes on tile ${tile}`);
+            }
+            spawnTiles.add(tile);
+        });
     });
 
 export type ResourceDef = z.infer<typeof ResourceDefSchema>;
@@ -551,6 +596,7 @@ export type RoleEffect = z.infer<typeof RoleEffectSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
+export type NodeDef = z.infer<typeof NodeDefSchema>;
 export type MapDef = z.infer<typeof MapDefSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 

@@ -51,6 +51,7 @@ const StartResearchBody = z.object({ researchId: z.string().min(1) });
 const armyBody = z.record(z.string().min(1), z.number());
 const StartMarchBody = z.union([
     z.object({ spawnId: z.string().min(1), army: armyBody }),
+    z.object({ nodeId: z.string().min(1), army: armyBody }),
     z.object({ colonyId: z.uuid(), army: armyBody }),
 ]);
 const MAX_READ_IDS = 100;

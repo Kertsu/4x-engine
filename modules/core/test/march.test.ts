@@ -318,6 +318,26 @@ describe("the map", () => {
         );
     });
 
+    it("validates resource nodes", () => {
+        const node = files.map.nodes[0];
+        const bad = (n: object) => parseMap({ nodes: [{ ...node, ...n }] });
+        expect(code(bad({}))).toBeUndefined();
+        expect(parseContentPack({ ...files, map: undefined }).map.nodes).toEqual([]);
+        expect(code(bad({ resource: "nope" }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ amount: 0 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ ratePerHour: 0 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ x: 20 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(bad({ respawnSeconds: -1 }))).toBe("INVALID_CONTENT_PACK");
+        expect(code(parseMap({ nodes: [node, { ...node, x: 1 }] }))).toBe("INVALID_CONTENT_PACK");
+        // A node can't share a tile with a spawn or another node.
+        expect(code(parseMap({ spawns: [spawn], nodes: [{ ...node, x: 0, y: 0 }] }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+        expect(code(parseMap({ nodes: [node, { ...node, id: "n2" }] }))).toBe(
+            "INVALID_CONTENT_PACK"
+        );
+    });
+
     it("sets travel time from straight-line distance", () => {
         expect(travelSeconds(pack, { x: 10, y: 4 }, { x: 10, y: 10 })).toBe(60);
         // 3-4-5 triangle: 5 tiles.
@@ -386,18 +406,19 @@ describe("the map", () => {
     it("places 2 × 2 colonies on aligned blocks clear of spawns and measures from their centre", () => {
         const big = parseContentPack({ ...files, map: { ...files.map, colonySize: 2 } });
         const placed: { x: number; y: number }[] = [];
-        // 10 × 10 blocks, minus the 3 holding spawns.
-        for (let i = 0; i < 97; i++) {
+        // 10 × 10 blocks, minus the 3 holding spawns and the 1 holding a node.
+        for (let i = 0; i < 96; i++) {
             placed.push(placeColony(big, "c", placed));
         }
         expect(code(() => placeColony(big, "c", placed))).toBe("MAP_FULL");
         expect(placed.every((t) => t.x % 2 === 0 && t.y % 2 === 0)).toBe(true);
-        expect(new Set(placed.map((t) => `${t.x},${t.y}`)).size).toBe(97);
+        expect(new Set(placed.map((t) => `${t.x},${t.y}`)).size).toBe(96);
         // spawn-1 at (10, 10) and spawn-3 at (10, 16) sit in blocks anchored there.
         for (const t of [
             { x: 10, y: 10 },
             { x: 14, y: 10 },
             { x: 10, y: 16 },
+            { x: 6, y: 10 },
         ]) {
             expect(placed).not.toContainEqual(t);
         }
@@ -542,6 +563,7 @@ describe("reports", () => {
                     encounterId: "encounter-a",
                     level: 1,
                     targetColonyId: null,
+                    nodeId: null,
                     result,
                     reward: { alpha: 300, beta: 100, items: { "crate-alpha": 1, "speedup-1m": 1 } },
                 },

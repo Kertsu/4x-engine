@@ -38,6 +38,7 @@ beforeAll(async () => {
     // database would replay the previous run's arrivals. Migrations have run by now.
     const { db, close } = connect(url);
     await db.delete(schema.spawnArrivals);
+    await db.delete(schema.nodeArrivals);
     await close();
 }, 120_000);
 
@@ -600,6 +601,43 @@ describe("colony flow against Postgres", () => {
             payload: { targetColonyId: defender.id, result, reward: result.loot },
         });
         expect((await attacker.get()).units).toEqual({ "unit-a": survivors });
+    });
+
+    it("gathers at a node and carries the resources home", async () => {
+        const c = await armedColony();
+        const before = (await c.get()).resources.beta.amount;
+        const sent = await c.march({ nodeId: "node-1", army: { "unit-a": 3 } });
+        expect(sent.statusCode).toBe(201);
+        const m = sent.json().marches.at(-1);
+        expect(m.nodeId).toBe("node-1");
+        expect((await c.march({ nodeId: "nope", army: { "unit-a": 1 } })).json().error).toBe(
+            "UNKNOWN_NODE"
+        );
+
+        advanceTo(m.arrivesAt);
+        clock.advance(10);
+        const node = (await getMap(c.headers)).nodes.find((n: { id: string }) => n.id === "node-1");
+        expect(node).toMatchObject({ resource: "beta", left: 300, occupiedBy: c.id });
+        const gathering = (await c.get()).marches.find((x: { id: string }) => x.id === m.id);
+        expect(gathering.phase).toBe("gathering");
+
+        // Recalled after 10 s on the node: it brings home the 10 it has gathered.
+        const recalled = await app.inject({
+            method: "POST",
+            url: `/colonies/${c.id}/marches/${m.id}/recall`,
+            headers: c.headers,
+        });
+        expect(recalled.statusCode).toBe(200);
+        const back = recalled.json().marches.find((x: { id: string }) => x.id === m.id);
+        expect(back.result).toMatchObject({ outcome: "gathered", gathered: { beta: 10 } });
+        expect((await getMap(c.headers)).nodes[0]).toMatchObject({ left: 290, occupiedBy: null });
+
+        advanceTo(back.returnsAt);
+        const home = await c.get();
+        expect(home.resources.beta.amount).toBeGreaterThanOrEqual(before + 10);
+        expect(home.units["unit-a"]).toBe(3);
+        const report = (await inbox(c)).find((r) => r.id === m.id);
+        expect(report).toMatchObject({ type: "march.gathered", payload: { reward: { beta: 10 } } });
     });
 
     it("requires auth and hides other accounts' colonies", async () => {
