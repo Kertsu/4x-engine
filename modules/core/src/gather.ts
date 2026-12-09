@@ -29,9 +29,25 @@ export type NodeArrival = {
 /** How one march's visit to a node ended, and when it left the node. */
 export type NodeVisit = { result: MarchResult; departsAt: Date };
 
+/**
+ * A fight the holder of a node defended against a later arrival, from the arriving march's side:
+ * `result` is that march's `fought` result, and `lost` is what the holder had gathered and could
+ * no longer carry (it stays in the node).
+ */
+export type NodeDefence = {
+    marchId: string;
+    attackerMarchId: string;
+    attackerColonyId: string;
+    at: Date;
+    result: MarchResult;
+    lost: Record<string, number>;
+};
+
 export type NodeState = {
     /** Every march that has left the node by `now`, by march id. */
     visits: Map<string, NodeVisit>;
+    /** Every fight a holder defended by `now`, in time order. */
+    defences: NodeDefence[];
     /** The march on the node at `now`, and when it will leave if nothing else arrives. */
     occupant: { marchId: string; colonyId: string; departsAt: Date } | null;
     /** What the pool holds, not counting what the occupant has gathered so far. */
@@ -105,11 +121,12 @@ export function replayNode(
         .filter((a) => !seen.has(a.marchId) && seen.add(a.marchId))
         .toSorted(byArrival);
     const visits = new Map<string, NodeVisit>();
+    const defences: NodeDefence[] = [];
     const leave = (a: NodeArrival, result: MarchResult, at: Date) =>
         visits.set(a.marchId, { result, departsAt: at });
     if (!node) {
         due.forEach((a) => leave(a, { outcome: "no-target" }, a.arrivesAt));
-        return { visits, occupant: null, left: 0, respawnsAt: null };
+        return { visits, defences: [], occupant: null, left: 0, respawnsAt: null };
     }
     let left = node.amount;
     let respawnsAt = null as Date | null;
@@ -180,6 +197,15 @@ export function replayNode(
             // Either way the holder keeps what it had, up to what its survivors can carry.
             const held: Occupant = { ...o, survivors, losses, carried: 0, since: t };
             held.carried = Math.min(carriedAt(o, t), capacity(held));
+            const dropped = Math.floor(carriedAt(o, t)) - Math.floor(held.carried);
+            defences.push({
+                marchId: o.a.marchId,
+                attackerMarchId: a.marchId,
+                attackerColonyId: a.colonyId,
+                at: a.arrivesAt,
+                result: { outcome: "fought", ...fight },
+                lost: dropped > 0 ? { [node.resource]: dropped } : {},
+            });
             if (fight.winner === "attacker") {
                 depart(held, t);
                 occ = start(a, minus(a.army, fight.attackerLosses), fight.attackerLosses);
@@ -195,6 +221,7 @@ export function replayNode(
     const current = occ;
     return {
         visits,
+        defences,
         occupant: current && {
             marchId: current.a.marchId,
             colonyId: current.a.colonyId,

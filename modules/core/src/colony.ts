@@ -3,7 +3,13 @@ import { mapValues } from "es-toolkit";
 import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants, RoleEffect } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
-import { carryCapacity, GatherErrors, replayNode, type NodeArrival } from "./gather.js";
+import {
+    carryCapacity,
+    GatherErrors,
+    replayNode,
+    type NodeArrival,
+    type NodeDefence,
+} from "./gather.js";
 import {
     colonyCentre,
     type MarchResult,
@@ -569,6 +575,31 @@ function landed(c: Colony, a: IncomingAttack, result: MarchResult, lost: Amounts
 }
 
 /**
+ * Files the holder's `march.attacked` report for a fight it defended on a node, dated the fight.
+ * Its id is the attacker's march id. A gathering march is replayed on every settle, so a report
+ * already filed is kept as it is (with its read flag).
+ */
+function marchAttacked(c: Colony, m: March, d: NodeDefence): Colony {
+    if (c.reports.some((r) => r.id === d.attackerMarchId)) {
+        return c;
+    }
+    const report: Report = {
+        id: d.attackerMarchId,
+        type: "march.attacked",
+        at: d.at,
+        payload: {
+            marchId: m.id,
+            attackerColonyId: d.attackerColonyId,
+            nodeId: m.nodeId,
+            result: d.result,
+            lost: d.lost,
+        },
+        read: false,
+    };
+    return { ...c, reports: [...c.reports, report].slice(-KEPT_REPORTS) };
+}
+
+/**
  * A node march that has arrived: replays its node to `now` (see replayNode). If it has left, its
  * result is final and its return is due one leg later; if it is still there, its returnsAt is
  * updated to the current estimate.
@@ -586,18 +617,27 @@ function nodeCompletions(
         .map((x) => nodeArrivalOf(c.id, x));
     const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
     const leg = m.arrivesAt.getTime() - m.startedAt.getTime();
+    const attacked: Completion[] = state.defences
+        .filter((d) => d.marchId === m.id)
+        .map((d) => ({ at: d.at, apply: (x) => marchAttacked(x, m, d) }));
     const visit = state.visits.get(m.id);
     if (!visit) {
         const departsAt = state.occupant?.marchId === m.id ? state.occupant.departsAt : now;
         const returnsAt = new Date(departsAt.getTime() + leg);
-        return [{ at: m.arrivesAt, apply: (x) => replaceMarch(x, { ...m, returnsAt }) }];
+        return [
+            ...attacked,
+            { at: m.arrivesAt, apply: (x) => replaceMarch(x, { ...m, returnsAt }) },
+        ];
     }
     const left = {
         ...m,
         result: visit.result,
         returnsAt: new Date(visit.departsAt.getTime() + leg),
     };
-    const due: Completion[] = [{ at: visit.departsAt, apply: (x) => replaceMarch(x, left) }];
+    const due: Completion[] = [
+        ...attacked,
+        { at: visit.departsAt, apply: (x) => replaceMarch(x, left) },
+    ];
     if (left.returnsAt <= now) {
         due.push({ at: left.returnsAt, apply: (x) => marchReturns(pack, x, m.id) });
     }

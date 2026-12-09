@@ -640,6 +640,32 @@ describe("colony flow against Postgres", () => {
         expect(report).toMatchObject({ type: "march.gathered", payload: { reward: { beta: 10 } } });
     });
 
+    it("files a march.attacked report when another colony's march fights a gatherer", async () => {
+        const holder = await armedColony();
+        const attacker = await armedColony();
+        const sent = (await holder.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
+        const held = sent.marches.at(-1);
+        advanceTo(held.arrivesAt);
+        const hit = (await attacker.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
+        const m = hit.marches.at(-1);
+        advanceTo(m.arrivesAt);
+
+        const report = (await inbox(holder)).find((r) => r.id === m.id);
+        expect(report).toMatchObject({
+            type: "march.attacked",
+            at: m.arrivesAt,
+            payload: {
+                marchId: held.id,
+                attackerColonyId: attacker.id,
+                nodeId: "node-1",
+                result: { outcome: "fought" },
+            },
+        });
+        // Read again: still one report, same content.
+        const again = (await inbox(holder)).filter((r) => r.id === m.id);
+        expect(again).toEqual([report]);
+    });
+
     it("requires auth and hides other accounts' colonies", async () => {
         const owner = await signUp();
         const id = (await app.inject({ method: "POST", url: "/colonies", headers: owner })).json()
