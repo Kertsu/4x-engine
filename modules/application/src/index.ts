@@ -591,7 +591,13 @@ export class GetMap {
 }
 
 /** How many arrival rows a prune deleted, by table. */
-export type PruneCounts = { spawnArrivals: number; nodeArrivals: number; colonyAttacks: number };
+export type PruneCounts = {
+    /** Colonies settled and saved because they still waited on something past the margin. */
+    settledColonies: number;
+    spawnArrivals: number;
+    nodeArrivals: number;
+    colonyAttacks: number;
+};
 
 /**
  * Deletes arrival rows no replay can need again (see the README's "Pruning arrival rows"). A
@@ -605,8 +611,28 @@ export type PruneCounts = { spawnArrivals: number; nodeArrivals: number; colonyA
 export class PruneArrivals {
     constructor(private d: Deps) {}
     async execute(marginMs: number): Promise<PruneCounts> {
-        const counts: PruneCounts = { spawnArrivals: 0, nodeArrivals: 0, colonyAttacks: 0 };
+        const counts: PruneCounts = {
+            settledColonies: 0,
+            spawnArrivals: 0,
+            nodeArrivals: 0,
+            colonyAttacks: 0,
+        };
         const horizon = new Date(this.d.clock.now().getTime() - marginMs);
+        // A colony nobody reads keeps its marches without a result, and those would hold every
+        // later row at their targets forever. Settle and save each such colony, exactly as its
+        // player's next request would: the same results, saved now instead.
+        const stale = await this.d.uow.run((r) => r.colonies.staleIds(horizon));
+        for (const id of stale) {
+            // Locked for update, as a player's write path does, so no save races it.
+            counts.settledColonies += await this.d.uow.run(async (r) => {
+                const c = await r.colonies.findByIdForUpdate(id);
+                if (!c) {
+                    return 0;
+                }
+                await r.colonies.update(await settleAt(this.d, r, c, this.d.clock.now()));
+                return 1;
+            });
+        }
         const limitFor = (pending: Map<string, Date>, id: string) => {
             const p = pending.get(id);
             return p && p < horizon ? p : horizon;

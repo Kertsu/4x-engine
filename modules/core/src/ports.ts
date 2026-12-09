@@ -39,6 +39,11 @@ export type ColonyRepository = {
      * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
      */
     pendingSince(target: "spawn" | "node"): Promise<Map<string, Date>>;
+    /**
+     * Colonies whose saved state still waits on something that happened before `before`: a march
+     * without a result that arrived then, or an attack on it that landed then with no result.
+     */
+    staleIds(before: Date): Promise<string[]>;
 };
 
 /**

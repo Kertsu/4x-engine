@@ -371,6 +371,21 @@ export class PgColonyRepository implements ColonyRepository {
             .groupBy(id);
         return new Map(rows.map((r) => [r.id!, r.at!]));
     }
+    async staleIds(before: Date) {
+        const m = schema.marches;
+        const a = schema.colonyAttacks;
+        const rows = await this.db
+            .select({ id: m.colonyId })
+            .from(m)
+            .where(and(isNull(m.result), lt(m.arrivesAt, before)))
+            .union(
+                this.db
+                    .select({ id: a.defenderColonyId })
+                    .from(a)
+                    .where(and(isNull(a.result), lt(a.arrivesAt, before)))
+            );
+        return rows.map((r) => r.id);
+    }
     positions() {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
