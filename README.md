@@ -216,7 +216,7 @@ The attacker's march result is the defender's state at the landing, so settling 
 
 **Shields.** A colony whose `shield` grant is above 0 can't be attacked: sending to it fails with `TARGET_SHIELDED` (409). A shield normally comes from a perk (`"grants": { "shield": 1 }`), so it lasts the perk's `seconds`, but any grant source works. Marches already on their way are judged when they land: if the defender is shielded at `arrivesAt`, even by a shield used after the march was sent, the attack gets `{ "outcome": "no-target" }`, nothing is fought or taken, every unit comes home, and the defender still gets a `colony.attacked` report with that result and `lost: {}`. A shield that has ended by the landing doesn't count. Sending an attack ends the sender's own shield perks at once, so a shield can't cover a colony that is attacking; shields from other sources (a building, research or role) stay.
 
-A recall before arrival deletes the attack row in the same transaction, exactly as it does a spawn arrival: the attack never lands. A send writes its attack row more than a second before it can land (travel is at least 1 s), so a save of the defender can't pass the landing without seeing it. Attack rows aren't pruned yet.
+A recall before arrival deletes the attack row in the same transaction, exactly as it does a spawn arrival: the attack never lands. A send writes its attack row more than a second before it can land (travel is at least 1 s), so a save of the defender can't pass the landing without seeing it. Attack rows are pruned once both sides have saved past them (see Pruning arrival rows).
 
 ### Gathering
 
@@ -257,6 +257,7 @@ Shared state is replayed from append-only rows, so without pruning every march e
 
 A row can go only when two things hold. No march without a saved result still replays it: each target's cut is at or before the earliest arrival of any saved march on it with `result` null (`pendingSince`), and before `now - margin`. A colony settle adds only its own marches that had no result when it was loaded, so an older own march never comes back into a pruned replay. And the replay from the rows that are left gives every remaining row the same result:
 
+- **Colony attacks.** A row is read by the defender until it stores the result (`incoming` loads only rows without one), and by the attacker's settles until its march has a result (`attackResult`). Once the defender has stored the result and the attacker's saved march has one too, or the attacker no longer keeps that march, neither side can ask for it again, and it goes after the margin. A settle of the defender at an earlier moment, made to resolve another colony's attack, reads its saved marches, so it never asks for an attack its own march has a result for.
 - **Spawns.** A spawn's state depends on earlier arrivals only back to the last moment it was up. `spawnPruneBefore` returns the latest arrival time up to the limit at which the spawn was up just before its first arrival then (`SpawnState.restartAt`); rows before it go. A replay from there starts with the spawn up, as the full one does.
 
 ## Project structure

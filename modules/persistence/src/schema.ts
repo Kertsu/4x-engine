@@ -131,7 +131,8 @@ export const nodeArrivals = pgTable(
 /**
  * Every march sent against a colony, read by the defender as its `incoming` attacks. Written once
  * when the march is sent; `result` is filled in once, by the defender's first save past the
- * landing; deleted only when the march is recalled before arriving. Not pruned yet.
+ * landing; deleted when the march is recalled before arriving, or by pruning once both sides
+ * have saved past it.
  */
 export const colonyAttacks = pgTable(
     "colony_attacks",
