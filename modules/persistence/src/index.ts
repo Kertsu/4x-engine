@@ -1,7 +1,11 @@
 import { fileURLToPath } from "node:url";
 
 import {
+    AllianceErrors,
     ColonyErrors,
+    type Alliance,
+    type AllianceRepository,
+    type Membership,
     CommonErrors,
     type Account,
     type AccountRepository,
@@ -28,6 +32,7 @@ import {
     lte,
     min,
     notExists,
+    notInArray,
     sql,
 } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -500,6 +505,124 @@ export class PgAttackRepository implements AttackRepository {
     }
 }
 
+export class PgAllianceRepository implements AllianceRepository {
+    constructor(private db: Executor) {}
+    private async withMembers(
+        row: typeof schema.alliances.$inferSelect | undefined
+    ): Promise<Alliance | null> {
+        if (!row) {
+            return null;
+        }
+        const m = schema.allianceMemberships;
+        const members = await this.db
+            .select({ colonyId: m.colonyId, joinedAt: m.joinedAt })
+            .from(m)
+            .where(and(eq(m.allianceId, row.id), isNull(m.leftAt)))
+            .orderBy(asc(m.joinedAt), asc(m.id));
+        return { ...row, members };
+    }
+    /** Starts stints; a colony already in an alliance breaks the unique index. */
+    private async join(allianceId: string, members: Alliance["members"]) {
+        if (members.length === 0) {
+            return;
+        }
+        try {
+            await this.db
+                .insert(schema.allianceMemberships)
+                .values(members.map((x) => ({ ...x, allianceId })));
+        } catch (e) {
+            if (uniqueViolation(e) !== null) {
+                throw AllianceErrors.ALREADY_IN_ALLIANCE();
+            }
+            throw e;
+        }
+    }
+    /** Ends the alliance's open stints at `at`, except those of `keep`. */
+    private async end(allianceId: string, at: Date, keep: string[] = []) {
+        const m = schema.allianceMemberships;
+        await this.db
+            .update(m)
+            .set({ leftAt: at })
+            .where(
+                and(
+                    eq(m.allianceId, allianceId),
+                    isNull(m.leftAt),
+                    keep.length > 0 ? notInArray(m.colonyId, keep) : undefined
+                )
+            );
+    }
+    async insert(a: Alliance) {
+        const { members, ...row } = a;
+        await this.db.insert(schema.alliances).values(row);
+        await this.join(a.id, members);
+    }
+    async findById(id: string) {
+        const [row] = await this.db
+            .select()
+            .from(schema.alliances)
+            .where(eq(schema.alliances.id, id));
+        return this.withMembers(row);
+    }
+    async findByIdForUpdate(id: string) {
+        const [row] = await this.db
+            .select()
+            .from(schema.alliances)
+            .where(eq(schema.alliances.id, id))
+            .for("update");
+        return this.withMembers(row);
+    }
+    async allianceOf(colonyId: string) {
+        const m = schema.allianceMemberships;
+        const [row] = await this.db
+            .select({ id: m.allianceId })
+            .from(m)
+            .where(and(eq(m.colonyId, colonyId), isNull(m.leftAt)));
+        return row?.id ?? null;
+    }
+    async update(a: Alliance, at: Date) {
+        const m = schema.allianceMemberships;
+        const open = await this.db
+            .select({ colonyId: m.colonyId })
+            .from(m)
+            .where(and(eq(m.allianceId, a.id), isNull(m.leftAt)));
+        await this.db
+            .update(schema.alliances)
+            .set({ leaderColonyId: a.leaderColonyId })
+            .where(eq(schema.alliances.id, a.id));
+        const ids = a.members.map((x) => x.colonyId);
+        await this.end(a.id, at, ids);
+        const had = new Set(open.map((x) => x.colonyId));
+        await this.join(
+            a.id,
+            a.members.filter((x) => !had.has(x.colonyId))
+        );
+    }
+    async remove(id: string, at: Date) {
+        await this.end(id, at);
+        await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
+    }
+    async memberships(colonyIds: string[]): Promise<Membership[]> {
+        if (colonyIds.length === 0) {
+            return [];
+        }
+        const m = schema.allianceMemberships;
+        return this.db
+            .select({
+                colonyId: m.colonyId,
+                allianceId: m.allianceId,
+                joinedAt: m.joinedAt,
+                leftAt: m.leftAt,
+            })
+            .from(m)
+            .where(inArray(m.colonyId, colonyIds));
+    }
+    async pruneMemberships(before: Date) {
+        const m = schema.allianceMemberships;
+        const gone = await this.db.delete(m).where(lt(m.leftAt, before)).returning({ id: m.id });
+        return gone.length;
+    }
+}
+
 /** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
 const WORK_LOCK = 4_000_000_001;
 
@@ -523,6 +646,7 @@ export class PgUnitOfWork implements UnitOfWork {
                 spawns: new PgSpawnRepository(tx),
                 nodes: new PgNodeRepository(tx),
                 attacks: new PgAttackRepository(tx),
+                alliances: new PgAllianceRepository(tx),
             });
         });
     }

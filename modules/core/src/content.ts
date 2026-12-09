@@ -122,6 +122,8 @@ export const ColonySettingsSchema = z.object({
             timePercent: z.number().nonnegative().default(50),
         })
         .default({ costPercent: 50, timePercent: 50 }),
+    /** Most colonies one alliance may hold; no cap if unset. */
+    allianceSize: z.number().int().positive().optional(),
 });
 
 export const BuildingDefSchema = z.object({
