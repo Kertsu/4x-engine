@@ -1,0 +1,223 @@
+import { sameColony, type Allied } from "../alliance/alliance.js";
+import { replaceMarch, type Colony } from "../colony/colony.js";
+import { advanceProduction } from "../colony/economy.js";
+import type { ContentPack } from "../content/content-pack.js";
+import type { NodeArrival } from "../gather/node.js";
+import { activePerks } from "../item/perk.js";
+import type { SpawnArrival } from "../map/spawn.js";
+import type { MarchResult } from "../march/march-result.js";
+import { arrivalOf } from "../march/march.js";
+import { compareArrivals } from "../shared/arrival-order.js";
+import { compareDates } from "../shared/time.js";
+import { attackLands } from "./attack-landing.js";
+import type { Completion } from "./completion.js";
+import { marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
+
+/** What a settle needs from outside the colony; see settle. */
+export type SettleInputs = {
+    /** Other colonies' arrivals at the spawns this colony's marches target, up to `now`. */
+    spawnArrivals?: SpawnArrival[];
+    /** Results of this colony's marches on other colonies, by march id. */
+    attackResults?: ReadonlyMap<string, MarchResult>;
+    /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
+    nodeArrivals?: NodeArrival[];
+    /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
+    allied?: Allied;
+};
+
+/**
+ * Lazily brings a colony to `now`: finished jobs are applied in time order, and production runs
+ * at the rates in force between them, so a finished build changes rates from its endsAt onward.
+ *
+ * `spawnArrivals` are other colonies' arrivals at the spawns this colony's marches target, up to
+ * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
+ * results; the colony's own marches are always included.
+ *
+ * `attackResults` holds the results of this colony's marches on other colonies, by march id: they
+ * depend on the target's state, so the caller works them out (see settleWith). A march on a
+ * colony without one stays unresolved; one whose return is due must have one.
+ *
+ * `nodeArrivals` are every arrival, up to `now`, at the nodes this colony's marches gather from.
+ * Without them, marches that have reached a node are left as they are, so re-settling a colony
+ * that was settled with them never undoes their progress.
+ */
+export function settle(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    inputs: SettleInputs = {}
+): Colony {
+    let settled = colony;
+
+    for (const completion of dueCompletions(pack, colony, now, inputs)) {
+        const produced =
+            completion.at > settled.resourcesAt
+                ? advanceProduction(pack, settled, completion.at)
+                : settled;
+        settled = completion.apply(produced);
+    }
+
+    if (now > settled.resourcesAt) {
+        settled = advanceProduction(pack, settled, now);
+    }
+
+    // Nothing in a settle reads perks, so expired ones can go; every save settles first.
+    if (settled.perks.some((perk) => perk.endsAt <= now)) {
+        settled = { ...settled, perks: activePerks(settled, now) };
+    }
+
+    return settled;
+}
+
+/** Every change due by `now`, in time order. */
+function dueCompletions(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    inputs: SettleInputs
+): Completion[] {
+    const due: Completion[] = [
+        ...jobCompletions(colony, now),
+        ...marchCompletions(pack, colony, now, inputs),
+        ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
+    ];
+
+    return due.toSorted((left, right) => compareDates(left.at, right.at));
+}
+
+/** Build, training, heal and research jobs that have finished by `now`. */
+function jobCompletions(colony: Colony, now: Date): Completion[] {
+    const due: Completion[] = [];
+
+    for (const build of colony.buildQueue.filter((job) => job.endsAt <= now)) {
+        due.push({
+            at: build.endsAt,
+            apply: (current) => ({
+                ...current,
+                buildings: { ...current.buildings, [build.buildingId]: build.targetLevel },
+                buildQueue: current.buildQueue.filter((job) => job !== build),
+            }),
+        });
+    }
+
+    for (const training of colony.trainingQueue.filter((job) => job.endsAt <= now)) {
+        due.push({
+            at: training.endsAt,
+            apply: (current) => ({
+                ...current,
+                units: {
+                    ...current.units,
+                    [training.unitId]: (current.units[training.unitId] ?? 0) + training.count,
+                },
+                trainingQueue: current.trainingQueue.filter((job) => job !== training),
+            }),
+        });
+    }
+
+    for (const heal of colony.healQueue.filter((job) => job.endsAt <= now)) {
+        due.push({
+            at: heal.endsAt,
+            apply: (current) => ({
+                ...current,
+                units: {
+                    ...current.units,
+                    [heal.unitId]: (current.units[heal.unitId] ?? 0) + heal.count,
+                },
+                healQueue: current.healQueue.filter((job) => job !== heal),
+            }),
+        });
+    }
+
+    // Finished research files no report: it shows on the colony instead.
+    for (const research of colony.researchQueue.filter((job) => job.endsAt <= now)) {
+        due.push({
+            at: research.endsAt,
+            apply: (current) => ({
+                ...current,
+                research: { ...current.research, [research.researchId]: research.targetLevel },
+                researchQueue: current.researchQueue.filter((job) => job !== research),
+            }),
+        });
+    }
+
+    return due;
+}
+
+/** Marches that arrive, leave their node or come home by `now`. */
+function marchCompletions(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    inputs: SettleInputs
+): Completion[] {
+    const {
+        spawnArrivals = [],
+        attackResults = new Map(),
+        nodeArrivals,
+        allied = sameColony,
+    } = inputs;
+    const due: Completion[] = [];
+
+    // The colony's own marches without a result as of the last save, then everyone's rows. A
+    // recalled march never arrives, and older own marches come from the rows alone, so a replay
+    // of rows with an unneeded prefix pruned (see spawnPruneBefore) can't bring one back.
+    const spawnRows = [
+        ...colony.marches.filter((march) => march.spawnId !== null && !march.result).map(arrivalOf),
+        ...spawnArrivals,
+    ];
+
+    for (const march of colony.marches) {
+        const hasArrived = !march.result && march.arrivesAt <= now;
+
+        if (march.nodeId !== null && hasArrived) {
+            if (nodeArrivals) {
+                due.push(...nodeCompletions(pack, colony, march, now, nodeArrivals, allied));
+            }
+            continue;
+        }
+
+        if (hasArrived) {
+            if (march.spawnId !== null) {
+                due.push({
+                    at: march.arrivesAt,
+                    apply: (current) => marchArrives(pack, current, march.id, spawnRows),
+                });
+            } else if (attackResults.has(march.id)) {
+                const result = attackResults.get(march.id)!;
+                due.push({
+                    at: march.arrivesAt,
+                    apply: (current) => replaceMarch(current, { ...march, result }),
+                });
+            }
+        }
+
+        if (!march.returned && march.returnsAt <= now) {
+            due.push({
+                at: march.returnsAt,
+                apply: (current) => marchReturns(pack, current, march.id),
+            });
+        }
+    }
+
+    return due;
+}
+
+/**
+ * Attacks on the colony that land by `now`. They land after the colony's own changes due at the
+ * same moment, in arrival order (ties by march id), so every reader lands them in the same order.
+ * The sort in dueCompletions is stable, so that order holds.
+ */
+function attackLandings(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    allied: Allied
+): Completion[] {
+    return colony.incoming
+        .filter((attack) => !attack.result && attack.arrivesAt <= now)
+        .toSorted(compareArrivals)
+        .map((attack) => ({
+            at: attack.arrivesAt,
+            apply: (current) => attackLands(pack, current, attack.marchId, allied),
+        }));
+}

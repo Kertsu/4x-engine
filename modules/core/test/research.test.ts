@@ -196,7 +196,7 @@ describe("research modifiers in march combat", () => {
         const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
         const results = (order: Colony[]) =>
             order.map((c) => {
-                const s = settle(pack, c, at(200), arrivals);
+                const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
                 return [s.id, winnerOf(s.marches[0].result)];
             });
         const ab = Object.fromEntries(results([weak, strong]));

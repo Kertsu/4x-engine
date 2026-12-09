@@ -1,0 +1,440 @@
+import type { z } from "zod";
+
+import type {
+    BuildingDefSchema,
+    CombatModifierSchema,
+    EncounterDefSchema,
+    ItemDefSchema,
+    MapDefSchema,
+    ResearchDefSchema,
+    ResourceDefSchema,
+    RoleDefSchema,
+    UnitDefSchema,
+} from "./content-schemas.js";
+
+/** A pack as the schemas parsed it, before its cross-references are checked. */
+export type UncheckedPack = {
+    resources: z.infer<typeof ResourceDefSchema>[];
+    buildings: z.infer<typeof BuildingDefSchema>[];
+    units: z.infer<typeof UnitDefSchema>[];
+    classDamage: Record<string, Record<string, number>>;
+    encounters: z.infer<typeof EncounterDefSchema>[];
+    research: z.infer<typeof ResearchDefSchema>[];
+    items: z.infer<typeof ItemDefSchema>[];
+    roles: z.infer<typeof RoleDefSchema>[];
+    map: z.infer<typeof MapDefSchema>;
+};
+
+type IssuePath = (string | number)[];
+
+type ReportIssue = (path: IssuePath, message: string) => void;
+
+/** The ids each section declares, collected as the sections are checked in order. */
+type KnownIds = {
+    resources: Set<string>;
+    buildings: Set<string>;
+    units: Set<string>;
+    classes: Set<string>;
+    research: Set<string>;
+    items: Set<string>;
+};
+
+/** Reserved: a march report's reward lists resources by id and won items under `items`. */
+const RESERVED_RESOURCE_ID = "items";
+
+/**
+ * Checks what the schemas can't: unique ids, and that every id a pack refers to exists. Each
+ * problem is reported to `ctx` with its path; sections are checked in pack order, so a pack's
+ * problems are always listed the same way.
+ */
+export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): void {
+    const report: ReportIssue = (path, message) => ctx.addIssue({ code: "custom", path, message });
+
+    const known: KnownIds = {
+        resources: validateResources(pack, report),
+        buildings: new Set(),
+        units: new Set(),
+        classes: new Set(),
+        research: new Set(pack.research.map((research) => research.id)),
+        items: new Set(),
+    };
+
+    known.buildings = validateBuildings(pack, known, report);
+    validateBuildingRequirements(pack, known, report);
+    known.units = validateUnits(pack, known, report);
+    known.classes = new Set(pack.units.flatMap((unit) => (unit.class ? [unit.class] : [])));
+    validateClassDamage(pack, known, report);
+    validateResearch(pack, known, report);
+    known.items = validateItems(pack, known, report);
+    validateRoles(pack, known, report);
+    validateItemCosts(pack, known, report);
+    validateEncounters(pack, known, report);
+    validateMap(pack, known, report);
+}
+
+/** Reports `id` if `seenIds` already holds it, then adds it. */
+function trackId(
+    seenIds: Set<string>,
+    id: string,
+    kind: string,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    if (seenIds.has(id)) {
+        report([...path, "id"], `duplicate ${kind} "${id}"`);
+    }
+    seenIds.add(id);
+}
+
+function requireKnownResources(
+    amounts: Record<string, number>,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    for (const resourceId of Object.keys(amounts)) {
+        if (!known.resources.has(resourceId)) {
+            report([...path, resourceId], `unknown resource "${resourceId}"`);
+        }
+    }
+}
+
+function requireKnownClasses(
+    modifiers: z.infer<typeof CombatModifierSchema>[],
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    modifiers.forEach((modifier, index) => {
+        if (modifier.class !== undefined && !known.classes.has(modifier.class)) {
+            report([...path, index, "class"], `no unit has class "${modifier.class}"`);
+        }
+    });
+}
+
+function validateResources(pack: UncheckedPack, report: ReportIssue): Set<string> {
+    const resourceIds = new Set<string>();
+
+    pack.resources.forEach((resource, index) => {
+        const path = ["resources", index, "id"];
+
+        if (resource.id === RESERVED_RESOURCE_ID) {
+            report(path, `"${RESERVED_RESOURCE_ID}" is reserved`);
+        }
+        if (resourceIds.has(resource.id)) {
+            report(path, `duplicate resource "${resource.id}"`);
+        }
+        resourceIds.add(resource.id);
+    });
+
+    return resourceIds;
+}
+
+/** Resource fields of a building level whose keys must be resource ids. */
+const BUILDING_AMOUNT_FIELDS = [
+    "cost",
+    "productionPerHour",
+    "consumptionPerHour",
+    "storage",
+    "protected",
+] as const;
+
+function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+    const buildingIds = new Set<string>();
+
+    pack.buildings.forEach((building, buildingIndex) => {
+        trackId(buildingIds, building.id, "building", ["buildings", buildingIndex], report);
+
+        if (building.startingLevel > building.levels.length) {
+            report(["buildings", buildingIndex, "startingLevel"], "startingLevel exceeds levels");
+        }
+
+        building.levels.forEach((level, levelIndex) => {
+            for (const field of BUILDING_AMOUNT_FIELDS) {
+                const path = ["buildings", buildingIndex, "levels", levelIndex, field];
+                requireKnownResources(level[field], known, path, report);
+            }
+        });
+    });
+
+    return buildingIds;
+}
+
+function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    pack.buildings.forEach((building, buildingIndex) => {
+        building.levels.forEach((level, levelIndex) => {
+            level.requires.forEach((requirement, requirementIndex) => {
+                const path = [
+                    "buildings",
+                    buildingIndex,
+                    "levels",
+                    levelIndex,
+                    "requires",
+                    requirementIndex,
+                ];
+
+                if (!known.buildings.has(requirement.buildingId)) {
+                    report(path, `unknown building "${requirement.buildingId}"`);
+                } else if (
+                    requirement.buildingId === building.id &&
+                    requirement.level >= levelIndex + 1
+                ) {
+                    report(path, "a level cannot require its own building at that level or higher");
+                }
+            });
+        });
+    });
+}
+
+function validateUnits(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+    const unitIds = new Set<string>();
+
+    pack.units.forEach((unit, unitIndex) => {
+        const reportUnit: ReportIssue = (path, message) =>
+            report(["units", unitIndex, ...path], message);
+
+        trackId(unitIds, unit.id, "unit", ["units", unitIndex], report);
+
+        requireKnownResources(unit.trainCost, known, ["units", unitIndex, "trainCost"], report);
+
+        if (!known.buildings.has(unit.trainedIn)) {
+            reportUnit(["trainedIn"], `unknown building "${unit.trainedIn}"`);
+        }
+
+        unit.requires.forEach((requirement, requirementIndex) => {
+            if (!known.buildings.has(requirement.buildingId)) {
+                reportUnit(
+                    ["requires", requirementIndex],
+                    `unknown building "${requirement.buildingId}"`
+                );
+            }
+        });
+    });
+
+    return unitIds;
+}
+
+function validateClassDamage(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    for (const [attackerClass, multipliers] of Object.entries(pack.classDamage)) {
+        for (const unitClass of [attackerClass, ...Object.keys(multipliers)]) {
+            if (!known.classes.has(unitClass)) {
+                const path = [
+                    "classDamage",
+                    attackerClass,
+                    ...(unitClass === attackerClass ? [] : [unitClass]),
+                ];
+                report(path, `no unit has class "${unitClass}"`);
+            }
+        }
+    }
+}
+
+function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const seenResearchIds = new Set<string>();
+
+    pack.research.forEach((research, researchIndex) => {
+        const reportResearch: ReportIssue = (path, message) =>
+            report(["research", researchIndex, ...path], message);
+
+        trackId(seenResearchIds, research.id, "research", ["research", researchIndex], report);
+
+        research.levels.forEach((level, levelIndex) => {
+            requireKnownResources(
+                level.cost,
+                known,
+                ["research", researchIndex, "levels", levelIndex, "cost"],
+                report
+            );
+
+            level.requires.forEach((requirement, requirementIndex) => {
+                const path = ["levels", levelIndex, "requires", requirementIndex];
+
+                if ("buildingId" in requirement) {
+                    if (!known.buildings.has(requirement.buildingId)) {
+                        reportResearch(path, `unknown building "${requirement.buildingId}"`);
+                    }
+                } else if (!known.research.has(requirement.researchId)) {
+                    reportResearch(path, `unknown research "${requirement.researchId}"`);
+                } else if (
+                    requirement.researchId === research.id &&
+                    requirement.level >= levelIndex + 1
+                ) {
+                    reportResearch(
+                        path,
+                        "a level cannot require its own research at that level or higher"
+                    );
+                }
+            });
+
+            const modifiersPath = ["research", researchIndex, "levels", levelIndex, "modifiers"];
+            requireKnownClasses(level.modifiers, known, modifiersPath, report);
+        });
+    });
+}
+
+function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+    const itemIds = new Set<string>();
+
+    pack.items.forEach((item, itemIndex) => {
+        trackId(itemIds, item.id, "item", ["items", itemIndex], report);
+
+        const effect = item.effect;
+
+        if (effect.type === "resources") {
+            requireKnownResources(
+                effect.amounts,
+                known,
+                ["items", itemIndex, "effect", "amounts"],
+                report
+            );
+        }
+        if (effect.type === "perk") {
+            requireKnownClasses(
+                effect.modifiers,
+                known,
+                ["items", itemIndex, "effect", "modifiers"],
+                report
+            );
+        }
+    });
+
+    return itemIds;
+}
+
+function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const roleIds = new Set<string>();
+
+    pack.roles.forEach((role, roleIndex) => {
+        trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
+        requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
+    });
+}
+
+function validateItemCosts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const requireKnownItems = (itemCost: Record<string, number>, path: IssuePath) => {
+        for (const itemId of Object.keys(itemCost)) {
+            if (!known.items.has(itemId)) {
+                report([...path, "itemCost", itemId], `unknown item "${itemId}"`);
+            }
+        }
+    };
+
+    pack.buildings.forEach((building, buildingIndex) =>
+        building.levels.forEach((level, levelIndex) =>
+            requireKnownItems(level.itemCost, ["buildings", buildingIndex, "levels", levelIndex])
+        )
+    );
+    pack.research.forEach((research, researchIndex) =>
+        research.levels.forEach((level, levelIndex) =>
+            requireKnownItems(level.itemCost, ["research", researchIndex, "levels", levelIndex])
+        )
+    );
+    pack.units.forEach((unit, unitIndex) => requireKnownItems(unit.itemCost, ["units", unitIndex]));
+}
+
+function validateEncounters(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const encounterIds = new Set<string>();
+
+    pack.encounters.forEach((encounter, encounterIndex) => {
+        const reportEncounter: ReportIssue = (path, message) =>
+            report(["encounters", encounterIndex, ...path], message);
+
+        trackId(encounterIds, encounter.id, "encounter", ["encounters", encounterIndex], report);
+
+        encounter.levels.forEach((level, levelIndex) => {
+            for (const unitId of Object.keys(level.army)) {
+                const unit = pack.units.find((candidate) => candidate.id === unitId);
+
+                if (!unit) {
+                    reportEncounter(
+                        ["levels", levelIndex, "army", unitId],
+                        `unknown unit "${unitId}"`
+                    );
+                } else if (!unit.stats) {
+                    reportEncounter(
+                        ["levels", levelIndex, "army", unitId],
+                        `unit "${unitId}" has no combat stats`
+                    );
+                }
+            }
+
+            requireKnownResources(
+                level.reward,
+                known,
+                ["encounters", encounterIndex, "levels", levelIndex, "reward"],
+                report
+            );
+
+            for (const itemId of Object.keys(level.items)) {
+                if (!known.items.has(itemId)) {
+                    reportEncounter(
+                        ["levels", levelIndex, "items", itemId],
+                        `unknown item "${itemId}"`
+                    );
+                }
+            }
+        });
+    });
+}
+
+function validateMap(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const { map } = pack;
+
+    if (map.colonySize > Math.min(map.width, map.height)) {
+        report(["map", "colonySize"], "a colony must fit on the map");
+    }
+
+    const isOffMap = (tile: { x: number; y: number }) =>
+        tile.x >= map.width || tile.y >= map.height;
+    const takenTiles = new Set<string>();
+
+    const spawnIds = new Set<string>();
+    map.spawns.forEach((spawn, spawnIndex) => {
+        const reportSpawn: ReportIssue = (path, message) =>
+            report(["map", "spawns", spawnIndex, ...path], message);
+
+        trackId(spawnIds, spawn.id, "spawn", ["map", "spawns", spawnIndex], report);
+
+        const encounter = pack.encounters.find((candidate) => candidate.id === spawn.encounterId);
+        if (!encounter) {
+            reportSpawn(["encounterId"], `unknown encounter "${spawn.encounterId}"`);
+        } else if (spawn.level > encounter.levels.length) {
+            reportSpawn(
+                ["level"],
+                `"${spawn.encounterId}" has levels 1-${encounter.levels.length}`
+            );
+        }
+
+        if (isOffMap(spawn)) {
+            reportSpawn(["x"], "spawn is off the map");
+        }
+
+        const tile = `${spawn.x},${spawn.y}`;
+        if (takenTiles.has(tile)) {
+            reportSpawn(["x"], `two spawns on tile ${tile}`);
+        }
+        takenTiles.add(tile);
+    });
+
+    const nodeIds = new Set<string>();
+    map.nodes.forEach((node, nodeIndex) => {
+        const reportNode: ReportIssue = (path, message) =>
+            report(["map", "nodes", nodeIndex, ...path], message);
+
+        trackId(nodeIds, node.id, "node", ["map", "nodes", nodeIndex], report);
+
+        if (!known.resources.has(node.resource)) {
+            reportNode(["resource"], `unknown resource "${node.resource}"`);
+        }
+
+        if (isOffMap(node)) {
+            reportNode(["x"], "node is off the map");
+        }
+
+        const tile = `${node.x},${node.y}`;
+        if (takenTiles.has(tile)) {
+            reportNode(["x"], `two spawns or nodes on tile ${tile}`);
+        }
+        takenTiles.add(tile);
+    });
+}

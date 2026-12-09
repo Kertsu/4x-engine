@@ -1,0 +1,207 @@
+import type { Allied } from "../alliance/alliance.js";
+import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
+import { addCapped } from "../colony/economy.js";
+import { addItems } from "../colony/inventory.js";
+import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
+import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
+import { admitWounded, woundedField } from "../hospital/hospital.js";
+import { levelOf, replaySpawn, type SpawnArrival } from "../map/spawn.js";
+import type { MarchResult } from "../march/march-result.js";
+import { nodeArrivalOf, type March } from "../march/march.js";
+import { fileReport } from "../report/report.js";
+import { isEmpty, type Amounts } from "../shared/amounts.js";
+import { addMilliseconds } from "../shared/time.js";
+import type { Completion } from "./completion.js";
+
+/**
+ * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
+ * resolving it once and storing it equals resolving it on read.
+ */
+export function marchArrives(
+    pack: ContentPack,
+    colony: Colony,
+    marchId: string,
+    spawnArrivals: SpawnArrival[]
+): Colony {
+    const march = getMarch(colony, marchId);
+    const result = replaySpawn(pack, march.spawnId!, spawnArrivals, march.arrivesAt).results.get(
+        march.id
+    )!;
+
+    return replaceMarch(colony, { ...march, result });
+}
+
+/**
+ * Survivors rejoin the colony and some losses may be wounded (see admitWounded); a win adds the
+ * encounter level's reward, up to the storage caps, and its items. Files a `march.<outcome>`
+ * report dated returnsAt, with the reward actually added (items under `reward.items`, only when
+ * some were won). Its id is the march id, so settling the same return twice gives the same report.
+ */
+export function marchReturns(pack: ContentPack, colony: Colony, marchId: string): Colony {
+    const march = getMarch(colony, marchId);
+    const result = march.result;
+    if (!result) {
+        // settleWith resolves every attack a return needs; a plain settle must be given them.
+        throw new Error(`march ${march.id} returns without a result`);
+    }
+
+    const losses = lossesOf(result);
+    const units = { ...colony.units };
+    for (const [unitId, count] of Object.entries(march.army)) {
+        const survivors = count - (losses[unitId] ?? 0);
+        if (survivors > 0) {
+            units[unitId] = (units[unitId] ?? 0) + survivors;
+        }
+    }
+
+    const { colony: home, admitted } = admitWounded(pack, colony, losses);
+
+    const encounterLevel = isWin(result) ? encounterLevelOf(pack, march) : undefined;
+    const { resources, added } = addCapped(
+        pack,
+        colony,
+        encounterLevel?.reward ?? broughtHome(result)
+    );
+    const wonItems = encounterLevel?.items ?? {};
+    const items = addItems(colony.items, wonItems);
+    const reward = isEmpty(wonItems) ? added : { ...added, items: wonItems };
+
+    const reports = fileReport(colony.reports, {
+        id: march.id,
+        type: `march.${result.outcome}`,
+        at: march.returnsAt,
+        payload: {
+            marchId: march.id,
+            spawnId: march.spawnId,
+            encounterId: march.encounterId,
+            level: march.level,
+            targetColonyId: march.targetColonyId,
+            nodeId: march.nodeId,
+            result,
+            reward,
+            ...woundedField(admitted),
+        },
+    });
+
+    return replaceMarch(
+        { ...home, units, resources, items, reports },
+        { ...march, returned: true }
+    );
+}
+
+/** The units a march lost: in its fight, or defending the node it gathered at. */
+function lossesOf(result: MarchResult): Amounts {
+    if (result.outcome === "fought") {
+        return result.attackerLosses;
+    }
+    if (result.outcome === "gathered") {
+        return result.losses;
+    }
+    return {};
+}
+
+function isWin(result: MarchResult): boolean {
+    return result.outcome === "fought" && result.winner === "attacker";
+}
+
+/** What a march carries home without an encounter reward: loot from a colony, or what it gathered. */
+function broughtHome(result: MarchResult): Amounts {
+    const loot = isWin(result) && result.outcome === "fought" ? (result.loot ?? {}) : {};
+    const gathered = result.outcome === "gathered" ? result.gathered : {};
+
+    return { ...loot, ...gathered };
+}
+
+function encounterLevelOf(pack: ContentPack, march: March): EncounterLevel | undefined {
+    if (march.spawnId === null) {
+        return undefined;
+    }
+
+    const spawn = pack.map.spawns.find((candidate) => candidate.id === march.spawnId);
+    return spawn && levelOf(pack, spawn);
+}
+
+/**
+ * Files the holder's `march.attacked` report for a fight it defended on a node, dated the fight.
+ * Its id is the attacker's march id. A gathering march is replayed on every settle, so a report
+ * already filed is kept as it is (with its read flag).
+ */
+function marchAttacked(colony: Colony, march: March, defence: NodeDefence): Colony {
+    if (colony.reports.some((report) => report.id === defence.attackerMarchId)) {
+        return colony;
+    }
+
+    const reports = fileReport(colony.reports, {
+        id: defence.attackerMarchId,
+        type: "march.attacked",
+        at: defence.at,
+        payload: {
+            marchId: march.id,
+            attackerColonyId: defence.attackerColonyId,
+            nodeId: march.nodeId,
+            result: defence.result,
+            lost: defence.lost,
+        },
+    });
+
+    return { ...colony, reports };
+}
+
+/**
+ * A node march that has arrived: replays its node to `now` (see replayNode). If it has left, its
+ * result is final and its return is due one leg later; if it is still there, its returnsAt is
+ * updated to the current estimate.
+ */
+export function nodeCompletions(
+    pack: ContentPack,
+    colony: Colony,
+    march: March,
+    now: Date,
+    otherArrivals: NodeArrival[],
+    allied: Allied
+): Completion[] {
+    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
+    // marches without a result: older ones come from the rows alone (see nodePruneBefore).
+    const ownArrivals = colony.marches
+        .filter((candidate) => candidate.nodeId !== null && !candidate.result)
+        .map((candidate) => nodeArrivalOf(colony.id, candidate));
+    const state = replayNode(pack, march.nodeId!, [...ownArrivals, ...otherArrivals], now, allied);
+    const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
+
+    const attacked: Completion[] = state.defences
+        .filter((defence) => defence.marchId === march.id)
+        .map((defence) => ({
+            at: defence.at,
+            apply: (current) => marchAttacked(current, march, defence),
+        }));
+
+    const visit = state.visits.get(march.id);
+    if (!visit) {
+        const departsAt = state.occupant?.marchId === march.id ? state.occupant.departsAt : now;
+        const returnsAt = addMilliseconds(departsAt, legMs);
+
+        return [
+            ...attacked,
+            {
+                at: march.arrivesAt,
+                apply: (current) => replaceMarch(current, { ...march, returnsAt }),
+            },
+        ];
+    }
+
+    const left: March = {
+        ...march,
+        result: visit.result,
+        returnsAt: addMilliseconds(visit.departsAt, legMs),
+    };
+    const due: Completion[] = [
+        ...attacked,
+        { at: visit.departsAt, apply: (current) => replaceMarch(current, left) },
+    ];
+
+    if (left.returnsAt <= now) {
+        due.push({ at: left.returnsAt, apply: (current) => marchReturns(pack, current, march.id) });
+    }
+
+    return due;
+}

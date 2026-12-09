@@ -168,10 +168,10 @@ describe("hospitals", () => {
         );
         const rows = [a, b].flatMap((c) => c.marches.map((m) => nodeArrivalOf(c.id, m)));
         // b lands at 70 and beats a's lone unit-a, which is wounded when it gets home at 130.
-        const holder = settle(pack, a, at(1000), [], new Map(), rows);
+        const holder = settle(pack, a, at(1000), { nodeArrivals: rows });
         expect(holder.wounded).toEqual({ "unit-a": 1 });
         // b won without a loss and gathers on; it has nothing to wound.
-        const winner = settle(pack, b, at(1000), [], new Map(), rows);
+        const winner = settle(pack, b, at(1000), { nodeArrivals: rows });
         expect(winner.marches[0].result).toMatchObject({
             outcome: "gathered",
             losses: { "unit-a": 0 },

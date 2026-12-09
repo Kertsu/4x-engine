@@ -1,0 +1,31 @@
+import type { AccountRepository } from "../account/account-repository.js";
+import type { AllianceRepository } from "../alliance/alliance-repository.js";
+import type { AttackRepository } from "../attack/attack-repository.js";
+import type { ColonyRepository } from "../colony/colony-repository.js";
+import type { NodeRepository } from "../gather/node-repository.js";
+import type { SpawnRepository } from "../map/spawn-repository.js";
+
+export type Repositories = {
+    accounts: AccountRepository;
+    colonies: ColonyRepository;
+    spawns: SpawnRepository;
+    nodes: NodeRepository;
+    attacks: AttackRepository;
+    alliances: AllianceRepository;
+};
+
+export type Work<T> = (repositories: Repositories) => Promise<T>;
+
+/**
+ * Runs a use case's reads and writes in one database transaction: all of its writes commit
+ * together or none do. Repositories are only reachable through it, so no write can bypass it.
+ */
+export type UnitOfWork = {
+    run<T>(work: Work<T>): Promise<T>;
+    /**
+     * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
+     * ones wait for it. For housekeeping that deletes rows a running read might still be about to
+     * use (see PruneArrivals); keep it short.
+     */
+    runAlone<T>(work: Work<T>): Promise<T>;
+};

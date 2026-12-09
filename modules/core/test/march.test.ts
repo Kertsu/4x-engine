@@ -381,7 +381,7 @@ describe("the map", () => {
             army: { "unit-a": 5 },
         };
         const sent = march(withUnits({ "unit-a": 3 }), 1, { "unit-a": 3 }, t0);
-        const home = settle(pack, sent, at(120), [rival]);
+        const home = settle(pack, sent, at(120), { spawnArrivals: [rival] });
         expect(home.marches[0].result).toEqual({ outcome: "no-target" });
         expect(home.units["unit-a"]).toBe(3);
         const alpha = settle(pack, withUnits({}), at(120)).resources.alpha;
@@ -389,7 +389,7 @@ describe("the map", () => {
 
         // Once it has respawned, the next march fights again.
         const later = march(home, 1, { "unit-a": 3 }, at(300));
-        const back = settle(pack, later, at(420), [rival]);
+        const back = settle(pack, later, at(420), { spawnArrivals: [rival] });
         expect(back.marches.at(-1)!.result!.outcome).toBe("fought");
     });
 
@@ -397,8 +397,8 @@ describe("the map", () => {
         // Colony B is sent first but is further away; A arrives first and wins.
         const b = march(withUnits({ "unit-a": 5 }, { x: 10, y: 0 }), 1, { "unit-a": 5 }, t0);
         const a = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, at(10));
-        const bHome = settle(pack, b, at(400), [arrival(a)]);
-        const aHome = settle(pack, a, at(400), [arrival(b)]);
+        const bHome = settle(pack, b, at(400), { spawnArrivals: [arrival(a)] });
+        const aHome = settle(pack, a, at(400), { spawnArrivals: [arrival(b)] });
         expect(aHome.marches[0].result!.outcome).toBe("fought");
         expect(bHome.marches[0].result).toEqual({ outcome: "no-target" });
     });
@@ -499,9 +499,9 @@ describe("recall", () => {
         const b = march(withUnits({ "unit-a": 5 }, { x: 10, y: 3 }), 1, { "unit-a": 5 }, t0);
         expect(b.marches[0].arrivesAt > at(60)).toBe(true);
         // Had A's arrival stayed, A would have depleted the spawn first.
-        const raced = settle(pack, b, at(200), [arrivalOf(a.marches[0])]);
+        const raced = settle(pack, b, at(200), { spawnArrivals: [arrivalOf(a.marches[0])] });
         expect(raced.marches[0].result).toEqual({ outcome: "no-target" });
-        const bHome = settle(pack, b, at(200), []);
+        const bHome = settle(pack, b, at(200), {});
         expect(bHome.marches[0].result!.outcome).toBe("fought");
         // A's next march (sent once home) also fights.
         const again = march(settle(pack, recalled, at(20)), 1, { "unit-a": 5 }, at(20));
@@ -600,7 +600,7 @@ describe("reports", () => {
             arrivesAt: at(50),
             army: { "unit-a": 5 },
         };
-        const empty = settle(pack, sent, at(120), [rival]);
+        const empty = settle(pack, sent, at(120), { spawnArrivals: [rival] });
         expect(empty.reports[0]).toMatchObject({
             type: "march.no-target",
             payload: { reward: {} },
