@@ -99,6 +99,12 @@ export type Repositories = {
  */
 export type UnitOfWork = {
     run<T>(work: (repos: Repositories) => Promise<T>): Promise<T>;
+    /**
+     * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
+     * ones wait for it. For housekeeping that deletes rows a running read might still be about to
+     * use (see PruneArrivals); keep it short.
+     */
+    runAlone<T>(work: (repos: Repositories) => Promise<T>): Promise<T>;
 };
 
 /** Turns credentials into an account id. The dev implementation can be swapped for real auth. */
