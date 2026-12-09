@@ -726,13 +726,18 @@ describe("colony flow against Postgres", () => {
         advanceTo(ma.returnsAt);
         clock.advance(1);
         const mb = (await b.march({ spawnId: "spawn-2", army: { "unit-a": 3 } })).json().marches[0];
-        // a saves its result; b's march has none saved yet, so its row and later ones stay.
+        // a saves its result; b's player never comes back.
         await inbox(a);
         clock.advance(25 * 3600);
         const res = await prune();
         expect(res.statusCode).toBe(200);
         expect(res.json().spawnArrivals).toBeGreaterThanOrEqual(1);
+        // b1 is the latest arrival, where the cut falls, so its row stays.
         expect((await rowsOf(ma.id, mb.id)).map((r) => r.marchId)).toEqual([mb.id]);
+        // The prune settled and saved b for its absent player, so b1 no longer holds rows back.
+        expect(res.json().settledColonies).toBeGreaterThanOrEqual(1);
+        const [saved] = (await db.select().from(schema.marches)).filter((m) => m.id === mb.id);
+        expect(saved.result).toMatchObject({ outcome: "fought" });
         // Every attack left is still needed by one side.
         expect(res.json()).toMatchObject({
             colonyAttacks: expect.any(Number),
@@ -744,7 +749,7 @@ describe("colony flow against Postgres", () => {
             expect(row.result === null || (m !== undefined && m.result === null)).toBe(true);
         }
 
-        // b still gets its result after the prune, then saves it.
+        // b's player sees the same result when they do come back.
         expect((await b.get()).marches[0].result).toMatchObject({ outcome: "fought" });
         await close();
     });
