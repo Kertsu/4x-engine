@@ -257,7 +257,7 @@ An alliance is a named group of colonies that don't fight each other. A colony i
 
 ### Pruning arrival rows
 
-Shared state is replayed from append-only rows, so without pruning every march ever sent stays in the database and busy targets get slower to read. Pruning deletes rows no reader can need again, and changes no result. It runs as housekeeping, outside every player request: `PruneArrivals` in the application, reached by `POST /maintenance/prune` and, if `PRUNE_INTERVAL_MINUTES` is set, by a timer in the server. Nothing depends on it running: a missed or failed run only leaves rows for the next one, and runs from several servers at once are safe. A row is kept for a margin (`PRUNE_MARGIN_HOURS`, default 24) past the point it is no longer needed, at the cost of a little storage. Every request runs holding a shared lock, and each prune step (one target, or the attack rows) holds it exclusively, so a prune never lands part-way through a read: a request that loaded a march without a result, just before another saved it, finishes before the rows it needs can go. Requests wait only for one such short step.
+Shared state is replayed from append-only rows, so without pruning every march ever sent stays in the database and busy targets get slower to read. Pruning deletes rows no reader can need again, and changes no result. It runs as housekeeping, outside every player request: `PruneService.pruneArrivals` in the application, reached by `POST /maintenance/prune` and, if `PRUNE_INTERVAL_MINUTES` is set, by a timer in the server. Nothing depends on it running: a missed or failed run only leaves rows for the next one, and runs from several servers at once are safe. A row is kept for a margin (`PRUNE_MARGIN_HOURS`, default 24) past the point it is no longer needed, at the cost of a little storage. Every request runs holding a shared lock, and each prune step (one target, or the attack rows) holds it exclusively, so a prune never lands part-way through a read: a request that loaded a march without a result, just before another saved it, finishes before the rows it needs can go. Requests wait only for one such short step.
 
 A row can go only when two things hold. No march without a saved result still replays it: each target's cut is at or before the earliest arrival of any saved march on it with `result` null (`pendingSince`), and before `now - margin`. A player who stops logging in would otherwise hold that cut back forever, so each prune first settles and saves every colony still waiting on something older than the margin (a march without a result, or an attack on it without one), exactly as that player's next request would: the results are the same, only saved sooner. A colony settle adds only its own marches that had no result when it was loaded, so an older own march never comes back into a pruned replay. And the replay from the rows that are left gives every remaining row the same result:
 
@@ -273,7 +273,7 @@ A pnpm workspace. Each module is a package, so an import that breaks the depende
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@4x-engine/core`        | Domain types and rules: production, timers, combat maths. Content-pack schemas, error codes, ports (interfaces) for storage and clock. Pure TypeScript, no I/O. |
 | `@4x-engine/persistence` | Drizzle schema, migrations and repositories that implement core's storage ports on Postgres.                                                                    |
-| `@4x-engine/application` | One service per use case: start a build, train units, collect resources, send a march. Orchestrates core rules and repositories.                                |
+| `@4x-engine/application` | One service per feature (colonies, marches, reports, map, alliances, accounts, pruning). Orchestrates core rules and repositories in one unit of work.          |
 | `@4x-engine/api`         | Fastify routes, auth, request validation and the error handler. Pushes events over WebSocket.                                                                   |
 | `@4x-engine/bootstrap`   | The composition root and the only runnable module. Loads config, loads and validates the content pack, wires everything together and starts the server.         |
 
@@ -292,6 +292,29 @@ The graph is acyclic.
 ```
 
 `core` declares interfaces (repositories, clock). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.
+
+## Conventions
+
+The layers above stay as they are; these keep the code inside them consistent.
+
+**Layout.** Inside each module, code is grouped by feature, not by kind: `core/src/march/` holds the march model, its errors and its commands, and `api/src/march/` its routes and request schemas. One main type or one group of closely related functions per file, named after it in kebab-case (`pg-colony-repository.ts`, `colony-service.ts`). Each module's `index.ts` is the only entry point other modules import.
+
+| Module        | Per feature                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core`        | `<feature>.ts` (model and pure rules), `<feature>-errors.ts`, `<feature>-repository.ts` (the port), `<feature>-commands.ts` (settle, then change) |
+| `persistence` | `repository/pg-<feature>-repository.ts`, `mapper/` for row conversions                                                                            |
+| `application` | `<feature>-service.ts` (one class, one method per use case), `<feature>-view.ts`                                                                  |
+| `api`         | `<feature>-routes.ts`, with the feature's request schemas named `<Action>Request` / `<Thing>Params`                                               |
+
+**Naming.** Names are spelled out: `colony`, `march`, `resourceId`, `repositories`, never `c`, `m`, `rid`, `r`. A `get*` function returns the thing or throws; a `find*` function returns it or null; a `require*` function returns nothing and throws when a rule is broken. Classes take what they use in the constructor as `private readonly` fields.
+
+**Errors.** Each feature declares its codes with `defineErrors` in its own `<feature>-errors.ts`. Every exported operation that can fail says in its doc comment which codes it throws and when ("Throws `QUEUE_BUSY` when every build queue is taken").
+
+**Numbers.** No unexplained literals in rules: name the constant (`MAX_COMBAT_ROUNDS`, `KEPT_REPORTS`) and use the shared helpers in `core/src/shared/` for time (`addSeconds`, `MS_PER_HOUR`), percents (`percentOf`, `withBonus`) and amounts.
+
+**Functions.** A function with more than a few optional inputs takes them as one options object (see `settle`'s `SettleInputs`). Blank lines separate a function's steps: load, check, change, save.
+
+**Commits.** [Conventional Commits](https://www.conventionalcommits.org/) with the module as scope, subject at most 50 characters: `feat(core): ...`, `refactor(persistence): ...`. The body says why in a `Summary:` paragraph, then what in a `Changes:` bullet list. A footer, when there is one, links the work: `Implements <link>` for a feature or task, `Resolves <link>` for an issue or bug. Run `git config core.hooksPath .githooks` once per clone to have the subject checked.
 
 ## Stack
 
