@@ -48,8 +48,8 @@ export async function createApp(cfg: AppConfig): Promise<FastifyInstance> {
     const services = createServices({
         pack,
         clock: cfg.clock ?? systemClock,
-        uow: new PgUnitOfWork(db),
-        auth: new DevAuthenticator(cfg.authSecret),
+        unitOfWork: new PgUnitOfWork(db),
+        authenticator: new DevAuthenticator(cfg.authSecret),
     });
     const pruneMarginMs = cfg.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
     const app = buildApi(services, {
@@ -61,8 +61,8 @@ export async function createApp(cfg: AppConfig): Promise<FastifyInstance> {
         // Housekeeping only: no result depends on it, so a missed or failed run just leaves rows
         // for the next one. unref() keeps the timer from holding the process open.
         const timer = setInterval(() => {
-            services.pruneArrivals
-                .execute(pruneMarginMs)
+            services.maintenance
+                .pruneArrivals(pruneMarginMs)
                 .then((counts) => app.log.info({ counts }, "pruned arrival rows"))
                 .catch((err: unknown) => app.log.error(err, "pruning failed"));
         }, cfg.pruneIntervalMs);
