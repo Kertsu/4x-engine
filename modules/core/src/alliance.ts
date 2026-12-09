@@ -44,6 +44,28 @@ export function allianceAt(history: Membership[], colonyId: string, at: Date): s
     return m?.allianceId ?? null;
 }
 
+/**
+ * Whether colonies `a` and `b` are on the same side at `at`: then an arrival of one doesn't fight
+ * the other, at a node or at its colony.
+ */
+export type Allied = (a: string, b: string, at: Date) => boolean;
+export const sameColony: Allied = (a, b) => a === b;
+
+/**
+ * One colony, or two in the same alliance at `at`, from `history` (every stint of both).
+ * Membership changes are dated when they are made and never rewrite the past, so every reader gets
+ * the same answer for any moment it replays.
+ */
+export const alliedBy =
+    (history: Membership[]): Allied =>
+    (a, b, at) => {
+        if (a === b) {
+            return true;
+        }
+        const side = allianceAt(history, a, at);
+        return side !== null && side === allianceAt(history, b, at);
+    };
+
 /** A new alliance with its founder as the only member and leader. */
 export function createAlliance(
     a: { id: string; name: string },

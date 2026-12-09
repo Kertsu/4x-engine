@@ -1,7 +1,7 @@
-import type { Membership } from "./alliance.js";
+import { alliedBy, type Allied, type Membership } from "./alliance.js";
 import { settle, type Colony, type March } from "./colony.js";
 import type { ContentPack } from "./content.js";
-import { alliedBy, type Allied, type NodeArrival } from "./gather.js";
+import type { NodeArrival } from "./gather.js";
 import type { MarchResult, SpawnArrival } from "./map.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -54,17 +54,27 @@ export async function settleWith(
     ];
     const arrivals = spawnIds.length > 0 ? await src.spawnArrivals(now, spawnIds) : [];
     const nodeRows = await nodeArrivalsFor(src, c, now);
-    return settle(pack, c, now, arrivals, attacks, nodeRows, await alliesAt(src, nodeRows));
+    // Allies at the nodes, and attackers that may have become allies before landing.
+    const others = c.incoming.filter((a) => !a.result).map((a) => a.attackerColonyId);
+    const allied = await alliesOf(src, [c.id, ...others, ...nodeRows.map((r) => r.colonyId)]);
+    return settle(pack, c, now, arrivals, attacks, nodeRows, allied);
+}
+
+/** Who is allied among `colonyIds`, at any moment: their membership history. */
+async function alliesOf(
+    src: Pick<SettleSources, "memberships">,
+    colonyIds: string[]
+): Promise<Allied> {
+    const ids = [...new Set(colonyIds)];
+    return alliedBy(ids.length > 1 ? await src.memberships(ids) : []);
 }
 
 /** Who is allied at each of `rows`' arrivals: the history of every colony that sent one. */
-export async function alliesAt(
-    src: Pick<SettleSources, "memberships">,
-    rows: NodeArrival[]
-): Promise<Allied> {
-    const ids = [...new Set(rows.map((r) => r.colonyId))];
-    return alliedBy(ids.length > 1 ? await src.memberships(ids) : []);
-}
+export const alliesAt = (src: Pick<SettleSources, "memberships">, rows: NodeArrival[]) =>
+    alliesOf(
+        src,
+        rows.map((r) => r.colonyId)
+    );
 
 /** Every arrival up to `now` at the nodes where the colony has marches without a result. */
 export function nodeArrivalsFor(

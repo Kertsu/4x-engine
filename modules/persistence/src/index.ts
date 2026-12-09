@@ -502,6 +502,14 @@ export class PgAttackRepository implements AttackRepository {
             .returning({ id: a.marchId });
         return gone.length;
     }
+    async earliestPending() {
+        const a = schema.colonyAttacks;
+        const [row] = await this.db
+            .select({ at: min(a.arrivesAt) })
+            .from(a)
+            .where(isNull(a.result));
+        return row?.at ?? null;
+    }
     async result(marchId: string): Promise<MarchResult | null> {
         const [row] = await this.db
             .select({ result: schema.colonyAttacks.result })

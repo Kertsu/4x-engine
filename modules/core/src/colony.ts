@@ -1,5 +1,6 @@
 import { mapValues } from "es-toolkit";
 
+import { sameColony, type Allied } from "./alliance.js";
 import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants, RoleEffect } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
@@ -7,8 +8,6 @@ import {
     carryCapacity,
     GatherErrors,
     replayNode,
-    sameColony,
-    type Allied,
     type NodeArrival,
     type NodeDefence,
 } from "./gather.js";
@@ -578,11 +577,15 @@ export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): Combat
  * defender's modifiers at that moment and the attacker's snapshotted ones. Some garrison losses
  * may be wounded (see admitWounded); the rest are permanent. If the attacker wins, its survivors
  * take resources above the protected amounts, up to their carrying capacity, the same share of
- * each. Files a `colony.attacked` report dated arrivesAt.
+ * each. Files a `colony.attacked` report dated arrivesAt. An attack that lands under a shield, or
+ * from a colony `allied` with the defender at that moment, finds `no-target` instead.
  */
-function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
+function attackLands(pack: ContentPack, c: Colony, marchId: string, allied: Allied): Colony {
     const a = c.incoming.find((x) => x.marchId === marchId)!;
-    if (grantsAt(pack, c, a.arrivesAt).shield > 0) {
+    if (
+        allied(a.attackerColonyId, c.id, a.arrivesAt) ||
+        grantsAt(pack, c, a.arrivesAt).shield > 0
+    ) {
         return landed(c, a, { outcome: "no-target" }, {});
     }
     const fight = resolveCombat(pack, a.army, garrison(pack, c, a.arrivesAt), {
@@ -804,7 +807,7 @@ function dueCompletions(
                 a.arrivesAt.getTime() - b.arrivesAt.getTime() || (a.marchId < b.marchId ? -1 : 1)
         );
     for (const a of landing) {
-        due.push({ at: a.arrivesAt, apply: (x) => attackLands(pack, x, a.marchId) });
+        due.push({ at: a.arrivesAt, apply: (x) => attackLands(pack, x, a.marchId, allied) });
     }
     return due.toSorted((a, b) => a.at.getTime() - b.at.getTime());
 }
@@ -832,7 +835,7 @@ export function settle(
     arrivals: SpawnArrival[] = [],
     attacks: ReadonlyMap<string, MarchResult> = new Map(),
     nodeArrivals?: NodeArrival[],
-    /** Who is on the same side at a node; from membership history (see alliedBy). */
+    /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
     allied: Allied = sameColony
 ): Colony {
     let c = colony;
