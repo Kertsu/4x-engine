@@ -1,4 +1,4 @@
-import { allianceAt, type Membership } from "./alliance.js";
+import { sameColony, type Allied } from "./alliance.js";
 import { resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack } from "./content.js";
 import { defineErrors } from "./errors.js";
@@ -14,7 +14,7 @@ export const GatherErrors = defineErrors({ UNKNOWN_NODE: "invalid" });
 export type NodeArrival = {
     nodeId: string;
     marchId: string;
-    /** The sender. Marches of one colony never fight each other (see `Allied`). */
+    /** The sender. Marches of one colony never fight each other (see `sameColony`). */
     colonyId: string;
     arrivesAt: Date;
     army: Army;
@@ -61,28 +61,6 @@ export type NodeState = {
      */
     restartAt: Date | null;
 };
-
-/**
- * Whether march `a`, arriving, is on the same side as `b`, holding the node: then `a` doesn't
- * fight, it finds the node `occupied`.
- */
-export type Allied = (a: NodeArrival, b: NodeArrival) => boolean;
-export const sameColony: Allied = (a, b) => a.colonyId === b.colonyId;
-
-/**
- * Marches of one colony, or of colonies in the same alliance when `a` arrives, from `history`
- * (every stint of both colonies). Membership changes are dated when they are made and never
- * rewrite the past, so every reader gets the same answer for any arrival it replays.
- */
-export const alliedBy =
-    (history: Membership[]): Allied =>
-    (a, b) => {
-        if (a.colonyId === b.colonyId) {
-            return true;
-        }
-        const side = allianceAt(history, a.colonyId, a.arrivesAt);
-        return side !== null && side === allianceAt(history, b.colonyId, a.arrivesAt);
-    };
 
 /** What an army can carry: Σ count × the unit's `load`, × (1 + percent / 100). */
 export function carryCapacity(pack: ContentPack, army: Army, percent = 0): number {
@@ -211,7 +189,7 @@ export function replayNode(
             leave(a, { outcome: "no-target" }, a.arrivesAt);
         } else if (!occ) {
             occ = start(a, a.army, {});
-        } else if (allied(a, occ.a)) {
+        } else if (allied(a.colonyId, occ.a.colonyId, a.arrivesAt)) {
             leave(a, { outcome: "occupied" }, a.arrivesAt);
         } else {
             const o: Occupant = occ;

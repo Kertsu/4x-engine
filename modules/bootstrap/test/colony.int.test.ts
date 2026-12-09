@@ -769,6 +769,25 @@ describe("colony flow against Postgres", () => {
         });
     });
 
+    it("turns an attack into no-target when the attacker joins the defender's alliance", async () => {
+        const defender = await armedColony();
+        const attacker = await armedColony();
+        const allianceId = (await alliance(defender, "", { name: "truce" })).json().id;
+        const sent = (await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } }))
+            .json()
+            .marches.at(-1);
+        clock.advance(1);
+        await alliance(attacker, "/join", { allianceId });
+        advanceTo(sent.returnsAt);
+        const back = (await attacker.get()).marches.find((m: { id: string }) => m.id === sent.id);
+        expect(back.result).toEqual({ outcome: "no-target" });
+        const report = (await inbox(defender)).find((r) => r.id === sent.id);
+        expect(report).toMatchObject({
+            type: "colony.attacked",
+            payload: { result: { outcome: "no-target" }, lost: {} },
+        });
+    });
+
     it("prunes arrival rows nobody can need again, and keeps the rest", async () => {
         expect((await prune("wrong")).statusCode).toBe(401);
         const { db, close } = connect(databaseUrl);

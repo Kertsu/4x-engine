@@ -799,13 +799,12 @@ export class PruneArrivals {
                 return cut ? r.nodes.removeBefore(n.id, cut) : 0;
             });
         }
-        // Replays only ask who was allied at the arrivals they hold, so a stint that ended before
-        // every node arrival left can't matter again.
+        // Replays only ask who was allied at the node arrivals left and at attacks whose result
+        // isn't stored yet, so a stint that ended before all of them can't matter again.
         counts.memberships = await this.d.uow.runAlone(async (r) => {
-            const earliest = await r.nodes.earliest();
-            return r.alliances.pruneMemberships(
-                earliest && earliest < horizon ? earliest : horizon
-            );
+            const needed = [await r.nodes.earliest(), await r.attacks.earliestPending(), horizon];
+            const before = Math.min(...needed.flatMap((d) => (d ? [d.getTime()] : [])));
+            return r.alliances.pruneMemberships(new Date(before));
         });
         // An attack is needed until the defender has stored its result and the attacker's march
         // has saved one too: only then can neither side ask for it again.

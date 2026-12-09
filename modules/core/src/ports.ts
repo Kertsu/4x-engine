@@ -91,6 +91,8 @@ export type AttackRepository = {
      */
     prune(before: Date): Promise<number>;
     result(marchId: string): Promise<MarchResult | null>;
+    /** The earliest arrival of an attack with no stored result, or null if there is none. */
+    earliestPending(): Promise<Date | null>;
 };
 
 /**
