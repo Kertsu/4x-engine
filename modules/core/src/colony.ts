@@ -677,9 +677,10 @@ function nodeCompletions(
     now: Date,
     others: NodeArrival[]
 ): Completion[] {
-    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication.
+    // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
+    // marches without a result: older ones come from the rows alone (see nodePruneBefore).
     const own = c.marches
-        .filter((x) => x.nodeId !== null && x.result?.outcome !== "recalled")
+        .filter((x) => x.nodeId !== null && !x.result)
         .map((x) => nodeArrivalOf(c.id, x));
     const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
     const leg = m.arrivesAt.getTime() - m.startedAt.getTime();

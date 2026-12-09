@@ -4,12 +4,17 @@ import { describe, expect, it } from "vitest";
 
 import {
     foundColony,
+    nodeArrivalOf,
+    nodePruneBefore,
     parseContentPack,
+    replayNode,
     replaySpawn,
     settle,
     spawnPruneBefore,
+    startGather,
     startMarch,
     type Colony,
+    type NodeArrival,
     type SpawnArrival,
 } from "../src/index.js";
 
@@ -158,5 +163,108 @@ describe("pruning spawn arrivals", () => {
             expect(pruned).toEqual(full);
         }
         expect(settle(pack, c, at(1000), kept).marches[0].result?.outcome).toBe("fought");
+    });
+});
+
+// node-1: 300 beta at 1 per second, back 600 s after it empties. unit-a carries 100.
+const nodeRows = (seed: number): NodeArrival[] => {
+    const r = rng(seed);
+    return Array.from({ length: 30 }, (_, i) => {
+        const arrivesAt = at(r(8000));
+        return {
+            nodeId: "node-1",
+            marchId: `m${String(i).padStart(2, "0")}`,
+            // Three colonies, so some arrivals fight and some find the node occupied.
+            colonyId: `c${r(3)}`,
+            arrivesAt,
+            army: { "unit-a": 1 + r(3) },
+            modifiers: [],
+            loadPercent: 0,
+            speedPercent: r(2) * 50,
+            recalledAt: r(5) === 0 ? new Date(arrivesAt.getTime() + (1 + r(200)) * 1000) : null,
+        };
+    });
+};
+const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
+    nodeId: "node-1",
+    marchId,
+    colonyId,
+    arrivesAt: at(s),
+    army: { "unit-a": 1 },
+    modifiers: [],
+    loadPercent: 0,
+    speedPercent: 0,
+    recalledAt: null,
+});
+const nodeRowsOf = (...cs: Colony[]) =>
+    cs.flatMap((x) => x.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(x.id, m)));
+
+describe("pruning node arrivals", () => {
+    it("gives every row it keeps the same result, at any limit", () => {
+        let cuts = 0;
+        for (let seed = 1; seed <= 20; seed++) {
+            const all = nodeRows(seed);
+            for (let limit = 0; limit <= 8000; limit += 100) {
+                const cut = nodePruneBefore(pack, "node-1", all, at(limit));
+                if (!cut) {
+                    continue;
+                }
+                const kept = all.filter((a) => a.arrivesAt >= cut);
+                cuts += all.length - kept.length;
+                for (const now of [cut, at(limit), at(8100), at(10_000)]) {
+                    const before = replayNode(pack, "node-1", all, now);
+                    const after = replayNode(pack, "node-1", kept, now);
+                    expect(after.occupant).toEqual(before.occupant);
+                    expect(after.left).toBe(before.left);
+                    expect(after.respawnsAt).toEqual(before.respawnsAt);
+                    expect(after.defences).toEqual(before.defences.filter((d) => d.at >= cut));
+                    for (const a of kept) {
+                        expect(after.visits.get(a.marchId)).toEqual(before.visits.get(a.marchId));
+                    }
+                }
+            }
+        }
+        // The cases do cut rows, so the comparison means something.
+        expect(cuts).toBeGreaterThan(100);
+    });
+
+    it("never cuts while the node is held or not yet full again", () => {
+        // a holds the node from 0 until it carries 100, at 100 (b, of the same colony, finds it
+        // occupied); the pool then holds 200, and c takes 100 more, so it is never full again.
+        const rows = [nodeRow("a", 0), nodeRow("b", 50), nodeRow("c", 150), nodeRow("d", 2000)];
+        expect(nodePruneBefore(pack, "node-1", rows, at(150))).toEqual(at(0));
+        expect(nodePruneBefore(pack, "node-1", rows, at(2000))).toEqual(at(0));
+    });
+
+    it("settles every colony the same with or without the pruned rows, whichever is read first", () => {
+        const colony = (id: string): Colony => ({
+            ...foundColony(pack, { id, accountId: id }, t0),
+            position: { x: 6, y: 4 },
+            units: { "unit-a": 5 },
+        });
+        const gather = (c: Colony, id: string, units: number, now: Date) =>
+            startGather(pack, c, { id, nodeId: "node-1" }, { "unit-a": units }, now);
+        // 6 tiles away: 60 s each way. a's 3 units empty the node (300) at 360, home at 420; it
+        // refills at 960. b arrives at 1060 and c at 1100, after the refill.
+        let a = gather(colony("a"), "a1", 3, at(0));
+        let b = colony("b");
+        let c = colony("c");
+        a = settle(pack, a, at(500), [], new Map(), nodeRowsOf(a, b, c));
+        expect(a.marches[0].result).toMatchObject({ outcome: "gathered", gathered: { beta: 300 } });
+        b = gather(b, "b1", 1, at(1000));
+        c = gather(c, "c1", 2, at(1040));
+        const all = nodeRowsOf(a, b, c);
+        const cut = nodePruneBefore(pack, "node-1", all, at(1060))!;
+        expect(cut).toEqual(at(1060));
+        const kept = all.filter((r) => r.arrivesAt >= cut);
+        expect(kept.map((r) => r.marchId)).toEqual(["b1", "c1"]);
+        for (const order of [
+            [a, b, c],
+            [c, b, a],
+        ]) {
+            const full = order.map((x) => settle(pack, x, at(2000), [], new Map(), all));
+            const pruned = order.map((x) => settle(pack, x, at(2000), [], new Map(), kept));
+            expect(pruned).toEqual(full);
+        }
     });
 });

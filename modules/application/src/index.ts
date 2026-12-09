@@ -11,6 +11,7 @@ import {
     replaySpawn,
     spawnPruneBefore,
     replayNode,
+    nodePruneBefore,
     nodeArrivalOf,
     nodeArrivalsFor,
     startGather,
@@ -590,22 +591,24 @@ export class GetMap {
 }
 
 /** How many arrival rows a prune deleted, by table. */
-export type PruneCounts = { spawnArrivals: number; colonyAttacks: number };
+export type PruneCounts = { spawnArrivals: number; nodeArrivals: number; colonyAttacks: number };
 
 /**
  * Deletes arrival rows no replay can need again (see the README's "Pruning"). A spawn's rows are
- * cut at spawnPruneBefore, limited to `margin` before now and to the earliest arrival of any
+ * cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now and to the earliest arrival of any
  * saved march that has no result yet; an attack goes once both sides have saved past it. Each target is pruned in its own short transaction, so it
  * never holds up a player's request for long. Safe to run at any time and from several servers.
  */
 export class PruneArrivals {
     constructor(private d: Deps) {}
     async execute(marginMs: number): Promise<PruneCounts> {
-        const counts: PruneCounts = { spawnArrivals: 0, colonyAttacks: 0 };
+        const counts: PruneCounts = { spawnArrivals: 0, nodeArrivals: 0, colonyAttacks: 0 };
         const horizon = new Date(this.d.clock.now().getTime() - marginMs);
         // Read once: a march sent later arrives after the horizon, and a result saved later only
         // makes a row less needed, so an older answer is never too eager.
-        const spawnsPending = await this.d.uow.run((r) => r.colonies.pendingSince("spawn"));
+        const [spawnsPending, nodesPending] = await this.d.uow.run((r) =>
+            Promise.all([r.colonies.pendingSince("spawn"), r.colonies.pendingSince("node")])
+        );
         const limitFor = (pending: Map<string, Date>, id: string) => {
             const p = pending.get(id);
             return p && p < horizon ? p : horizon;
@@ -616,6 +619,14 @@ export class PruneArrivals {
                 const rows = await r.spawns.arrivals(limit, [s.id]);
                 const cut = spawnPruneBefore(this.d.pack, s.id, rows, limit);
                 return cut ? r.spawns.removeBefore(s.id, cut) : 0;
+            });
+        }
+        for (const n of this.d.pack.map.nodes) {
+            counts.nodeArrivals += await this.d.uow.run(async (r) => {
+                const limit = limitFor(nodesPending, n.id);
+                const rows = await r.nodes.arrivals(limit, [n.id]);
+                const cut = nodePruneBefore(this.d.pack, n.id, rows, limit);
+                return cut ? r.nodes.removeBefore(n.id, cut) : 0;
             });
         }
         // An attack is needed until the defender has stored its result and the attacker's march
