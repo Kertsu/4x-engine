@@ -147,6 +147,49 @@ describe("gathering", () => {
         expect(bHome.reports[0].type).toBe("march.fought");
     });
 
+    it("files the holder a march.attacked report for each fight, once", () => {
+        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const weak = gather(colony("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
+        const strong = gather(colony("c", { "unit-a": 10 }), { "unit-a": 10 }, at(100), "s1");
+        // weak loses at 100; strong wins at 160, when a carries 100 it can no longer carry.
+        const all = rows(a, weak, strong);
+        const mid = settle(pack, a, at(120), [], new Map(), all);
+        expect(mid.reports).toEqual([
+            expect.objectContaining({
+                id: "w1",
+                type: "march.attacked",
+                at: at(100),
+                payload: expect.objectContaining({
+                    marchId: a.marches[0].id,
+                    attackerColonyId: "b",
+                    nodeId: "node-1",
+                    result: expect.objectContaining({ outcome: "fought", winner: "defender" }),
+                    lost: {},
+                }),
+            }),
+        ]);
+        // Read and settled again while still gathering: the report isn't filed twice or reset.
+        const read = { ...mid, reports: mid.reports.map((r) => ({ ...r, read: true })) };
+        expect(settle(pack, read, at(130), [], new Map(), all).reports).toEqual(read.reports);
+
+        const end = settle(pack, read, at(400), [], new Map(), all);
+        expect(end.reports.map((r) => [r.id, r.type])).toEqual([
+            ["w1", "march.attacked"],
+            ["s1", "march.attacked"],
+            [a.marches[0].id, "march.gathered"],
+        ]);
+        expect(end.reports[1]).toMatchObject({
+            at: at(160),
+            payload: { attackerColonyId: "c", result: { winner: "attacker" }, lost: { beta: 100 } },
+        });
+        // Whichever colony is read first, and in whichever row order, a ends the same.
+        const fresh = settle(pack, a, at(400), [], new Map(), all.toReversed());
+        expect(fresh.reports.map((r) => r.payload)).toEqual(end.reports.map((r) => r.payload));
+        expect(settle(pack, strong, at(400), [], new Map(), all).marches).toEqual(
+            settle(pack, strong, at(400), [], new Map(), all.toReversed()).marches
+        );
+    });
+
     it("lets an allied march find the node occupied instead of fighting", () => {
         // role-a grants a second march.
         const a = gather(colony("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 });
