@@ -34,15 +34,22 @@ export type ColonyRepository = {
     update(colony: Colony): Promise<void>;
     /** Every colony's id and tile. */
     positions(): Promise<(Tile & { id: string })[]>;
+    /**
+     * For each spawn (or node) that saved marches without a result target, the earliest of their
+     * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
+     */
+    pendingSince(target: "spawn" | "node"): Promise<Map<string, Date>>;
 };
 
 /**
  * Arrivals at spawns, shared by every colony. Written once when a march is sent, never updated,
- * and removed only when the march is recalled before it arrives.
+ * and removed when the march is recalled before it arrives, or by pruning (see PruneArrivals).
  */
 export type SpawnRepository = {
     addArrival(arrival: SpawnArrival): Promise<void>;
     removeArrival(marchId: string): Promise<void>;
+    /** Deletes the spawn's arrivals before `before`; returns how many. */
+    removeBefore(spawnId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
     arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
 };

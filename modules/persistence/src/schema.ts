@@ -90,7 +90,7 @@ export const marches = pgTable(
 /**
  * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
  * arrival order, so rows are written once when a march is sent and never updated. A row is
- * deleted only when its march is recalled before arriving. Not pruned yet.
+ * deleted when its march is recalled before arriving, or by pruning once no replay needs it.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
