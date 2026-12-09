@@ -40,6 +40,7 @@ export const MarchErrors = defineErrors({
     MARCH_NOT_RECALLABLE: "conflict",
     UNKNOWN_COLONY: "invalid",
     TARGET_SHIELDED: "conflict",
+    ALLIED_TARGET: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -1296,19 +1297,23 @@ export function startMarch(
 /**
  * Sends units from a settled colony to attack another colony, settled to `now`, like startMarch.
  * Travel is measured centre to centre. The caller records `attackOf` on the target. Throws
- * UNKNOWN_COLONY for the colony itself and TARGET_SHIELDED while the target has a shield.
- * Attacking ends the sender's own shield perks.
+ * UNKNOWN_COLONY for the colony itself, ALLIED_TARGET when the caller says the two are allied
+ * now, and TARGET_SHIELDED while the target has a shield. Attacking ends the sender's own shield
+ * perks.
  */
 export function startAttack(
     pack: ContentPack,
     colony: Colony,
-    march: { id: string; target: Colony },
+    march: { id: string; target: Colony; allied?: boolean },
     army: Army,
     now: Date
 ): Colony {
     const { id, target } = march;
     if (target.id === colony.id) {
         throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
+    }
+    if (march.allied) {
+        throw MarchErrors.ALLIED_TARGET("a colony can't attack an ally");
     }
     if (grantsAt(pack, target, now).shield > 0) {
         throw MarchErrors.TARGET_SHIELDED();

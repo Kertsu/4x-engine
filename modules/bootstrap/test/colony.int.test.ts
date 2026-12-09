@@ -726,6 +726,9 @@ describe("colony flow against Postgres", () => {
         const two = await armedColony();
         const allianceId = (await alliance(one, "", { name: "gatherers" })).json().id;
         await alliance(two, "/join", { allianceId });
+        const refused = await one.march({ colonyId: two.id, army: { "unit-a": 1 } });
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().error).toBe("ALLIED_TARGET");
         /** Both send 3 units to node-1 now; the march that arrives second, and its colony. */
         const race = async () => {
             // Wait out anything an earlier march left on the node.
