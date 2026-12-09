@@ -1,0 +1,293 @@
+import { z } from "zod";
+
+import { PERCENT } from "../shared/percent.js";
+
+/** Every id in a pack is a lowercase slug. */
+export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
+export const amounts = z.record(id, z.number().nonnegative());
+/** Items spent with `cost`, `{ itemId: count }`. */
+const itemCost = z.record(id, z.number().int().positive()).default({});
+
+export const ResourceDefSchema = z.object({
+    id,
+    starting: z.number().nonnegative().default(0),
+    baseStorage: z.number().nonnegative(),
+});
+
+const requires = z
+    .array(z.object({ buildingId: id, level: z.number().int().positive() }))
+    .default([]);
+
+/**
+ * Capacities the engine understands, granted by the colony settings and by building levels and
+ * summed over every source. Unknown keys fail validation, so a typo never silently grants nothing.
+ */
+export const GrantsSchema = z.strictObject({
+    /** Marches that may be out at once. */
+    marches: z.number().int().nonnegative().optional(),
+    /**
+     * Most units in total one march may carry. If no source sets it, marches have no size cap;
+     * once any source does, the cap is the sum of the sources that set it.
+     */
+    marchSize: z.number().int().nonnegative().optional(),
+    /** Build jobs that may run at once. */
+    buildQueues: z.number().int().nonnegative().optional(),
+    /** Training jobs that may run at once in each training building. */
+    trainingQueues: z.number().int().nonnegative().optional(),
+    /** Research jobs that may run at once. */
+    researchQueues: z.number().int().nonnegative().optional(),
+    /** While the sum is above 0, attacks on the colony find no target (usually from a perk). */
+    shield: z.number().int().nonnegative().optional(),
+});
+
+/** Every queue holds one job unless a pack says otherwise; other sources add to these. */
+export const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1, researchQueues: 1 };
+
+/** A percentage bonus to one combat stat; same shape as resolveCombat's modifiers. */
+export const CombatModifierSchema = z.strictObject({
+    stat: z.enum(["hp", "atk", "def", "speed"]),
+    percent: z.number(),
+    class: id.optional(),
+    when: z.enum(["always", "attacking", "defending"]).optional(),
+});
+
+/** A research level may require building levels and other research levels. */
+const researchRequires = z
+    .array(
+        z.union([
+            z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+            z.strictObject({ researchId: id, level: z.number().int().positive() }),
+        ])
+    )
+    .default([]);
+
+/** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
+export const ResearchLevelSchema = z.object({
+    cost: amounts.default({}),
+    itemCost,
+    researchSeconds: z.number().int().nonnegative(),
+    requires: researchRequires,
+    /** Capacities this level grants while it is the research's current level. */
+    grants: GrantsSchema.default({}),
+    /** Combat modifiers for the colony's marches while this is the current level. */
+    modifiers: z.array(CombatModifierSchema).default([]),
+});
+
+export const ResearchDefSchema = z.object({
+    id,
+    /** Opaque group id, for clients that show research in tabs or trees. The engine ignores it. */
+    tab: id.optional(),
+    levels: z.array(ResearchLevelSchema).min(1),
+});
+
+/** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
+export const BuildingLevelSchema = z.object({
+    cost: amounts.default({}),
+    itemCost,
+    buildSeconds: z.number().int().nonnegative(),
+    productionPerHour: amounts.default({}),
+    /** Inputs used while the building runs. If any input is empty the building stops entirely. */
+    consumptionPerHour: amounts.default({}),
+    /** Settled building levels the colony must have before this level can be started. */
+    requires,
+    storage: amounts.default({}),
+    /** Amounts an attacking colony can't take while this is the building's current level. */
+    protected: amounts.default({}),
+    /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
+    trainCapacity: z.number().int().positive().optional(),
+    /**
+     * While this is the building's current level, `woundedPercent` % of the colony's combat losses
+     * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
+     * up; the percent is capped at 100. No hospital means every loss is permanent.
+     */
+    hospital: z
+        .object({
+            capacity: z.number().int().nonnegative(),
+            woundedPercent: z.number().min(0).max(PERCENT),
+        })
+        .optional(),
+    /** Capacities this level grants while it is the building's current level. */
+    grants: GrantsSchema.default({}),
+});
+
+/** Healing costs this percent of a unit's trainCost and trainSeconds unless a pack says otherwise. */
+export const DEFAULT_HEAL_PERCENT = 50;
+
+export const DEFAULT_HEAL = {
+    costPercent: DEFAULT_HEAL_PERCENT,
+    timePercent: DEFAULT_HEAL_PERCENT,
+};
+
+/** Settings for every colony in the game. */
+export const ColonySettingsSchema = z.object({
+    /** Base capacities before any building. Queue counts default to 1 each. */
+    grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
+    /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
+    heal: z
+        .object({
+            costPercent: z.number().nonnegative().default(DEFAULT_HEAL_PERCENT),
+            timePercent: z.number().nonnegative().default(DEFAULT_HEAL_PERCENT),
+        })
+        .default(DEFAULT_HEAL),
+    /** Most colonies one alliance may hold; no cap if unset. */
+    allianceSize: z.number().int().positive().optional(),
+});
+
+export const BuildingDefSchema = z.object({
+    id,
+    startingLevel: z.number().int().nonnegative().default(0),
+    levels: z.array(BuildingLevelSchema).min(1),
+});
+
+export const UnitDefSchema = z.object({
+    id,
+    /** Cost of one unit; training `count` units costs `count` times this. */
+    trainCost: amounts.default({}),
+    /** Items per unit, spent with trainCost. */
+    itemCost,
+    /** Seconds per unit; a job of `count` units takes `count` times this. */
+    trainSeconds: z.number().int().positive(),
+    /** Building that must be at level 1 or higher to train this unit. */
+    trainedIn: id,
+    /** Settled building levels the colony must have before training can start. */
+    requires,
+    /** Opaque combat class id, used by the pack's `classDamage` table and by modifiers. */
+    class: id.optional(),
+    /** Combat stats per unit. Optional: a unit without them can be trained but cannot fight. */
+    stats: z
+        .object({
+            hp: z.number().positive(),
+            atk: z.number().nonnegative(),
+            /** Damage taken is multiplied by 100 / (100 + def). */
+            def: z.number().nonnegative().default(0),
+            /** Within a round, faster stacks strike first; equal speeds strike together. */
+            speed: z.number().nonnegative().default(0),
+            /** Resources one unit carries home when it plunders a colony. Not a combat stat. */
+            load: z.number().nonnegative().default(0),
+        })
+        .optional(),
+});
+
+/**
+ * What using an item does. The set is fixed: the engine only understands these, and an unknown
+ * `type` fails validation.
+ */
+export const ItemEffectSchema = z.discriminatedUnion("type", [
+    /** Adds resources, up to the storage caps. */
+    z.strictObject({ type: z.literal("resources"), amounts }),
+    /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
+    z.strictObject({
+        type: z.literal("speedup"),
+        seconds: z.number().int().positive(),
+        queue: z.enum(["build", "training", "heal", "research", "any"]),
+    }),
+    /**
+     * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
+     * the item id) is already active restarts it instead of stacking or extending.
+     */
+    z
+        .strictObject({
+            type: z.literal("perk"),
+            seconds: z.number().int().positive(),
+            group: id.optional(),
+            grants: GrantsSchema.default({}),
+            modifiers: z.array(CombatModifierSchema).default([]),
+        })
+        .refine(
+            (p) => Object.keys(p.grants).length > 0 || p.modifiers.length > 0,
+            "a perk needs grants or modifiers"
+        ),
+]);
+
+export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
+
+/**
+ * Role effects beyond grants and modifiers. The set is fixed, like item effects: an unknown
+ * `type` fails validation.
+ */
+export const RoleEffectSchema = z.discriminatedUnion("type", [
+    /** Raises how much the colony's marches carry home from a colony they plunder. */
+    z.strictObject({ type: z.literal("load"), percent: z.number().min(-PERCENT) }),
+    /** Speeds up how fast the colony's marches gather at a node. */
+    z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
+]);
+
+/**
+ * An account class: a colony picks one. Its `grants` add to the colony's like a building's, and
+ * its `modifiers` apply to the colony's units in every fight, filtered by `when`.
+ */
+export const RoleDefSchema = z.object({
+    id,
+    grants: GrantsSchema.default({}),
+    modifiers: z.array(CombatModifierSchema).default([]),
+    effects: z.array(RoleEffectSchema).default([]),
+});
+
+/** levels[i] describes level i + 1 of an encounter. */
+export const EncounterLevelSchema = z.object({
+    /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
+    army: z
+        .record(id, z.number().int().positive())
+        .refine((a) => Object.keys(a).length > 0, "an encounter level needs at least one unit"),
+    /** Resources the attacker brings home after a win. */
+    reward: amounts.default({}),
+    /** Items the attacker brings home after a win, `{ itemId: count }`. */
+    items: z.record(id, z.number().int().positive()).default({}),
+});
+
+/**
+ * A hostile army colonies can march to and fight (PvE). Each game names and themes its own.
+ * The number of levels is the pack's max level. Encounters are placed on the map by spawns.
+ */
+export const EncounterDefSchema = z.object({
+    id,
+    levels: z.array(EncounterLevelSchema).min(1),
+});
+
+const coord = z.number().int().nonnegative();
+
+/** One encounter at one level on one tile. Defeated, it is gone for `respawnSeconds`. */
+export const SpawnDefSchema = z.object({
+    id,
+    encounterId: id,
+    level: z.number().int().positive(),
+    x: coord,
+    y: coord,
+    respawnSeconds: z.number().int().nonnegative(),
+});
+
+/**
+ * A resource node: `amount` of one resource that marches gather at `ratePerHour`. Its pool is
+ * shared by every march; once a march carries the last of it away it refills after
+ * `respawnSeconds`.
+ */
+export const NodeDefSchema = z.object({
+    id,
+    resource: id,
+    amount: z.number().positive(),
+    ratePerHour: z.number().positive(),
+    x: coord,
+    y: coord,
+    respawnSeconds: z.number().int().nonnegative(),
+});
+
+/** A rectangular grid of integer tiles, 0 ≤ x < width and 0 ≤ y < height. */
+export const MapDefSchema = z.object({
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    /** One-way travel time per tile of straight-line distance. */
+    secondsPerTile: z.number().positive(),
+    /** A colony covers colonySize × colonySize tiles, on blocks aligned to multiples of it. */
+    colonySize: z.number().int().positive().default(2),
+    spawns: z.array(SpawnDefSchema).default([]),
+    nodes: z.array(NodeDefSchema).default([]),
+});
+
+export const DEFAULT_MAP = {
+    width: 100,
+    height: 100,
+    secondsPerTile: 10,
+    colonySize: 2,
+    spawns: [],
+    nodes: [],
+};

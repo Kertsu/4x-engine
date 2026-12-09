@@ -1,0 +1,136 @@
+import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
+import type { Colony } from "../colony/colony.js";
+import type { ContentPack } from "../content/content-pack.js";
+import type { NodeArrival } from "../gather/node.js";
+import type { SpawnArrival } from "../map/spawn.js";
+import type { MarchResult } from "../march/march-result.js";
+import type { March } from "../march/march.js";
+import { settle } from "./settle.js";
+
+/** Where settleWith reads other colonies' state. The application backs it with repositories. */
+export type SettleSources = {
+    colony(id: string): Promise<Colony | null>;
+    /** Arrivals at the given spawns at or before `upTo`. */
+    spawnArrivals(upTo: Date, spawnIds: string[]): Promise<SpawnArrival[]>;
+    /** Arrivals at the given nodes at or before `upTo`. */
+    nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
+    /** A landed attack's result, once its defender has saved it; null before that. */
+    attackResult(marchId: string): Promise<MarchResult | null>;
+    /** Every alliance stint, past or current, of the given colonies. */
+    memberships(colonyIds: string[]): Promise<Membership[]>;
+};
+
+/**
+ * Which of the colony's attacks to resolve: `all` that have arrived (to show their results), or
+ * only those whose `returns` are due, which is all the colony's own state depends on.
+ */
+export type AttackScope = "all" | "returns";
+
+/**
+ * Settles a colony to `now` with everything its marches need from other colonies: arrivals at
+ * the spawns and nodes they target, and the result of each attack on another colony.
+ *
+ * An attack's result is the defender's state when it lands, so it is resolved by settling the
+ * defender to the attack's arrivesAt. A colony's state there depends only on its own marches'
+ * returns before then, and each return comes strictly after its march arrived, so every step of
+ * that recursion goes back in time and it ends, even when two colonies attack each other. Nothing
+ * is written: every reader works out the same result, whichever colony it reads first. Once the
+ * defender has saved a settle past the landing, its stored result is used instead (the defender
+ * can no longer be replayed from before that point).
+ */
+export async function settleWith(
+    pack: ContentPack,
+    sources: SettleSources,
+    colony: Colony,
+    now: Date,
+    scope: AttackScope = "all"
+): Promise<Colony> {
+    const attackResults = new Map<string, MarchResult>();
+    for (const march of colony.marches) {
+        const dueAt = scope === "all" ? march.arrivesAt : march.returnsAt;
+
+        if (march.targetColonyId !== null && !march.result && dueAt <= now) {
+            attackResults.set(march.id, await resolveAttack(pack, sources, march));
+        }
+    }
+
+    const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
+    const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
+    const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
+
+    // Allies at the nodes, and attackers that may have become allies before landing.
+    const attackerIds = colony.incoming
+        .filter((attack) => !attack.result)
+        .map((attack) => attack.attackerColonyId);
+    const allied = await alliesOf(sources, [
+        colony.id,
+        ...attackerIds,
+        ...nodeArrivals.map((arrival) => arrival.colonyId),
+    ]);
+
+    return settle(pack, colony, now, { spawnArrivals, attackResults, nodeArrivals, allied });
+}
+
+/** Who is allied at each of `arrivals`: the history of every colony that sent one. */
+export function alliesAt(
+    sources: Pick<SettleSources, "memberships">,
+    arrivals: NodeArrival[]
+): Promise<Allied> {
+    return alliesOf(
+        sources,
+        arrivals.map((arrival) => arrival.colonyId)
+    );
+}
+
+/** Every arrival up to `now` at the nodes where the colony has marches without a result. */
+export function nodeArrivalsFor(
+    sources: Pick<SettleSources, "nodeArrivals">,
+    colony: Colony,
+    now: Date
+): Promise<NodeArrival[]> {
+    const nodeIds = unresolvedTargets(colony, (march) => march.nodeId);
+
+    return nodeIds.length > 0 ? sources.nodeArrivals(now, nodeIds) : Promise.resolve([]);
+}
+
+/** Who is allied among `colonyIds`, at any moment: their membership history. */
+async function alliesOf(
+    sources: Pick<SettleSources, "memberships">,
+    colonyIds: string[]
+): Promise<Allied> {
+    const uniqueIds = [...new Set(colonyIds)];
+
+    return alliedBy(uniqueIds.length > 1 ? await sources.memberships(uniqueIds) : []);
+}
+
+/** The distinct targets (spawn or node ids) of the colony's marches without a result. */
+function unresolvedTargets(colony: Colony, targetOf: (march: March) => string | null): string[] {
+    const targetIds = colony.marches.flatMap((march) => {
+        const targetId = targetOf(march);
+        return !march.result && targetId !== null ? [targetId] : [];
+    });
+
+    return [...new Set(targetIds)];
+}
+
+async function resolveAttack(
+    pack: ContentPack,
+    sources: SettleSources,
+    march: March
+): Promise<MarchResult> {
+    const stored = await sources.attackResult(march.id);
+    if (stored) {
+        return stored;
+    }
+
+    const defender = await sources.colony(march.targetColonyId!);
+    const landed = defender
+        ? (await settleWith(pack, sources, defender, march.arrivesAt, "returns")).incoming.find(
+              (attack) => attack.marchId === march.id
+          )?.result
+        : undefined;
+
+    // If the defender saved a settle past the landing while we read it, its row no longer lists
+    // the attack, but the result it stored is now there.
+    return landed ?? (await sources.attackResult(march.id)) ?? { outcome: "no-target" };
+}
