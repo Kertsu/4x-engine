@@ -12,6 +12,14 @@ const RequesterRequest = z.object({ colonyId: z.uuid() });
 
 const KickMemberRequest = z.object({ colonyId: z.uuid() });
 
+const SetRankRequest = z.object({ colonyId: z.uuid(), rankId: z.string() });
+
+const SetTitleRequest = z.object({ colonyId: z.uuid(), titleId: z.string().nullable() });
+
+const TransferLeadershipRequest = z.object({ colonyId: z.uuid() });
+
+const SetDescriptionRequest = z.object({ description: z.string() });
+
 const AllianceParams = z.object({ allianceId: z.uuid() });
 
 export function registerAllianceRoutes({ app, services, callers }: RouteContext) {
@@ -79,6 +87,44 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         const { colonyId: memberColonyId } = KickMemberRequest.parse(request.body);
 
         return alliances.kickMember(await callers.accountIdOf(request), colonyId, memberColonyId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/rank", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { colonyId: memberColonyId, rankId } = SetRankRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.setMemberRank(accountId, colonyId, memberColonyId, rankId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/title", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { colonyId: memberColonyId, titleId } = SetTitleRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.setMemberTitle(accountId, colonyId, memberColonyId, titleId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/leader", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { colonyId: memberColonyId } = TransferLeadershipRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.transferLeadership(accountId, colonyId, memberColonyId);
+    });
+
+    app.put("/colonies/:colonyId/alliance/description", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { description } = SetDescriptionRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.setDescription(accountId, colonyId, description);
+    });
+
+    app.post("/colonies/:colonyId/alliance/disband", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+
+        return alliances.disbandAlliance(await callers.accountIdOf(request), colonyId);
     });
 
     app.get("/alliances/:allianceId", async (request) => {

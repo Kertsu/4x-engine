@@ -1,1 +1,8 @@
-{ "allianceCooldownSeconds": 172800 }
+{
+    "allianceCooldownSeconds": 172800,
+    "allianceRanks": [
+        { "id": "rank-1" },
+        { "id": "rank-2", "cap": 1, "permissions": ["kick", "approveRequests"] }
+    ],
+    "allianceTitles": [{ "id": "seat", "seats": 1, "minRank": "rank-2" }]
+}

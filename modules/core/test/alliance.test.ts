@@ -13,6 +13,12 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    MAX_ALLIANCE_DESCRIPTION_LENGTH,
+    setDescription,
+    setMemberRank,
+    setMemberTitle,
+    transferLeadership,
+    type Alliance,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -50,24 +56,24 @@ describe("alliances", () => {
 
     it("hands the lead to the longest-standing member, and disbands when empty", () => {
         const three = joinAlliance(pack, joinAlliance(pack, founded, "b", t0), "c", t0);
-        const left = leaveAlliance(three, "a")!;
+        const left = leaveAlliance(pack, three, "a")!;
         expect(left.leaderColonyId).toBe("b");
-        expect(leaveAlliance(leaveAlliance(left, "b")!, "c")).toBeNull();
-        expect(() => leaveAlliance(left, "a")).toThrow(
+        expect(leaveAlliance(pack, leaveAlliance(pack, left, "b")!, "c")).toBeNull();
+        expect(() => leaveAlliance(pack, left, "a")).toThrow(
             expect.objectContaining({ code: "NOT_IN_ALLIANCE" })
         );
     });
 
     it("lets only the leader kick another member", () => {
         const two = joinAlliance(pack, founded, "b", t0);
-        expect(kickMember(two, "a", "b").members.map((m) => m.colonyId)).toEqual(["a"]);
-        expect(() => kickMember(two, "b", "a")).toThrow(
-            expect.objectContaining({ code: "NOT_LEADER" })
+        expect(kickMember(pack, two, "a", "b").members.map((m) => m.colonyId)).toEqual(["a"]);
+        expect(() => kickMember(pack, two, "b", "a")).toThrow(
+            expect.objectContaining({ code: "NOT_PERMITTED" })
         );
-        expect(() => kickMember(two, "a", "a")).toThrow(
+        expect(() => kickMember(pack, two, "a", "a")).toThrow(
             expect.objectContaining({ code: "UNKNOWN_MEMBER" })
         );
-        expect(() => kickMember(two, "a", "z")).toThrow(
+        expect(() => kickMember(pack, two, "a", "z")).toThrow(
             expect.objectContaining({ code: "UNKNOWN_MEMBER" })
         );
     });
@@ -76,11 +82,11 @@ describe("alliances", () => {
         const request = { colonyId: "b", allianceId: "x", requestedAt: t0 };
         const two = approveRequest(capped, founded, "a", request, at(5));
         expect(two.members).toEqual([
-            { colonyId: "a", joinedAt: t0 },
-            { colonyId: "b", joinedAt: at(5) },
+            { colonyId: "a", joinedAt: t0, rankId: null, titleId: null },
+            { colonyId: "b", joinedAt: at(5), rankId: null, titleId: null },
         ]);
         expect(() => approveRequest(pack, two, "b", { ...request, colonyId: "c" }, t0)).toThrow(
-            expect.objectContaining({ code: "NOT_LEADER" })
+            expect.objectContaining({ code: "NOT_PERMITTED" })
         );
         expect(() => approveRequest(pack, founded, "a", null, t0)).toThrow(
             expect.objectContaining({ code: "UNKNOWN_REQUEST" })
@@ -161,5 +167,186 @@ describe("alliances", () => {
                 })
             ).toEqual(at(800));
         });
+    });
+});
+
+const withColony = (colony: object) => () => parseContentPack({ ...files, colony });
+
+describe("alliance ranks in the pack", () => {
+    const invalid = expect.objectContaining({ code: "INVALID_CONTENT_PACK" });
+
+    it("defaults to no ranks or titles", () => {
+        expect(pack.colony.allianceRanks).toEqual([]);
+        expect(pack.colony.allianceTitles).toEqual([]);
+    });
+
+    it("accepts ranks lowest first, with caps, permissions and titles", () => {
+        const parsed = withColony({
+            allianceRanks: [{ id: "low" }, { id: "high", cap: 2, permissions: ["kick"] }],
+            allianceTitles: [{ id: "seat", seats: 1, minRank: "high" }],
+        })();
+        expect(parsed.colony.allianceRanks).toEqual([
+            { id: "low", permissions: [] },
+            { id: "high", cap: 2, permissions: ["kick"] },
+        ]);
+    });
+
+    it("rejects duplicate ids, bad caps, unknown permissions and unknown minRank", () => {
+        expect(withColony({ allianceRanks: [{ id: "a" }, { id: "a" }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", cap: 0 }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", cap: 1.5 }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["fly"] }] })).toThrow(invalid);
+        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["kick", "kick"] }] })).toThrow(
+            invalid
+        );
+        expect(
+            withColony({
+                allianceTitles: [
+                    { id: "t", seats: 1 },
+                    { id: "t", seats: 1 },
+                ],
+            })
+        ).toThrow(invalid);
+        expect(withColony({ allianceTitles: [{ id: "t", seats: 0 }] })).toThrow(invalid);
+        expect(
+            withColony({
+                allianceRanks: [{ id: "a" }],
+                allianceTitles: [{ id: "t", seats: 1, minRank: "b" }],
+            })
+        ).toThrow(invalid);
+    });
+});
+
+const rankOf = (alliance: Alliance, colonyId: string) =>
+    alliance.members.find((m) => m.colonyId === colonyId)?.rankId;
+
+describe("alliance ranks", () => {
+    const ranked = parseContentPack({
+        ...files,
+        colony: {
+            allianceRanks: [
+                { id: "r1" },
+                { id: "r2", cap: 1 },
+                { id: "r3", cap: 2, permissions: ["kick", "approveRequests"] },
+            ],
+            allianceTitles: [{ id: "officer", seats: 1, minRank: "r3" }],
+        },
+    });
+    const denied = expect.objectContaining({ code: "NOT_PERMITTED" });
+    /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
+    const four = ["b", "c", "d"].reduce(
+        (alliance, colonyId, index) => joinAlliance(ranked, alliance, colonyId, at(index + 1)),
+        createAlliance({ id: "x", name: "X" }, "a", t0)
+    );
+    const promote = (alliance: Alliance, colonyId: string, rankId: string) =>
+        setMemberRank(ranked, alliance, "a", colonyId, rankId);
+
+    it("admits at the lowest rank, and the leader has none", () => {
+        expect(four.members.map((m) => m.rankId)).toEqual([null, "r1", "r1", "r1"]);
+    });
+
+    it("lets only the leader set ranks, up to each rank's cap", () => {
+        const promoted = promote(four, "b", "r2");
+        expect(rankOf(promoted, "b")).toBe("r2");
+        expect(() => promote(promoted, "c", "r2")).toThrow(
+            expect.objectContaining({ code: "RANK_FULL" })
+        );
+        expect(rankOf(promote(promoted, "b", "r2"), "b")).toBe("r2");
+        expect(() => setMemberRank(ranked, promoted, "b", "c", "r1")).toThrow(denied);
+        expect(() => promote(four, "b", "nope")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_RANK" })
+        );
+        expect(() => promote(four, "a", "r1")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+    });
+
+    it("rejects a join when the lowest rank is full", () => {
+        const tight = parseContentPack({
+            ...files,
+            colony: { allianceRanks: [{ id: "r1", cap: 1 }] },
+        });
+        const two = joinAlliance(tight, createAlliance({ id: "x", name: "X" }, "a", t0), "b", t0);
+        expect(() => joinAlliance(tight, two, "c", t0)).toThrow(
+            expect.objectContaining({ code: "RANK_FULL" })
+        );
+    });
+
+    it("grants kick and approval by rank, and kicks only lower ranks", () => {
+        const officers = promote(promote(promote(four, "b", "r3"), "c", "r3"), "d", "r2");
+        expect(() => kickMember(ranked, four, "b", "c")).toThrow(denied);
+        expect(kickMember(ranked, officers, "b", "d").members).toHaveLength(3);
+        expect(() => kickMember(ranked, officers, "b", "c")).toThrow(denied);
+        expect(() => kickMember(ranked, officers, "b", "a")).toThrow(denied);
+
+        const request = { colonyId: "e", allianceId: "x", requestedAt: t0 };
+        expect(approveRequest(ranked, officers, "b", request, t0).members).toHaveLength(5);
+        expect(() => approveRequest(ranked, officers, "d", request, t0)).toThrow(denied);
+    });
+
+    it("gives titles to members of the minimum rank, up to the seats", () => {
+        const officers = promote(promote(four, "b", "r3"), "c", "r3");
+        expect(() => setMemberTitle(ranked, four, "a", "b", "officer")).toThrow(
+            expect.objectContaining({ code: "RANK_TOO_LOW" })
+        );
+        const titled = setMemberTitle(ranked, officers, "a", "b", "officer");
+        expect(titled.members.find((m) => m.colonyId === "b")?.titleId).toBe("officer");
+        expect(() => setMemberTitle(ranked, titled, "a", "c", "officer")).toThrow(
+            expect.objectContaining({ code: "TITLE_FULL" })
+        );
+        expect(() => setMemberTitle(ranked, titled, "b", "c", "officer")).toThrow(denied);
+        expect(() => setMemberTitle(ranked, titled, "a", "c", "nope")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_TITLE" })
+        );
+
+        // Taking the title away, or demoting below its minimum rank, frees the seat.
+        const cleared = setMemberTitle(ranked, titled, "a", "b", null);
+        expect(setMemberTitle(ranked, cleared, "a", "c", "officer").members).toHaveLength(4);
+        const demoted = promote(titled, "b", "r1");
+        expect(demoted.members.find((m) => m.colonyId === "b")?.titleId).toBeNull();
+    });
+
+    it("hands a leaving leader's seat to the highest rank, then the longest-standing", () => {
+        const promoted = promote(promote(four, "d", "r3"), "c", "r3");
+        const after = leaveAlliance(ranked, promoted, "a")!;
+        expect(after.leaderColonyId).toBe("c");
+        expect(rankOf(after, "c")).toBeNull();
+        expect(leaveAlliance(ranked, four, "a")!.leaderColonyId).toBe("b");
+    });
+
+    it("hands the lead over by choice, swapping ranks", () => {
+        const titled = setMemberTitle(ranked, promote(four, "c", "r3"), "a", "c", "officer");
+        const handed = transferLeadership(titled, "a", "c");
+        expect(handed.leaderColonyId).toBe("c");
+        expect(handed.members.map((m) => [m.rankId, m.titleId])).toEqual([
+            ["r3", null],
+            ["r1", null],
+            [null, null],
+            ["r1", null],
+        ]);
+        expect(() => transferLeadership(handed, "a", "b")).toThrow(denied);
+        expect(() => transferLeadership(handed, "c", "c")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+        expect(() => transferLeadership(handed, "c", "z")).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_MEMBER" })
+        );
+    });
+
+    it("lets only the leader set a description, up to the length cap", () => {
+        const longest = "x".repeat(MAX_ALLIANCE_DESCRIPTION_LENGTH);
+        expect(four.description).toBe("");
+        expect(setDescription(four, "a", longest).description).toBe(longest);
+        expect(() => setDescription(four, "a", `${longest}x`)).toThrow(
+            expect.objectContaining({ code: "DESCRIPTION_TOO_LONG" })
+        );
+        expect(() => setDescription(four, "b", "hi")).toThrow(denied);
+    });
+
+    it("frees a leaving member's rank, and a rejoin starts at the lowest", () => {
+        const promoted = promote(four, "b", "r2");
+        const rejoined = joinAlliance(ranked, leaveAlliance(ranked, promoted, "b")!, "b", at(9));
+        expect(rankOf(rejoined, "b")).toBe("r1");
+        expect(rankOf(promote(rejoined, "c", "r2"), "c")).toBe("r2");
     });
 });

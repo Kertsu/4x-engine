@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import { defineErrors } from "../shared/domain-error.js";
 import type {
+    ALLIANCE_PERMISSIONS,
+    AllianceRankSchema,
+    AllianceTitleSchema,
     BuildingLevelSchema,
     EncounterLevelSchema,
     GrantsSchema,
@@ -44,6 +47,8 @@ export const ContentPackSchema = z
         colony: ColonySettingsSchema.default({
             grants: { marches: 1, ...QUEUE_DEFAULTS },
             heal: DEFAULT_HEAL,
+            allianceRanks: [],
+            allianceTitles: [],
         }),
         map: MapDefSchema.default(DEFAULT_MAP),
     })
@@ -66,6 +71,9 @@ export type Grants = {
     researchQueues: number;
     shield: number;
 };
+export type AllianceRank = z.infer<typeof AllianceRankSchema>;
+export type AllianceTitle = z.infer<typeof AllianceTitleSchema>;
+export type AlliancePermission = (typeof ALLIANCE_PERMISSIONS)[number];
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
