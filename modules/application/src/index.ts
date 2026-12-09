@@ -407,7 +407,9 @@ export class StartMarch {
             }
             // Settled to now only to see whether it is shielded; not saved.
             const target = await settleWith(this.d.pack, sources(r), found, now, "returns");
-            const next = startAttack(this.d.pack, settled, { id, target }, army, now);
+            const mine = await r.alliances.allianceOf(c.id);
+            const allied = mine !== null && mine === (await r.alliances.allianceOf(target.id));
+            const next = startAttack(this.d.pack, settled, { id, target, allied }, army, now);
             // Recorded on the defender before it can land, so every later settle of it lands it.
             await r.attacks.add(target.id, attackOf(this.d.pack, next, next.marches.at(-1)!));
             await r.colonies.update(next);

@@ -288,6 +288,16 @@ const shield = async (id: string, s: number) =>
         useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
     );
 
+describe("alliances", () => {
+    it("refuses an attack on an ally", () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        expect(() =>
+            startAttack(pack, get("a"), { id: "x", target: get("b"), allied: true }, {}, t0)
+        ).toThrow(expect.objectContaining({ code: "ALLIED_TARGET" }));
+    });
+});
+
 describe("shields", () => {
     it("refuses an attack on a shielded colony", async () => {
         colony("a", 0, { "unit-a": 2 });
