@@ -7,4 +7,5 @@ export const AllianceErrors = defineErrors({
     NOT_LEADER: "conflict",
     UNKNOWN_ALLIANCE: "not_found",
     UNKNOWN_MEMBER: "invalid",
+    UNKNOWN_REQUEST: "not_found",
 });

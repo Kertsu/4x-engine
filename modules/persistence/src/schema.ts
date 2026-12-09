@@ -198,6 +198,19 @@ export const alliances = pgTable("alliances", {
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
+/** A colony's one pending request to join an alliance (see JoinRequest). */
+export const allianceJoinRequests = pgTable(
+    "alliance_join_requests",
+    {
+        colonyId: uuid("colony_id")
+            .primaryKey()
+            .references(() => colonies.id),
+        allianceId: uuid("alliance_id").notNull(),
+        requestedAt: timestamp("requested_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [index("alliance_join_requests_alliance_id_idx").on(t.allianceId)]
+);
+
 /**
  * Every stint of a colony in an alliance, kept after it ends: node replays ask who was allied at
  * each arrival. `left_at` is null while the colony is still a member, and at most one such row

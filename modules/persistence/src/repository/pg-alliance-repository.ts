@@ -3,6 +3,7 @@ import {
     type Alliance,
     type AllianceMember,
     type AllianceRepository,
+    type JoinRequest,
     type Membership,
 } from "@4x-engine/core";
 import { and, asc, eq, inArray, isNull, lt, notInArray } from "drizzle-orm";
@@ -80,7 +81,48 @@ export class PgAllianceRepository implements AllianceRepository {
 
     async remove(id: string, at: Date): Promise<void> {
         await this.endStints(id, at);
+        await this.db
+            .delete(schema.allianceJoinRequests)
+            .where(eq(schema.allianceJoinRequests.allianceId, id));
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
+    }
+
+    async saveRequest(request: JoinRequest): Promise<void> {
+        const { allianceId, requestedAt } = request;
+
+        await this.db.insert(schema.allianceJoinRequests).values(request).onConflictDoUpdate({
+            target: schema.allianceJoinRequests.colonyId,
+            set: { allianceId, requestedAt },
+        });
+    }
+
+    async findRequest(colonyId: string): Promise<JoinRequest | null> {
+        const [row] = await this.db
+            .select()
+            .from(schema.allianceJoinRequests)
+            .where(eq(schema.allianceJoinRequests.colonyId, colonyId));
+
+        return row ?? null;
+    }
+
+    requestsTo(allianceId: string): Promise<JoinRequest[]> {
+        const requests = schema.allianceJoinRequests;
+
+        return this.db
+            .select()
+            .from(requests)
+            .where(eq(requests.allianceId, allianceId))
+            .orderBy(asc(requests.requestedAt), asc(requests.colonyId));
+    }
+
+    async deleteRequest(colonyId: string): Promise<boolean> {
+        const requests = schema.allianceJoinRequests;
+        const removed = await this.db
+            .delete(requests)
+            .where(eq(requests.colonyId, colonyId))
+            .returning({ colonyId: requests.colonyId });
+
+        return removed.length > 0;
     }
 
     async memberships(colonyIds: string[]): Promise<Membership[]> {
@@ -126,7 +168,8 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     /**
-     * Starts a stint for each member.
+     * Starts a stint for each member and deletes their requests: a member asks no alliance to
+     * join.
      *
      * Throws `ALREADY_IN_ALLIANCE` when a member already has an open stint, which breaks the
      * unique index on open stints.
@@ -146,6 +189,14 @@ export class PgAllianceRepository implements AllianceRepository {
             }
             throw error;
         }
+
+        const requests = schema.allianceJoinRequests;
+        await this.db.delete(requests).where(
+            inArray(
+                requests.colonyId,
+                members.map((member) => member.colonyId)
+            )
+        );
     }
 
     /** Ends the alliance's open stints at `at`, except those of the colonies in `keepColonyIds`. */

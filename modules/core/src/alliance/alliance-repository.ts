@@ -1,8 +1,9 @@
-import type { Alliance, Membership } from "./alliance.js";
+import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
 /**
- * Alliances and their membership history. A colony is a member of at most one alliance at a time;
- * every stint is kept with its dates (see Membership) until pruned.
+ * Alliances, their membership history and the requests to join them. A colony is a member of at
+ * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
+ * Starting a stint deletes the colony's request, and disbanding deletes the alliance's.
  */
 export type AllianceRepository = {
     /** Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance. */
@@ -19,6 +20,13 @@ export type AllianceRepository = {
     update(alliance: Alliance, at: Date): Promise<void>;
     /** Disbands: ends every stint at `at` and deletes the alliance. */
     remove(id: string, at: Date): Promise<void>;
+    /** Saves the colony's request, replacing any it had. */
+    saveRequest(request: JoinRequest): Promise<void>;
+    findRequest(colonyId: string): Promise<JoinRequest | null>;
+    /** Requests to join the alliance, oldest first. */
+    requestsTo(allianceId: string): Promise<JoinRequest[]>;
+    /** Deletes the colony's request; returns whether it had one. */
+    deleteRequest(colonyId: string): Promise<boolean>;
     /** Every stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Deletes stints that ended before `before`; returns how many. */

@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
+    approveRequest,
     createAlliance,
-    joinAlliance,
     kickMember,
     leaveAlliance,
+    requireRequestTo,
     type Alliance,
     type Clock,
     type ContentPack,
@@ -14,10 +15,17 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony } from "../colony/colony-settlement.js";
-import { toAllianceView, type AllianceView, type MembershipView } from "./alliance-view.js";
+import {
+    toAllianceView,
+    toJoinRequestView,
+    type AllianceView,
+    type JoinRequestsView,
+    type JoinRequestView,
+    type MembershipView,
+} from "./alliance-view.js";
 
 /**
- * Responsible for alliances: founding, joining, leaving and kicking. Membership changes are dated
+ * Responsible for alliances: founding, requests to join, leaving and kicking. Membership changes are dated
  * `now`, so replays of earlier arrivals keep the alliances they saw.
  *
  * Every operation on a colony throws `NOT_FOUND` for a colony the account doesn't own.
@@ -46,8 +54,12 @@ export class AllianceService {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const allianceId = await repositories.alliances.allianceOf(ownedId);
             const alliance = allianceId ? await repositories.alliances.findById(allianceId) : null;
+            const request = await repositories.alliances.findRequest(ownedId);
 
-            return { alliance: alliance && toAllianceView(alliance) };
+            return {
+                alliance: alliance && toAllianceView(alliance),
+                request: request && toJoinRequestView(request),
+            };
         });
     }
 
@@ -67,26 +79,102 @@ export class AllianceService {
     }
 
     /**
-     * Joins an alliance, under its lock so two joins can't pass the size cap together.
+     * Asks to join an alliance, replacing the colony's earlier request if it has one.
      *
-     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, and `ALLIANCE_FULL`.
+     * Throws `UNKNOWN_ALLIANCE`, and `ALREADY_IN_ALLIANCE` for a colony in one.
      */
-    joinAlliance(accountId: string, colonyId: string, allianceId: string): Promise<AllianceView> {
+    requestToJoin(
+        accountId: string,
+        colonyId: string,
+        allianceId: string
+    ): Promise<JoinRequestView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            const alliance = await repositories.alliances.findByIdForUpdate(allianceId);
-            if (!alliance) {
+            if (!(await repositories.alliances.findById(allianceId))) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
 
+            const request = { colonyId: ownedId, allianceId, requestedAt: this.clock.now() };
+            await repositories.alliances.saveRequest(request);
+
+            return toJoinRequestView(request);
+        });
+    }
+
+    /** Withdraws the colony's request. Throws `UNKNOWN_REQUEST` if it has none. */
+    cancelRequest(accountId: string, colonyId: string): Promise<MembershipView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            if (!(await repositories.alliances.deleteRequest(ownedId))) {
+                throw AllianceErrors.UNKNOWN_REQUEST();
+            }
+
+            const allianceId = await repositories.alliances.allianceOf(ownedId);
+            const alliance = allianceId ? await repositories.alliances.findById(allianceId) : null;
+
+            return { alliance: alliance && toAllianceView(alliance), request: null };
+        });
+    }
+
+    /** Requests to join the colony's alliance. Throws `NOT_IN_ALLIANCE` for a colony in none. */
+    listRequests(accountId: string, colonyId: string): Promise<JoinRequestsView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const allianceId = await repositories.alliances.allianceOf(ownedId);
+            if (!allianceId) {
+                throw AllianceErrors.NOT_IN_ALLIANCE();
+            }
+
+            return { requests: await this.requestViews(repositories, allianceId) };
+        });
+    }
+
+    /**
+     * The leader admits a colony that asked to join, under the alliance's lock so two approvals
+     * can't pass the size cap together. A full alliance keeps the request.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_LEADER`, `UNKNOWN_REQUEST` and `ALLIANCE_FULL`.
+     */
+    approveRequest(
+        accountId: string,
+        colonyId: string,
+        requesterColonyId: string
+    ): Promise<AllianceView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const request = await repositories.alliances.findRequest(requesterColonyId);
+
             const now = this.clock.now();
-            const joined = joinAlliance(this.pack, alliance, ownedId, now);
+            const joined = approveRequest(this.pack, alliance, ownedId, request, now);
             await repositories.alliances.update(joined, now);
 
             return toAllianceView(joined);
+        });
+    }
+
+    /**
+     * The leader turns down a colony's request; returns the requests left.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_LEADER` and `UNKNOWN_REQUEST`.
+     */
+    rejectRequest(
+        accountId: string,
+        colonyId: string,
+        requesterColonyId: string
+    ): Promise<JoinRequestsView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const request = await repositories.alliances.findRequest(requesterColonyId);
+            requireRequestTo(alliance, ownedId, request);
+
+            await repositories.alliances.deleteRequest(requesterColonyId);
+
+            return { requests: await this.requestViews(repositories, alliance.id) };
         });
     }
 
@@ -108,7 +196,7 @@ export class AllianceService {
                 await repositories.alliances.remove(alliance.id, now);
             }
 
-            return { alliance: null };
+            return { alliance: null, request: null };
         });
     }
 
@@ -127,6 +215,13 @@ export class AllianceService {
 
             return toAllianceView(remaining);
         });
+    }
+
+    private async requestViews(
+        repositories: Repositories,
+        allianceId: string
+    ): Promise<JoinRequestView[]> {
+        return (await repositories.alliances.requestsTo(allianceId)).map(toJoinRequestView);
     }
 
     private async ownedColonyId(
