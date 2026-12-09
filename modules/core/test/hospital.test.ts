@@ -14,6 +14,8 @@ import {
     settleWith,
     startAttack,
     startGather,
+    startHeal,
+    DomainError,
     startMarch,
     type Army,
     type Colony,
@@ -53,6 +55,18 @@ const colony = (pack: ReturnType<typeof packWith>, id: string, y: number, units:
     position: { x: 10, y },
     units,
 });
+
+const code = (fn: () => unknown) => {
+    try {
+        fn();
+    } catch (e) {
+        if (e instanceof DomainError) {
+            return e.code;
+        }
+        throw e;
+    }
+    return undefined;
+};
 
 describe("hospitals", () => {
     it("sums every building's capacity and caps the percent at 100", () => {
@@ -174,5 +188,63 @@ describe("hospitals", () => {
             t0
         );
         expect(settle(pack, sent, at(1000)).wounded).toEqual({});
+    });
+});
+
+describe("healing", () => {
+    const pack = packWith(10, 100);
+    const hurt = (wounded: Army): Colony => ({ ...colony(pack, "c1", 4, {}), wounded });
+
+    it("costs half of trainCost and trainSeconds by default, and returns the units lazily", () => {
+        const def = pack.units.find((u) => u.id === "unit-a")!;
+        const c = hurt({ "unit-a": 3 });
+        const healing = startHeal(pack, c, "unit-a", 2, t0);
+        expect(healing.wounded).toEqual({ "unit-a": 1 });
+        for (const [rid, n] of Object.entries(def.trainCost)) {
+            expect(healing.resources[rid]).toBe(c.resources[rid] - Math.ceil(n * 2 * 0.5));
+        }
+        const seconds = Math.ceil(def.trainSeconds * 2 * 0.5);
+        expect(healing.healQueue).toEqual([
+            { unitId: "unit-a", count: 2, startedAt: t0, endsAt: at(seconds) },
+        ]);
+        expect(settle(pack, healing, at(seconds - 1)).units).toEqual({});
+        const done = settle(pack, healing, at(seconds));
+        expect(done.units).toEqual({ "unit-a": 2 });
+        expect(done.healQueue).toEqual([]);
+    });
+
+    it("keeps healing units in the hospital until they are done", () => {
+        const small = packWith(3, 100);
+        const army = { "unit-a": 6 };
+        const job = { unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
+        const c = { ...colony(small, "c1", 4, army), healQueue: [job] };
+        const sent = startMarch(small, c, { id: "m1", spawnId: "spawn-2" }, army, t0);
+        // The march's losses find the hospital full of healing units, so they all die.
+        expect(settle(small, sent, at(1000)).wounded).toEqual({});
+    });
+
+    it("refuses a second job, too few wounded and bad input", () => {
+        const c = hurt({ "unit-a": 2 });
+        expect(code(() => startHeal(pack, c, "unit-a", 3, t0))).toBe("INSUFFICIENT_WOUNDED");
+        expect(code(() => startHeal(pack, c, "nope", 1, t0))).toBe("UNKNOWN_UNIT");
+        expect(code(() => startHeal(pack, c, "unit-a", 0, t0))).toBe("INVALID_COUNT");
+        const busy = startHeal(pack, c, "unit-a", 1, t0);
+        expect(code(() => startHeal(pack, busy, "unit-a", 1, t0))).toBe("HEAL_BUSY");
+    });
+
+    it("uses the pack's percents", () => {
+        const free = parseContentPack({
+            resources: load("resources.json"),
+            buildings: load("buildings.json"),
+            units: load("units.json"),
+            colony: { heal: { costPercent: 0, timePercent: 0 } },
+        });
+        const c = {
+            ...foundColony(free, { id: "c1", accountId: "a1" }, t0),
+            wounded: { "unit-a": 4 },
+        };
+        const healed = settle(free, startHeal(free, c, "unit-a", 4, t0), t0);
+        expect(healed.units).toEqual({ "unit-a": 4 });
+        expect(healed.resources).toEqual(c.resources);
     });
 });

@@ -152,6 +152,14 @@ export function buildApi(services: Services, opts: { logger?: boolean } = {}): F
             );
     });
 
+    app.post("/colonies/:colonyId/heal", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { unitId, count } = StartTrainingBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.startHeal.execute(await accountOf(req), colonyId, unitId, count));
+    });
+
     app.post("/colonies/:colonyId/marches", async (req, reply) => {
         const { colonyId } = ColonyParams.parse(req.params);
         const { army, ...to } = StartMarchBody.parse(req.body);

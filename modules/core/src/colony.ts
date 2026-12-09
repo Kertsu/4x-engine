@@ -48,6 +48,11 @@ export const TrainingErrors = defineErrors({
     TRAINING_CAPACITY_EXCEEDED: "conflict",
 });
 
+export const HealErrors = defineErrors({
+    HEAL_BUSY: "conflict",
+    INSUFFICIENT_WOUNDED: "conflict",
+});
+
 export const ResearchErrors = defineErrors({
     UNKNOWN_RESEARCH: "invalid",
     RESEARCH_BUSY: "conflict",
@@ -181,6 +186,8 @@ export type Colony = {
     units: Record<string, number>;
     /** Units wounded in combat, in the colony's hospital (see hospitalFor). */
     wounded: Record<string, number>;
+    /** At most one heal job; its units still take hospital room until it ends. */
+    healQueue: TrainingJob[];
     trainingQueue: TrainingJob[];
     /** Finished research levels by research id. */
     research: Record<string, number>;
@@ -217,6 +224,7 @@ export function foundColony(
         buildQueue: [],
         units: {},
         wounded: {},
+        healQueue: [],
         trainingQueue: [],
         research: {},
         researchQueue: [],
@@ -526,9 +534,10 @@ export function hospitalFor(pack: ContentPack, buildings: Record<string, number>
     return { capacity, woundedPercent: Math.min(100, woundedPercent) };
 }
 
-/** Units taking hospital room. */
-export function hospitalUsed(c: Pick<Colony, "wounded">): number {
-    return Object.values(c.wounded).reduce((x, y) => x + y, 0);
+/** Units taking hospital room: the wounded plus those being healed. */
+export function hospitalUsed(c: Pick<Colony, "wounded" | "healQueue">): number {
+    const wounded = Object.values(c.wounded).reduce((x, y) => x + y, 0);
+    return wounded + c.healQueue.reduce((x, j) => x + j.count, 0);
 }
 
 /**
@@ -740,6 +749,16 @@ function dueCompletions(
             }),
         });
     }
+    for (const heal of c.healQueue.filter((j) => j.endsAt <= now)) {
+        due.push({
+            at: heal.endsAt,
+            apply: (x) => ({
+                ...x,
+                units: { ...x.units, [heal.unitId]: (x.units[heal.unitId] ?? 0) + heal.count },
+                healQueue: x.healQueue.filter((j) => j !== heal),
+            }),
+        });
+    }
     // Finished research files no report: it shows on the colony instead.
     for (const job of c.researchQueue.filter((j) => j.endsAt <= now)) {
         due.push({
@@ -948,6 +967,50 @@ export function startTraining(
                 startedAt: now,
                 endsAt: new Date(now.getTime() + count * def.trainSeconds * 1000),
             },
+        ],
+    };
+}
+
+/**
+ * Starts healing `count` wounded units of one kind on a settled colony. It costs the pack's
+ * `heal.costPercent` of their trainCost, rounded up, and takes `heal.timePercent` of their
+ * trainSeconds, rounded up; one heal job runs at a time. They rejoin the colony when it ends.
+ */
+export function startHeal(
+    pack: ContentPack,
+    colony: Colony,
+    unitId: string,
+    count: number,
+    now: Date
+): Colony {
+    const c = settle(pack, colony, now);
+    const def = pack.units.find((u) => u.id === unitId);
+    if (!def) {
+        throw TrainingErrors.UNKNOWN_UNIT(`unknown unit "${unitId}"`);
+    }
+    if (!Number.isInteger(count) || count < 1) {
+        throw TrainingErrors.INVALID_COUNT();
+    }
+    if (c.healQueue.length > 0) {
+        throw HealErrors.HEAL_BUSY();
+    }
+    if ((c.wounded[unitId] ?? 0) < count) {
+        throw HealErrors.INSUFFICIENT_WOUNDED(`only ${c.wounded[unitId] ?? 0} ${unitId} wounded`);
+    }
+    const { costPercent, timePercent } = pack.colony.heal;
+    const cost = mapValues(def.trainCost, (n) => Math.ceil((n * count * costPercent) / 100));
+    const seconds = Math.ceil((def.trainSeconds * count * timePercent) / 100);
+    const left = c.wounded[unitId] - count;
+    const wounded = { ...c.wounded, [unitId]: left };
+    if (left === 0) {
+        delete wounded[unitId];
+    }
+    return {
+        ...c,
+        resources: deduct(c.resources, cost),
+        wounded,
+        healQueue: [
+            { unitId, count, startedAt: now, endsAt: new Date(now.getTime() + seconds * 1000) },
         ],
     };
 }
