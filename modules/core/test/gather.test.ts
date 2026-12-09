@@ -59,14 +59,14 @@ describe("gathering", () => {
         const m = a.marches[0];
         expect(m.arrivesAt).toEqual(at(60));
         // Capacity 200 at 1 per second: leaves at 260, home at 320.
-        const mid = settle(pack, a, at(100), [], new Map(), rows(a));
+        const mid = settle(pack, a, at(100), { nodeArrivals: rows(a) });
         expect(marchPhase(mid.marches[0], at(100))).toBe("gathering");
         expect(mid.marches[0].result).toBeNull();
         expect(mid.marches[0].returnsAt).toEqual(at(320));
         // Without node arrivals, a settle leaves a gathering march as it is.
         expect(settle(pack, mid, at(100)).marches[0]).toEqual(mid.marches[0]);
 
-        const home = settle(pack, a, at(320), [], new Map(), rows(a));
+        const home = settle(pack, a, at(320), { nodeArrivals: rows(a) });
         expect(home.marches[0]).toMatchObject({
             result: { outcome: "gathered", gathered: { beta: 200 }, losses: {} },
             returnsAt: at(320),
@@ -131,7 +131,7 @@ describe("gathering", () => {
         });
         expect(s.occupant?.marchId).toBe(strong.marches[0].id);
         // A win leaves no defender standing, so a has no survivors to carry its 40 home.
-        const aHome = settle(pack, a, at(160), [], new Map(), rows(a, strong));
+        const aHome = settle(pack, a, at(160), { nodeArrivals: rows(a, strong) });
         expect(aHome.marches[0].returned).toBe(true);
         expect(beta(aHome)).toBe(beta(a));
 
@@ -144,7 +144,7 @@ describe("gathering", () => {
         // a keeps the 40 it had and fills up with its survivors.
         const kept = s2.visits.get(a.marches[0].id)!.result;
         expect(kept).toMatchObject({ outcome: "gathered" });
-        const bHome = settle(pack, weak, at(160), [], new Map(), rows(a, weak));
+        const bHome = settle(pack, weak, at(160), { nodeArrivals: rows(a, weak) });
         expect(bHome.units).toEqual({ "unit-a": 0 });
         expect(bHome.reports[0].type).toBe("march.fought");
     });
@@ -155,7 +155,7 @@ describe("gathering", () => {
         const strong = gather(colony("c", { "unit-a": 10 }), { "unit-a": 10 }, at(100), "s1");
         // weak loses at 100; strong wins at 160, when a carries 100 it can no longer carry.
         const all = rows(a, weak, strong);
-        const mid = settle(pack, a, at(120), [], new Map(), all);
+        const mid = settle(pack, a, at(120), { nodeArrivals: all });
         expect(mid.reports).toEqual([
             expect.objectContaining({
                 id: "w1",
@@ -172,9 +172,9 @@ describe("gathering", () => {
         ]);
         // Read and settled again while still gathering: the report isn't filed twice or reset.
         const read = { ...mid, reports: mid.reports.map((r) => ({ ...r, read: true })) };
-        expect(settle(pack, read, at(130), [], new Map(), all).reports).toEqual(read.reports);
+        expect(settle(pack, read, at(130), { nodeArrivals: all }).reports).toEqual(read.reports);
 
-        const end = settle(pack, read, at(400), [], new Map(), all);
+        const end = settle(pack, read, at(400), { nodeArrivals: all });
         expect(end.reports.map((r) => [r.id, r.type])).toEqual([
             ["w1", "march.attacked"],
             ["s1", "march.attacked"],
@@ -185,10 +185,10 @@ describe("gathering", () => {
             payload: { attackerColonyId: "c", result: { winner: "attacker" }, lost: { beta: 100 } },
         });
         // Whichever colony is read first, and in whichever row order, a ends the same.
-        const fresh = settle(pack, a, at(400), [], new Map(), all.toReversed());
+        const fresh = settle(pack, a, at(400), { nodeArrivals: all.toReversed() });
         expect(fresh.reports.map((r) => r.payload)).toEqual(end.reports.map((r) => r.payload));
-        expect(settle(pack, strong, at(400), [], new Map(), all).marches).toEqual(
-            settle(pack, strong, at(400), [], new Map(), all.toReversed()).marches
+        expect(settle(pack, strong, at(400), { nodeArrivals: all }).marches).toEqual(
+            settle(pack, strong, at(400), { nodeArrivals: all.toReversed() }).marches
         );
     });
 
@@ -208,13 +208,13 @@ describe("gathering", () => {
         const now = at(2000);
         // Each colony is settled on its own, with the rows in either order.
         const aFirst = [
-            settle(pack, a, now, [], new Map(), all),
-            settle(pack, b, now, [], new Map(), all),
+            settle(pack, a, now, { nodeArrivals: all }),
+            settle(pack, b, now, { nodeArrivals: all }),
         ];
         const rev = all.toReversed();
         const bFirst = [
-            settle(pack, b, now, [], new Map(), rev),
-            settle(pack, a, now, [], new Map(), rev),
+            settle(pack, b, now, { nodeArrivals: rev }),
+            settle(pack, a, now, { nodeArrivals: rev }),
         ];
         expect(aFirst[0].marches).toEqual(bFirst[1].marches);
         expect(aFirst[1].marches).toEqual(bFirst[0].marches);
@@ -227,7 +227,7 @@ describe("gathering", () => {
 
     it("recalls a gathering march home with what it has so far", () => {
         const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const mid = settle(pack, a, at(100), [], new Map(), rows(a));
+        const mid = settle(pack, a, at(100), { nodeArrivals: rows(a) });
         const back = recallMarch(pack, mid, a.marches[0].id, at(100), "walk", rows(a));
         expect(back.marches[0]).toMatchObject({
             result: { outcome: "gathered", gathered: { beta: 40 } },
@@ -237,7 +237,7 @@ describe("gathering", () => {
         const s = replayNode(pack, "node-1", rows(back), at(120));
         expect(s.occupant).toBeNull();
         expect(s.left).toBe(260);
-        const home = settle(pack, back, at(160), [], new Map(), rows(back));
+        const home = settle(pack, back, at(160), { nodeArrivals: rows(back) });
         expect(beta(home)).toBe(beta(a) + 40);
         // An outbound node march walks back like any other.
         const out = recallMarch(pack, a, a.marches[0].id, at(30), "walk");
@@ -256,10 +256,10 @@ const stint = (colonyId: string, allianceId: string, from: number, to: number | 
 const settledBothWays = (cs: Colony[], history: Membership[], now: Date) => {
     const all = rows(...cs);
     const allied = alliedBy(history);
-    const forward = cs.map((c) => settle(pack, c, now, [], new Map(), all, allied));
+    const forward = cs.map((c) => settle(pack, c, now, { nodeArrivals: all, allied }));
     const backward = cs
         .toReversed()
-        .map((c) => settle(pack, c, now, [], new Map(), all.toReversed(), allied))
+        .map((c) => settle(pack, c, now, { nodeArrivals: all.toReversed(), allied }))
         .toReversed();
     expect(backward).toEqual(forward);
     return forward;

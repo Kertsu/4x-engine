@@ -1,0 +1,55 @@
+import type { ContentPack, GrantSource, Grants } from "../content/content-pack.js";
+import { perkGrants } from "../item/perk.js";
+import { currentResearchLevels } from "../research/research.js";
+import { roleOf, type HasRole } from "../role/role.js";
+import type { Colony } from "./colony.js";
+import { currentBuildingLevels } from "./economy.js";
+
+/** Sums grant sources. `marchSize` stays null (no cap) unless some source sets it. */
+export function sumGrants(sources: GrantSource[]): Grants {
+    const total: Grants = {
+        marches: 0,
+        marchSize: null,
+        buildQueues: 0,
+        trainingQueues: 0,
+        researchQueues: 0,
+        shield: 0,
+    };
+
+    for (const source of sources) {
+        total.marches += source.marches ?? 0;
+        total.buildQueues += source.buildQueues ?? 0;
+        total.trainingQueues += source.trainingQueues ?? 0;
+        total.researchQueues += source.researchQueues ?? 0;
+        total.shield += source.shield ?? 0;
+        if (source.marchSize !== undefined) {
+            total.marchSize = (total.marchSize ?? 0) + source.marchSize;
+        }
+    }
+
+    return total;
+}
+
+/**
+ * What the colony's settings, current building levels and finished research grant, summed. Like
+ * `storage`, a building or research counts only its current level's grants. `extra` takes any
+ * other source (a perk, an item) that the caller has found active; the engine just adds it.
+ */
+export function grantsFor(
+    pack: ContentPack,
+    colony: Pick<Colony, "buildings" | "research"> & HasRole,
+    extra: GrantSource[] = []
+): Grants {
+    return sumGrants([
+        pack.colony.grants,
+        roleOf(pack, colony)?.grants ?? {},
+        ...currentBuildingLevels(pack, colony.buildings).map((level) => level.grants),
+        ...currentResearchLevels(pack, colony.research).map((level) => level.grants),
+        ...extra,
+    ]);
+}
+
+/** Grants from every source, with the perks active at `now`. */
+export function grantsAt(pack: ContentPack, colony: Colony, now: Date): Grants {
+    return grantsFor(pack, colony, perkGrants(pack, colony, now));
+}

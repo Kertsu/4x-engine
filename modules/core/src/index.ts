@@ -1,10 +1,98 @@
-export * from "./errors.js";
-export * from "./content.js";
-export * from "./colony.js";
-export * from "./combat.js";
-export * from "./map.js";
-export * from "./ports.js";
-export * from "./items.js";
-export * from "./attack.js";
-export * from "./gather.js";
-export * from "./alliance.js";
+// The public surface of core, by feature. Files only used inside core are left out.
+
+export * from "./shared/amounts.js";
+export * from "./shared/domain-error.js";
+export * from "./shared/percent.js";
+export * from "./shared/time.js";
+
+export {
+    BuildingDefSchema,
+    BuildingLevelSchema,
+    ColonySettingsSchema,
+    CombatModifierSchema,
+    EncounterDefSchema,
+    EncounterLevelSchema,
+    GrantsSchema,
+    ItemDefSchema,
+    ItemEffectSchema,
+    MapDefSchema,
+    NodeDefSchema,
+    ResearchDefSchema,
+    ResearchLevelSchema,
+    ResourceDefSchema,
+    RoleDefSchema,
+    RoleEffectSchema,
+    SpawnDefSchema,
+    UnitDefSchema,
+} from "./content/content-schemas.js";
+export * from "./content/content-pack.js";
+
+export * from "./port/authenticator.js";
+export * from "./port/clock.js";
+export * from "./port/unit-of-work.js";
+
+export * from "./account/account.js";
+export * from "./account/account-repository.js";
+
+export * from "./colony/colony.js";
+export * from "./colony/colony-errors.js";
+export * from "./colony/colony-repository.js";
+export * from "./colony/economy.js";
+export * from "./colony/grants.js";
+export * from "./colony/inventory.js";
+export * from "./colony/modifiers.js";
+export * from "./colony/requirements.js";
+
+export * from "./settle/settle.js";
+export * from "./settle/settle-with.js";
+
+export * from "./building/building-commands.js";
+
+export * from "./training/training-errors.js";
+export * from "./training/training-commands.js";
+
+export * from "./hospital/hospital.js";
+export * from "./hospital/hospital-errors.js";
+export * from "./hospital/hospital-commands.js";
+
+export * from "./research/research.js";
+export * from "./research/research-errors.js";
+export * from "./research/research-commands.js";
+
+export * from "./role/role.js";
+export * from "./role/role-errors.js";
+export * from "./role/role-commands.js";
+
+export * from "./item/item-errors.js";
+export * from "./item/perk.js";
+export * from "./item/item-commands.js";
+
+export * from "./combat/army.js";
+export * from "./combat/combat.js";
+export * from "./combat/combat-errors.js";
+
+export * from "./garrison/garrison.js";
+export * from "./garrison/garrison-errors.js";
+export * from "./garrison/garrison-commands.js";
+
+export * from "./map/placement.js";
+export * from "./map/spawn.js";
+export * from "./map/spawn-repository.js";
+export * from "./map/tile.js";
+
+export * from "./march/march.js";
+export * from "./march/march-result.js";
+export * from "./march/march-commands.js";
+
+export * from "./gather/node.js";
+export * from "./gather/node-repository.js";
+
+export * from "./attack/incoming-attack.js";
+export * from "./attack/attack-repository.js";
+
+export * from "./report/report.js";
+export * from "./report/report-commands.js";
+
+export * from "./alliance/alliance.js";
+export * from "./alliance/alliance-errors.js";
+export * from "./alliance/alliance-repository.js";

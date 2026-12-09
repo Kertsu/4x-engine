@@ -1,0 +1,16 @@
+export const MS_PER_SECOND = 1000;
+export const SECONDS_PER_HOUR = 3600;
+export const MS_PER_HOUR = SECONDS_PER_HOUR * MS_PER_SECOND;
+
+export function addSeconds(date: Date, seconds: number): Date {
+    return new Date(date.getTime() + seconds * MS_PER_SECOND);
+}
+
+export function addMilliseconds(date: Date, milliseconds: number): Date {
+    return new Date(date.getTime() + milliseconds);
+}
+
+/** Orders dates oldest first, for `toSorted`. */
+export function compareDates(left: Date, right: Date): number {
+    return left.getTime() - right.getTime();
+}

@@ -1,0 +1,36 @@
+import type { Tile } from "../map/tile.js";
+import type { Colony } from "./colony.js";
+
+/** Which arrival rows a march without a result still holds back from pruning. */
+export type ArrivalTarget = "spawn" | "node";
+
+export type ColonyPosition = Tile & { id: string };
+
+export type ColonyRepository = {
+    /**
+     * Fails with COLONY_LIMIT_REACHED if the account already has a colony, and with CONFLICT if
+     * another colony took the same tile at the same moment (the caller may retry).
+     */
+    insert(colony: Colony): Promise<void>;
+    /**
+     * Loads `incoming` with the attacks on the colony that have no stored result yet; `update`
+     * stores the result of each one a settle has landed.
+     */
+    findById(id: string): Promise<Colony | null>;
+    /** Like findById, but locks the row until the surrounding transaction ends. */
+    findByIdForUpdate(id: string): Promise<Colony | null>;
+    /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
+    update(colony: Colony): Promise<void>;
+    /** Every colony's id and tile. */
+    positions(): Promise<ColonyPosition[]>;
+    /**
+     * For each spawn (or node) that saved marches without a result target, the earliest of their
+     * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
+     */
+    pendingSince(target: ArrivalTarget): Promise<Map<string, Date>>;
+    /**
+     * Colonies whose saved state still waits on something that happened before `before`: a march
+     * without a result that arrived then, or an attack on it that landed then with no result.
+     */
+    staleIds(before: Date): Promise<string[]>;
+};

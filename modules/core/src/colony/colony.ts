@@ -1,0 +1,127 @@
+import type { IncomingAttack } from "../attack/incoming-attack.js";
+import type { Army } from "../combat/combat.js";
+import type { ContentPack } from "../content/content-pack.js";
+import { placeColony } from "../map/placement.js";
+import type { Tile } from "../map/tile.js";
+import type { March } from "../march/march.js";
+import type { Report } from "../report/report.js";
+import type { Amounts } from "../shared/amounts.js";
+
+/** A job that runs from `startedAt` and finishes at `endsAt`. */
+export type TimedJob = {
+    startedAt: Date;
+    endsAt: Date;
+};
+
+export type BuildJob = TimedJob & {
+    buildingId: string;
+    targetLevel: number;
+};
+
+/** Trains `count` units at once; they all arrive at endsAt. */
+export type TrainingJob = TimedJob & {
+    unitId: string;
+    count: number;
+};
+
+export type ResearchJob = TimedJob & {
+    researchId: string;
+    targetLevel: number;
+};
+
+/** A perk item in use: its effect counts while startedAt ≤ now < endsAt. */
+export type Perk = TimedJob & { itemId: string };
+
+/**
+ * One march slot's saved line-up. A slot with `defends` ticked puts its units, as far as they are
+ * at home, in the garrison that fights an attack on the colony.
+ */
+export type Formation = { army: Army; defends: boolean };
+
+/** Persisted colony snapshot. Resources are exact as of resourcesAt; everything later is derived. */
+export type Colony = {
+    id: string;
+    accountId: string;
+    /** The colony's anchor (top-left) tile, fixed when it is founded. See placeColony. */
+    position: Tile;
+    /** The role (account class) the colony picked, or null until it picks one. */
+    role: string | null;
+    resources: Amounts;
+    resourcesAt: Date;
+    buildings: Record<string, number>;
+    /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
+    buildQueue: BuildJob[];
+    units: Record<string, number>;
+    /** Units wounded in combat, in the colony's hospital (see hospitalFor). */
+    wounded: Record<string, number>;
+    /** At most one heal job; its units still take hospital room until it ends. */
+    healQueue: TrainingJob[];
+    trainingQueue: TrainingJob[];
+    /** Finished research levels by research id. */
+    research: Record<string, number>;
+    researchQueue: ResearchJob[];
+    /** Inventory: `{ itemId: count }`, never below 0. */
+    items: Record<string, number>;
+    /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
+    perks: Perk[];
+    /** Saved line-ups by slot; slots past the end are empty and don't defend. */
+    formations: Formation[];
+    /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
+    marches: March[];
+    /** The inbox, oldest first, at most KEPT_REPORTS. */
+    reports: Report[];
+    /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
+    incoming: IncomingAttack[];
+    version: number;
+};
+
+/**
+ * A new colony for the account, with the pack's starting resources and building levels, placed
+ * on a tile no colony in `occupied` holds (see placeColony).
+ */
+export function foundColony(
+    pack: ContentPack,
+    ids: { id: string; accountId: string },
+    now: Date,
+    occupied: Tile[] = []
+): Colony {
+    return {
+        ...ids,
+        position: placeColony(pack, ids.id, occupied),
+        role: null,
+        resources: Object.fromEntries(
+            pack.resources.map((resource) => [resource.id, resource.starting])
+        ),
+        resourcesAt: now,
+        buildings: Object.fromEntries(
+            pack.buildings.map((building) => [building.id, building.startingLevel])
+        ),
+        buildQueue: [],
+        units: {},
+        wounded: {},
+        healQueue: [],
+        trainingQueue: [],
+        research: {},
+        researchQueue: [],
+        items: {},
+        perks: [],
+        formations: [],
+        marches: [],
+        reports: [],
+        incoming: [],
+        version: 0,
+    };
+}
+
+/** The colony's march with this id; the caller knows it exists. */
+export function getMarch(colony: Colony, marchId: string): March {
+    return colony.marches.find((march) => march.id === marchId)!;
+}
+
+/** The colony with `march` in place of its march with the same id. */
+export function replaceMarch(colony: Colony, march: March): Colony {
+    return {
+        ...colony,
+        marches: colony.marches.map((existing) => (existing.id === march.id ? march : existing)),
+    };
+}

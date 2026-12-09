@@ -141,8 +141,8 @@ describe("pruning spawn arrivals", () => {
         const rows = () => rowsOf(a, b, c);
 
         // a and b save results for a1 and b1; c sends c1, then a sends a2.
-        a = settle(pack, a, at(200), rows());
-        b = settle(pack, b, at(200), rows());
+        a = settle(pack, a, at(200), { spawnArrivals: rows() });
+        b = settle(pack, b, at(200), { spawnArrivals: rows() });
         c = send(c, "c1", at(360));
         a = send(a, "a2", at(460));
         expect(a.marches.map((m) => m.result?.outcome ?? null)).toEqual(["fought", null]);
@@ -160,11 +160,13 @@ describe("pruning spawn arrivals", () => {
             [a, b, c],
             [c, b, a],
         ]) {
-            const full = order.map((x) => settle(pack, x, at(1000), all));
-            const pruned = order.map((x) => settle(pack, x, at(1000), kept));
+            const full = order.map((x) => settle(pack, x, at(1000), { spawnArrivals: all }));
+            const pruned = order.map((x) => settle(pack, x, at(1000), { spawnArrivals: kept }));
             expect(pruned).toEqual(full);
         }
-        expect(settle(pack, c, at(1000), kept).marches[0].result?.outcome).toBe("fought");
+        expect(settle(pack, c, at(1000), { spawnArrivals: kept }).marches[0].result?.outcome).toBe(
+            "fought"
+        );
     });
 });
 
@@ -287,7 +289,7 @@ describe("pruning node arrivals", () => {
         let a = gather(colony("a"), "a1", 3, at(0));
         let b = colony("b");
         let c = colony("c");
-        a = settle(pack, a, at(500), [], new Map(), nodeRowsOf(a, b, c));
+        a = settle(pack, a, at(500), { nodeArrivals: nodeRowsOf(a, b, c) });
         expect(a.marches[0].result).toMatchObject({ outcome: "gathered", gathered: { beta: 300 } });
         b = gather(b, "b1", 1, at(1000));
         c = gather(c, "c1", 2, at(1040));
@@ -300,8 +302,8 @@ describe("pruning node arrivals", () => {
             [a, b, c],
             [c, b, a],
         ]) {
-            const full = order.map((x) => settle(pack, x, at(2000), [], new Map(), all));
-            const pruned = order.map((x) => settle(pack, x, at(2000), [], new Map(), kept));
+            const full = order.map((x) => settle(pack, x, at(2000), { nodeArrivals: all }));
+            const pruned = order.map((x) => settle(pack, x, at(2000), { nodeArrivals: kept }));
             expect(pruned).toEqual(full);
         }
     });

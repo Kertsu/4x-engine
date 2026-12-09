@@ -1,0 +1,136 @@
+import { mapValues } from "es-toolkit";
+
+import type { Colony } from "../colony/colony.js";
+import { addCapped } from "../colony/economy.js";
+import { deductItems } from "../colony/inventory.js";
+import { isValidCount } from "../combat/army.js";
+import { CombatErrors } from "../combat/combat-errors.js";
+import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
+import { settle } from "../settle/settle.js";
+import { addSeconds, MS_PER_SECOND } from "../shared/time.js";
+import { ItemErrors } from "./item-errors.js";
+import { activePerks, perkEffectOf, type PerkEffect } from "./perk.js";
+
+export type QueueKind = "build" | "training" | "heal" | "research";
+
+/** A running job: its queue and its index in that queue, oldest first. */
+export type JobTarget = { queue: QueueKind; index: number };
+
+/**
+ * How many items to use at once (default 1; every one asked for is spent), and for a speed-up
+ * the running job it targets.
+ */
+export type UseItemOptions = { count?: number; target?: JobTarget };
+
+type SpeedupEffect = Extract<ItemEffect, { type: "speedup" }>;
+
+const QUEUE_FIELDS = {
+    build: "buildQueue",
+    training: "trainingQueue",
+    heal: "healQueue",
+    research: "researchQueue",
+} as const satisfies Record<QueueKind, keyof Colony>;
+
+/**
+ * Uses `count` of an item from a colony's inventory, settled to `now`, and applies its effect
+ * `count` times. A speed-up needs `target`, a running job in its queue, and ends it
+ * `count × seconds` sooner.
+ *
+ * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for a perk),
+ * `INSUFFICIENT_ITEMS`, and `INVALID_TARGET` for a speed-up without a running job to target.
+ */
+export function useItem(
+    pack: ContentPack,
+    colony: Colony,
+    itemId: string,
+    now: Date,
+    { count = 1, target }: UseItemOptions = {}
+): Colony {
+    const item = getItem(pack, itemId);
+
+    if (!isValidCount(count)) {
+        throw CombatErrors.INVALID_COUNT();
+    }
+    // Re-using a perk restarts it, so more than one at a time would only be wasted.
+    if (item.effect.type === "perk" && count > 1) {
+        throw CombatErrors.INVALID_COUNT("perks are used one at a time");
+    }
+
+    const settled = settle(pack, colony, now);
+    const spent = { ...settled, items: deductItems(settled.items, { [itemId]: 1 }, count) };
+    const effect = item.effect;
+
+    if (effect.type === "speedup") {
+        return settle(pack, speedUp(spent, effect, count, target, now), now);
+    }
+    if (effect.type === "perk") {
+        return startPerk(pack, spent, itemId, effect, now);
+    }
+
+    const amounts = mapValues(effect.amounts, (amount) => amount * count);
+    return { ...spent, resources: addCapped(pack, spent, amounts).resources };
+}
+
+/** Throws `UNKNOWN_ITEM` for an item the pack doesn't have. */
+function getItem(pack: ContentPack, itemId: string): ItemDef {
+    const item = pack.items.find((candidate) => candidate.id === itemId);
+
+    if (!item) {
+        throw ItemErrors.UNKNOWN_ITEM(`unknown item "${itemId}"`);
+    }
+
+    return item;
+}
+
+/**
+ * Ends the target job `count × seconds` sooner, never before `now`; settling then completes it
+ * if due.
+ */
+function speedUp(
+    colony: Colony,
+    effect: SpeedupEffect,
+    count: number,
+    target: JobTarget | undefined,
+    now: Date
+): Colony {
+    if (!target || (effect.queue !== "any" && target.queue !== effect.queue)) {
+        const queueName = effect.queue === "any" ? "" : `${effect.queue} `;
+        throw ItemErrors.INVALID_TARGET(`needs a running ${queueName}job`);
+    }
+
+    const field = QUEUE_FIELDS[target.queue];
+    const jobs: { endsAt: Date }[] = colony[field];
+    const job = jobs[target.index];
+    if (!job) {
+        throw ItemErrors.INVALID_TARGET("no such job");
+    }
+
+    const endsAtMs = Math.max(
+        now.getTime(),
+        job.endsAt.getTime() - effect.seconds * count * MS_PER_SECOND
+    );
+    const endsAt = new Date(endsAtMs);
+
+    return {
+        ...colony,
+        [field]: jobs.map((existing) => (existing === job ? { ...existing, endsAt } : existing)),
+    };
+}
+
+/** One perk per group: re-using an active one restarts it, never stacks or extends it. */
+function startPerk(
+    pack: ContentPack,
+    colony: Colony,
+    itemId: string,
+    effect: PerkEffect,
+    now: Date
+): Colony {
+    const group = effect.group ?? itemId;
+    const groupOf = (perkItemId: string) => perkEffectOf(pack, perkItemId)?.group ?? perkItemId;
+    const otherPerks = activePerks(colony, now).filter((perk) => groupOf(perk.itemId) !== group);
+
+    return {
+        ...colony,
+        perks: [...otherPerks, { itemId, startedAt: now, endsAt: addSeconds(now, effect.seconds) }],
+    };
+}

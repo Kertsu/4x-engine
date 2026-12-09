@@ -1,0 +1,47 @@
+import type { Repositories, UnitOfWork, Work } from "@4x-engine/core";
+import { sql } from "drizzle-orm";
+
+import type { Db, Executor } from "../config/database.js";
+import { PgAccountRepository } from "../repository/pg-account-repository.js";
+import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
+import { PgAttackRepository } from "../repository/pg-attack-repository.js";
+import { PgColonyRepository } from "../repository/pg-colony-repository.js";
+import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
+
+/** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
+const WORK_LOCK = 4_000_000_001;
+
+type AdvisoryLock = "pg_advisory_xact_lock_shared" | "pg_advisory_xact_lock";
+
+/** Runs each unit of work in a Postgres transaction, holding the work lock until it ends. */
+export class PgUnitOfWork implements UnitOfWork {
+    constructor(private readonly db: Db) {}
+
+    run<T>(work: Work<T>): Promise<T> {
+        return this.runLocked("pg_advisory_xact_lock_shared", work);
+    }
+
+    runAlone<T>(work: Work<T>): Promise<T> {
+        return this.runLocked("pg_advisory_xact_lock", work);
+    }
+
+    private runLocked<T>(lock: AdvisoryLock, work: Work<T>): Promise<T> {
+        return this.db.transaction(async (transaction) => {
+            await transaction.execute(sql`select ${sql.raw(lock)}(${WORK_LOCK})`);
+
+            return work(repositoriesOf(transaction));
+        });
+    }
+}
+
+function repositoriesOf(executor: Executor): Repositories {
+    return {
+        accounts: new PgAccountRepository(executor),
+        colonies: new PgColonyRepository(executor),
+        spawns: new PgSpawnRepository(executor),
+        nodes: new PgNodeRepository(executor),
+        attacks: new PgAttackRepository(executor),
+        alliances: new PgAllianceRepository(executor),
+    };
+}
