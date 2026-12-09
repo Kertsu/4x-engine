@@ -126,6 +126,7 @@ describe("hospitals", () => {
             colony: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
             attackResult: async () => null,
+            memberships: async () => [],
         };
         const sent = startAttack(
             pack,

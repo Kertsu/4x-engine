@@ -15,6 +15,7 @@ import {
     type Army,
     type Colony,
     type MarchResult,
+    type Membership,
     type SettleSources,
     useItem,
 } from "../src/index.js";
@@ -37,10 +38,13 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 /** Colonies by id, and the results defenders have saved, as the repositories hold them. */
 let world: Map<string, Colony>;
 let stored: Map<string, MarchResult>;
+/** Every alliance stint, as the membership table holds it. */
+let history: Membership[] = [];
 const src: SettleSources = {
     colony: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,
+    memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
 };
 
 // 2 × 2 colonies 6 tiles apart, centre to centre: 60 s each way.
@@ -79,6 +83,7 @@ const sum = (a: Record<string, number>) => Object.values(a).reduce((x, y) => x +
 beforeEach(() => {
     world = new Map();
     stored = new Map();
+    history = [];
 });
 
 /** a and c attack b's two-unit garrison, both landing at 60. */
@@ -287,6 +292,64 @@ const shield = async (id: string, s: number) =>
         id,
         useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
     );
+
+const stint = (colonyId: string, from: number, to: number | null = null): Membership => ({
+    colonyId,
+    allianceId: "x",
+    joinedAt: at(from),
+    leftAt: to === null ? null : at(to),
+});
+
+describe("alliances", () => {
+    it("refuses an attack on an ally", () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        expect(() =>
+            startAttack(pack, get("a"), { id: "x", target: get("b"), allied: true }, {}, t0)
+        ).toThrow(expect.objectContaining({ code: "ALLIED_TARGET" }));
+    });
+
+    it("lets an attack find no-target if the two are allied when it lands", async () => {
+        // a attacks b at 0 (lands at 60), then joins b's alliance at 30.
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6, { "unit-a": 1 });
+        world.set(
+            "b",
+            setFormation(pack, get("b"), 0, { army: { "unit-a": 1 }, defends: true }, t0)
+        );
+        await attack("a", "b", { "unit-a": 2 }, 0);
+        history = [stint("b", 0), stint("a", 30)];
+        // Whichever colony is read first, both see no fight.
+        const aFirst = await read("a", 120);
+        const bFirst = await read("b", 120);
+        expect(aFirst.marches[0].result).toEqual({ outcome: "no-target" });
+        expect(aFirst.units).toEqual({ "unit-a": 2 });
+        expect(bFirst.incoming[0].result).toEqual({ outcome: "no-target" });
+        expect(bFirst.units).toEqual({ "unit-a": 1 });
+        expect(bFirst.reports.at(-1)).toMatchObject({
+            type: "colony.attacked",
+            payload: { result: { outcome: "no-target" }, lost: {} },
+        });
+    });
+
+    it("lands as usual if they ally only at or after the landing", async () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        await attack("a", "b", { "unit-a": 2 }, 0);
+        // a joins at 60, the very moment the attack lands: that moment is already past.
+        history = [stint("b", 0), stint("a", 60)];
+        expect((await read("b", 60)).incoming[0].result?.outcome).toBe("fought");
+        expect((await read("a", 120)).marches[0].result?.outcome).toBe("fought");
+    });
+
+    it("lands as usual if they split up before it lands", async () => {
+        colony("a", 0, { "unit-a": 2 });
+        colony("b", 6);
+        history = [stint("b", 0), stint("a", 0, 30)];
+        await attack("a", "b", { "unit-a": 2 }, 40);
+        expect((await read("a", 200)).marches[0].result?.outcome).toBe("fought");
+    });
+});
 
 describe("shields", () => {
     it("refuses an attack on a shielded colony", async () => {

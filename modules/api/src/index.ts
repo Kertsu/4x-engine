@@ -60,6 +60,10 @@ const MarkReadBody = z.union([
     z.object({ all: z.literal(true) }),
 ]);
 const ColonyParams = z.object({ colonyId: z.uuid() });
+const CreateAllianceBody = z.object({ name: z.string().min(1).max(64) });
+const JoinAllianceBody = z.object({ allianceId: z.uuid() });
+const KickBody = z.object({ colonyId: z.uuid() });
+const AllianceParams = z.object({ allianceId: z.uuid() });
 /** Same cap as training: one request uses at most this many items. */
 const MAX_USE_COUNT = MAX_TRAIN_COUNT;
 const UseItemBody = z
@@ -215,6 +219,42 @@ export function buildApi(services: Services, opts: ApiOptions = {}): FastifyInst
         const body = MarkReadBody.parse(req.body);
         const ids = "all" in body ? "all" : body.ids;
         return services.markReportsRead.execute(await accountOf(req), colonyId, ids);
+    });
+
+    app.get("/colonies/:colonyId/alliance", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        return services.getMembership.execute(await accountOf(req), colonyId);
+    });
+
+    app.post("/colonies/:colonyId/alliance", async (req, reply) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { name } = CreateAllianceBody.parse(req.body);
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.createAlliance.execute(await accountOf(req), colonyId, name));
+    });
+
+    app.post("/colonies/:colonyId/alliance/join", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const { allianceId } = JoinAllianceBody.parse(req.body);
+        return services.joinAlliance.execute(await accountOf(req), colonyId, allianceId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/leave", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        return services.leaveAlliance.execute(await accountOf(req), colonyId);
+    });
+
+    app.post("/colonies/:colonyId/alliance/kick", async (req) => {
+        const { colonyId } = ColonyParams.parse(req.params);
+        const body = KickBody.parse(req.body);
+        return services.kickMember.execute(await accountOf(req), colonyId, body.colonyId);
+    });
+
+    app.get("/alliances/:allianceId", async (req) => {
+        await accountOf(req);
+        const { allianceId } = AllianceParams.parse(req.params);
+        return services.getAlliance.execute(allianceId);
     });
 
     app.get("/map", async (req) => {

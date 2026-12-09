@@ -1,5 +1,6 @@
 import { mapValues } from "es-toolkit";
 
+import { sameColony, type Allied } from "./alliance.js";
 import { CombatErrors, resolveCombat, type Army, type CombatModifier } from "./combat.js";
 import type { ContentPack, GrantSource, Grants, RoleEffect } from "./content.js";
 import { CommonErrors, defineErrors } from "./errors.js";
@@ -38,6 +39,7 @@ export const MarchErrors = defineErrors({
     MARCH_NOT_RECALLABLE: "conflict",
     UNKNOWN_COLONY: "invalid",
     TARGET_SHIELDED: "conflict",
+    ALLIED_TARGET: "conflict",
 });
 
 export const TrainingErrors = defineErrors({
@@ -575,11 +577,15 @@ export function colonyModifiers(pack: ContentPack, c: Colony, now: Date): Combat
  * defender's modifiers at that moment and the attacker's snapshotted ones. Some garrison losses
  * may be wounded (see admitWounded); the rest are permanent. If the attacker wins, its survivors
  * take resources above the protected amounts, up to their carrying capacity, the same share of
- * each. Files a `colony.attacked` report dated arrivesAt.
+ * each. Files a `colony.attacked` report dated arrivesAt. An attack that lands under a shield, or
+ * from a colony `allied` with the defender at that moment, finds `no-target` instead.
  */
-function attackLands(pack: ContentPack, c: Colony, marchId: string): Colony {
+function attackLands(pack: ContentPack, c: Colony, marchId: string, allied: Allied): Colony {
     const a = c.incoming.find((x) => x.marchId === marchId)!;
-    if (grantsAt(pack, c, a.arrivesAt).shield > 0) {
+    if (
+        allied(a.attackerColonyId, c.id, a.arrivesAt) ||
+        grantsAt(pack, c, a.arrivesAt).shield > 0
+    ) {
         return landed(c, a, { outcome: "no-target" }, {});
     }
     const fight = resolveCombat(pack, a.army, garrison(pack, c, a.arrivesAt), {
@@ -675,14 +681,15 @@ function nodeCompletions(
     c: Colony,
     m: March,
     now: Date,
-    others: NodeArrival[]
+    others: NodeArrival[],
+    allied: Allied
 ): Completion[] {
     // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
     // marches without a result: older ones come from the rows alone (see nodePruneBefore).
     const own = c.marches
         .filter((x) => x.nodeId !== null && !x.result)
         .map((x) => nodeArrivalOf(c.id, x));
-    const state = replayNode(pack, m.nodeId!, [...own, ...others], now);
+    const state = replayNode(pack, m.nodeId!, [...own, ...others], now, allied);
     const leg = m.arrivesAt.getTime() - m.startedAt.getTime();
     const attacked: Completion[] = state.defences
         .filter((d) => d.marchId === m.id)
@@ -717,7 +724,8 @@ function dueCompletions(
     now: Date,
     arrivals: SpawnArrival[],
     attacks: ReadonlyMap<string, MarchResult>,
-    nodeArrivals: NodeArrival[] | undefined
+    nodeArrivals: NodeArrival[] | undefined,
+    allied: Allied
 ): Completion[] {
     const due: Completion[] = [];
     // The colony's own marches without a result as of the last save, then everyone's rows. A
@@ -774,7 +782,7 @@ function dueCompletions(
     for (const m of c.marches) {
         if (m.nodeId !== null && !m.result && m.arrivesAt <= now) {
             if (nodeArrivals) {
-                due.push(...nodeCompletions(pack, c, m, now, nodeArrivals));
+                due.push(...nodeCompletions(pack, c, m, now, nodeArrivals, allied));
             }
             continue;
         }
@@ -799,7 +807,7 @@ function dueCompletions(
                 a.arrivesAt.getTime() - b.arrivesAt.getTime() || (a.marchId < b.marchId ? -1 : 1)
         );
     for (const a of landing) {
-        due.push({ at: a.arrivesAt, apply: (x) => attackLands(pack, x, a.marchId) });
+        due.push({ at: a.arrivesAt, apply: (x) => attackLands(pack, x, a.marchId, allied) });
     }
     return due.toSorted((a, b) => a.at.getTime() - b.at.getTime());
 }
@@ -826,10 +834,12 @@ export function settle(
     now: Date,
     arrivals: SpawnArrival[] = [],
     attacks: ReadonlyMap<string, MarchResult> = new Map(),
-    nodeArrivals?: NodeArrival[]
+    nodeArrivals?: NodeArrival[],
+    /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
+    allied: Allied = sameColony
 ): Colony {
     let c = colony;
-    for (const job of dueCompletions(pack, colony, now, arrivals, attacks, nodeArrivals)) {
+    for (const job of dueCompletions(pack, colony, now, arrivals, attacks, nodeArrivals, allied)) {
         c = job.apply(job.at > c.resourcesAt ? advance(pack, c, job.at) : c);
     }
     c = now > c.resourcesAt ? advance(pack, c, now) : c;
@@ -1290,19 +1300,23 @@ export function startMarch(
 /**
  * Sends units from a settled colony to attack another colony, settled to `now`, like startMarch.
  * Travel is measured centre to centre. The caller records `attackOf` on the target. Throws
- * UNKNOWN_COLONY for the colony itself and TARGET_SHIELDED while the target has a shield.
- * Attacking ends the sender's own shield perks.
+ * UNKNOWN_COLONY for the colony itself, ALLIED_TARGET when the caller says the two are allied
+ * now, and TARGET_SHIELDED while the target has a shield. Attacking ends the sender's own shield
+ * perks.
  */
 export function startAttack(
     pack: ContentPack,
     colony: Colony,
-    march: { id: string; target: Colony },
+    march: { id: string; target: Colony; allied?: boolean },
     army: Army,
     now: Date
 ): Colony {
     const { id, target } = march;
     if (target.id === colony.id) {
         throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
+    }
+    if (march.allied) {
+        throw MarchErrors.ALLIED_TARGET("a colony can't attack an ally");
     }
     if (grantsAt(pack, target, now).shield > 0) {
         throw MarchErrors.TARGET_SHIELDED();
@@ -1464,7 +1478,8 @@ export function recallMarch(
     marchId: string,
     now: Date,
     mode: RecallMode,
-    nodeArrivals: NodeArrival[] = []
+    nodeArrivals: NodeArrival[] = [],
+    allied: Allied = sameColony
 ): Colony {
     const c = settle(pack, colony, now);
     const m = c.marches.find((x) => x.id === marchId);
@@ -1478,7 +1493,8 @@ export function recallMarch(
             now,
             [],
             new Map(),
-            nodeArrivals
+            nodeArrivals,
+            allied
         );
         return mode === "walk" ? left : recallMarch(pack, left, marchId, now, "instant");
     }
