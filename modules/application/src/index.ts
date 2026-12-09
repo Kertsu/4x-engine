@@ -1,4 +1,5 @@
 import { AccountService } from "./account/account-service.js";
+import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { ColonyCommandRunner } from "./colony/colony-commands.js";
 import { ColonyService } from "./colony/colony-service.js";
@@ -9,6 +10,7 @@ import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 
 export * from "./account/account-service.js";
+export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
 export * from "./colony/colony-commands.js";
@@ -30,6 +32,7 @@ export type Services = {
     reports: ReportService;
     map: MapService;
     alliances: AllianceService;
+    allianceRewards: AllianceRewardService;
     maintenance: PruneService;
 };
 
@@ -49,6 +52,7 @@ export function createServices({
         reports: new ReportService(pack, clock, unitOfWork),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),
+        allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };
 }
