@@ -9,6 +9,7 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
     unauthorized: StatusCodes.UNAUTHORIZED,
     not_found: StatusCodes.NOT_FOUND,
     conflict: StatusCodes.CONFLICT,
+    rate_limited: StatusCodes.TOO_MANY_REQUESTS,
     internal: StatusCodes.INTERNAL_SERVER_ERROR,
 };
 

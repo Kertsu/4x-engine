@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import type { AllianceRewardsView } from "@4x-engine/application";
+import type { AllianceAnnouncementView, AllianceRewardsView } from "@4x-engine/application";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -906,6 +906,28 @@ function rewards(colony: Awaited<ReturnType<typeof member>>, after?: string) {
     });
 }
 
+type AnnouncementFeed = { announcements: AllianceAnnouncementView[]; next: string | null };
+
+function announcements(colony: Awaited<ReturnType<typeof member>>, after?: string) {
+    return app.inject({
+        method: "GET",
+        url: `/colonies/${colony.id}/alliance/announcements`,
+        headers: colony.headers,
+        query: after ? { after } : undefined,
+    });
+}
+
+function announcementTexts({ announcements: posts }: AnnouncementFeed) {
+    return posts.map(({ text }) => text);
+}
+
+function newestThrough(highest: number, lowest: number) {
+    return Array.from(
+        { length: highest - lowest + 1 },
+        (_value, index) => `Post ${highest - index}`
+    );
+}
+
 function payoutId({ stintId, interval }: AllianceRewardsView["rewards"][number]) {
     return { stintId, interval };
 }
@@ -1293,5 +1315,135 @@ describe("alliance rewards against Postgres", () => {
         expect((await leader.post("", { name: "still cooling" })).json().error).toBe(
             "ALLIANCE_COOLDOWN"
         );
+    });
+});
+
+describe("alliance announcements against Postgres", () => {
+    it("limits access to current members and posting to the leader or a granted rank", async () => {
+        const leader = await member();
+        const reader = await member();
+        const founded = await leader.post("", { name: "announcers" });
+        expect(founded.statusCode).toBe(201);
+        const allianceId: string = founded.json().id;
+        expect((await announcements(leader)).json()).toEqual({ announcements: [], next: null });
+        expect((await announcements({ ...leader, headers: {} })).statusCode).toBe(401);
+        expect((await announcements({ ...leader, headers: reader.headers })).statusCode).toBe(404);
+        expect(
+            (
+                await app.inject({
+                    method: "POST",
+                    url: `/colonies/${leader.id}/alliance/announcements`,
+                    headers: reader.headers,
+                    payload: { text: "Not my colony" },
+                })
+            ).statusCode
+        ).toBe(404);
+
+        const first = await leader.post("/announcements", { text: "  <notice>  " });
+        expect(first.statusCode).toBe(201);
+        const notice = first.json<AllianceAnnouncementView>();
+        expect(notice).toMatchObject({
+            allianceId,
+            authorColonyId: leader.id,
+            postedAt: clock.now().toISOString(),
+            text: "<notice>",
+        });
+
+        clock.advance(1);
+        expect((await reader.post("/request", { allianceId })).statusCode).toBe(200);
+        expect((await announcements(reader)).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await reader.post("/announcements", { text: "Pending" })).json().error).toBe(
+            "NOT_IN_ALLIANCE"
+        );
+        expect((await leader.post("/approve", { colonyId: reader.id })).statusCode).toBe(200);
+        expect((await announcements(reader)).json()).toEqual({
+            announcements: [notice],
+            next: null,
+        });
+        expect((await reader.post("/announcements", { text: "No permission" })).json().error).toBe(
+            "NOT_PERMITTED"
+        );
+
+        expect(
+            (await leader.post("/rank", { colonyId: reader.id, rankId: "rank-2" })).statusCode
+        ).toBe(200);
+        clock.advance(58);
+        const tooSoon = await reader.post("/announcements", { text: "Too soon" });
+        expect(tooSoon.statusCode).toBe(429);
+        expect(tooSoon.json().error).toBe("ANNOUNCEMENT_RATE_LIMITED");
+        clock.advance(1);
+        const delegated = await reader.post("/announcements", { text: "Allowed" });
+        expect(delegated.statusCode).toBe(201);
+        expect(delegated.json().authorColonyId).toBe(reader.id);
+
+        clock.advance(60);
+        const simultaneous = await Promise.all([
+            leader.post("/announcements", { text: "Leader notice" }),
+            reader.post("/announcements", { text: "Rank notice" }),
+        ]);
+        expect(simultaneous.map((response) => response.statusCode)).toEqual(
+            expect.arrayContaining([201, 429])
+        );
+
+        expect(
+            (await leader.post("/rank", { colonyId: reader.id, rankId: "rank-1" })).statusCode
+        ).toBe(200);
+        clock.advance(60);
+        expect((await reader.post("/announcements", { text: "Demoted" })).json().error).toBe(
+            "NOT_PERMITTED"
+        );
+        expect((await leader.post("/kick", { colonyId: reader.id })).statusCode).toBe(200);
+        expect((await announcements(reader)).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await reader.post("/announcements", { text: "Kicked" })).json().error).toBe(
+            "NOT_IN_ALLIANCE"
+        );
+        const retained = (await announcements(leader)).json<AnnouncementFeed>();
+        expect(retained.announcements).toContainEqual(delegated.json());
+    });
+
+    it("pages newest first, trims only its feed, and deletes it on disband", async () => {
+        const leader = await member();
+        const otherLeader = await member();
+        const allianceId: string = (await leader.post("", { name: "active feed" })).json().id;
+        expect((await otherLeader.post("", { name: "other feed" })).statusCode).toBe(201);
+        const otherPost = await otherLeader.post("/announcements", { text: "Other alliance" });
+        expect(otherPost.statusCode).toBe(201);
+
+        const post = (number: number) => leader.post("/announcements", { text: `Post ${number}` });
+        for (let number = 1; number <= 50; number += 1) {
+            expect((await post(number)).statusCode).toBe(201);
+            clock.advance(60);
+        }
+        clock.advance(COOLDOWN_SECONDS + 1);
+        const first = (await announcements(leader)).json<AnnouncementFeed>();
+        expect(announcementTexts(first)).toEqual(newestThrough(50, 31));
+        expect(first.next).not.toBeNull();
+
+        expect((await post(51)).statusCode).toBe(201);
+        const second = (await announcements(leader, first.next!)).json<AnnouncementFeed>();
+        expect(announcementTexts(second)).toEqual(newestThrough(30, 11));
+        expect(second.next).not.toBeNull();
+        const last = (await announcements(leader, second.next!)).json<AnnouncementFeed>();
+        expect(announcementTexts(last)).toEqual(newestThrough(10, 2));
+        expect(last.next).toBeNull();
+        expect((await announcements(leader, "bad-cursor")).statusCode).toBe(400);
+
+        const { db, close } = connect(databaseUrl);
+        try {
+            const stored = () =>
+                db.query.allianceAnnouncements.findMany({
+                    where: (announcement, { eq }) => eq(announcement.allianceId, allianceId),
+                });
+            expect(await stored()).toHaveLength(50);
+            expect((await leader.post("/disband")).statusCode).toBe(200);
+            expect(await stored()).toEqual([]);
+        } finally {
+            await close();
+        }
+        expect((await announcements(leader)).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await announcements(otherLeader)).json()).toEqual({
+            announcements: [otherPost.json()],
+            next: null,
+        });
     });
 });
