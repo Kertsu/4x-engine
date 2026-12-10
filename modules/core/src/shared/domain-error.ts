@@ -4,7 +4,13 @@ import { mapValues } from "es-toolkit";
  * What kind of failure an error is, independent of transport. The API maps each kind to an HTTP
  * status in one place; a WebSocket layer can map the same kinds to its own codes.
  */
-export type ErrorKind = "invalid" | "unauthorized" | "not_found" | "conflict" | "internal";
+export type ErrorKind =
+    | "invalid"
+    | "unauthorized"
+    | "not_found"
+    | "conflict"
+    | "rate_limited"
+    | "internal";
 
 export class DomainError extends Error {
     constructor(

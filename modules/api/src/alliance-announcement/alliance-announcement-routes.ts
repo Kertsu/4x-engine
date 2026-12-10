@@ -1,0 +1,43 @@
+import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
+
+import { ColonyParams } from "../shared/requests.js";
+import type { RouteContext } from "../shared/route-context.js";
+
+const ListAnnouncementsRequest = z.object({
+    after: z
+        .string()
+        .transform((cursor) => cursor.split("/"))
+        .pipe(z.tuple([z.iso.datetime(), z.uuid()]))
+        .optional(),
+});
+
+const PostAnnouncementRequest = z.object({ text: z.string() });
+
+export function registerAllianceAnnouncementRoutes({ app, services, callers }: RouteContext) {
+    app.get("/colonies/:colonyId/alliance/announcements", async (request, reply) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { after } = ListAnnouncementsRequest.parse(request.query);
+        const accountId = await callers.accountIdOf(request);
+        const { announcements, next } = await services.allianceAnnouncements.listAnnouncements(
+            accountId,
+            colonyId,
+            after && { postedAt: new Date(after[0]), id: after[1] }
+        );
+
+        return reply.header("Cache-Control", "no-store").send({
+            announcements,
+            next: next && `${next.postedAt.toISOString()}/${next.id}`,
+        });
+    });
+
+    app.post("/colonies/:colonyId/alliance/announcements", async (request, reply) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const { text } = PostAnnouncementRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return reply
+            .status(StatusCodes.CREATED)
+            .send(await services.allianceAnnouncements.postAnnouncement(accountId, colonyId, text));
+    });
+}

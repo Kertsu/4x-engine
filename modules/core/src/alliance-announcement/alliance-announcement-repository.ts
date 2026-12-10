@@ -1,0 +1,15 @@
+import type { AllianceAnnouncement, AllianceAnnouncementCursor } from "./alliance-announcement.js";
+
+export type AllianceAnnouncementQuery = { limit: number; after?: AllianceAnnouncementCursor };
+
+export type AllianceAnnouncementRepository = {
+    /** Newest first, from current membership in the same read. Null for a nonmember. */
+    listForMember(
+        colonyId: string,
+        query: AllianceAnnouncementQuery
+    ): Promise<AllianceAnnouncement[] | null>;
+    findLatestPostedAt(allianceId: string): Promise<Date | null>;
+    insert(announcement: AllianceAnnouncement): Promise<void>;
+    /** Drops all but the newest `keep` announcements of this alliance. */
+    keepLatest(allianceId: string, keep: number): Promise<void>;
+};
