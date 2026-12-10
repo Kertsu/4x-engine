@@ -6,7 +6,7 @@
         {
             "id": "rank-2",
             "cap": 1,
-            "permissions": ["kick", "approveRequests"],
+            "permissions": ["kick", "approveRequests", "postAnnouncements"],
             "reward": { "intervalSeconds": 10, "resources": { "alpha": 11 } }
         }
     ],

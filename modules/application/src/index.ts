@@ -56,7 +56,7 @@ export function createServices({
         reports: new ReportService(pack, clock, unitOfWork),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),
-        allianceAnnouncements: new AllianceAnnouncementService(clock, unitOfWork),
+        allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };

@@ -1319,7 +1319,7 @@ describe("alliance rewards against Postgres", () => {
 });
 
 describe("alliance announcements against Postgres", () => {
-    it("limits access to current members and posting to the leader", async () => {
+    it("limits access to current members and posting to the leader or a granted rank", async () => {
         const leader = await member();
         const reader = await member();
         const founded = await leader.post("", { name: "announcers" });
@@ -1364,26 +1364,41 @@ describe("alliance announcements against Postgres", () => {
             "NOT_PERMITTED"
         );
 
+        expect(
+            (await leader.post("/rank", { colonyId: reader.id, rankId: "rank-2" })).statusCode
+        ).toBe(200);
         clock.advance(58);
-        const tooSoon = await leader.post("/announcements", { text: "Too soon" });
+        const tooSoon = await reader.post("/announcements", { text: "Too soon" });
         expect(tooSoon.statusCode).toBe(429);
         expect(tooSoon.json().error).toBe("ANNOUNCEMENT_RATE_LIMITED");
         clock.advance(1);
+        const delegated = await reader.post("/announcements", { text: "Allowed" });
+        expect(delegated.statusCode).toBe(201);
+        expect(delegated.json().authorColonyId).toBe(reader.id);
+
+        clock.advance(60);
         const simultaneous = await Promise.all([
-            leader.post("/announcements", { text: "Next notice" }),
-            leader.post("/announcements", { text: "Another notice" }),
+            leader.post("/announcements", { text: "Leader notice" }),
+            reader.post("/announcements", { text: "Rank notice" }),
         ]);
         expect(simultaneous.map((response) => response.statusCode)).toEqual(
             expect.arrayContaining([201, 429])
         );
 
+        expect(
+            (await leader.post("/rank", { colonyId: reader.id, rankId: "rank-1" })).statusCode
+        ).toBe(200);
+        clock.advance(60);
+        expect((await reader.post("/announcements", { text: "Demoted" })).json().error).toBe(
+            "NOT_PERMITTED"
+        );
         expect((await leader.post("/kick", { colonyId: reader.id })).statusCode).toBe(200);
         expect((await announcements(reader)).json().error).toBe("NOT_IN_ALLIANCE");
         expect((await reader.post("/announcements", { text: "Kicked" })).json().error).toBe(
             "NOT_IN_ALLIANCE"
         );
         const retained = (await announcements(leader)).json<AnnouncementFeed>();
-        expect(retained.announcements).toContainEqual(notice);
+        expect(retained.announcements).toContainEqual(delegated.json());
     });
 
     it("pages newest first, trims only its feed, and deletes it on disband", async () => {
