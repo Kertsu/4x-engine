@@ -8,6 +8,7 @@ import {
     joinAlliance,
     parseContentPack,
     requireAnnouncementPosting,
+    setMemberRank,
 } from "../src/index.js";
 
 const fixture = new URL("../../../content/fixture/", import.meta.url);
@@ -18,6 +19,12 @@ const files = {
     units: load("units.json"),
 };
 const now = new Date("2026-01-01T00:00:00Z");
+
+const withPermissions = (permissions: string[]) =>
+    parseContentPack({
+        ...files,
+        colony: { allianceRanks: [{ id: "lower" }, { id: "higher", permissions }] },
+    });
 
 describe("alliance announcement posting", () => {
     const draft = { id: "announcement", allianceId: "alliance", authorColonyId: "leader" };
@@ -56,17 +63,28 @@ describe("alliance announcement posting", () => {
 });
 
 describe("alliance announcement permissions", () => {
-    const pack = parseContentPack(files);
+    const pack = withPermissions(["postAnnouncements"]);
     const founded = createAlliance({ id: "alliance", name: "Alliance" }, "leader", now);
     const joined = joinAlliance(pack, founded, "member", now);
 
-    it("requires current membership and grants posting only to the leader", () => {
-        expect(() => requireAnnouncementPosting(joined, "leader")).not.toThrow();
-        expect(() => requireAnnouncementPosting(founded, "member")).toThrow(
+    it("rejects unknown or repeated posting permissions at pack load", () => {
+        const invalid = expect.objectContaining({ code: "INVALID_CONTENT_PACK" });
+        expect(() => withPermissions(["postAnnouncement"])).toThrow(invalid);
+        expect(() => withPermissions(["postAnnouncements", "postAnnouncements"])).toThrow(invalid);
+    });
+
+    it("requires current membership and grants posting to the leader or an allowed rank", () => {
+        expect(() => requireAnnouncementPosting(pack, founded, "leader")).not.toThrow();
+        expect(() => requireAnnouncementPosting(pack, founded, "member")).toThrow(
             expect.objectContaining({ code: "NOT_IN_ALLIANCE" })
         );
-        expect(() => requireAnnouncementPosting(joined, "member")).toThrow(
+        expect(() => requireAnnouncementPosting(pack, joined, "member")).toThrow(
             expect.objectContaining({ code: "NOT_PERMITTED" })
         );
+        const promoted = setMemberRank(pack, joined, "leader", "member", "higher");
+        expect(() => requireAnnouncementPosting(pack, promoted, "member")).not.toThrow();
+        expect(() =>
+            requireAnnouncementPosting(withPermissions(["kick"]), promoted, "member")
+        ).toThrow(expect.objectContaining({ code: "NOT_PERMITTED" }));
     });
 });

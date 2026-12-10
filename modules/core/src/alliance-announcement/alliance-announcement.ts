@@ -1,5 +1,6 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
-import { requireLeader, type Alliance } from "../alliance/alliance.js";
+import { requirePermission, type Alliance } from "../alliance/alliance.js";
+import type { ContentPack } from "../content/content-pack.js";
 import { addSeconds } from "../shared/time.js";
 import { AllianceAnnouncementErrors } from "./alliance-announcement-errors.js";
 
@@ -17,8 +18,9 @@ export type AllianceAnnouncement = {
 
 export type AllianceAnnouncementCursor = Pick<AllianceAnnouncement, "postedAt" | "id">;
 
-/** Throws `NOT_IN_ALLIANCE` for a nonmember, or `NOT_PERMITTED` for a member who isn't the leader. */
+/** Throws `NOT_IN_ALLIANCE` for a nonmember, or `NOT_PERMITTED` without posting permission. */
 export function requireAnnouncementPosting(
+    pack: ContentPack,
     alliance: Alliance | null,
     colonyId: string
 ): asserts alliance is Alliance {
@@ -26,7 +28,7 @@ export function requireAnnouncementPosting(
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
 
-    requireLeader(alliance, colonyId);
+    requirePermission(pack, alliance, colonyId, "postAnnouncements");
 }
 
 /**

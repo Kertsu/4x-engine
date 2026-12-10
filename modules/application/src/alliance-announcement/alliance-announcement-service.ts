@@ -7,6 +7,7 @@ import {
     requireAnnouncementPosting,
     type AllianceAnnouncementCursor,
     type Clock,
+    type ContentPack,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -21,6 +22,7 @@ const ANNOUNCEMENT_PAGE_SIZE = 20;
 
 export class AllianceAnnouncementService {
     constructor(
+        private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork
     ) {}
@@ -57,7 +59,7 @@ export class AllianceAnnouncementService {
     /**
      * Locks the alliance through authorization, rate checking, insert and trim.
      * Throws `NOT_FOUND` for an unowned colony, `NOT_IN_ALLIANCE` for a nonmember,
-     * `NOT_PERMITTED` for a member who isn't the leader, `INVALID_ANNOUNCEMENT_TEXT` for blank text
+     * `NOT_PERMITTED` without posting permission, `INVALID_ANNOUNCEMENT_TEXT` for blank text
      * or a NUL, `ANNOUNCEMENT_TOO_LONG` above 500 characters, or `ANNOUNCEMENT_RATE_LIMITED`
      * within a minute of the alliance's latest post.
      */
@@ -72,7 +74,7 @@ export class AllianceAnnouncementService {
             const alliance = allianceId
                 ? await repositories.alliances.findByIdForUpdate(allianceId)
                 : null;
-            requireAnnouncementPosting(alliance, colonyId);
+            requireAnnouncementPosting(this.pack, alliance, colonyId);
 
             const announcements = repositories.allianceAnnouncements;
             const latestPostedAt = await announcements.findLatestPostedAt(alliance.id);
