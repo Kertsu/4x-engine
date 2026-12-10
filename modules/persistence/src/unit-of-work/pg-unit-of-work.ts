@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 
 import type { Db, Executor } from "../config/database.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
+import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgColonyRepository } from "../repository/pg-colony-repository.js";
@@ -43,5 +44,6 @@ function repositoriesOf(executor: Executor): Repositories {
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
         alliances: new PgAllianceRepository(executor),
+        allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
     };
 }

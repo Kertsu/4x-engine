@@ -148,6 +148,13 @@
       "when": 1796812725299,
       "tag": "20261209103845_alliance_role_stints",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796898031510,
+      "tag": "20261210102031_add_alliance_announcements",
+      "breakpoints": true
     }
   ]
 }

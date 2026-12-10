@@ -1,4 +1,5 @@
 import type { AccountRepository } from "../account/account-repository.js";
+import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
 import type { ColonyRepository } from "../colony/colony-repository.js";
@@ -12,6 +13,7 @@ export type Repositories = {
     nodes: NodeRepository;
     attacks: AttackRepository;
     alliances: AllianceRepository;
+    allianceAnnouncements: AllianceAnnouncementRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;
