@@ -97,3 +97,6 @@ export * from "./alliance/alliance.js";
 export * from "./alliance/alliance-errors.js";
 export * from "./alliance/alliance-repository.js";
 export * from "./alliance/alliance-rewards.js";
+export * from "./alliance-announcement/alliance-announcement.js";
+export * from "./alliance-announcement/alliance-announcement-errors.js";
+export * from "./alliance-announcement/alliance-announcement-repository.js";

@@ -199,6 +199,24 @@ export const alliances = pgTable("alliances", {
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
+export const allianceAnnouncements = pgTable(
+    "alliance_announcements",
+    {
+        id: uuid("id").primaryKey(),
+        allianceId: uuid("alliance_id")
+            .notNull()
+            .references(() => alliances.id, { onDelete: "cascade" }),
+        authorColonyId: uuid("author_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        text: text("text").notNull(),
+        postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        index("alliance_announcements_feed_idx").on(table.allianceId, table.postedAt, table.id),
+    ]
+);
+
 /** A colony's one pending request to join an alliance (see JoinRequest). */
 export const allianceJoinRequests = pgTable(
     "alliance_join_requests",
