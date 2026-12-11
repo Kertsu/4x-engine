@@ -23,7 +23,9 @@ import {
     type EventRule,
     type EventTemplate,
     type EventWindow,
+    type Fact,
     type NodeArrival,
+    withFrozenTotals,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -62,14 +64,16 @@ const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
 });
 const rows = (c: Colony): NodeArrival[] =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
-const gathered = (amount: number, resourceId = "beta", nodeLevel = 1) => ({
+/** `amount` of `resourceId` gathered at 100 by a colony in no alliance and no group. */
+const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
+    groupId: null,
     attributes: { resourceId, amount, nodeLevel },
 });
 /** 200 beta gathered at 100 by a colony in `allianceId`. */
-const fact = (allianceId: string | null) => ({ ...gathered(200), allianceId });
+const fact = (allianceId: string | null): Fact => ({ ...gathered(200), allianceId });
 const template = (rules: Omit<EventRule, "scopes">[]): EventTemplate => ({
     id: "t",
     durationSeconds: 60,
@@ -193,6 +197,35 @@ describe("scoring a fact", () => {
             gathered(200)
         );
         expect(built.events.map((e) => e.points)).toEqual([0, 25, 1]);
+    });
+
+    it("keeps when each scope's points last rose, for ranking ties", () => {
+        const w = window("w", "gather-sprint", at(0), at(3600));
+        const scored = recordFact(pack, withWindows(colony(), w), {
+            ...gathered(200),
+            allianceId: "x",
+            groupId: "red",
+        });
+        expect(scored.events[0]).toMatchObject({
+            reachedAt: at(100),
+            allianceReachedAt: { x: at(100) },
+            groupReachedAt: { red: at(100) },
+        });
+
+        // A later fact moves the time only in the scopes it scores in: nodeLevel 1 alone is
+        // worth 5 personal points and none for the alliance.
+        const later = recordFact(pack, scored, {
+            ...gathered(5),
+            occurredAt: at(200),
+            allianceId: "x",
+            groupId: "red",
+        });
+        expect(later.events[0]).toMatchObject({
+            points: 30,
+            reachedAt: at(200),
+            allianceReachedAt: { x: at(100) },
+            groupReachedAt: { red: at(200) },
+        });
     });
 });
 
@@ -368,8 +401,9 @@ describe("alliance scope", () => {
             (current, next) => recordFact(pack, current, next),
             c
         );
-        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact.
+        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; no group.
         expect(scored.events[0]).toMatchObject({ points: 75, alliancePoints: { x: 40, y: 40 } });
+        expect(scored.events[0].groupPoints).toEqual({});
     });
 
     it("lets each member claim its own copy of a tier its alliance reached", () => {
@@ -433,6 +467,38 @@ describe("alliance scope", () => {
             c.reports
         );
     });
+
+    it("claims and delivers by the frozen totals once the window is finalised", () => {
+        const result = {
+            windowId: "w",
+            finalizedAt: at(3600),
+            personal: [],
+            alliance: [{ id: "x", points: 45, rank: 1 }],
+            group: [],
+        };
+        const frozen = withFrozenTotals([...others(20), ...others(20, "y")], [result]);
+        // An alliance the ranking left out scored nothing.
+        expect(frozen.map((entry) => [entry.allianceId, entry.points, entry.final])).toEqual([
+            ["x", 45, true],
+            ["y", 0, true],
+        ]);
+        expect(withFrozenTotals(others(20), [])).toEqual(others(20));
+
+        // Saved, the gatherer's 40 and others' 20 would reach tier 1; frozen, 45 reaches tier 0.
+        const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
+        expect(() =>
+            claimEventTier(pack, c, w, 1, at(3700), { scope: "alliance", others: frozen })
+        ).toThrow("TIER_NOT_REACHED");
+        expect(
+            claimEventTier(pack, c, w, 0, at(3700), { scope: "alliance", others: frozen }).resources
+        ).toEqual({ alpha: 20 });
+        expect(eventStatus(pack, c, w, at(3700), frozen).alliance?.points).toBe(45);
+
+        const done = settle(pack, member("x"), at(4200), { alliancePoints: frozen });
+        expect(done.reports.at(-1)).toMatchObject({
+            payload: { allianceId: "x", alliancePoints: 45, allianceTiers: [0] },
+        });
+    });
 });
 
 describe("rankings", () => {
@@ -462,19 +528,32 @@ describe("rankings", () => {
         expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
     });
 
-    it("ranks by points, ties to the lower id, leaving out standings without points", () => {
+    it("ranks by points, ties to the earlier time reached, leaving out standings without points", () => {
         expect(
             rankStandings([
-                { id: "c", points: 5 },
-                { id: "b", points: 9 },
-                { id: "a", points: 5 },
-                { id: "d", points: 0 },
+                { id: "c", points: 5, reachedAt: at(10) },
+                { id: "b", points: 9, reachedAt: at(30) },
+                { id: "a", points: 5, reachedAt: at(20) },
+                { id: "e", points: 5, reachedAt: null },
+                { id: "d", points: 0, reachedAt: null },
             ])
         ).toEqual([
             { id: "b", points: 9, rank: 1 },
-            { id: "a", points: 5, rank: 2 },
-            { id: "c", points: 5, rank: 3 },
+            { id: "c", points: 5, rank: 2 },
+            { id: "a", points: 5, rank: 3 },
+            { id: "e", points: 5, rank: 4 },
         ]);
+    });
+
+    it("breaks ties of the same time, or none, by the lower id", () => {
+        expect(
+            rankStandings([
+                { id: "c", points: 5, reachedAt: at(10) },
+                { id: "a", points: 5, reachedAt: at(10) },
+                { id: "e", points: 5, reachedAt: null },
+                { id: "b", points: 5, reachedAt: null },
+            ]).map((standing) => standing.id)
+        ).toEqual(["a", "c", "b", "e"]);
     });
 
     it("finds the reward for a rank among the ranges", () => {

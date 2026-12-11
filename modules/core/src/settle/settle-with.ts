@@ -1,6 +1,7 @@
 import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
 import type { EventSchedule } from "../event/event-schedule.js";
 import { maxClaimSeconds, type AlliancePoints } from "../event/event.js";
 import type { NodeArrival } from "../gather/node.js";
@@ -29,6 +30,8 @@ export type SettleSources = {
         endedAfter: Date,
         exceptColonyId: string
     ): Promise<AlliancePoints[]>;
+    /** The results of those of `windowIds` that are finalised. */
+    eventResults(windowIds: string[]): Promise<EventResult[]>;
 };
 
 /**
@@ -98,11 +101,12 @@ export async function settleWith(
 
 /**
  * Other colonies' points for every alliance the colony was in since its last settle, in windows
- * whose claim period can end after it: those it may deliver alliance tiers for.
+ * whose claim period can end after it: those it may deliver alliance tiers for. A finalised
+ * window's are its frozen totals.
  */
 function alliancePointsFor(
     pack: ContentPack,
-    sources: Pick<SettleSources, "alliancePoints">,
+    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
     colony: Colony
 ): Promise<AlliancePoints[]> {
     const allianceIds = colony.memberships
@@ -114,7 +118,28 @@ function alliancePointsFor(
 
     const endedAfter = addSeconds(colony.resourcesAt, -maxClaimSeconds(pack));
 
-    return sources.alliancePoints([...new Set(allianceIds)], endedAfter, colony.id);
+    return frozenAlliancePoints(sources, [...new Set(allianceIds)], endedAfter, colony.id);
+}
+
+/**
+ * Other colonies' points for `allianceIds` in windows ending after `endedAfter` (see
+ * SettleSources.alliancePoints), with the frozen totals of finalised windows (see
+ * withFrozenTotals).
+ */
+export async function frozenAlliancePoints(
+    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
+    allianceIds: string[],
+    endedAfter: Date,
+    exceptColonyId: string
+): Promise<AlliancePoints[]> {
+    const others = await sources.alliancePoints(allianceIds, endedAfter, exceptColonyId);
+    if (others.length === 0) {
+        return others;
+    }
+
+    const windowIds = [...new Set(others.map((entry) => entry.window.id))];
+
+    return withFrozenTotals(others, await sources.eventResults(windowIds));
 }
 
 /** Who is allied at each of `arrivals`: the history of every colony that sent one. */
