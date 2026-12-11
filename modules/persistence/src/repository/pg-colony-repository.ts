@@ -5,9 +5,10 @@ import {
     type Colony,
     type ColonyPosition,
     type ColonyRepository,
+    scheduleIdOf,
     type EventProgress,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
@@ -177,19 +178,52 @@ export class PgColonyRepository implements ColonyRepository {
 
     /**
      * Windows that can still change for the colony: those ending after its last settle (facts
-     * from then on may score), and those it has points in that are not delivered yet.
+     * from then on may score), and those it has points in that are not delivered yet. Scheduled
+     * windows are not stored: their progress rows hold them, and settle adds the rest.
      */
     private async loadEvents(colonyId: string, resourcesAt: Date): Promise<EventProgress[]> {
         const { eventWindows: windows, eventProgress: progress } = schema;
-        const rows = await this.db
+        const oneOff = await this.db
             .select({ window: windows, points: progress.points, delivered: progress.delivered })
             .from(windows)
             .leftJoin(
                 progress,
-                and(eq(progress.windowId, windows.id), eq(progress.colonyId, colonyId))
+                and(
+                    eq(progress.windowId, sql`${windows.id}::text`),
+                    eq(progress.colonyId, colonyId)
+                )
             )
             .where(or(gt(windows.endsAt, resourcesAt), eq(progress.delivered, false)))
             .orderBy(asc(windows.startsAt), asc(windows.id));
+        const scheduled = await this.db
+            .select()
+            .from(progress)
+            .where(
+                and(
+                    eq(progress.colonyId, colonyId),
+                    eq(progress.delivered, false),
+                    isNotNull(progress.windowTemplateId)
+                )
+            )
+            .orderBy(asc(progress.windowStartsAt), asc(progress.windowId));
+        const rows = [
+            ...oneOff.map((row) => ({
+                window: row.window,
+                points: row.points ?? 0,
+                delivered: row.delivered ?? false,
+            })),
+            ...scheduled.map((row) => ({
+                window: {
+                    id: row.windowId,
+                    templateId: row.windowTemplateId!,
+                    startsAt: row.windowStartsAt!,
+                    endsAt: row.windowEndsAt!,
+                    createdAt: row.windowCreatedAt!,
+                },
+                points: row.points,
+                delivered: row.delivered,
+            })),
+        ];
         if (rows.length === 0) {
             return [];
         }
@@ -209,12 +243,10 @@ export class PgColonyRepository implements ColonyRepository {
             .orderBy(asc(schema.eventClaims.tier));
 
         return rows.map((row) => ({
-            window: row.window,
-            points: row.points ?? 0,
+            ...row,
             claimedTiers: claims
                 .filter((claim) => claim.windowId === row.window.id)
                 .map((claim) => claim.tier),
-            delivered: row.delivered ?? false,
         }));
     }
 
@@ -225,7 +257,10 @@ export class PgColonyRepository implements ColonyRepository {
                 continue;
             }
 
-            const windowId = progress.window.id;
+            const { window } = progress;
+            const windowId = window.id;
+            // A scheduled window isn't stored anywhere else, so its row keeps it.
+            const scheduled = scheduleIdOf(windowId) !== null;
             await this.db
                 .insert(schema.eventProgress)
                 .values({
@@ -233,6 +268,10 @@ export class PgColonyRepository implements ColonyRepository {
                     windowId,
                     points: progress.points,
                     delivered: progress.delivered,
+                    windowTemplateId: scheduled ? window.templateId : null,
+                    windowStartsAt: scheduled ? window.startsAt : null,
+                    windowEndsAt: scheduled ? window.endsAt : null,
+                    windowCreatedAt: scheduled ? window.createdAt : null,
                 })
                 .onConflictDoUpdate({
                     target: [schema.eventProgress.colonyId, schema.eventProgress.windowId],
