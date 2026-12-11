@@ -3,11 +3,12 @@ import { mapValues } from "es-toolkit";
 import type { Colony } from "../colony/colony.js";
 import { addCapped } from "../colony/economy.js";
 import { deductItems } from "../colony/inventory.js";
+import { speedUpQueuedJob } from "../colony/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
-import { addSeconds, MS_PER_SECOND } from "../shared/time.js";
+import { addSeconds } from "../shared/time.js";
 import { ItemErrors } from "./item-errors.js";
 import { activePerks, perkEffectOf, type PerkEffect } from "./perk.js";
 
@@ -61,7 +62,7 @@ export function useItem(
     const effect = item.effect;
 
     if (effect.type === "speedup") {
-        return settle(pack, speedUp(spent, effect, count, target, now), now);
+        return speedUp(pack, spent, effect, count, target, now);
     }
     if (effect.type === "perk") {
         return startPerk(pack, spent, itemId, effect, now);
@@ -87,6 +88,7 @@ function getItem(pack: ContentPack, itemId: string): ItemDef {
  * if due.
  */
 function speedUp(
+    pack: ContentPack,
     colony: Colony,
     effect: SpeedupEffect,
     count: number,
@@ -99,22 +101,12 @@ function speedUp(
     }
 
     const field = QUEUE_FIELDS[target.queue];
-    const jobs: { endsAt: Date }[] = colony[field];
-    const job = jobs[target.index];
+    const job = colony[field][target.index];
     if (!job) {
         throw ItemErrors.INVALID_TARGET("no such job");
     }
 
-    const endsAtMs = Math.max(
-        now.getTime(),
-        job.endsAt.getTime() - effect.seconds * count * MS_PER_SECOND
-    );
-    const endsAt = new Date(endsAtMs);
-
-    return {
-        ...colony,
-        [field]: jobs.map((existing) => (existing === job ? { ...existing, endsAt } : existing)),
-    };
+    return speedUpQueuedJob(pack, colony, field, target.index, job, effect.seconds * count, now);
 }
 
 /** One perk per group: re-using an active one restarts it, never stacks or extends it. */
