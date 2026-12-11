@@ -6,6 +6,7 @@ import {
     parseContentPack,
     requestBuildHelp,
     settle,
+    startResearch,
     startUpgrade,
     useItem,
 } from "../src/index.js";
@@ -25,6 +26,17 @@ const files = {
         { id: "storage", levels: [{ buildSeconds: 120 }] },
     ],
     items: [{ id: "speedup", effect: { type: "speedup", queue: "build", seconds: 60 } }],
+    research: [
+        {
+            id: "help-a",
+            levels: [
+                { researchSeconds: 10, buildHelpBonusSeconds: 10 },
+                { researchSeconds: 10, buildHelpBonusSeconds: 20 },
+                { researchSeconds: 10 },
+            ],
+        },
+        { id: "help-b", levels: [{ researchSeconds: 10, buildHelpBonusSeconds: 5 }] },
+    ],
 };
 const settings = { secondsPerHelp: 30, maxHelpers: 1 };
 const packWith = (allianceBuildHelp?: unknown) =>
@@ -62,6 +74,27 @@ describe("alliance build help settings", () => {
             expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
         );
     });
+
+    it.each([0, -1, 1.5, "10", null])("rejects invalid research bonuses %j", (bonus) => {
+        expect(() =>
+            parseContentPack({
+                ...files,
+                research: [
+                    { id: "help", levels: [{ researchSeconds: 10, buildHelpBonusSeconds: bonus }] },
+                ],
+            })
+        ).toThrow(expect.objectContaining({ code: "INVALID_CONTENT_PACK" }));
+    });
+
+    it("does not enable build help from research alone", () => {
+        const disabled = packWith();
+        const researching = startResearch(disabled, requested, "help-a", at(0));
+        const researched = settle(disabled, researching, at(10));
+        expect(researched.research).toEqual({ "help-a": 1 });
+        expect(() =>
+            helpBuildUpgrade(disabled, researched, original.requestId, "helper", at(10))
+        ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
+    });
 });
 
 describe("alliance build help", () => {
@@ -91,6 +124,47 @@ describe("alliance build help", () => {
         expect(helped.buildings.producer).toBe(2);
         expect(helped.resources.resource).toBeCloseTo(4.5);
         expect(settle(pack, helped, at(55)).resources.resource).toBeCloseTo(6.5);
+    });
+
+    it.each([
+        { level: 2, endsAt: at(5) },
+        { level: 3, endsAt: at(25) },
+    ])("adds current research bonuses only (help-a level $level)", ({ level, endsAt }) => {
+        const researched = { ...requested, research: { "help-a": level, "help-b": 1 } };
+        const helped = helpBuildUpgrade(pack, researched, original.requestId, "helper", at(0));
+        expect(helped.buildQueue[0].endsAt).toEqual(endsAt);
+    });
+
+    it("uses a newly settled research bonus only on subsequent helps", () => {
+        const multiHelpPack = packWith({ ...settings, maxHelpers: 2 });
+        const upgrade = startUpgrade(multiHelpPack, owner, "storage", at(0));
+        const requestedUpgrade = requestBuildHelp(
+            upgrade,
+            { buildingId: "storage", targetLevel: 1 },
+            original,
+            at(0)
+        ).colony;
+        const researching = startResearch(multiHelpPack, requestedUpgrade, "help-a", at(0));
+        const firstHelp = helpBuildUpgrade(
+            multiHelpPack,
+            settle(multiHelpPack, researching, at(9)),
+            original.requestId,
+            "first-helper",
+            at(9)
+        );
+        expect(firstHelp.buildQueue[0].endsAt).toEqual(at(90));
+
+        const researched = settle(multiHelpPack, firstHelp, at(10));
+        expect(researched.research).toEqual({ "help-a": 1 });
+        expect(researched.buildQueue[0].endsAt).toEqual(at(90));
+        const secondHelp = helpBuildUpgrade(
+            multiHelpPack,
+            researched,
+            original.requestId,
+            "second-helper",
+            at(10)
+        );
+        expect(secondHelp.buildQueue[0].endsAt).toEqual(at(50));
     });
 
     it("keeps the per-upgrade cap and helper identity when a different stint requests help", () => {
