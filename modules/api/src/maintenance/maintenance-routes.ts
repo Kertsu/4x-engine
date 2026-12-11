@@ -25,6 +25,12 @@ export function registerMaintenanceRoutes(
             throw CommonErrors.UNAUTHORIZED();
         }
 
-        return services.maintenance.pruneArrivals(options.pruneMarginMs);
+        // Finalising first settles colonies whose work could still score in a finished window.
+        const finalizedWindows = await services.events.finalizeDueWindows();
+
+        return {
+            ...(await services.maintenance.pruneArrivals(options.pruneMarginMs)),
+            finalizedWindows,
+        };
     });
 }

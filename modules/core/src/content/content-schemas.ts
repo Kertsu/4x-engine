@@ -413,6 +413,13 @@ export const EventTierSchema = z.strictObject({
     reward: RewardSchema,
 });
 
+/** A reward for every rank from `from` to `to` (inclusive, 1 is first) on a window's leaderboard. */
+export const RankRewardSchema = z.strictObject({
+    from: z.number().int().positive(),
+    to: z.number().int().positive(),
+    reward: RewardSchema,
+});
+
 /**
  * A timed event's template. Windows (when it runs) live in the database; the template says how
  * facts score and what tiers pay.
@@ -423,6 +430,11 @@ export const EventTemplateSchema = z.strictObject({
     durationSeconds: z.number().int().positive(),
     /** How long after a window ends its tiers can still be claimed. */
     claimSeconds: z.number().int().nonnegative().default(0),
+    /**
+     * How long after a window ends its leaderboard is finalised, giving colonies time to settle
+     * the work that landed before the end.
+     */
+    settleSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a colony needs, when a fact happens, for it to score. */
     requires: researchRequires,
     /** Each scope's coefficient for every rule that doesn't set its own. */
@@ -431,4 +443,14 @@ export const EventTemplateSchema = z.strictObject({
     tiers: z.array(EventTierSchema).default([]),
     /** Reached by the alliance's points; each member claims its own copy. */
     allianceTiers: z.array(EventTierSchema).default([]),
+    /**
+     * Paid once a window is finalised, by rank: `personal` to each ranked colony, `alliance` to
+     * each member (at `endsAt`) of a ranked alliance. Ranges are listed best rank first.
+     */
+    rankRewards: z
+        .strictObject({
+            personal: z.array(RankRewardSchema).default([]),
+            alliance: z.array(RankRewardSchema).default([]),
+        })
+        .default({ personal: [], alliance: [] }),
 });

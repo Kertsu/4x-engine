@@ -2233,4 +2233,139 @@ describe("timed events", () => {
         clock.advance(60);
         expect((await inbox(idle)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
+
+    it("ranks provisionally, finalises once after settleSeconds and pays rank rewards", async () => {
+        clock.advance(7200);
+        const first = await armedColony();
+        const second = await armedColony();
+        const allianceId = (await alliance(first, "", { name: "racers" })).json().id;
+        await join(first, second, allianceId);
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(0),
+            })
+        ).json();
+        const board = (scope = "personal", c: { headers: object } = first) =>
+            app.inject({
+                method: "GET",
+                url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                headers: c.headers,
+            });
+
+        expect((await board("everyone")).statusCode).toBe(400);
+        expect(
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/events/${crypto.randomUUID()}/leaderboard`,
+                    headers: first.headers,
+                })
+            ).statusCode
+        ).toBe(404);
+
+        // Two marches in turn take the node's pool of 300 beta, split as an earlier test left it.
+        expect((await first.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1200 + 600);
+        expect((await second.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1200);
+        // The live ranking counts what colonies have saved: neither has settled since landing.
+        expect((await board()).json()).toMatchObject({
+            eventId: window.id,
+            scope: "personal",
+            final: false,
+            finalizedAt: null,
+            entries: [],
+        });
+
+        // Past endsAt, but not yet endsAt + settleSeconds: still provisional.
+        clock.advance(3600 - 1200 - 1800);
+        expect((await board()).json().final).toBe(false);
+
+        // Reads and a maintenance pass at once: the window is finalised exactly once, after the
+        // colonies whose marches landed before the end were settled.
+        clock.advance(60);
+        const [personal, allianceBoard] = await Promise.all([
+            board(),
+            board("alliance", second),
+            prune(),
+        ]);
+        const entries: { id: string; points: number; rank: number }[] = personal.json().entries;
+        expect(personal.json().final).toBe(true);
+        expect(entries.map((e) => [e.rank, e.points])).toEqual([
+            [1, 20],
+            [2, 10],
+        ]);
+        const [winner, runnerUp] = entries.map((e) => (e.id === first.id ? first : second));
+        expect(new Set([winner.id, runnerUp.id])).toEqual(new Set([first.id, second.id]));
+        expect(allianceBoard.json()).toMatchObject({
+            final: true,
+            scope: "alliance",
+            entries: [{ id: allianceId, points: 30, rank: 1 }],
+        });
+
+        const rankReports = async (c: { id: string; headers: object }) =>
+            (await inbox(c)).filter((r) => r.id === `event-rank:${window.id}`);
+        expect(await rankReports(winner)).toMatchObject([
+            {
+                type: "event.rewarded",
+                payload: {
+                    rank: 1,
+                    points: 20,
+                    allianceId,
+                    allianceRank: 1,
+                    alliancePoints: 30,
+                    reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
+                },
+            },
+        ]);
+        expect(await rankReports(runnerUp)).toMatchObject([
+            { payload: { rank: 2, reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } } } },
+        ]);
+        expect((await winner.get()).items["crate-alpha"]).toBe(1);
+
+        // Later points can't change a frozen ranking, and it is never paid twice.
+        clock.advance(60);
+        expect((await prune()).json().finalizedWindows).toBe(0);
+        expect((await board()).json().entries).toHaveLength(2);
+        expect(await rankReports(winner)).toHaveLength(1);
+    });
+
+    it("finalises a scheduled window with rank rewards in the maintenance pass", async () => {
+        clock.advance(7200);
+        const c = await armedColony();
+        const schedule = (
+            await admin("POST", "/admin/event-schedules", {
+                templateId: "gather-race",
+                anchorAt: iso(0),
+                periodSeconds: 7200,
+                slots: [{ offsetSeconds: 0 }],
+            })
+        ).json();
+        const windowId = `${schedule.id}:${iso(0)}`;
+
+        expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(3600 + 60);
+        expect((await prune()).json().finalizedWindows).toBe(1);
+        expect((await inbox(c)).find((r) => r.id === `event-rank:${windowId}`)).toMatchObject({
+            payload: { eventId: windowId, rank: 1, reward: { resources: { alpha: 100 } } },
+        });
+        expect(
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/events/${windowId}/leaderboard`,
+                    headers: c.headers,
+                })
+            ).json()
+        ).toMatchObject({ final: true, entries: [{ id: c.id, rank: 1 }] });
+        expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
+            200
+        );
+    });
 });

@@ -4,6 +4,7 @@ import type {
     CombatModifier,
     EventScope,
     MarchResult,
+    RankedStanding,
     ScheduleSlot,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
@@ -395,3 +396,14 @@ export const eventAlliancePoints = pgTable(
         index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowId),
     ]
 );
+
+/**
+ * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
+ * one finalisation save it, and that one pays the rank rewards in the same transaction.
+ */
+export const eventResults = pgTable("event_results", {
+    windowId: text("window_id").primaryKey(),
+    finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
+    personal: jsonb("personal").$type<RankedStanding[]>().notNull(),
+    alliance: jsonb("alliance").$type<RankedStanding[]>().notNull(),
+});

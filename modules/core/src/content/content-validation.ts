@@ -114,6 +114,20 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
                 validateReward(tier.reward, known, [...tierPath, "reward"], report);
             });
         }
+
+        for (const scope of ["personal", "alliance"] as const) {
+            template.rankRewards[scope].forEach((range, rangeIndex) => {
+                const rangePath = [...path, "rankRewards", scope, rangeIndex];
+                const previous = template.rankRewards[scope][rangeIndex - 1];
+                if (range.to < range.from) {
+                    report([...rangePath, "to"], "a rank range must not end before it starts");
+                }
+                if (previous && range.from <= previous.to) {
+                    report([...rangePath, "from"], "rank ranges must rise without overlapping");
+                }
+                validateReward(range.reward, known, [...rangePath, "reward"], report);
+            });
+        }
     });
 }
 

@@ -90,6 +90,7 @@ export type MapDef = z.infer<typeof MapDefSchema>;
 export type EventTemplate = z.infer<typeof EventTemplateSchema>;
 export type EventRule = EventTemplate["rules"][number];
 export type EventTier = EventTemplate["tiers"][number];
+export type RankReward = EventTemplate["rankRewards"]["personal"][number];
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */

@@ -42,7 +42,16 @@ A fact counts when it lands, not when the march was sent or the job started, so 
             { "points": 10, "reward": { "resources": { "alpha": 50 } } },
             { "points": 25, "reward": { "items": { "speedup-1m": 2 } } }
         ],
-        "allianceTiers": [{ "points": 500, "reward": { "items": { "speedup-1m": 5 } } }]
+        "allianceTiers": [{ "points": 500, "reward": { "items": { "speedup-1m": 5 } } }],
+        "settleSeconds": 300,
+        "rankRewards": {
+            "personal": [
+                { "from": 1, "to": 1, "reward": { "items": { "speedup-1m": 10 } } },
+                { "from": 2, "to": 3, "reward": { "items": { "speedup-1m": 5 } } },
+                { "from": 4, "to": 20, "reward": { "resources": { "alpha": 100 } } }
+            ],
+            "alliance": [{ "from": 1, "to": 1, "reward": { "items": { "speedup-1m": 3 } } }]
+        }
     }
 ]
 ```
@@ -54,8 +63,10 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own) and `alliance`. A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
 - `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
+- `settleSeconds` (default 0): how long after a window ends its leaderboard is finalised.
+- `rankRewards` (optional): rewards by rank once the window is finalised, per scope (`personal`, `alliance`), as inclusive rank ranges `{ from, to, reward }` listed best rank first (see [Leaderboards and finalisation](#leaderboards-and-finalisation)).
 
-Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, or tier points (personal or alliance) that don't rise.
+Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, tier points (personal or alliance) that don't rise, or rank ranges that end before they start or don't rise without overlapping.
 
 ## Windows
 
@@ -100,4 +111,18 @@ A fact of a colony in an alliance also scores, with the `alliance` coefficients,
 
 Alliance tiers are per member, like interval rewards: each colony in the alliance claims its own copy of a reached tier (`scope: "alliance"` on the claim), by the points of its alliance at the moment it claims (`NOT_IN_ALLIANCE` outside one). A colony claims each alliance tier at most once per window, even across alliances. At `endsAt + claimSeconds`, the colony's next settle delivers the reached, unclaimed alliance tiers of its alliance at that moment alongside its personal ones, in the same `event.rewarded` report (`allianceId`, `alliancePoints`, `allianceTiers` in the payload). A member with no points of its own gets them too: its settle looks up the windows its alliances scored in.
 
-Alliance points are counted when each member settles, so a total includes only what members have settled so far: other members' facts that landed but aren't settled yet are missing from it. Totals shown, claimed against and delivered are therefore provisional; finalising a window (forcing those settles) comes with leaderboards.
+Alliance points are counted when each member settles, so a total includes only what members have settled so far: other members' facts that landed but aren't settled yet are missing from it. Totals shown, claimed against and delivered are therefore provisional. Finalising a window (below) forces those settles and freezes the ranking, but tier claims and delivery still use the saved totals.
+
+## Leaderboards and finalisation
+
+`GET /events/:eventId/leaderboard?scope=personal|alliance` ranks colonies (or alliances) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
+
+While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what colonies have saved, so a member whose march landed but who hasn't settled since is missing from it.
+
+From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
+
+1. Every colony last settled before `endsAt` with a march out or a queue job started before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
+2. Both rankings are frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
+3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to the caps), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
+
+After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.
