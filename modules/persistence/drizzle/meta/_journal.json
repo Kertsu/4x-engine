@@ -211,6 +211,13 @@
       "when": 1797003166503,
       "tag": "20261211153246_add_matches",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797003397643,
+      "tag": "20261211153637_add_seasons",
+      "breakpoints": true
     }
   ]
 }

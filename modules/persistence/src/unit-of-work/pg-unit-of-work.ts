@@ -11,6 +11,7 @@ import { PgColonyRepository } from "../repository/pg-colony-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 
 /** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
@@ -51,5 +52,6 @@ function repositoriesOf(executor: Executor): Repositories {
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         events: new PgEventRepository(executor),
         matches: new PgMatchRepository(executor),
+        seasons: new PgSeasonRepository(executor),
     };
 }

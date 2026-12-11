@@ -2,15 +2,22 @@ import { randomUUID } from "node:crypto";
 
 import {
     assignGroup,
+    closeSeason,
     CommonErrors,
     createMatch,
+    createSeason,
     GroupErrors,
     matchStandings,
+    seasonStandings,
     type Clock,
     type ContentPack,
     type Match,
     type MatchRequest,
     type MatchWindowStanding,
+    type Season,
+    type SeasonRequest,
+    type SeasonStandings,
+    type SeasonWindow,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -28,6 +35,29 @@ export type MatchStandingsView = MatchView & {
     windows: MatchWindowStanding[];
     groups: { groupId: string; victoryPoints: number }[];
 };
+
+/** A season as a client (or operator) sees it. */
+export type SeasonView = Omit<Season, "phases" | "createdAt" | "closedAt"> & {
+    phases: { name: string; startsAt: string; endsAt: string; ranked: boolean }[];
+    createdAt: string;
+    closedAt: string | null;
+};
+
+/** A season and its standings now: per tier, its groups by victory points. */
+export type SeasonStandingsView = SeasonView & { standings: SeasonStandings["tiers"] };
+
+function toSeasonView(season: Season): SeasonView {
+    return {
+        ...season,
+        phases: season.phases.map((phase) => ({
+            ...phase,
+            startsAt: phase.startsAt.toISOString(),
+            endsAt: phase.endsAt.toISOString(),
+        })),
+        createdAt: season.createdAt.toISOString(),
+        closedAt: season.closedAt?.toISOString() ?? null,
+    };
+}
 
 function toMatchView(match: Match): MatchView {
     return { ...match, createdAt: match.createdAt.toISOString() };
@@ -87,12 +117,7 @@ export class GroupService {
      * is due. Throws `UNKNOWN_MATCH` for an unknown match.
      */
     async matchStandings(matchId: string): Promise<MatchStandingsView> {
-        const match = await this.unitOfWork.run((repositories) =>
-            repositories.matches.find(matchId)
-        );
-        if (!match) {
-            throw GroupErrors.UNKNOWN_MATCH();
-        }
+        const match = await this.getMatch(matchId);
 
         const boards = [];
         for (const windowId of match.windowIds) {
@@ -100,5 +125,93 @@ export class GroupService {
         }
 
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };
+    }
+
+    /** Creates a season. Throws `UNKNOWN_MATCH` for an unknown match, and what createSeason throws. */
+    createSeason(request: SeasonRequest): Promise<SeasonView> {
+        return this.unitOfWork.run(async (repositories) => {
+            for (const matchId of request.matchIds) {
+                if (!(await repositories.matches.find(matchId))) {
+                    throw GroupErrors.UNKNOWN_MATCH();
+                }
+            }
+            const season = createSeason(randomUUID(), request, this.clock.now());
+            await repositories.seasons.insert(season);
+
+            return toSeasonView(season);
+        });
+    }
+
+    /** Every season, newest first. */
+    listSeasons(): Promise<SeasonView[]> {
+        return this.unitOfWork.run(async (repositories) =>
+            (await repositories.seasons.list()).map(toSeasonView)
+        );
+    }
+
+    /**
+     * The season and its standings, reading its matches (which finalises their due windows).
+     * Throws `UNKNOWN_SEASON` for an unknown season.
+     */
+    async seasonStandings(seasonId: string): Promise<SeasonStandingsView> {
+        const season = await this.getSeason(seasonId);
+
+        return { ...toSeasonView(season), standings: (await this.standingsOf(season)).tiers };
+    }
+
+    /**
+     * Closes the season by its standings now, moving groups between tiers. Throws
+     * `UNKNOWN_SEASON` for an unknown season and `SEASON_CLOSED` for a closed one.
+     */
+    async closeSeason(seasonId: string): Promise<SeasonStandingsView> {
+        const standings = await this.standingsOf(await this.getSeason(seasonId));
+
+        return this.unitOfWork.run(async (repositories) => {
+            const season = await repositories.seasons.findForUpdate(seasonId);
+            if (!season) {
+                throw GroupErrors.UNKNOWN_SEASON();
+            }
+            const closed = closeSeason(season, standings, this.clock.now());
+            await repositories.seasons.close(closed);
+
+            return { ...toSeasonView(closed), standings: standings.tiers };
+        });
+    }
+
+    /** The season's standings from every window of its matches. */
+    private async standingsOf(season: Season): Promise<SeasonStandings> {
+        const windows: SeasonWindow[] = [];
+        for (const matchId of season.matchIds) {
+            const match = await this.getMatch(matchId);
+            const starts = await this.events.getWindows(match.windowIds);
+            const { windows: played } = await this.matchStandings(matchId);
+            played.forEach((window, index) =>
+                windows.push({ ...window, startsAt: starts[index].startsAt })
+            );
+        }
+
+        return seasonStandings(season, windows);
+    }
+
+    private async getMatch(matchId: string): Promise<Match> {
+        const match = await this.unitOfWork.run((repositories) =>
+            repositories.matches.find(matchId)
+        );
+        if (!match) {
+            throw GroupErrors.UNKNOWN_MATCH();
+        }
+
+        return match;
+    }
+
+    private async getSeason(seasonId: string): Promise<Season> {
+        const season = await this.unitOfWork.run((repositories) =>
+            repositories.seasons.find(seasonId)
+        );
+        if (!season) {
+            throw GroupErrors.UNKNOWN_SEASON();
+        }
+
+        return season;
     }
 }
