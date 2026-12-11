@@ -2695,6 +2695,61 @@ describe("groups and matches", () => {
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
     });
+    it("reads and closes a match and season whose window was deleted", async () => {
+        clock.advance(4 * 7200);
+        const red = await armedColony();
+        const windowIds: string[] = [];
+        for (const offset of [10, 3600, 7200]) {
+            const created = await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(offset),
+            });
+            windowIds.push(created.json().id);
+        }
+        const match = (
+            await admin("POST", "/admin/matches", {
+                formatId: "weekly",
+                groupIds: ["red", "blue"],
+                windowIds,
+            })
+        ).json();
+        const season = (
+            await admin("POST", "/admin/seasons", {
+                tiers: [["red", "blue"]],
+                promote: 0,
+                demote: 0,
+                matchIds: [match.id],
+                phases: [{ name: "ranked", startsAt: iso(0), endsAt: iso(10800), ranked: true }],
+            })
+        ).json();
+
+        // The last window is still upcoming, so an operator may delete it.
+        expect((await admin("DELETE", `/admin/event-windows/${windowIds[2]}`)).statusCode).toBe(
+            204
+        );
+
+        // A window that no longer exists scores nothing and is won by nobody.
+        const standings = await app.inject({
+            method: "GET",
+            url: `/matches/${match.id}`,
+            headers: red.headers,
+        });
+        expect(standings.statusCode).toBe(200);
+        expect(standings.json().windows[2]).toEqual({
+            windowId: windowIds[2],
+            victoryPoints: 3,
+            final: true,
+            points: { red: 0, blue: 0 },
+            winnerGroupId: null,
+        });
+        const read = await app.inject({
+            method: "GET",
+            url: `/seasons/${season.id}`,
+            headers: red.headers,
+        });
+        expect(read.statusCode).toBe(200);
+        expect((await admin("POST", `/admin/seasons/${season.id}/close`)).statusCode).toBe(200);
+    });
 });
 
 describe("store", () => {
