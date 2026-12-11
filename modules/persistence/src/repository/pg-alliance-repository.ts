@@ -9,7 +9,20 @@ import {
     type JoinRequest,
     type Membership,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    exists,
+    gt,
+    gte,
+    inArray,
+    isNull,
+    lt,
+    lte,
+    notInArray,
+    or,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
@@ -204,10 +217,21 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async pruneMemberships(before: Date): Promise<number> {
-        const memberships = schema.allianceMemberships;
+        const { allianceMemberships: memberships, colonies } = schema;
+        // A colony last settled before its stint ended still settles through it: its facts
+        // record the alliance, and its event deliveries pay that alliance's tiers.
+        const settledPast = this.db
+            .select({ id: colonies.id })
+            .from(colonies)
+            .where(
+                and(
+                    eq(colonies.id, memberships.colonyId),
+                    gte(colonies.resourcesAt, memberships.leftAt)
+                )
+            );
         const removed = await this.db
             .delete(memberships)
-            .where(lt(memberships.leftAt, before))
+            .where(and(lt(memberships.leftAt, before), exists(settledPast)))
             .returning({ id: memberships.id });
 
         return removed.length;
