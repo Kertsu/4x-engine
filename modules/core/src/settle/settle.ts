@@ -1,8 +1,9 @@
-import { sameColony, type Allied } from "../alliance/alliance.js";
+import { allianceAt, sameColony, type Allied } from "../alliance/alliance.js";
 import { replaceMarch, type Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { claimEndsAt, deliverEvent, templateOf } from "../event/event.js";
+import { claimEndsAt, deliverEvent, recordFact, templateOf } from "../event/event.js";
+import type { Fact } from "../event/fact.js";
 import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
 import type { SpawnArrival } from "../map/spawn.js";
@@ -78,7 +79,7 @@ function dueCompletions(
     inputs: SettleInputs
 ): Completion[] {
     const due: Completion[] = [
-        ...jobCompletions(colony, now),
+        ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
         ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
         ...eventDeliveries(pack, colony, now),
@@ -87,32 +88,56 @@ function dueCompletions(
     return due.toSorted((left, right) => compareDates(left.at, right.at));
 }
 
-/** Build, training, heal and research jobs that have finished by `now`. */
-function jobCompletions(colony: Colony, now: Date): Completion[] {
+/**
+ * Build, training, heal and research jobs that have finished by `now`. Builds, training and
+ * research record a fact as they finish; heals bring back units the colony had already.
+ */
+function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Completion[] {
+    const recorded = (current: Colony, at: Date, kind: string, attributes: Fact["attributes"]) =>
+        recordFact(pack, current, {
+            kind,
+            occurredAt: at,
+            allianceId: allianceAt(current.memberships, current.id, at),
+            attributes,
+        });
+
     const due: Completion[] = [];
 
     for (const build of colony.buildQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: build.endsAt,
-            apply: (current) => ({
-                ...current,
-                buildings: { ...current.buildings, [build.buildingId]: build.targetLevel },
-                buildQueue: current.buildQueue.filter((job) => job !== build),
-            }),
+            apply: (current) =>
+                recorded(
+                    {
+                        ...current,
+                        buildings: { ...current.buildings, [build.buildingId]: build.targetLevel },
+                        buildQueue: current.buildQueue.filter((job) => job !== build),
+                    },
+                    build.endsAt,
+                    "building.upgraded",
+                    { buildingId: build.buildingId, level: build.targetLevel }
+                ),
         });
     }
 
     for (const training of colony.trainingQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: training.endsAt,
-            apply: (current) => ({
-                ...current,
-                units: {
-                    ...current.units,
-                    [training.unitId]: (current.units[training.unitId] ?? 0) + training.count,
-                },
-                trainingQueue: current.trainingQueue.filter((job) => job !== training),
-            }),
+            apply: (current) =>
+                recorded(
+                    {
+                        ...current,
+                        units: {
+                            ...current.units,
+                            [training.unitId]:
+                                (current.units[training.unitId] ?? 0) + training.count,
+                        },
+                        trainingQueue: current.trainingQueue.filter((job) => job !== training),
+                    },
+                    training.endsAt,
+                    "unit.trained",
+                    { unitId: training.unitId, count: training.count }
+                ),
         });
     }
 
@@ -134,11 +159,20 @@ function jobCompletions(colony: Colony, now: Date): Completion[] {
     for (const research of colony.researchQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: research.endsAt,
-            apply: (current) => ({
-                ...current,
-                research: { ...current.research, [research.researchId]: research.targetLevel },
-                researchQueue: current.researchQueue.filter((job) => job !== research),
-            }),
+            apply: (current) =>
+                recorded(
+                    {
+                        ...current,
+                        research: {
+                            ...current.research,
+                            [research.researchId]: research.targetLevel,
+                        },
+                        researchQueue: current.researchQueue.filter((job) => job !== research),
+                    },
+                    research.endsAt,
+                    "research.completed",
+                    { researchId: research.researchId, level: research.targetLevel }
+                ),
         });
     }
 
