@@ -35,6 +35,13 @@ const POSITION_CONSTRAINT = "colonies_position_key";
  * attacks on them. Marches, reports and jobs are few per colony, so they are rewritten as a set
  * on every save rather than diffed.
  */
+/** Reached times by id, leaving out rows saved before they were kept. */
+function reachedAtBy(entries: [string, Date | null][]): Record<string, Date> {
+    return Object.fromEntries(
+        entries.flatMap(([id, reachedAt]) => (reachedAt === null ? [] : [[id, reachedAt]]))
+    );
+}
+
 export class PgColonyRepository implements ColonyRepository {
     constructor(private readonly db: Executor) {}
 
@@ -227,7 +234,12 @@ export class PgColonyRepository implements ColonyRepository {
     private async loadEvents(colonyId: string, resourcesAt: Date): Promise<EventProgress[]> {
         const { eventWindows: windows, eventProgress: progress } = schema;
         const oneOff = await this.db
-            .select({ window: windows, points: progress.points, delivered: progress.delivered })
+            .select({
+                window: windows,
+                points: progress.points,
+                reachedAt: progress.reachedAt,
+                delivered: progress.delivered,
+            })
             .from(windows)
             .leftJoin(
                 progress,
@@ -253,6 +265,7 @@ export class PgColonyRepository implements ColonyRepository {
             ...oneOff.map((row) => ({
                 window: row.window,
                 points: row.points ?? 0,
+                reachedAt: row.reachedAt,
                 delivered: row.delivered ?? false,
             })),
             ...scheduled.map((row) => ({
@@ -264,6 +277,7 @@ export class PgColonyRepository implements ColonyRepository {
                     createdAt: row.windowCreatedAt!,
                 },
                 points: row.points,
+                reachedAt: row.reachedAt,
                 delivered: row.delivered,
             })),
         ];
@@ -305,19 +319,25 @@ export class PgColonyRepository implements ColonyRepository {
                 .filter((claim) => claim.windowId === windowId && claim.scope === scope)
                 .map((claim) => claim.tier);
 
+        const givenIn = (windowId: string) => given.filter((entry) => entry.windowId === windowId);
+        const givenToGroupsIn = (windowId: string) =>
+            givenToGroups.filter((entry) => entry.windowId === windowId);
+
         return rows.map((row) => ({
             ...row,
             claimedTiers: tiersOf(row.window.id, "personal"),
             alliancePoints: Object.fromEntries(
-                given
-                    .filter((entry) => entry.windowId === row.window.id)
-                    .map((entry) => [entry.allianceId, entry.points])
+                givenIn(row.window.id).map((entry) => [entry.allianceId, entry.points])
+            ),
+            allianceReachedAt: reachedAtBy(
+                givenIn(row.window.id).map((entry) => [entry.allianceId, entry.reachedAt])
             ),
             allianceClaimedTiers: tiersOf(row.window.id, "alliance"),
             groupPoints: Object.fromEntries(
-                givenToGroups
-                    .filter((entry) => entry.windowId === row.window.id)
-                    .map((entry) => [entry.groupId, entry.points])
+                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.points])
+            ),
+            groupReachedAt: reachedAtBy(
+                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.reachedAt])
             ),
         }));
     }
@@ -356,6 +376,7 @@ export class PgColonyRepository implements ColonyRepository {
                     colonyId: colony.id,
                     windowId,
                     points: progress.points,
+                    reachedAt: progress.reachedAt,
                     delivered: progress.delivered,
                     windowTemplateId: scheduled ? window.templateId : null,
                     windowStartsAt: scheduled ? window.startsAt : null,
@@ -364,7 +385,11 @@ export class PgColonyRepository implements ColonyRepository {
                 })
                 .onConflictDoUpdate({
                     target: [schema.eventProgress.colonyId, schema.eventProgress.windowId],
-                    set: { points: progress.points, delivered: progress.delivered },
+                    set: {
+                        points: progress.points,
+                        reachedAt: progress.reachedAt,
+                        delivered: progress.delivered,
+                    },
                 });
 
             if (claims.length > 0) {
@@ -375,30 +400,32 @@ export class PgColonyRepository implements ColonyRepository {
             }
 
             for (const [allianceId, points] of alliancePoints) {
+                const reachedAt = progress.allianceReachedAt[allianceId] ?? null;
                 await this.db
                     .insert(schema.eventAlliancePoints)
-                    .values({ colonyId: colony.id, windowId, allianceId, points })
+                    .values({ colonyId: colony.id, windowId, allianceId, points, reachedAt })
                     .onConflictDoUpdate({
                         target: [
                             schema.eventAlliancePoints.colonyId,
                             schema.eventAlliancePoints.windowId,
                             schema.eventAlliancePoints.allianceId,
                         ],
-                        set: { points },
+                        set: { points, reachedAt },
                     });
             }
 
             for (const [groupId, points] of groupPoints) {
+                const reachedAt = progress.groupReachedAt[groupId] ?? null;
                 await this.db
                     .insert(schema.eventGroupPoints)
-                    .values({ colonyId: colony.id, windowId, groupId, points })
+                    .values({ colonyId: colony.id, windowId, groupId, points, reachedAt })
                     .onConflictDoUpdate({
                         target: [
                             schema.eventGroupPoints.colonyId,
                             schema.eventGroupPoints.windowId,
                             schema.eventGroupPoints.groupId,
                         ],
-                        set: { points },
+                        set: { points, reachedAt },
                     });
             }
         }

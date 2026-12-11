@@ -385,6 +385,8 @@ export const eventProgress = pgTable(
             .references(() => colonies.id),
         windowId: text("window_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
+        /** When `points` last rose; null for points saved before it was kept. */
+        reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
         delivered: boolean("delivered").notNull(),
         windowTemplateId: text("window_template_id"),
         windowStartsAt: timestamp("window_starts_at", { withTimezone: true, mode: "date" }),
@@ -430,6 +432,7 @@ export const eventAlliancePoints = pgTable(
         windowId: text("window_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
+        reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.colonyId, t.windowId, t.allianceId] }),
@@ -450,6 +453,7 @@ export const eventGroupPoints = pgTable(
         windowId: text("window_id").notNull(),
         groupId: text("group_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
+        reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.colonyId, t.windowId, t.groupId] }),

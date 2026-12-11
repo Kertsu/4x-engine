@@ -225,6 +225,13 @@
       "when": 1797003743608,
       "tag": "20261211154223_add_purchases",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797021630848,
+      "tag": "20261211204030_add_event_reached_at",
+      "breakpoints": true
     }
   ]
 }

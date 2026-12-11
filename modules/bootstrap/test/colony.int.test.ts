@@ -2542,6 +2542,55 @@ describe("timed events", () => {
         expect(await rankReports(winner)).toHaveLength(1);
     });
 
+    it("ranks equal scores by who reached them first, before the lower id", async () => {
+        const colonies = [];
+        for (let index = 0; index < 2; index++) {
+            const headers = await signUp();
+            const id: string = (
+                await app.inject({ method: "POST", url: "/colonies", headers })
+            ).json().id;
+            colonies.push({ id, headers });
+        }
+        // The colony with the higher id, in the later group name, scores first.
+        const [late, early] = colonies.toSorted((left, right) => (left.id < right.id ? -1 : 1));
+        await admin("PUT", `/admin/colonies/${early.id}/group`, { groupId: "tie-b" });
+        await admin("PUT", `/admin/colonies/${late.id}/group`, { groupId: "tie-a" });
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "spend-drive",
+                startsAt: iso(0),
+            })
+        ).json();
+        const board = async (scope: string) =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                    headers: early.headers,
+                })
+            ).json().entries;
+
+        for (const c of [early, late]) {
+            const bought = await app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/store/crate-deal/purchase`,
+                headers: c.headers,
+            });
+            expect(bought.statusCode).toBe(200);
+            clock.advance(60);
+        }
+
+        expect(await board("personal")).toEqual([
+            { id: early.id, points: 10, rank: 1 },
+            { id: late.id, points: 10, rank: 2 },
+        ]);
+        expect(await board("group")).toEqual([
+            { id: "tie-b", points: 10, rank: 1 },
+            { id: "tie-a", points: 10, rank: 2 },
+        ]);
+    });
+
     it("finalises a scheduled window with rank rewards in the maintenance pass", async () => {
         clock.advance(7200);
         const c = await armedColony();

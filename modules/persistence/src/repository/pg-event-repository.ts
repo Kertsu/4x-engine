@@ -6,16 +6,18 @@ import type {
     EventSchedule,
     EventWindow,
     SlotChoice,
-    Standing,
+    TimedStanding,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, ne, sql, sum } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, max, ne, sql, sum } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
 
-/** Standings from rows whose points are a SQL sum. */
-const summed = (rows: { id: string; points: string | null }[]): Standing[] =>
-    rows.map((row) => ({ id: row.id, points: Number(row.points) }));
+/** Standings from rows whose points are a SQL sum and reached time a SQL max. */
+const summed = (
+    rows: { id: string; points: string | null; reachedAt: Date | null }[]
+): TimedStanding[] =>
+    rows.map((row) => ({ id: row.id, points: Number(row.points), reachedAt: row.reachedAt }));
 
 /** Event windows and schedules; colony progress is stored by PgColonyRepository. */
 export class PgEventRepository implements EventRepository {
@@ -180,7 +182,7 @@ export class PgEventRepository implements EventRepository {
         }));
     }
 
-    async standings(windowId: string): Promise<Record<EventScope, Standing[]>> {
+    async standings(windowId: string): Promise<Record<EventScope, TimedStanding[]>> {
         const {
             eventProgress: progress,
             eventAlliancePoints: given,
@@ -188,16 +190,28 @@ export class PgEventRepository implements EventRepository {
         } = schema;
 
         const personal = await this.db
-            .select({ id: progress.colonyId, points: progress.points })
+            .select({
+                id: progress.colonyId,
+                points: progress.points,
+                reachedAt: progress.reachedAt,
+            })
             .from(progress)
             .where(and(eq(progress.windowId, windowId), gt(progress.points, 0)));
         const alliance = await this.db
-            .select({ id: given.allianceId, points: sum(given.points) })
+            .select({
+                id: given.allianceId,
+                points: sum(given.points),
+                reachedAt: max(given.reachedAt),
+            })
             .from(given)
             .where(eq(given.windowId, windowId))
             .groupBy(given.allianceId);
         const group = await this.db
-            .select({ id: givenToGroups.groupId, points: sum(givenToGroups.points) })
+            .select({
+                id: givenToGroups.groupId,
+                points: sum(givenToGroups.points),
+                reachedAt: max(givenToGroups.reachedAt),
+            })
             .from(givenToGroups)
             .where(eq(givenToGroups.windowId, windowId))
             .groupBy(givenToGroups.groupId);

@@ -144,7 +144,7 @@ Alliance points are counted when each member settles, so a total includes only w
 
 ## Leaderboards and finalisation
 
-`GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks colonies (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
+`GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks colonies (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to whoever reached its points first: a colony at its last fact that scored, an alliance or group at the latest such fact of its colonies (each progress row keeps it as `reachedAt`). Points saved before that time was kept rank after those with one, and a tie in time too goes to the lower id, the same for every reader. Standings without points are left out.
 
 While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what colonies have saved, so a member whose march landed but who hasn't settled since is missing from it.
 
