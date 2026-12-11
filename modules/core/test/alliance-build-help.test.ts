@@ -34,7 +34,22 @@ const files = {
         },
         { id: "office", levels: [{ buildSeconds: 10, buildHelpBonusSeconds: 7 }] },
     ],
-    items: [{ id: "speedup", effect: { type: "speedup", queue: "build", seconds: 60 } }],
+    items: [
+        { id: "speedup", effect: { type: "speedup", queue: "build", seconds: 60 } },
+        {
+            id: "build-boost",
+            effect: { type: "perk", group: "build", seconds: 10, buildHelpBonusSeconds: 5 },
+        },
+        {
+            id: "large-build-boost",
+            effect: { type: "perk", group: "build", seconds: 60, buildHelpBonusSeconds: 11 },
+        },
+        {
+            id: "support-boost",
+            effect: { type: "perk", seconds: 20, buildHelpBonusSeconds: 7 },
+        },
+        { id: "queue-perk", effect: { type: "perk", seconds: 20, grants: { buildQueues: 1 } } },
+    ],
     research: [
         {
             id: "help-a",
@@ -109,6 +124,19 @@ describe("alliance build help settings", () => {
         ).toThrow(expect.objectContaining({ code: "INVALID_CONTENT_PACK" }));
     });
 
+    it("accepts a build help bonus as the only perk effect", () => {
+        const effect = { type: "perk", seconds: 10, buildHelpBonusSeconds: 5 };
+        const perkPack = parseContentPack({ ...files, items: [{ id: "boost", effect }] });
+        expect(perkPack.items).toMatchObject([{ id: "boost", effect }]);
+    });
+
+    it.each([0, -1, 1.5, "5", null])("rejects invalid perk bonuses %j", (bonus) => {
+        const effect = { type: "perk", seconds: 10, buildHelpBonusSeconds: bonus };
+        expect(() => parseContentPack({ ...files, items: [{ id: "boost", effect }] })).toThrow(
+            expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
+        );
+    });
+
     it("does not enable build help from research alone", () => {
         const disabled = packWith();
         const researching = startResearch(disabled, requested, "help-a", at(0));
@@ -123,6 +151,15 @@ describe("alliance build help settings", () => {
         const built = { ...requested, buildings: { ...requested.buildings, workshop: 2 } };
         expect(() =>
             helpBuildUpgrade(packWith(), built, original.requestId, "helper", at(0))
+        ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
+    });
+
+    it("does not enable build help from an active perk alone", () => {
+        const disabled = packWith();
+        const stocked = { ...requested, items: { "build-boost": 1 } };
+        const perked = useItem(disabled, stocked, "build-boost", at(0));
+        expect(() =>
+            helpBuildUpgrade(disabled, perked, original.requestId, "helper", at(0))
         ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
     });
 });
@@ -212,6 +249,49 @@ describe("alliance build help", () => {
             at(10)
         );
         expect(secondHelp.buildQueue[0].endsAt).toEqual(at(50));
+    });
+
+    it("stacks active bonuses from distinct perk groups; omitted bonuses add zero", () => {
+        const stocked = {
+            ...requested,
+            items: { "build-boost": 1, "support-boost": 1, "queue-perk": 1 },
+        };
+        const boosted = useItem(pack, stocked, "build-boost", at(0));
+        const supported = useItem(pack, boosted, "support-boost", at(0));
+        const perked = useItem(pack, supported, "queue-perk", at(0));
+
+        const helped = helpBuildUpgrade(pack, perked, original.requestId, "helper", at(0));
+        expect(helped.buildQueue[0].endsAt).toEqual(at(18));
+    });
+
+    it("uses only the replacement perk until its exact expiry", () => {
+        const multiHelpPack = packWith({ ...settings, maxHelpers: 2 });
+        const stocked = { ...owner, items: { "large-build-boost": 1, "build-boost": 1 } };
+        const upgrade = startUpgrade(multiHelpPack, stocked, "storage", at(0));
+        const requestedUpgrade = requestBuildHelp(
+            upgrade,
+            { buildingId: "storage", targetLevel: 1 },
+            original,
+            at(0)
+        ).colony;
+        const boosted = useItem(multiHelpPack, requestedUpgrade, "large-build-boost", at(0));
+        expect(boosted.buildQueue[0].endsAt).toEqual(at(120));
+        const replaced = useItem(multiHelpPack, boosted, "build-boost", at(1));
+        expect(replaced.buildQueue[0].endsAt).toEqual(at(120));
+
+        const first = helpBuildUpgrade(multiHelpPack, replaced, original.requestId, "first", at(1));
+        expect(first.buildQueue[0].endsAt).toEqual(at(85));
+
+        const expired = settle(multiHelpPack, first, at(11));
+        expect(expired.buildQueue[0].endsAt).toEqual(at(85));
+        const second = helpBuildUpgrade(
+            multiHelpPack,
+            expired,
+            original.requestId,
+            "second",
+            at(11)
+        );
+        expect(second.buildQueue[0].endsAt).toEqual(at(55));
     });
 
     it("keeps the per-upgrade cap and helper identity when a different stint requests help", () => {
