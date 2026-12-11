@@ -71,6 +71,7 @@ export const ResearchLevelSchema = z.object({
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the colony's marches while this is the current level. */
     modifiers: z.array(CombatModifierSchema).default([]),
+    buildHelpBonusSeconds: z.number().int().positive().optional(),
 });
 
 export const ResearchDefSchema = z.object({
