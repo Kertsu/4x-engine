@@ -41,6 +41,8 @@ Daily and weekly periods include their start but not their end. On the next sett
 
 Delivery files one `quest.rewarded` report per quest and expired period that paid a reward, dated at the boundary. Its payload is `{ questId, periodStart, steps, reward: { resources, items } }`; `steps` lists the zero-based indexes paid. Resources credit up to the storage caps; items credit in full. Delivery does not record a claim or award activity. Use a new quest id if changing the cadence or reordering existing steps.
 
+Count points and claims are stored by colony, quest id and period start in `quest_progress`. The [prune pass](pruning.md#quest-periods) removes only expired periods the colony has settled and saved.
+
 ## Daily chest recipe
 
 Give ordinary steps `activity` (for example, 10 on the hunt above). Add a separate daily quest with count steps that sum activity from `quest.claimed`. Each step uses the same rule but a different target. Leave chest-step activity at its default of 0 so opening a chest doesn't advance the bar.
