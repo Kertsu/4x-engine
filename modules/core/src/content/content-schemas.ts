@@ -423,6 +423,15 @@ export const RankRewardSchema = z.strictObject({
 });
 
 /**
+ * How a match between groups pays: one window per entry, whose winner gets that many victory
+ * points (say `[1, 1, 1, 1, 1, 1, 3]` for a week with a heavier last day).
+ */
+export const MatchFormatSchema = z.strictObject({
+    id,
+    victoryPoints: z.array(z.number().int().nonnegative()).min(1),
+});
+
+/**
  * A timed event's template. Windows (when it runs) live in the database; the template says how
  * facts score and what tiers pay.
  */
