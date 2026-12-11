@@ -1,0 +1,56 @@
+{
+    "reset": { "offsetSeconds": 0, "weekStartsOn": "monday" },
+    "quests": [
+        {
+            "id": "daily-drills",
+            "reset": "daily",
+            "steps": [
+                {
+                    "count": {
+                        "on": "unit.trained",
+                        "where": { "unitId": "unit-a", "count": 5 },
+                        "points": { "per": "count", "points": 1 }
+                    },
+                    "target": 3,
+                    "reward": { "items": { "crate-alpha": 1 } },
+                    "activity": 10
+                },
+                {
+                    "count": {
+                        "on": "unit.trained",
+                        "where": { "unitId": "unit-a", "count": 5 },
+                        "points": { "per": "count", "points": 1 }
+                    },
+                    "target": 5,
+                    "reward": { "resources": { "beta": 20 } },
+                    "activity": 20
+                }
+            ]
+        },
+        {
+            "id": "daily-chests",
+            "reset": "daily",
+            "steps": [
+                {
+                    "count": {
+                        "on": "quest.claimed",
+                        "points": { "per": "activity", "points": 1 }
+                    },
+                    "target": 10,
+                    "reward": { "resources": { "beta": 5 } }
+                }
+            ]
+        },
+        {
+            "id": "supply-check",
+            "after": "daily-chests",
+            "reset": "none",
+            "steps": [
+                {
+                    "reach": [{ "buildingId": "storehouse", "level": 1 }],
+                    "reward": { "items": { "crate-alpha": 1 } }
+                }
+            ]
+        }
+    ]
+}
