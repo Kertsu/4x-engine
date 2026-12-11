@@ -1,0 +1,23 @@
+# Items
+
+```jsonc
+// items.json (one entry); the file is optional
+{ "id": "item-a", "effect": { "type": "resources", "amounts": { "food": 500 } } }
+```
+
+An item is an id plus one `effect` from a fixed set the engine understands; an unknown `type` fails validation, like an unknown `grants` key. Each colony has an inventory `{ itemId: count }`; counts never go below 0. Using an item spends `count` of them (default 1) and applies the effect `count` times; every item asked for is spent, even if part of the effect is wasted (resources past a cap, say). Without enough items it fails with `INSUFFICIENT_ITEMS` and spends nothing. A `count` that isn't a positive integer is `INVALID_COUNT`, and an id the pack doesn't have is `UNKNOWN_ITEM`.
+
+| Effect      | Fields                                                                      | Using it                                                                                   |
+| ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `resources` | `amounts`                                                                   | Adds `amounts`, up to the storage caps.                                                    |
+| `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)       | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
+| `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds` | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
+
+A speed-up needs a `target`, `{ queue, index }`: the queue (`build`, `training`, `heal` or `research`) and the job's index in that queue's list, oldest first. A missing target, an index with no job or a queue the item doesn't cover is `INVALID_TARGET`. Using `count` speed-ups at once ends the job `count × seconds` sooner, still no earlier than now, and spends all of them even if fewer would have done. Only `endsAt` changes, and completion stays lazy: a job whose new end is now finishes at once, and any other finishes at the next settle after it.
+
+A perk is stored as `{ itemId, startedAt, endsAt }`. While it is active its `grants` (same keys as a building's) go to `grantsFor` through `extra`, and its `modifiers` (same shape as research's) are added to the attacker modifiers copied onto a march when it is sent, so a perk that ends while the march is out still counts for its fight, and spawn replay never needs the sender's perks. Expiry is lazy: an expired perk is ignored on read and dropped by the next settle that saves. Perks are identified by `group`, which defaults to the item id: using a perk while one of the same group is active doesn't stack or extend it, it restarts it, replacing the old one with `endsAt = now + seconds`. An 8-hour perk used at 04:00 ends at 12:00; used again at 09:00, it ends at 17:00. A perk can only be used one at a time (`count` above 1 is `INVALID_COUNT`), since more would only restart it. Give different sizes of one perk the same `group` so they replace each other. If a perk's grant ends while jobs it made room for are running, they finish; new ones are refused until there is room again.
+
+Building levels, research levels and units take an optional `itemCost`, `{ itemId: count }`, deducted together with `cost` (per unit for training, like `trainCost`); without enough items the job is refused with `INSUFFICIENT_ITEMS` and nothing is spent.
+
+Items come from encounter rewards (see below). Purchases, a store and trading are not part of the engine yet.
+

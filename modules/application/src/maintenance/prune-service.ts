@@ -26,8 +26,8 @@ export type PruneCounts = {
 };
 
 /**
- * Responsible for deleting arrival rows no replay can need again (see the README's "Pruning
- * arrival rows"). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
+ * Responsible for deleting arrival rows no replay can need again (see
+ * docs/content-pack/pruning.md). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
  * limited to `margin` before now and to the earliest arrival of any saved march that has no
  * result yet; an attack goes once both sides have saved past it. Each step (one target, or the
  * attacks) runs alone (see UnitOfWork.runAlone), so no request is part-way through a read when
