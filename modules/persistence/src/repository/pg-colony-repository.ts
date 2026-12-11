@@ -244,6 +244,8 @@ export class PgColonyRepository implements ColonyRepository {
 
         return rows.map((row) => ({
             ...row,
+            alliancePoints: {},
+            allianceClaimedTiers: [],
             claimedTiers: claims
                 .filter((claim) => claim.windowId === row.window.id)
                 .map((claim) => claim.tier),

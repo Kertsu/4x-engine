@@ -105,13 +105,15 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
             validateEventRule(rule, [...path, "rules", ruleIndex], report)
         );
 
-        template.tiers.forEach((tier, tierIndex) => {
-            const tierPath = [...path, "tiers", tierIndex];
-            if (tierIndex > 0 && tier.points <= template.tiers[tierIndex - 1].points) {
-                report([...tierPath, "points"], "tier points must rise");
-            }
-            validateReward(tier.reward, known, [...tierPath, "reward"], report);
-        });
+        for (const key of ["tiers", "allianceTiers"] as const) {
+            template[key].forEach((tier, tierIndex) => {
+                const tierPath = [...path, key, tierIndex];
+                if (tierIndex > 0 && tier.points <= template[key][tierIndex - 1].points) {
+                    report([...tierPath, "points"], "tier points must rise");
+                }
+                validateReward(tier.reward, known, [...tierPath, "reward"], report);
+            });
+        }
     });
 }
 
