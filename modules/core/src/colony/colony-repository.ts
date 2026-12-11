@@ -38,4 +38,6 @@ export type ColonyRepository = {
      * it: work that may still land before `before` and score in a window ending then.
      */
     unsettledIds(before: Date): Promise<string[]>;
+    /** Deletes expired quest periods at or before `before` whose colony has saved past the reset. */
+    pruneQuestProgress(before: Date): Promise<number>;
 };
