@@ -1,0 +1,30 @@
+[
+    {
+        "id": "gather-sprint",
+        "durationSeconds": 3600,
+        "claimSeconds": 600,
+        "rules": [
+            {
+                "on": "resource.gathered",
+                "where": { "resourceId": "beta" },
+                "points": { "per": "amount", "each": 10, "points": 1 }
+            },
+            { "on": "resource.gathered", "where": { "nodeLevel": { "min": 1 } }, "points": 5 }
+        ],
+        "tiers": [
+            { "points": 10, "reward": { "resources": { "alpha": 50 } } },
+            {
+                "points": 25,
+                "reward": { "resources": { "alpha": 100 }, "items": { "speedup-1m": 2 } }
+            },
+            { "points": 1000, "reward": { "items": { "crate-alpha": 1 } } }
+        ]
+    },
+    {
+        "id": "storehouse-gathering",
+        "durationSeconds": 3600,
+        "requires": [{ "buildingId": "storehouse", "level": 1 }],
+        "rules": [{ "on": "resource.gathered", "points": 1 }],
+        "tiers": [{ "points": 1, "reward": { "resources": { "beta": 10 } } }]
+    }
+]

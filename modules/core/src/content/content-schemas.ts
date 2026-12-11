@@ -351,3 +351,64 @@ export const DEFAULT_MAP = {
     spawns: [],
     nodes: [],
 };
+
+/** A tier's or other one-off reward: resources and items, at least one of them. */
+export const RewardSchema = z
+    .strictObject({
+        resources: z.record(id, z.number().int().positive()).default({}),
+        items: z.record(id, z.number().int().positive()).default({}),
+    })
+    .refine(
+        ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
+        "a reward must grant resources or items"
+    );
+
+const factValue = z.union([z.string(), z.number()]);
+
+/**
+ * Which facts a rule counts, by top-level attribute, all ANDed: a scalar matches exactly, an array
+ * matches one of its values, and `{ min?, max? }` is an inclusive number range.
+ */
+const FactFilterSchema = z.union([
+    factValue,
+    z.array(factValue).min(1),
+    z.strictObject({ min: z.number().optional(), max: z.number().optional() }),
+]);
+
+/**
+ * `points` is flat per fact, or `floor(fact[per] / each) × points`, floored per fact.
+ */
+export const EventRuleSchema = z.strictObject({
+    on: z.string(),
+    where: z.record(z.string(), FactFilterSchema).default({}),
+    points: z.union([
+        z.number().int().positive(),
+        z.strictObject({
+            per: z.string(),
+            each: z.number().positive().default(1),
+            points: z.number().int().positive(),
+        }),
+    ]),
+});
+
+/** A personal tier: reached at `points`, it grants `reward` once. Listed lowest first. */
+export const EventTierSchema = z.strictObject({
+    points: z.number().int().positive(),
+    reward: RewardSchema,
+});
+
+/**
+ * A timed event's template. Windows (when it runs) live in the database; the template says how
+ * facts score and what tiers pay.
+ */
+export const EventTemplateSchema = z.strictObject({
+    id,
+    /** A window's default length. */
+    durationSeconds: z.number().int().positive(),
+    /** How long after a window ends its tiers can still be claimed. */
+    claimSeconds: z.number().int().nonnegative().default(0),
+    /** Building or research levels a colony needs, when a fact happens, for it to score. */
+    requires: researchRequires,
+    rules: z.array(EventRuleSchema).min(1),
+    tiers: z.array(EventTierSchema).default([]),
+});
