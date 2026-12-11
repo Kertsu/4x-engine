@@ -42,7 +42,16 @@ A fact counts when it lands, not when the march was sent or the job started, so 
             { "points": 10, "reward": { "resources": { "alpha": 50 } } },
             { "points": 25, "reward": { "items": { "speedup-1m": 2 } } }
         ],
-        "allianceTiers": [{ "points": 500, "reward": { "items": { "speedup-1m": 5 } } }]
+        "allianceTiers": [{ "points": 500, "reward": { "items": { "speedup-1m": 5 } } }],
+        "settleSeconds": 300,
+        "rankRewards": {
+            "personal": [
+                { "from": 1, "to": 1, "reward": { "items": { "speedup-1m": 10 } } },
+                { "from": 2, "to": 3, "reward": { "items": { "speedup-1m": 5 } } },
+                { "from": 4, "to": 20, "reward": { "resources": { "alpha": 100 } } }
+            ],
+            "alliance": [{ "from": 1, "to": 1, "reward": { "items": { "speedup-1m": 3 } } }]
+        }
     }
 ]
 ```
@@ -54,8 +63,10 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own) and `alliance`. A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
 - `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
+- `settleSeconds` (default 0): how long after a window ends its leaderboard is finalised.
+- `rankRewards` (optional): rewards by rank once the window is finalised, per scope (`personal`, `alliance`), as inclusive rank ranges `{ from, to, reward }` listed best rank first.
 
-Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, or tier points (personal or alliance) that don't rise.
+Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, tier points (personal or alliance) that don't rise, or rank ranges that end before they start or don't rise without overlapping.
 
 ## Windows
 

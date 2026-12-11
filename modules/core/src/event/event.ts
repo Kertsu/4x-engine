@@ -408,20 +408,6 @@ function creditTiers(
 ): TierCredit {
     const personal = tiers.personal ?? [];
     const alliance = tiers.alliance ?? [];
-    const rewards = [
-        ...personal.map((index) => template.tiers[index].reward),
-        ...alliance.map((index) => template.allianceTiers[index].reward),
-    ];
-    const resources: Amounts = {};
-    let items: Record<string, number> = {};
-    for (const reward of rewards) {
-        for (const [resourceId, amount] of Object.entries(reward.resources)) {
-            resources[resourceId] = (resources[resourceId] ?? 0) + amount;
-        }
-        items = addItems(items, reward.items);
-    }
-
-    const capped = addCapped(pack, colony, resources);
     const updated: EventProgress = {
         ...progress,
         claimedTiers: [...progress.claimedTiers, ...personal].toSorted(ascending),
@@ -432,13 +418,31 @@ function creditTiers(
         ? colony.events.map((entry) => (entry.window.id === progress.window.id ? updated : entry))
         : [...colony.events, updated];
 
+    return creditRewards(pack, { ...colony, events }, [
+        ...personal.map((index) => template.tiers[index].reward),
+        ...alliance.map((index) => template.allianceTiers[index].reward),
+    ]);
+}
+
+/** Credits `rewards` to the colony: resources up to the storage caps, items in full. */
+export function creditRewards(
+    pack: ContentPack,
+    colony: Colony,
+    rewards: EventTier["reward"][]
+): TierCredit {
+    const resources: Amounts = {};
+    let items: Record<string, number> = {};
+    for (const reward of rewards) {
+        for (const [resourceId, amount] of Object.entries(reward.resources)) {
+            resources[resourceId] = (resources[resourceId] ?? 0) + amount;
+        }
+        items = addItems(items, reward.items);
+    }
+
+    const capped = addCapped(pack, colony, resources);
+
     return {
-        colony: {
-            ...colony,
-            resources: capped.resources,
-            items: addItems(colony.items, items),
-            events,
-        },
+        colony: { ...colony, resources: capped.resources, items: addItems(colony.items, items) },
         resources: capped.added,
         items,
     };
