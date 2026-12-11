@@ -4,6 +4,7 @@ import {
     addSeconds,
     allianceAt,
     claimEndsAt,
+    chooseSlotTemplate,
     createSchedule,
     findScheduledWindow,
     scheduledWindows,
@@ -389,6 +390,31 @@ export class EventService {
             await repositories.events.updateSchedule(stopped);
 
             return toEventScheduleView(stopped);
+        });
+    }
+
+    /**
+     * Chooses the template the schedule's selective slot at `offsetSeconds` runs in every window
+     * whose cutoff is still ahead. Throws `UNKNOWN_EVENT` for an unknown schedule, and what
+     * chooseSlotTemplate throws.
+     */
+    chooseSlotTemplate(
+        scheduleId: string,
+        offsetSeconds: number,
+        templateId: string
+    ): Promise<EventScheduleView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const schedule = await this.getSchedule(repositories, scheduleId);
+            const choice = chooseSlotTemplate(
+                schedule,
+                offsetSeconds,
+                templateId,
+                this.clock.now()
+            );
+
+            await repositories.events.insertChoice(schedule.id, choice);
+
+            return toEventScheduleView({ ...schedule, choices: [...schedule.choices, choice] });
         });
     }
 

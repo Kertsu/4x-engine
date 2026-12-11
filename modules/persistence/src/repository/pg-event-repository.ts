@@ -4,6 +4,7 @@ import type {
     EventResult,
     EventSchedule,
     EventWindow,
+    SlotChoice,
     Standing,
 } from "@4x-engine/core";
 import { and, asc, eq, gt, inArray, ne, sql, sum } from "drizzle-orm";
@@ -48,7 +49,8 @@ export class PgEventRepository implements EventRepository {
     }
 
     async insertSchedule(schedule: EventSchedule): Promise<void> {
-        await this.db.insert(schema.eventSchedules).values(schedule);
+        const { choices: _choices, ...row } = schedule;
+        await this.db.insert(schema.eventSchedules).values(row);
     }
 
     async findSchedule(id: string): Promise<EventSchedule | null> {
@@ -57,14 +59,32 @@ export class PgEventRepository implements EventRepository {
             .from(schema.eventSchedules)
             .where(eq(schema.eventSchedules.id, id));
 
-        return row ?? null;
+        return row ? { ...row, choices: (await this.choicesOf([row.id])).get(row.id) ?? [] } : null;
     }
 
-    schedules(): Promise<EventSchedule[]> {
-        return this.db
+    async schedules(): Promise<EventSchedule[]> {
+        const rows = await this.db
             .select()
             .from(schema.eventSchedules)
             .orderBy(asc(schema.eventSchedules.anchorAt), asc(schema.eventSchedules.id));
+
+        const choices = await this.choicesOf(rows.map((row) => row.id));
+
+        return rows.map((row) => ({ ...row, choices: choices.get(row.id) ?? [] }));
+    }
+
+    async insertChoice(scheduleId: string, choice: SlotChoice): Promise<void> {
+        await this.db
+            .insert(schema.eventSlotChoices)
+            .values({ scheduleId, ...choice })
+            .onConflictDoUpdate({
+                target: [
+                    schema.eventSlotChoices.scheduleId,
+                    schema.eventSlotChoices.offsetSeconds,
+                    schema.eventSlotChoices.chosenAt,
+                ],
+                set: { templateId: choice.templateId },
+            });
     }
 
     async updateSchedule(schedule: EventSchedule): Promise<void> {
@@ -76,6 +96,25 @@ export class PgEventRepository implements EventRepository {
 
     async deleteSchedule(id: string): Promise<void> {
         await this.db.delete(schema.eventSchedules).where(eq(schema.eventSchedules.id, id));
+    }
+
+    /** The schedules' choices by schedule id, oldest first. */
+    private async choicesOf(scheduleIds: string[]): Promise<Map<string, SlotChoice[]>> {
+        const byScheduleId = new Map<string, SlotChoice[]>();
+        if (scheduleIds.length === 0) {
+            return byScheduleId;
+        }
+
+        const rows = await this.db
+            .select()
+            .from(schema.eventSlotChoices)
+            .where(inArray(schema.eventSlotChoices.scheduleId, scheduleIds))
+            .orderBy(asc(schema.eventSlotChoices.chosenAt));
+        for (const { scheduleId, ...choice } of rows) {
+            byScheduleId.set(scheduleId, [...(byScheduleId.get(scheduleId) ?? []), choice]);
+        }
+
+        return byScheduleId;
     }
 
     async alliancePoints(
