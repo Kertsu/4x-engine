@@ -2,6 +2,7 @@ import { allianceAt, sameColony, type Allied } from "../alliance/alliance.js";
 import { replaceMarch, type Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
 import { claimEndsAt, deliverEvent, recordFact, templateOf } from "../event/event.js";
 import type { Fact } from "../event/fact.js";
 import type { NodeArrival } from "../gather/node.js";
@@ -25,6 +26,8 @@ export type SettleInputs = {
     nodeArrivals?: NodeArrival[];
     /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
     allied?: Allied;
+    /** Recurring event schedules; their windows that can take facts up to `now` are added. */
+    schedules?: EventSchedule[];
 };
 
 /**
@@ -42,6 +45,9 @@ export type SettleInputs = {
  * `nodeArrivals` are every arrival, up to `now`, at the nodes this colony's marches gather from.
  * Without them, marches that have reached a node are left as they are, so re-settling a colony
  * that was settled with them never undoes their progress.
+ *
+ * `schedules` are the recurring event schedules: the colony gains their windows that end after
+ * its last settle and start by `now`, so facts landing in them score.
  */
 export function settle(
     pack: ContentPack,
@@ -49,9 +55,9 @@ export function settle(
     now: Date,
     inputs: SettleInputs = {}
 ): Colony {
-    let settled = colony;
+    let settled = withScheduledWindows(pack, colony, inputs.schedules ?? [], now);
 
-    for (const completion of dueCompletions(pack, colony, now, inputs)) {
+    for (const completion of dueCompletions(pack, settled, now, inputs)) {
         const produced =
             completion.at > settled.resourcesAt
                 ? advanceProduction(pack, settled, completion.at)

@@ -1,6 +1,6 @@
 # Timed events
 
-An event is a template in the pack (`events.json`) that scores **facts**, plus **windows** in the database that say when it runs. Nothing ticks: a window's state and a colony's points are worked out when they are read or settled.
+An event is a template in the pack (`events.json`) that scores **facts**, plus **windows** and **schedules** in the database that say when it runs. Nothing ticks: a window's state and a colony's points are worked out when they are read or settled.
 
 ## Facts
 
@@ -54,10 +54,33 @@ A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an o
 
 Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
 
+## Schedules
+
+A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
+
+Nothing is generated ahead of time: a settle adds the windows that end after the colony's last settle and start by now, and the event lists compute the rest. A schedule may not start in the past; slot offsets lie within the period and differ from each other. It can be deleted only before `anchorAt`; after that, stopping it sets `untilAt` to now, so windows already started still run.
+
+An event calendar of themed 1-hour windows, in an 8-slot pattern that repeats every 8 hours and differs per weekday, is one schedule per weekday: `anchorAt` that weekday at 00:00, `periodSeconds` 604800 (a week), and 24 slots at offsets 0, 3600, … 82800, whose `templateId`s repeat the day's 8 themes three times:
+
+```json
+{
+    "templateId": "gathering",
+    "anchorAt": "2027-01-04T00:00:00Z",
+    "periodSeconds": 604800,
+    "slots": [
+        { "offsetSeconds": 0, "templateId": "gathering" },
+        { "offsetSeconds": 3600, "templateId": "building" },
+        { "offsetSeconds": 7200, "templateId": "training" }
+    ]
+}
+```
+
+(and so on to offset 82800). Themes are templates scoring the fact kinds above.
+
 ## Points, claims and delivery
 
 A colony's points per window are counters (`event_progress`), added to when a settle records a fact, because pruning later deletes the arrival rows the facts came from. A colony claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to the storage caps, as gathering does.
 
 At `endsAt + claimSeconds`, the colony's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a colony with nothing left to deliver gets no report.
 
-A colony loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet.
+A colony loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in are rebuilt from their schedule.
