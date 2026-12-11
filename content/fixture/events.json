@@ -104,5 +104,56 @@
                 }
             }
         ]
+    },
+    {
+        "id": "gather-race",
+        "durationSeconds": 3600,
+        "settleSeconds": 60,
+        "rules": [
+            {
+                "on": "resource.gathered",
+                "where": {
+                    "resourceId": "beta"
+                },
+                "points": {
+                    "per": "amount",
+                    "each": 10,
+                    "points": 1
+                }
+            }
+        ],
+        "rankRewards": {
+            "personal": [
+                {
+                    "from": 1,
+                    "to": 1,
+                    "reward": {
+                        "resources": {
+                            "alpha": 100
+                        }
+                    }
+                },
+                {
+                    "from": 2,
+                    "to": 3,
+                    "reward": {
+                        "items": {
+                            "speedup-1m": 1
+                        }
+                    }
+                }
+            ],
+            "alliance": [
+                {
+                    "from": 1,
+                    "to": 1,
+                    "reward": {
+                        "items": {
+                            "crate-alpha": 1
+                        }
+                    }
+                }
+            ]
+        }
     }
 ]
