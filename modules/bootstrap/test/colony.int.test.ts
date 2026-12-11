@@ -2145,4 +2145,92 @@ describe("timed events", () => {
             200
         );
     });
+
+    it("pools alliance points by the fact's alliance and gives each member its own tiers", async () => {
+        const gatherer = await armedColony();
+        const claimer = await armedColony();
+        const idle = await armedColony();
+        const allianceId = (await alliance(gatherer, "", { name: "eventers" })).json().id;
+        await join(gatherer, claimer, allianceId);
+        await join(gatherer, idle, allianceId);
+        // A stint covers (joinedAt, leftAt]: membership counts from just after the join.
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+        const mine = async (c: { id: string; headers: object }) =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/colonies/${c.id}/events`,
+                    headers: c.headers,
+                })
+            )
+                .json()
+                .events.find((e: EventJson) => e.eventId === window.id);
+        const claim = (c: { id: string; headers: object }, tier: number, scope?: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/events/${window.id}/claim`,
+                headers: c.headers,
+                payload: { tier, ...(scope ? { scope } : {}) },
+            });
+
+        expect((await claim(claimer, 0, "alliance")).json().error).toBe("TIER_NOT_REACHED");
+        // Two marches in turn take the node's whole pool of 300 beta (see the schedule test):
+        // 30 + 2 × 5 = 40 personal points, and 30 × 2 + 2 × 5 × 0 = 60 for the alliance.
+        const gather = () => gatherer.march({ nodeId: "node-1", army: { "unit-a": 2 } });
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        expect(await mine(gatherer)).toMatchObject({
+            points: 40,
+            alliance: { allianceId, points: 60 },
+        });
+
+        // Totals count what members have saved: the claim saves the gatherer's settle.
+        expect((await claim(claimer, 0, "alliance")).json().error).toBe("TIER_NOT_REACHED");
+        expect((await claim(gatherer, 0)).statusCode).toBe(200);
+
+        // Points stay with the alliance the gatherer was in when they landed.
+        expect((await alliance(gatherer, "/leave")).statusCode).toBe(200);
+        clock.advance(1);
+        expect((await mine(gatherer)).alliance).toBeNull();
+        expect(await mine(claimer)).toMatchObject({
+            points: 0,
+            alliance: {
+                points: 60,
+                tiers: [
+                    { reached: true, claimed: false },
+                    { reached: true, claimed: false },
+                ],
+            },
+        });
+
+        const claimed = await claim(claimer, 0, "alliance");
+        expect(claimed.json()).toMatchObject({ resources: { alpha: 20 } });
+        expect(claimed.json().event.alliance.tiers[0].claimed).toBe(true);
+        expect((await claim(claimer, 0, "alliance")).json().error).toBe("ALREADY_CLAIMED");
+        expect((await claim(claimer, 0)).json().error).toBe("TIER_NOT_REACHED");
+        expect((await claim(gatherer, 0, "alliance")).json().error).toBe("NOT_IN_ALLIANCE");
+
+        // After the claim period, each member gets what it didn't claim, even with no points.
+        clock.advance(3600 + 600);
+        expect((await inbox(idle)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            id: `event:${window.id}`,
+            payload: { tiers: [], allianceId, alliancePoints: 60, allianceTiers: [0, 1] },
+        });
+        expect((await inbox(claimer)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            payload: { tiers: [], allianceTiers: [1] },
+        });
+        expect((await inbox(gatherer)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            payload: { tiers: [1], allianceId: null, allianceTiers: [] },
+        });
+        clock.advance(60);
+        expect((await inbox(idle)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
+    });
 });

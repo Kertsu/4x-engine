@@ -378,7 +378,17 @@ const FactFilterSchema = z.union([
 ]);
 
 /**
- * `points` is flat per fact, or `floor(fact[per] / each) × points`, floored per fact.
+ * What a rule's points are multiplied by in each scope: a colony's own (`personal`) and its
+ * alliance's (`alliance`). A missing scope keeps the template's, which defaults to 1.
+ */
+export const EventScopesSchema = z.strictObject({
+    personal: z.number().nonnegative().optional(),
+    alliance: z.number().nonnegative().optional(),
+});
+
+/**
+ * `points` is flat per fact, or `floor(fact[per] / each) × points`, floored per fact. `scopes`
+ * weights them per scope, floored again per fact.
  */
 export const EventRuleSchema = z.strictObject({
     on: z.string(),
@@ -391,9 +401,13 @@ export const EventRuleSchema = z.strictObject({
             points: z.number().int().positive(),
         }),
     ]),
+    scopes: EventScopesSchema.default({}),
 });
 
-/** A personal tier: reached at `points`, it grants `reward` once. Listed lowest first. */
+/**
+ * A tier: reached at `points` (the colony's own, or its alliance's), it grants `reward` once to
+ * each colony. Listed lowest first.
+ */
 export const EventTierSchema = z.strictObject({
     points: z.number().int().positive(),
     reward: RewardSchema,
@@ -411,6 +425,10 @@ export const EventTemplateSchema = z.strictObject({
     claimSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a colony needs, when a fact happens, for it to score. */
     requires: researchRequires,
+    /** Each scope's coefficient for every rule that doesn't set its own. */
+    scopes: EventScopesSchema.default({}),
     rules: z.array(EventRuleSchema).min(1),
     tiers: z.array(EventTierSchema).default([]),
+    /** Reached by the alliance's points; each member claims its own copy. */
+    allianceTiers: z.array(EventTierSchema).default([]),
 });

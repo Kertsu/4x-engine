@@ -12,7 +12,11 @@ const EventId = z.union([
 
 const EventParams = ColonyParams.extend({ eventId: EventId });
 
-const ClaimTierRequest = z.object({ tier: z.number().int().nonnegative() });
+const ClaimTierRequest = z.object({
+    tier: z.number().int().nonnegative(),
+    /** `alliance` claims the colony's own copy of an alliance tier. */
+    scope: z.enum(["personal", "alliance"]).default("personal"),
+});
 
 /** Timed events as players see them. */
 export function registerEventRoutes({ app, services, callers }: RouteContext) {
@@ -35,13 +39,14 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
 
     app.post("/colonies/:colonyId/events/:eventId/claim", async (request) => {
         const { colonyId, eventId } = EventParams.parse(request.params);
-        const { tier } = ClaimTierRequest.parse(request.body);
+        const { tier, scope } = ClaimTierRequest.parse(request.body);
 
         return services.events.claimTier(
             await callers.accountIdOf(request),
             colonyId,
             eventId,
-            tier
+            tier,
+            scope
         );
     });
 }

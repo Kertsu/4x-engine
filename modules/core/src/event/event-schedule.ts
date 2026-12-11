@@ -2,7 +2,7 @@ import type { Colony } from "../colony/colony.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { addMilliseconds, addSeconds, MS_PER_SECOND } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
-import type { EventWindow } from "./event.js";
+import { emptyProgress, type EventWindow } from "./event.js";
 
 /**
  * One window per period: it starts `offsetSeconds` into each period, runs `templateId` (default:
@@ -188,7 +188,7 @@ export function withScheduledWindows(
     const added = schedules
         .flatMap((schedule) => scheduledWindows(pack, schedule, colony.resourcesAt, now))
         .filter((window) => !known.has(window.id))
-        .map((window) => ({ window, points: 0, claimedTiers: [], delivered: false }));
+        .map(emptyProgress);
 
     return added.length > 0 ? { ...colony, events: [...colony.events, ...added] } : colony;
 }

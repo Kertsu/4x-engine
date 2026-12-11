@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     claimEventTier,
+    emptyProgress,
     eventState,
     eventStatus,
     foundColony,
@@ -14,6 +15,7 @@ import {
     settle,
     startGather,
     type Colony,
+    type EventRule,
     type EventTemplate,
     type EventWindow,
     type NodeArrival,
@@ -46,7 +48,7 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
 const job = (endsAt: Date) => ({ startedAt: t0, endsAt });
 const withWindows = (colony: Colony, ...windows: EventWindow[]): Colony => ({
     ...colony,
-    events: windows.map((w) => ({ window: w, points: 0, claimedTiers: [], delivered: false })),
+    events: windows.map(emptyProgress),
 });
 const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
     ...foundColony(pack, { id: "a", accountId: "a" }, t0),
@@ -61,13 +63,17 @@ const gathered = (amount: number, resourceId = "beta", nodeLevel = 1) => ({
     allianceId: null,
     attributes: { resourceId, amount, nodeLevel },
 });
-const template = (rules: EventTemplate["rules"]): EventTemplate => ({
+/** 200 beta gathered at 100 by a colony in `allianceId`. */
+const fact = (allianceId: string | null) => ({ ...gathered(200), allianceId });
+const template = (rules: Omit<EventRule, "scopes">[]): EventTemplate => ({
     id: "t",
     durationSeconds: 60,
     claimSeconds: 0,
     requires: [],
-    rules,
+    scopes: {},
+    rules: rules.map((rule) => ({ scopes: {}, ...rule })),
     tiers: [],
+    allianceTiers: [],
 });
 
 /** Parses the fixture pack with one event whose only rule is `rule`. */
@@ -291,5 +297,119 @@ describe("job completion facts", () => {
         );
         const settled = settle(sprint, c, at(400));
         expect(settled.events.map((e) => e.points)).toEqual([1, 16]);
+    });
+});
+
+describe("alliance scope", () => {
+    const member = (allianceId: string, joinedAt = at(-10)): Colony => ({
+        ...colony(),
+        memberships: [{ colonyId: "a", allianceId, joinedAt, leftAt: null }],
+    });
+    const w = window("w", "gather-sprint", at(0), at(3600));
+    const others = (points: number, allianceId = "x") => [{ window: w, allianceId, points }];
+
+    it("validates alliance tiers and scope coefficients at boot", () => {
+        expect(() =>
+            parseContentPack({
+                ...files,
+                events: [
+                    {
+                        id: "x",
+                        durationSeconds: 60,
+                        scopes: { alliance: -1 },
+                        rules: [{ on: "resource.gathered", points: 1 }],
+                        allianceTiers: [
+                            { points: 5, reward: { resources: { alpha: 1 } } },
+                            { points: 5, reward: { resources: { gold: 1 } } },
+                        ],
+                    },
+                ],
+            })
+        ).toThrow(/scopes[\s\S]*tier points must rise[\s\S]*unknown resource "gold"/);
+    });
+
+    it("weights each rule by its scope coefficient, the rule's over the template's", () => {
+        const weighted: EventTemplate = {
+            ...template([
+                { on: "resource.gathered", where: {}, points: 3, scopes: {} },
+                { on: "resource.gathered", where: {}, points: 3, scopes: { alliance: 0.5 } },
+            ]),
+            scopes: { personal: 1, alliance: 2 },
+        };
+        expect(scoreFact(weighted, gathered(1))).toBe(6);
+        // 3 × 2 + floor(3 × 0.5)
+        expect(scoreFact(weighted, gathered(1), "alliance")).toBe(7);
+    });
+
+    it("gives alliance points to the alliance recorded on the fact, so they stay after a transfer", () => {
+        const c = withWindows(colony(), w);
+        const scored = [fact("x"), fact("y"), fact(null)].reduce(
+            (current, next) => recordFact(pack, current, next),
+            c
+        );
+        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact.
+        expect(scored.events[0]).toMatchObject({ points: 75, alliancePoints: { x: 40, y: 40 } });
+    });
+
+    it("lets each member claim its own copy of a tier its alliance reached", () => {
+        const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
+        expect(() =>
+            claimEventTier(pack, withWindows(colony(), w), w, 0, at(200), { scope: "alliance" })
+        ).toThrow("NOT_IN_ALLIANCE");
+        expect(() => claimEventTier(pack, c, w, 1, at(200), { scope: "alliance" })).toThrow(
+            "TIER_NOT_REACHED"
+        );
+
+        const claimed = claimEventTier(pack, c, w, 1, at(200), {
+            scope: "alliance",
+            others: others(20),
+        });
+        expect(claimed.items).toEqual({ "crate-alpha": 1 });
+        expect(claimed.colony.events[0]).toMatchObject({
+            claimedTiers: [],
+            allianceClaimedTiers: [1],
+        });
+        expect(() =>
+            claimEventTier(pack, claimed.colony, w, 1, at(200), {
+                scope: "alliance",
+                others: others(20),
+            })
+        ).toThrow("ALREADY_CLAIMED");
+        expect(claimEventTier(pack, claimed.colony, w, 0, at(200)).colony.events[0]).toMatchObject({
+            claimedTiers: [0],
+            allianceClaimedTiers: [1],
+        });
+    });
+
+    it("shows the current alliance's points and tiers", () => {
+        const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
+        expect(eventStatus(pack, c, w, at(200), others(5)).alliance).toMatchObject({
+            allianceId: "x",
+            points: 45,
+            tiers: [
+                { points: 30, reached: true, claimed: false },
+                { points: 60, reached: false, claimed: false },
+            ],
+        });
+        expect(eventStatus(pack, colony(), w, at(200)).alliance).toBeNull();
+    });
+
+    it("delivers reached alliance tiers to a member with no points of its own", () => {
+        const c = member("x");
+        const done = settle(pack, c, at(4200), { alliancePoints: others(70) });
+        expect(done.events[0]).toMatchObject({ delivered: true, allianceClaimedTiers: [0, 1] });
+        expect(done.items["crate-alpha"]).toBe((c.items["crate-alpha"] ?? 0) + 1);
+        expect(done.reports.at(-1)).toMatchObject({
+            id: "event:w",
+            payload: { tiers: [], allianceId: "x", alliancePoints: 70, allianceTiers: [0, 1] },
+        });
+
+        // Settled past the claim period already: delivered then, not again.
+        const later = settle(pack, done, at(9000), { alliancePoints: others(70) });
+        expect(later.reports).toEqual(done.reports);
+        // Another alliance's points, or none, deliver nothing.
+        expect(settle(pack, c, at(4200), { alliancePoints: others(70, "y") }).reports).toEqual(
+            c.reports
+        );
     });
 });
