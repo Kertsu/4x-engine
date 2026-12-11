@@ -31,20 +31,41 @@ let app: FastifyInstance;
 let databaseUrl: string;
 const clock = new FakeClock();
 
+/**
+ * The fixture's map is 20 × 20 tiles, 96 free blocks; this file founds more colonies than that,
+ * so its app runs the fixture on a map this many tiles a side (2 more blocks each way).
+ */
+const MAP_SIZE = 22;
+
+/** A copy of the fixture pack on a MAP_SIZE map. */
+async function largerMapPack(): Promise<string> {
+    const directory = await mkdtemp(joinPath(tmpdir(), "larger-map-pack-"));
+    await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
+        recursive: true,
+    });
+    const mapPath = joinPath(directory, "map.json");
+    const map = JSON.parse(await readFile(mapPath, "utf8"));
+    await writeFile(mapPath, JSON.stringify({ ...map, width: MAP_SIZE, height: MAP_SIZE }));
+
+    return directory;
+}
+
 beforeAll(async () => {
     let url = process.env.TEST_DATABASE_URL;
     if (!url) {
         container = await new PostgreSqlContainer("postgres:17-alpine").start();
         url = container.getConnectionUri();
     }
+    const packDir = await largerMapPack();
     app = await createApp({
         databaseUrl: url,
-        contentPackDir: fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
+        contentPackDir: packDir,
         authSecret: "test",
         clock,
         maintenanceToken: "maintenance",
         adminToken: "admin",
     });
+    await rm(packDir, { recursive: true, force: true });
     databaseUrl = url;
     // Spawn state is shared by every colony and the clock restarts each run, so a reused test
     // database would replay the previous run's arrivals. Migrations have run by now.
@@ -345,9 +366,9 @@ describe("colony flow against Postgres", () => {
             expect(p.x % 2).toBe(0);
             expect(p.y % 2).toBe(0);
             expect(p.x).toBeGreaterThanOrEqual(0);
-            expect(p.x).toBeLessThan(19);
+            expect(p.x).toBeLessThan(MAP_SIZE - 1);
             expect(p.y).toBeGreaterThanOrEqual(0);
-            expect(p.y).toBeLessThan(19);
+            expect(p.y).toBeLessThan(MAP_SIZE - 1);
         }
         expect(a.position).not.toEqual(b.position);
     });
@@ -357,7 +378,7 @@ describe("colony flow against Postgres", () => {
 
         expect((await app.inject({ method: "GET", url: "/map" })).statusCode).toBe(401);
         const map = await getMap(headers);
-        expect(map).toMatchObject({ width: 20, height: 20, colonySize: 2 });
+        expect(map).toMatchObject({ width: MAP_SIZE, height: MAP_SIZE, colonySize: 2 });
         expect(map.spawns).toHaveLength(3);
         await untilSpawn1Up(headers);
         expect(await spawn1(headers)).toMatchObject({
