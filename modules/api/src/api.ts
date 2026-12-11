@@ -31,7 +31,7 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, groups, matches) for callers that send it
+     * Enables the `/admin` routes (event windows and schedules, groups, matches, seasons) for callers that send it
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
