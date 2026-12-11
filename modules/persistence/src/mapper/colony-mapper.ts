@@ -28,7 +28,7 @@ type QueueKind = JobRow["kind"];
 type Timed = { startedAt: Date; endsAt: Date };
 
 /** A job as a queue_jobs row stores it: its target id and its level or count. */
-type StoredJob = Timed & { target: string; amount: number };
+type StoredJob = Timed & Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
 
 const timesOf = (job: Timed): Timed => ({ startedAt: job.startedAt, endsAt: job.endsAt });
 
@@ -83,7 +83,13 @@ export function fromColonyRow(row: ColonyRow): Omit<Colony, ColonyChildren> {
 /** Every queue's jobs as queue_jobs rows, numbered by their place in their queue. */
 export function toJobRows(colony: Colony): JobRow[] {
     const rowsOf = (kind: QueueKind, jobs: StoredJob[]): JobRow[] =>
-        jobs.map((job, position) => ({ colonyId: colony.id, kind, position, ...job }));
+        jobs.map(({ buildHelp = null, ...job }, position) => ({
+            colonyId: colony.id,
+            kind,
+            position,
+            buildHelp,
+            ...job,
+        }));
 
     return [
         ...rowsOf(
@@ -91,6 +97,7 @@ export function toJobRows(colony: Colony): JobRow[] {
             colony.buildQueue.map((job) => ({
                 target: job.buildingId,
                 amount: job.targetLevel,
+                buildHelp: job.help,
                 ...timesOf(job),
             }))
         ),
@@ -129,6 +136,7 @@ export function fromJobRows(rows: JobRow[]): ColonyQueues {
         buildQueue: rowsOf("build").map((row) => ({
             buildingId: row.target,
             targetLevel: row.amount,
+            ...(row.buildHelp && { help: row.buildHelp }),
             ...timesOf(row),
         })),
         trainingQueue: rowsOf("training").map((row) => ({

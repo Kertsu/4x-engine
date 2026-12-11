@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
+import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerColonyRoutes } from "./colony/colony-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
@@ -40,6 +41,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerReportRoutes(context);
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);
+    registerAllianceBuildHelpRoutes(context);
     registerMapRoutes(context);
 
     if (options.maintenanceToken) {
