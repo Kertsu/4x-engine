@@ -15,6 +15,7 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
         nodeArrivals: (upTo, nodeIds) => repositories.nodes.arrivals(upTo, nodeIds),
         attackResult: (marchId) => repositories.attacks.result(marchId),
         memberships: (colonyIds) => repositories.alliances.memberships(colonyIds),
+        eventSchedules: () => repositories.events.schedules(),
     };
 }
 
