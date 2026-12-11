@@ -5,7 +5,7 @@ import { ColonyParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
-const EventId = z.union([
+export const EventId = z.union([
     z.uuid(),
     z.string().regex(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}:\S+$/i),
 ]);
