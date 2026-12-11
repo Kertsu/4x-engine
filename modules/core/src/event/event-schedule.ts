@@ -7,8 +7,20 @@ import { emptyProgress, type EventWindow } from "./event.js";
 /**
  * One window per period: it starts `offsetSeconds` into each period, runs `templateId` (default:
  * the schedule's) for `durationSeconds` (default: the template's).
+ *
+ * A selective slot lists `options`: each window runs the option last chosen before its cutoff,
+ * `cutoffSeconds` (default 0) before it starts, or the slot's template when none was chosen yet.
  */
-export type ScheduleSlot = { offsetSeconds: number; templateId?: string; durationSeconds?: number };
+export type ScheduleSlot = {
+    offsetSeconds: number;
+    templateId?: string;
+    durationSeconds?: number;
+    options?: string[];
+    cutoffSeconds?: number;
+};
+
+/** A choice of template for a selective slot, applying to windows whose cutoff is after it. */
+export type SlotChoice = { offsetSeconds: number; templateId: string; chosenAt: Date };
 
 /**
  * A recurring pattern of windows: from `anchorAt`, every `periodSeconds`, one window per slot,
@@ -23,10 +35,12 @@ export type EventSchedule = {
     slots: ScheduleSlot[];
     untilAt: Date | null;
     createdAt: Date;
+    /** Choices for its selective slots, oldest first. */
+    choices: SlotChoice[];
 };
 
 /** What an operator asks for when creating a schedule. */
-export type ScheduleRequest = Omit<EventSchedule, "id" | "untilAt" | "createdAt"> & {
+export type ScheduleRequest = Omit<EventSchedule, "id" | "untilAt" | "createdAt" | "choices"> & {
     untilAt?: Date;
 };
 
@@ -48,7 +62,9 @@ export function scheduleIdOf(windowId: string): string | null {
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template (the schedule's or a slot's) the pack doesn't
  * have, and `INVALID_EVENT_SCHEDULE` when it starts before `now`, has no slots, a period or
  * duration that isn't a positive whole number of seconds, a slot offset outside the period or
- * shared with another slot, or an `untilAt` not after `anchorAt`.
+ * shared with another slot, an `untilAt` not after `anchorAt`, or a selective slot whose options
+ * are empty, repeat, or leave out its default, or whose cutoff isn't a whole number, 0 or more
+ * (a cutoff on a slot that isn't selective is rejected too).
  */
 export function createSchedule(
     pack: ContentPack,
@@ -58,7 +74,7 @@ export function createSchedule(
 ): EventSchedule {
     for (const templateId of [
         request.templateId,
-        ...request.slots.map((slot) => slot.templateId),
+        ...request.slots.flatMap((slot) => [slot.templateId, ...(slot.options ?? [])]),
     ]) {
         if (
             templateId !== undefined &&
@@ -92,6 +108,7 @@ export function createSchedule(
                 "durationSeconds must be a positive whole number"
             );
         }
+        requireValidOptions(slot, request.templateId);
     }
     if (new Set(request.slots.map((slot) => slot.offsetSeconds)).size !== request.slots.length) {
         throw EventErrors.INVALID_EVENT_SCHEDULE("slot offsets must differ");
@@ -108,7 +125,32 @@ export function createSchedule(
         slots: request.slots.toSorted((left, right) => left.offsetSeconds - right.offsetSeconds),
         untilAt: request.untilAt ?? null,
         createdAt: now,
+        choices: [],
     };
+}
+
+/**
+ * A choice of `templateId` for the schedule's selective slot at `offsetSeconds`, made at `now`.
+ * It applies to every window whose cutoff is after `now`, until a later choice.
+ *
+ * Throws `INVALID_EVENT_CHOICE` when the schedule has no selective slot at that offset, or the
+ * slot doesn't offer `templateId`.
+ */
+export function chooseSlotTemplate(
+    schedule: EventSchedule,
+    offsetSeconds: number,
+    templateId: string,
+    now: Date
+): SlotChoice {
+    const slot = schedule.slots.find((candidate) => candidate.offsetSeconds === offsetSeconds);
+    if (!slot?.options) {
+        throw EventErrors.INVALID_EVENT_CHOICE(`no selective slot at offset ${offsetSeconds}`);
+    }
+    if (!slot.options.includes(templateId)) {
+        throw EventErrors.INVALID_EVENT_CHOICE(`the slot doesn't offer "${templateId}"`);
+    }
+
+    return { offsetSeconds, templateId, chosenAt: now };
 }
 
 /** The schedule ended at `now`: windows that started keep running, no new ones start. */
@@ -130,8 +172,11 @@ export function scheduledWindows(
 ): EventWindow[] {
     const periodMs = schedule.periodSeconds * MS_PER_SECOND;
     const longestMs = Math.max(
-        ...schedule.slots.map(
-            (slot) => slot.offsetSeconds * MS_PER_SECOND + slotDurationMs(pack, schedule, slot)
+        ...schedule.slots.flatMap((slot) =>
+            (slot.options ?? [defaultTemplateId(schedule, slot)]).map(
+                (templateId) =>
+                    slot.offsetSeconds * MS_PER_SECOND + slotDurationMs(pack, slot, templateId)
+            )
         )
     );
     const anchorMs = schedule.anchorAt.getTime();
@@ -201,8 +246,8 @@ function windowAt(
     periodStartMs: number
 ): EventWindow | null {
     const startsAt = addSeconds(new Date(periodStartMs), slot.offsetSeconds);
-    const templateId = slot.templateId ?? schedule.templateId;
-    const durationMs = slotDurationMs(pack, schedule, slot);
+    const templateId = templateAt(schedule, slot, startsAt);
+    const durationMs = slotDurationMs(pack, slot, templateId);
     if (durationMs === 0 || (schedule.untilAt !== null && startsAt >= schedule.untilAt)) {
         return null;
     }
@@ -216,9 +261,47 @@ function windowAt(
     };
 }
 
-/** The slot's window length, or 0 when its template is gone from the pack. */
-function slotDurationMs(pack: ContentPack, schedule: EventSchedule, slot: ScheduleSlot): number {
-    const templateId = slot.templateId ?? schedule.templateId;
+/** The template the slot's window starting at `startsAt` runs. */
+function templateAt(schedule: EventSchedule, slot: ScheduleSlot, startsAt: Date): string {
+    if (!slot.options) {
+        return defaultTemplateId(schedule, slot);
+    }
+
+    const cutoff = addSeconds(startsAt, -(slot.cutoffSeconds ?? 0));
+    const chosen = schedule.choices.findLast(
+        (choice) => choice.offsetSeconds === slot.offsetSeconds && choice.chosenAt < cutoff
+    );
+
+    return chosen?.templateId ?? defaultTemplateId(schedule, slot);
+}
+
+function defaultTemplateId(schedule: Pick<EventSchedule, "templateId">, slot: ScheduleSlot) {
+    return slot.templateId ?? schedule.templateId;
+}
+
+/** Throws `INVALID_EVENT_SCHEDULE` for a selective slot's bad options or cutoff. */
+function requireValidOptions(slot: ScheduleSlot, scheduleTemplateId: string): void {
+    const { options, cutoffSeconds } = slot;
+    if (options === undefined) {
+        if (cutoffSeconds !== undefined) {
+            throw EventErrors.INVALID_EVENT_SCHEDULE("only a slot with options has a cutoff");
+        }
+        return;
+    }
+
+    if (options.length === 0 || new Set(options).size !== options.length) {
+        throw EventErrors.INVALID_EVENT_SCHEDULE("a slot's options must be distinct, at least one");
+    }
+    if (!options.includes(defaultTemplateId({ templateId: scheduleTemplateId }, slot))) {
+        throw EventErrors.INVALID_EVENT_SCHEDULE("a slot's default template must be an option");
+    }
+    if (cutoffSeconds !== undefined && (!Number.isInteger(cutoffSeconds) || cutoffSeconds < 0)) {
+        throw EventErrors.INVALID_EVENT_SCHEDULE("cutoffSeconds must be a whole number, 0 or more");
+    }
+}
+
+/** The slot's window length running `templateId`, or 0 when the template is gone from the pack. */
+function slotDurationMs(pack: ContentPack, slot: ScheduleSlot, templateId: string): number {
     const template = pack.events.find((candidate) => candidate.id === templateId);
     if (!template) {
         return 0;

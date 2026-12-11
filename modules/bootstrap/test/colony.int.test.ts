@@ -1913,7 +1913,12 @@ describe("alliance build help against Postgres", () => {
 });
 
 /** Calls an admin route with the admin token (or `token`). */
-const admin = (method: "GET" | "POST" | "DELETE", url: string, payload?: object, token = "admin") =>
+const admin = (
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    url: string,
+    payload?: object,
+    token = "admin"
+) =>
     app.inject({
         method,
         url,
@@ -2087,6 +2092,66 @@ describe("timed events", () => {
         const remove = () => admin("DELETE", `/admin/event-schedules/${upcoming.json().id}`);
         expect((await remove()).statusCode).toBe(204);
         expect((await remove()).statusCode).toBe(404);
+    });
+
+    it("runs the template chosen for a selective slot before each window's cutoff", async () => {
+        const { headers } = await armedColony();
+        const schedule = (
+            await admin("POST", "/admin/event-schedules", {
+                templateId: "gather-sprint",
+                anchorAt: iso(10),
+                periodSeconds: 7200,
+                slots: [
+                    {
+                        offsetSeconds: 3600,
+                        options: ["gather-sprint", "storehouse-gathering"],
+                        cutoffSeconds: 1800,
+                    },
+                ],
+            })
+        ).json();
+        const choose = (templateId: string, offsetSeconds = 3600) =>
+            admin("PUT", `/admin/event-schedules/${schedule.id}/slots/${offsetSeconds}/choice`, {
+                templateId,
+            });
+        const templates = async () =>
+            Object.fromEntries(
+                (await app.inject({ method: "GET", url: "/events", headers }))
+                    .json<{ events: { id: string; templateId: string }[] }>()
+                    .events.filter((e) => e.id.startsWith(`${schedule.id}:`))
+                    .map((e) => [e.id.slice(schedule.id.length + 1), e.templateId])
+            );
+        const [first, second] = [iso(3610), iso(3610 + 7200)];
+
+        // Nothing chosen yet: the slot's default.
+        expect((await templates())[first]).toBe("gather-sprint");
+        expect((await choose("nope")).json().error).toBe("INVALID_EVENT_CHOICE");
+        expect((await choose("storehouse-gathering", 0)).json().error).toBe("INVALID_EVENT_CHOICE");
+        const chosen = await choose("storehouse-gathering");
+        expect(chosen.statusCode).toBe(200);
+        expect(chosen.json().choices).toEqual([
+            { offsetSeconds: 3600, templateId: "storehouse-gathering", chosenAt: iso(0) },
+        ]);
+        expect(await templates()).toMatchObject({
+            [first]: "storehouse-gathering",
+            [second]: "storehouse-gathering",
+        });
+
+        // Past the first window's cutoff, a new choice only changes the windows after it.
+        clock.advance(1900);
+        await choose("gather-sprint");
+        expect(await templates()).toMatchObject({
+            [first]: "storehouse-gathering",
+            [second]: "gather-sprint",
+        });
+        const unknown = await admin(
+            "PUT",
+            `/admin/event-schedules/${crypto.randomUUID()}/slots/3600/choice`,
+            { templateId: "gather-sprint" }
+        );
+        expect(unknown.json().error).toBe("UNKNOWN_EVENT");
+        // Keep its windows out of the tests after this one.
+        await admin("POST", `/admin/event-schedules/${schedule.id}/stop`);
     });
 
     it("scores, claims and delivers in a scheduled window like a one-off one", async () => {

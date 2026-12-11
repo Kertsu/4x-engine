@@ -55,6 +55,8 @@ export type EventScheduleView = {
     slots: ScheduleSlot[];
     untilAt: string | null;
     createdAt: string;
+    /** Choices for its selective slots, oldest first. */
+    choices: { offsetSeconds: number; templateId: string; chosenAt: string }[];
 };
 
 export function toEventScheduleView(schedule: EventSchedule): EventScheduleView {
@@ -63,5 +65,9 @@ export function toEventScheduleView(schedule: EventSchedule): EventScheduleView 
         anchorAt: schedule.anchorAt.toISOString(),
         untilAt: schedule.untilAt?.toISOString() ?? null,
         createdAt: schedule.createdAt.toISOString(),
+        choices: schedule.choices.map((choice) => ({
+            ...choice,
+            chosenAt: choice.chosenAt.toISOString(),
+        })),
     };
 }

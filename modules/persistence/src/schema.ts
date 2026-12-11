@@ -330,6 +330,23 @@ export const eventSchedules = pgTable("event_schedules", {
 });
 
 /**
+ * Every template chosen for a schedule's selective slot (by `offsetSeconds`), with when. A window
+ * runs the latest one made before its cutoff, so rows are only added, never changed.
+ */
+export const eventSlotChoices = pgTable(
+    "event_slot_choices",
+    {
+        scheduleId: uuid("schedule_id")
+            .notNull()
+            .references(() => eventSchedules.id, { onDelete: "cascade" }),
+        offsetSeconds: integer("offset_seconds").notNull(),
+        templateId: text("template_id").notNull(),
+        chosenAt: timestamp("chosen_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.scheduleId, t.offsetSeconds, t.chosenAt] })]
+);
+
+/**
  * A colony's points in a window, counted at settle (arrival rows that scored them may be pruned
  * since). `delivered` is set once the colony's unclaimed tiers were credited after the claim
  * period. Only windows where the colony scored or claimed have a row.

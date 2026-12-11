@@ -1,5 +1,5 @@
 import type { EventResult, Standing } from "./event-ranking.js";
-import type { EventSchedule } from "./event-schedule.js";
+import type { EventSchedule, SlotChoice } from "./event-schedule.js";
 import type { AlliancePoints, EventWindow } from "./event.js";
 
 /** The event schedule. A colony's progress is loaded and saved with the colony. */
@@ -13,11 +13,13 @@ export type EventRepository = {
     deleteWindow(id: string): Promise<void>;
     insertSchedule(schedule: EventSchedule): Promise<void>;
     findSchedule(id: string): Promise<EventSchedule | null>;
-    /** Every schedule, earliest anchor first. */
+    /** Every schedule, earliest anchor first. Schedules are loaded with their choices. */
     schedules(): Promise<EventSchedule[]>;
     /** Stores a schedule's new `untilAt`; nothing else about a schedule changes. */
     updateSchedule(schedule: EventSchedule): Promise<void>;
     deleteSchedule(id: string): Promise<void>;
+    /** Adds a choice for one of the schedule's selective slots; its choices are otherwise kept. */
+    insertChoice(scheduleId: string, choice: SlotChoice): Promise<void>;
     /**
      * What colonies other than `exceptColonyId` gave each of `allianceIds`, per window, in windows
      * ending after `endedAfter`.
