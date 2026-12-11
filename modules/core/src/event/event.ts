@@ -20,11 +20,14 @@ export type EventWindow = {
     createdAt: Date;
 };
 
+/** Whose tiers: the colony's own, or its copy of its alliance's. */
+export type TierScope = "personal" | "alliance";
+
 /**
- * Whose points: the colony's own, or its alliance's. An alliance's points are the sum of what its
- * members' facts scored while they were in it.
+ * Whose points: the colony's own, its alliance's or its group's. An alliance's (or group's) points
+ * are the sum of what its colonies' facts scored while they were in it.
  */
-export type EventScope = "personal" | "alliance";
+export type EventScope = TierScope | "group";
 
 /**
  * A colony's standing in one window: its points, the tiers it has (claimed or been delivered),
@@ -43,6 +46,8 @@ export type EventProgress = {
     alliancePoints: Record<string, number>;
     /** Alliance tier indexes this colony has (its own copy of each), ascending. */
     allianceClaimedTiers: number[];
+    /** What this colony's facts gave each group it was in when they landed, by group id. */
+    groupPoints: Record<string, number>;
 };
 
 /**
@@ -60,6 +65,7 @@ export function emptyProgress(window: EventWindow): EventProgress {
         delivered: false,
         alliancePoints: {},
         allianceClaimedTiers: [],
+        groupPoints: {},
     };
 }
 
@@ -163,7 +169,7 @@ function rulePoints(rule: EventRule, fact: Fact): number {
 /**
  * Scores a fact into every window of the colony that contains `occurredAt` and whose template's
  * `requires` the colony meets as it is now: settle calls this at the fact's moment, with every
- * earlier completion applied. A fact of a colony in an alliance also scores for that alliance.
+ * earlier completion applied. A fact of a colony in an alliance (or group) also scores for it.
  */
 export function recordFact(pack: ContentPack, colony: Colony, fact: Fact): Colony {
     const events = colony.events.map((progress) => {
@@ -175,21 +181,34 @@ export function recordFact(pack: ContentPack, colony: Colony, fact: Fact): Colon
             return progress;
         }
 
-        const points = progress.points + scoreFact(template, fact);
-        if (fact.allianceId === null) {
-            return { ...progress, points };
-        }
-
-        const given = progress.alliancePoints[fact.allianceId] ?? 0;
-        const alliancePoints = {
-            ...progress.alliancePoints,
-            [fact.allianceId]: given + scoreFact(template, fact, "alliance"),
+        return {
+            ...progress,
+            points: progress.points + scoreFact(template, fact),
+            alliancePoints: give(
+                progress.alliancePoints,
+                fact.allianceId,
+                template,
+                fact,
+                "alliance"
+            ),
+            groupPoints: give(progress.groupPoints, fact.groupId, template, fact, "group"),
         };
-
-        return { ...progress, points, alliancePoints };
     });
 
     return { ...colony, events };
+}
+
+/** `given` plus what `fact` scores in `scope` for `id`; unchanged when `id` is null. */
+function give(
+    given: Record<string, number>,
+    id: string | null,
+    template: EventTemplate,
+    fact: Fact,
+    scope: EventScope
+): Record<string, number> {
+    return id === null
+        ? given
+        : { ...given, [id]: (given[id] ?? 0) + scoreFact(template, fact, scope) };
 }
 
 /**
@@ -274,7 +293,7 @@ function tierStatuses(tiers: EventTier[], points: number, claimed: number[]): Ti
 export type TierCredit = { colony: Colony; resources: Amounts; items: Record<string, number> };
 
 /** Which tier list a claim is for, and other colonies' alliance points for an alliance claim. */
-export type ClaimOptions = { scope?: EventScope; others?: AlliancePoints[] };
+export type ClaimOptions = { scope?: TierScope; others?: AlliancePoints[] };
 
 /**
  * Claims one reached tier of `window` for a colony already settled to `now`, crediting its reward
@@ -327,7 +346,7 @@ export function claimEventTier(
     return creditTiers(pack, colony, progress, template, { [scope]: [tier] });
 }
 
-function claimedIn(progress: EventProgress, scope: EventScope): number[] {
+function claimedIn(progress: EventProgress, scope: TierScope): number[] {
     return scope === "alliance" ? progress.allianceClaimedTiers : progress.claimedTiers;
 }
 
@@ -404,7 +423,7 @@ function creditTiers(
     colony: Colony,
     progress: EventProgress,
     template: EventTemplate,
-    tiers: Partial<Record<EventScope, number[]>>
+    tiers: Partial<Record<TierScope, number[]>>
 ): TierCredit {
     const personal = tiers.personal ?? [];
     const alliance = tiers.alliance ?? [];

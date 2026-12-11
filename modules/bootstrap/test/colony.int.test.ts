@@ -2434,3 +2434,133 @@ describe("timed events", () => {
         );
     });
 });
+
+describe("groups and matches", () => {
+    it("assigns groups behind ADMIN_TOKEN and ranks groups by their colonies' facts", async () => {
+        clock.advance(7200);
+        const red = await armedColony();
+        const blue = await armedColony();
+        const assign = (colonyId: string, groupId: string | null, token?: string) =>
+            admin("PUT", `/admin/colonies/${colonyId}/group`, { groupId }, token);
+
+        expect((await assign(red.id, "red", "wrong")).statusCode).toBe(401);
+        expect((await assign(crypto.randomUUID(), "red")).statusCode).toBe(404);
+        expect((await assign(red.id, "")).statusCode).toBe(400);
+        expect((await assign(red.id, "red")).json()).toEqual({ colonyId: red.id, groupId: "red" });
+        expect((await assign(blue.id, "blue")).statusCode).toBe(200);
+        // A stint covers (joinedAt, leftAt]: the group counts from just after the assignment.
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(0),
+            })
+        ).json();
+        const board = (scope: string) =>
+            app.inject({
+                method: "GET",
+                url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                headers: red.headers,
+            });
+
+        expect((await red.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1200);
+        // Moving the colony later leaves the points with the group it was in when they landed.
+        expect((await assign(red.id, "blue")).statusCode).toBe(200);
+        expect((await assign(blue.id, null)).json()).toEqual({ colonyId: blue.id, groupId: null });
+        clock.advance(3600);
+
+        const personal: { id: string; points: number }[] = (await board("personal")).json().entries;
+        const groupOf = (colonyId: string) => (colonyId === red.id ? "red" : "blue");
+        const expected = personal
+            .map((entry, index) => ({
+                id: groupOf(entry.id),
+                points: entry.points,
+                rank: index + 1,
+            }))
+            .filter((entry) => entry.points > 0);
+        expect(personal).toHaveLength(2);
+        expect((await board("group")).json()).toMatchObject({
+            scope: "group",
+            final: true,
+            entries: expected,
+        });
+    });
+    it("pairs groups over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
+        clock.advance(4 * 7200);
+        const red = await armedColony();
+        const blue = await armedColony();
+        await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
+        await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
+        clock.advance(1);
+        const windowIds: string[] = [];
+        for (const offset of [0, 3600, 7200]) {
+            const created = await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(offset),
+            });
+            windowIds.push(created.json().id);
+        }
+        const create = (changes: object = {}, token?: string) =>
+            admin(
+                "POST",
+                "/admin/matches",
+                { formatId: "weekly", groupIds: ["red", "blue"], windowIds, ...changes },
+                token
+            );
+        const standings = (matchId: string) =>
+            app.inject({ method: "GET", url: `/matches/${matchId}`, headers: red.headers });
+
+        expect((await create({}, "wrong")).statusCode).toBe(401);
+        expect((await create({ formatId: "nope" })).json().error).toBe("UNKNOWN_MATCH_FORMAT");
+        expect((await create({ windowIds: windowIds.slice(1) })).json().error).toBe(
+            "INVALID_MATCH"
+        );
+        expect((await create({ groupIds: ["red"] })).json().error).toBe("INVALID_MATCH");
+        expect(
+            (await create({ windowIds: [...windowIds.slice(1), crypto.randomUUID()] })).statusCode
+        ).toBe(404);
+        const created = await create();
+        expect(created.statusCode).toBe(201);
+        const match = created.json();
+        expect(match).toMatchObject({ formatId: "weekly", groupIds: ["red", "blue"], windowIds });
+        expect((await admin("GET", "/admin/matches")).json().matches[0]).toEqual(match);
+        expect((await standings(crypto.randomUUID())).json().error).toBe("UNKNOWN_MATCH");
+
+        // Red gathers in the first window; nobody scores in the second; blue in the third.
+        expect((await red.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(7200 + 60);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1800);
+        const live = (await standings(match.id)).json();
+        expect(live.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, false]);
+        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerGroupId: "red" });
+        expect(live.windows[0].points.red).toBeGreaterThan(0);
+        expect(live.windows[1]).toMatchObject({
+            victoryPoints: 1,
+            points: { red: 0, blue: 0 },
+            winnerGroupId: null,
+        });
+        expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerGroupId: null });
+
+        clock.advance(3600);
+        expect((await standings(match.id)).json()).toMatchObject({
+            id: match.id,
+            windows: [
+                { winnerGroupId: "red" },
+                { winnerGroupId: null },
+                { final: true, victoryPoints: 3, winnerGroupId: "blue" },
+            ],
+            groups: [
+                { groupId: "blue", victoryPoints: 3 },
+                { groupId: "red", victoryPoints: 1 },
+            ],
+        });
+    });
+});

@@ -2,10 +2,10 @@ import type {
     AllianceRewardClaims,
     BuildHelp,
     CombatModifier,
-    EventScope,
     MarchResult,
     RankedStanding,
     ScheduleSlot,
+    TierScope,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
@@ -300,6 +300,28 @@ export const allianceMemberships = pgTable(
 );
 
 /**
+ * Every stint of a colony in a group, with `leftAt` null while it lasts; a colony is in at most
+ * one group at a time. Stints are kept, so a settle replaying the past finds the group then.
+ */
+export const colonyGroups = pgTable(
+    "colony_groups",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        groupId: text("group_id").notNull(),
+        joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
+        leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [
+        primaryKey({ columns: [t.colonyId, t.joinedAt] }),
+        uniqueIndex("colony_groups_current_key")
+            .on(t.colonyId)
+            .where(sql`${t.leftAt} is null`),
+    ]
+);
+
+/**
  * The event schedule: one row per one-off window of a pack template. Deleted only while upcoming,
  * so no colony has progress in a deleted window.
  */
@@ -387,7 +409,7 @@ export const eventClaims = pgTable(
             .notNull()
             .references(() => colonies.id),
         windowId: text("window_id").notNull(),
-        scope: text("scope").$type<EventScope>().notNull().default("personal"),
+        scope: text("scope").$type<TierScope>().notNull().default("personal"),
         tier: integer("tier").notNull(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] })]
@@ -415,6 +437,38 @@ export const eventAlliancePoints = pgTable(
 );
 
 /**
+ * What a colony's facts gave a group in a window, counted at settle, like
+ * `event_alliance_points`. A group's points are the sum over colonies.
+ */
+export const eventGroupPoints = pgTable(
+    "event_group_points",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        windowId: text("window_id").notNull(),
+        groupId: text("group_id").notNull(),
+        points: bigint("points", { mode: "number" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.colonyId, t.windowId, t.groupId] }),
+        index("event_group_points_window_idx").on(t.windowId, t.groupId),
+    ]
+);
+
+/**
+ * Matches between groups, created by operators. `windowIds` are in the format's order: the window
+ * at index i pays the format's `victoryPoints[i]`. Standings are worked out when read.
+ */
+export const matches = pgTable("matches", {
+    id: uuid("id").primaryKey(),
+    formatId: text("format_id").notNull(),
+    groupIds: jsonb("group_ids").$type<string[]>().notNull(),
+    windowIds: jsonb("window_ids").$type<string[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
  * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
  * one finalisation save it, and that one pays the rank rewards in the same transaction.
  */
@@ -423,4 +477,5 @@ export const eventResults = pgTable("event_results", {
     finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
     personal: jsonb("personal").$type<RankedStanding[]>().notNull(),
     alliance: jsonb("alliance").$type<RankedStanding[]>().notNull(),
+    group: jsonb("group").$type<RankedStanding[]>().notNull().default([]),
 });

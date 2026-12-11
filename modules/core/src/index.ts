@@ -50,6 +50,10 @@ export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";
 export * from "./event/event-repository.js";
+export * from "./group/group.js";
+export * from "./group/group-errors.js";
+export * from "./group/match.js";
+export * from "./group/match-repository.js";
 
 export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";

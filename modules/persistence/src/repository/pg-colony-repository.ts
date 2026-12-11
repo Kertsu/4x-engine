@@ -7,7 +7,7 @@ import {
     type ColonyRepository,
     scheduleIdOf,
     type EventProgress,
-    type EventScope,
+    type TierScope,
 } from "@4x-engine/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm";
 
@@ -207,6 +207,15 @@ export class PgColonyRepository implements ColonyRepository {
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt),
             memberships,
+            groups: await this.db
+                .select({
+                    groupId: schema.colonyGroups.groupId,
+                    joinedAt: schema.colonyGroups.joinedAt,
+                    leftAt: schema.colonyGroups.leftAt,
+                })
+                .from(schema.colonyGroups)
+                .where(eq(schema.colonyGroups.colonyId, row.id))
+                .orderBy(asc(schema.colonyGroups.joinedAt)),
         };
     }
 
@@ -282,7 +291,16 @@ export class PgColonyRepository implements ColonyRepository {
                     inArray(schema.eventAlliancePoints.windowId, windowIds)
                 )
             );
-        const tiersOf = (windowId: string, scope: EventScope) =>
+        const givenToGroups = await this.db
+            .select()
+            .from(schema.eventGroupPoints)
+            .where(
+                and(
+                    eq(schema.eventGroupPoints.colonyId, colonyId),
+                    inArray(schema.eventGroupPoints.windowId, windowIds)
+                )
+            );
+        const tiersOf = (windowId: string, scope: TierScope) =>
             claims
                 .filter((claim) => claim.windowId === windowId && claim.scope === scope)
                 .map((claim) => claim.tier);
@@ -296,6 +314,11 @@ export class PgColonyRepository implements ColonyRepository {
                     .map((entry) => [entry.allianceId, entry.points])
             ),
             allianceClaimedTiers: tiersOf(row.window.id, "alliance"),
+            groupPoints: Object.fromEntries(
+                givenToGroups
+                    .filter((entry) => entry.windowId === row.window.id)
+                    .map((entry) => [entry.groupId, entry.points])
+            ),
         }));
     }
 
@@ -306,6 +329,7 @@ export class PgColonyRepository implements ColonyRepository {
     private async saveEvents(colony: Colony) {
         for (const progress of colony.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
+            const groupPoints = Object.entries(progress.groupPoints);
             const claims = [
                 ...progress.claimedTiers.map((tier) => ({ scope: "personal" as const, tier })),
                 ...progress.allianceClaimedTiers.map((tier) => ({
@@ -313,7 +337,12 @@ export class PgColonyRepository implements ColonyRepository {
                     tier,
                 })),
             ];
-            if (progress.points === 0 && claims.length === 0 && alliancePoints.length === 0) {
+            if (
+                progress.points === 0 &&
+                claims.length === 0 &&
+                alliancePoints.length === 0 &&
+                groupPoints.length === 0
+            ) {
                 continue;
             }
 
@@ -358,6 +387,33 @@ export class PgColonyRepository implements ColonyRepository {
                         set: { points },
                     });
             }
+
+            for (const [groupId, points] of groupPoints) {
+                await this.db
+                    .insert(schema.eventGroupPoints)
+                    .values({ colonyId: colony.id, windowId, groupId, points })
+                    .onConflictDoUpdate({
+                        target: [
+                            schema.eventGroupPoints.colonyId,
+                            schema.eventGroupPoints.windowId,
+                            schema.eventGroupPoints.groupId,
+                        ],
+                        set: { points },
+                    });
+            }
+        }
+    }
+
+    /** Saves the colony's group stints: new ones are added, and an ended one gets its `leftAt`. */
+    private async saveGroups(colony: Colony) {
+        for (const stint of colony.groups) {
+            await this.db
+                .insert(schema.colonyGroups)
+                .values({ colonyId: colony.id, ...stint })
+                .onConflictDoUpdate({
+                    target: [schema.colonyGroups.colonyId, schema.colonyGroups.joinedAt],
+                    set: { leftAt: stint.leftAt },
+                });
         }
     }
 
@@ -367,6 +423,7 @@ export class PgColonyRepository implements ColonyRepository {
         await this.saveReports(colony);
         await this.saveJobs(colony);
         await this.saveEvents(colony);
+        await this.saveGroups(colony);
     }
 
     /** Stores the result of each attack this colony's settle has landed; set once, never changed. */

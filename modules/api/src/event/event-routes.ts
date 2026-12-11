@@ -5,7 +5,7 @@ import { ColonyParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
-const EventId = z.union([
+export const EventId = z.union([
     z.uuid(),
     z.string().regex(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}:\S+$/i),
 ]);
@@ -15,7 +15,7 @@ const EventParams = ColonyParams.extend({ eventId: EventId });
 const LeaderboardParams = z.object({ eventId: EventId });
 
 const LeaderboardQuery = z.object({
-    scope: z.enum(["personal", "alliance"]).default("personal"),
+    scope: z.enum(["personal", "alliance", "group"]).default("personal"),
 });
 
 const ClaimTierRequest = z.object({

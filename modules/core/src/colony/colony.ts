@@ -4,6 +4,7 @@ import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { EventProgress } from "../event/event.js";
+import type { GroupStint } from "../group/group.js";
 import { placeColony } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
@@ -83,6 +84,8 @@ export type Colony = {
     events: EventProgress[];
     /** The colony's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Membership[];
+    /** The colony's group stints, so a fact records the group it was in at that moment. */
+    groups: GroupStint[];
     version: number;
 };
 
@@ -122,6 +125,7 @@ export function foundColony(
         incoming: [],
         events: [],
         memberships: [],
+        groups: [],
         version: 0,
     };
 }

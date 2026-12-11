@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import { FACT_KINDS } from "../event/fact.js";
-import type { AllianceReward, EventTemplate } from "./content-pack.js";
+import type { AllianceReward, EventTemplate, MatchFormat } from "./content-pack.js";
 import type {
     BuildingDefSchema,
     ColonySettingsSchema,
@@ -27,6 +27,7 @@ export type UncheckedPack = {
     roles: z.infer<typeof RoleDefSchema>[];
     map: z.infer<typeof MapDefSchema>;
     events: EventTemplate[];
+    matches: MatchFormat[];
     colony: z.infer<typeof ColonySettingsSchema>;
 };
 
@@ -77,6 +78,16 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMap(pack, known, report);
     validateAllianceRanks(pack, known, report);
     validateEvents(pack, known, report);
+    validateMatchFormats(pack, report);
+}
+
+/** Match format ids are unique. */
+function validateMatchFormats(pack: UncheckedPack, report: ReportIssue) {
+    const formatIds = new Set<string>();
+
+    pack.matches.forEach((format, formatIndex) => {
+        trackId(formatIds, format.id, "match format", ["matches", formatIndex], report);
+    });
 }
 
 /**

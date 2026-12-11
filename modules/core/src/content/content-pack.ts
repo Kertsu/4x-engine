@@ -23,6 +23,7 @@ import {
     EncounterDefSchema,
     EventTemplateSchema,
     id,
+    MatchFormatSchema,
     ItemDefSchema,
     MapDefSchema,
     QUEUE_DEFAULTS,
@@ -54,6 +55,7 @@ export const ContentPackSchema = z
         }),
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
+        matches: z.array(MatchFormatSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -91,6 +93,7 @@ export type EventTemplate = z.infer<typeof EventTemplateSchema>;
 export type EventRule = EventTemplate["rules"][number];
 export type EventTier = EventTemplate["tiers"][number];
 export type RankReward = EventTemplate["rankRewards"]["personal"][number];
+export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */
@@ -115,6 +118,8 @@ export type ContentPackFiles = {
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */
     events?: unknown;
+    /** Optional: a pack without matches.json has no match formats. */
+    matches?: unknown;
 };
 
 /**

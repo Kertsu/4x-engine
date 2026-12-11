@@ -20,11 +20,13 @@ export type FactKind = keyof typeof FACT_KINDS;
 
 /**
  * Something that happened to a colony, recorded during settle at the moment it lands
- * (`occurredAt`), with the colony's alliance then. Events score facts; they are not stored.
+ * (`occurredAt`), with the colony's alliance and group then. Events score facts; they are not
+ * stored.
  */
 export type Fact = {
     kind: string;
     occurredAt: Date;
     allianceId: string | null;
+    groupId: string | null;
     attributes: Record<string, string | number>;
 };
