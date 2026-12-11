@@ -12,6 +12,7 @@ import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
 import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
+import { StoreService } from "./store/store-service.js";
 
 export * from "./account/account-service.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
@@ -33,6 +34,8 @@ export * from "./march/march-service.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
+export * from "./store/store-service.js";
+export * from "./store/store-view.js";
 
 /** Every service the API calls, one per feature. */
 export type Services = {
@@ -47,6 +50,7 @@ export type Services = {
     allianceRewards: AllianceRewardService;
     events: EventService;
     groups: GroupService;
+    store: StoreService;
     maintenance: PruneService;
 };
 
@@ -72,6 +76,7 @@ export function createServices({
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
         events,
         groups: new GroupService(pack, clock, unitOfWork, events),
+        store: new StoreService(pack, clock, unitOfWork, commands),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };
 }

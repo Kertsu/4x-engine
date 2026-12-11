@@ -20,6 +20,7 @@ import { registerReportRoutes } from "./report/report-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
+import { registerStoreRoutes } from "./store/store-routes.js";
 
 export type ApiOptions = {
     logger?: boolean;
@@ -54,6 +55,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerMapRoutes(context);
     registerEventRoutes(context);
     registerGroupRoutes(context);
+    registerStoreRoutes(context);
 
     const { adminToken } = options;
     if (adminToken) {
