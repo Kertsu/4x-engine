@@ -24,18 +24,25 @@ A fact counts when it lands, not when the march was sent or the job started, so 
         "durationSeconds": 3600,
         "claimSeconds": 600,
         "requires": [{ "buildingId": "storehouse", "level": 1 }],
+        "scopes": { "alliance": 2 },
         "rules": [
             {
                 "on": "resource.gathered",
                 "where": { "resourceId": "beta" },
                 "points": { "per": "amount", "each": 10, "points": 1 }
             },
-            { "on": "resource.gathered", "where": { "nodeLevel": { "min": 2 } }, "points": 5 }
+            {
+                "on": "resource.gathered",
+                "where": { "nodeLevel": { "min": 2 } },
+                "points": 5,
+                "scopes": { "alliance": 0 }
+            }
         ],
         "tiers": [
             { "points": 10, "reward": { "resources": { "alpha": 50 } } },
             { "points": 25, "reward": { "items": { "speedup-1m": 2 } } }
-        ]
+        ],
+        "allianceTiers": [{ "points": 500, "reward": { "items": { "speedup-1m": 5 } } }]
     }
 ]
 ```
@@ -44,9 +51,11 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `claimSeconds` (default 0): how long after a window ends its tiers can still be claimed.
 - `requires` (optional): building or research levels, the same shape as research requirements. A fact scores only if the colony meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
 - `rules`: each is `{ on, where?, points }`. `on` is a fact kind. `where` keys are top-level attributes, all ANDed; a value is a scalar (exact match), an array (one of) or `{ min?, max? }` (inclusive, numbers only). `points` is a number (flat per fact) or `{ per, each = 1, points }`, worth `floor(fact[per] / each) × points`, floored per fact with no carry to the next. Every matching rule adds.
+- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own) and `alliance`. A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
+- `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
 
-Boot fails for an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, or tier points that don't rise.
+Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `per` that isn't an attribute of it, a value of the wrong type, a `per` that isn't a number, unknown ids in `requires` or rewards, or tier points (personal or alliance) that don't rise.
 
 ## Windows
 
@@ -84,3 +93,11 @@ A colony's points per window are counters (`event_progress`), added to when a se
 At `endsAt + claimSeconds`, the colony's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a colony with nothing left to deliver gets no report.
 
 A colony loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in are rebuilt from their schedule.
+
+## Alliance scope
+
+A fact of a colony in an alliance also scores, with the `alliance` coefficients, for the alliance recorded on the fact (the colony's alliance when it landed). The colony keeps what it gave each alliance (`event_alliance_points`), so points stay with the old alliance after a transfer, and the new one starts from what the colony scores after joining. An alliance's points in a window are the sum over every colony that gave it any.
+
+Alliance tiers are per member, like interval rewards: each colony in the alliance claims its own copy of a reached tier (`scope: "alliance"` on the claim), by the points of its alliance at the moment it claims (`NOT_IN_ALLIANCE` outside one). A colony claims each alliance tier at most once per window, even across alliances. At `endsAt + claimSeconds`, the colony's next settle delivers the reached, unclaimed alliance tiers of its alliance at that moment alongside its personal ones, in the same `event.rewarded` report (`allianceId`, `alliancePoints`, `allianceTiers` in the payload). A member with no points of its own gets them too: its settle looks up the windows its alliances scored in.
+
+Alliance points are counted when each member settles, so a total includes only what members have settled so far: other members' facts that landed but aren't settled yet are missing from it. Totals shown, claimed against and delivered are therefore provisional; finalising a window (forcing those settles) comes with leaderboards.

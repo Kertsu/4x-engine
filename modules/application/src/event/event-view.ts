@@ -19,7 +19,7 @@ export type EventWindowView = {
 /** A window and its state now. */
 export type EventView = EventWindowView & { state: EventState; claimEndsAt: string };
 
-/** A colony's standing in one window. */
+/** A colony's standing in one window, and its current alliance's (null outside one). */
 export type ColonyEventView = Omit<EventStatus, "startsAt" | "endsAt" | "claimEndsAt" | "unmet"> & {
     startsAt: string;
     endsAt: string;

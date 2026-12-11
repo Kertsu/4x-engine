@@ -3,7 +3,15 @@ import { replaceMarch, type Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
-import { claimEndsAt, deliverEvent, recordFact, templateOf } from "../event/event.js";
+import {
+    claimEndsAt,
+    deliverEvent,
+    emptyProgress,
+    recordFact,
+    templateOf,
+    type AlliancePoints,
+    type EventProgress,
+} from "../event/event.js";
 import type { Fact } from "../event/fact.js";
 import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
@@ -28,6 +36,8 @@ export type SettleInputs = {
     allied?: Allied;
     /** Recurring event schedules; their windows that can take facts up to `now` are added. */
     schedules?: EventSchedule[];
+    /** Other colonies' points in the alliances this colony was in; see withAllianceWindows. */
+    alliancePoints?: AlliancePoints[];
 };
 
 /**
@@ -48,6 +58,9 @@ export type SettleInputs = {
  *
  * `schedules` are the recurring event schedules: the colony gains their windows that end after
  * its last settle and start by `now`, so facts landing in them score.
+ *
+ * `alliancePoints` are other colonies' points for the alliances this colony was in since its last
+ * settle: alliance tiers are delivered by them (with the colony's own) at the claim period's end.
  */
 export function settle(
     pack: ContentPack,
@@ -55,7 +68,12 @@ export function settle(
     now: Date,
     inputs: SettleInputs = {}
 ): Colony {
-    let settled = withScheduledWindows(pack, colony, inputs.schedules ?? [], now);
+    const alliancePoints = inputs.alliancePoints ?? [];
+    let settled = withAllianceWindows(
+        pack,
+        withScheduledWindows(pack, colony, inputs.schedules ?? [], now),
+        alliancePoints
+    );
 
     for (const completion of dueCompletions(pack, settled, now, inputs)) {
         const produced =
@@ -88,7 +106,7 @@ function dueCompletions(
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
         ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
-        ...eventDeliveries(pack, colony, now),
+        ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
     ];
 
     return due.toSorted((left, right) => compareDates(left.at, right.at));
@@ -268,7 +286,12 @@ function attackLandings(
  * Event windows whose claim period ends by `now` and whose unclaimed tiers aren't delivered yet.
  * They come after the colony's other changes due at the same moment.
  */
-function eventDeliveries(pack: ContentPack, colony: Colony, now: Date): Completion[] {
+function eventDeliveries(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    alliancePoints: AlliancePoints[]
+): Completion[] {
     return colony.events.flatMap((progress) => {
         const template = templateOf(pack, progress.window);
         if (progress.delivered || !template) {
@@ -278,7 +301,39 @@ function eventDeliveries(pack: ContentPack, colony: Colony, now: Date): Completi
         const at = claimEndsAt(template, progress.window);
 
         return at <= now
-            ? [{ at, apply: (current: Colony) => deliverEvent(pack, current, progress.window.id) }]
+            ? [
+                  {
+                      at,
+                      apply: (current: Colony) =>
+                          deliverEvent(pack, current, progress.window.id, alliancePoints),
+                  },
+              ]
             : [];
     });
+}
+
+/**
+ * Adds the windows the colony's alliances scored in that it doesn't have yet, so a member with no
+ * points of its own still gets the alliance tiers at the claim period's end. Windows whose claim
+ * period ended by its last settle were delivered then and are left out.
+ */
+function withAllianceWindows(
+    pack: ContentPack,
+    colony: Colony,
+    alliancePoints: AlliancePoints[]
+): Colony {
+    const known = new Set(colony.events.map((progress) => progress.window.id));
+    const added = new Map<string, EventProgress>();
+    for (const { window } of alliancePoints) {
+        const template = templateOf(pack, window);
+        if (
+            template &&
+            !known.has(window.id) &&
+            claimEndsAt(template, window) > colony.resourcesAt
+        ) {
+            added.set(window.id, emptyProgress(window));
+        }
+    }
+
+    return added.size > 0 ? { ...colony, events: [...colony.events, ...added.values()] } : colony;
 }
