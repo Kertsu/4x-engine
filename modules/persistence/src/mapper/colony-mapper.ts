@@ -18,6 +18,7 @@ export type ColonyChildren =
     | "researchQueue"
     | "incoming"
     | "events"
+    | "questProgress"
     | "memberships"
     | "groups";
 

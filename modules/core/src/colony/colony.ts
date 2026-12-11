@@ -8,6 +8,7 @@ import type { GroupStint } from "../group/group.js";
 import { placeColony } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
+import type { QuestProgress } from "../quest/quest.js";
 import type { Report } from "../report/report.js";
 import type { Amounts } from "../shared/amounts.js";
 
@@ -84,6 +85,8 @@ export type Colony = {
      * resourcesAt, and those whose unclaimed tiers are not delivered yet.
      */
     events: EventProgress[];
+    /** Count points and claimed steps for quests, by quest and period. */
+    questProgress: QuestProgress[];
     /** The colony's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Membership[];
     /** The colony's group stints, so a fact records the group it was in at that moment. */
@@ -127,6 +130,7 @@ export function foundColony(
         reports: [],
         incoming: [],
         events: [],
+        questProgress: [],
         memberships: [],
         groups: [],
         version: 0,

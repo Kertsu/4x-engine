@@ -1,15 +1,13 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
-import { addCapped } from "../colony/economy.js";
-import { addItems } from "../colony/inventory.js";
 import { unmetRequirements, type Requirement } from "../colony/requirements.js";
-import type { ContentPack, EventRule, EventTemplate, EventTier } from "../content/content-pack.js";
+import { creditRewards, type RewardCredit } from "../colony/reward.js";
+import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
+import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
-import type { Amounts } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
-import type { Fact } from "./fact.js";
 
 /** One run of an event template, scheduled in the database. Facts count in `[startsAt, endsAt)`. */
 export type EventWindow = {
@@ -144,42 +142,11 @@ export function scoreFact(
     fact: Fact,
     scope: EventScope = "personal"
 ): number {
-    return template.rules
-        .filter((rule) => rule.on === fact.kind && matches(rule, fact))
-        .reduce((total, rule) => {
-            const coefficient = rule.scopes[scope] ?? template.scopes[scope] ?? 1;
+    return template.rules.reduce((total, rule) => {
+        const coefficient = rule.scopes[scope] ?? template.scopes[scope] ?? 1;
 
-            return total + Math.floor(rulePoints(rule, fact) * coefficient);
-        }, 0);
-}
-
-function matches(rule: EventRule, fact: Fact): boolean {
-    return Object.entries(rule.where).every(([key, filter]) => {
-        const value = fact.attributes[key];
-
-        if (Array.isArray(filter)) {
-            return filter.includes(value);
-        }
-        if (typeof filter === "object") {
-            return (
-                typeof value === "number" &&
-                (filter.min === undefined || value >= filter.min) &&
-                (filter.max === undefined || value <= filter.max)
-            );
-        }
-
-        return value === filter;
-    });
-}
-
-function rulePoints(rule: EventRule, fact: Fact): number {
-    if (typeof rule.points === "number") {
-        return rule.points;
-    }
-
-    const counted = Number(fact.attributes[rule.points.per]);
-
-    return Math.floor(counted / rule.points.each) * rule.points.points;
+        return total + Math.floor(pointsForFact(rule, fact) * coefficient);
+    }, 0);
 }
 
 /**
@@ -187,7 +154,7 @@ function rulePoints(rule: EventRule, fact: Fact): number {
  * `requires` the colony meets as it is now: settle calls this at the fact's moment, with every
  * earlier completion applied. A fact of a colony in an alliance (or group) also scores for it.
  */
-export function recordFact(pack: ContentPack, colony: Colony, fact: Fact): Colony {
+export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact): Colony {
     const events = colony.events.map((progress) => {
         const { window } = progress;
         const template = templateOf(pack, window);
@@ -338,7 +305,7 @@ function tierStatuses(tiers: EventTier[], points: number, claimed: number[]): Ti
 }
 
 /** The result of crediting tiers: the colony and what was actually added (resources capped). */
-export type TierCredit = { colony: Colony; resources: Amounts; items: Record<string, number> };
+export type TierCredit = RewardCredit;
 
 /** Which tier list a claim is for, and other colonies' alliance points for an alliance claim. */
 export type ClaimOptions = { scope?: TierScope; others?: AlliancePoints[] };
@@ -489,30 +456,6 @@ function creditTiers(
         ...personal.map((index) => template.tiers[index].reward),
         ...alliance.map((index) => template.allianceTiers[index].reward),
     ]);
-}
-
-/** Credits `rewards` to the colony: resources up to the storage caps, items in full. */
-export function creditRewards(
-    pack: ContentPack,
-    colony: Colony,
-    rewards: EventTier["reward"][]
-): TierCredit {
-    const resources: Amounts = {};
-    let items: Record<string, number> = {};
-    for (const reward of rewards) {
-        for (const [resourceId, amount] of Object.entries(reward.resources)) {
-            resources[resourceId] = (resources[resourceId] ?? 0) + amount;
-        }
-        items = addItems(items, reward.items);
-    }
-
-    const capped = addCapped(pack, colony, resources);
-
-    return {
-        colony: { ...colony, resources: capped.resources, items: addItems(colony.items, items) },
-        resources: capped.added,
-        items,
-    };
 }
 
 /** What an operator asks for when scheduling a window; `endsAt` defaults to start + duration. */

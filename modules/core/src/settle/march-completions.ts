@@ -1,12 +1,10 @@
-import { allianceAt, type Allied } from "../alliance/alliance.js";
+import type { Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
 import { addCapped } from "../colony/economy.js";
 import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
-import { recordFact } from "../event/event.js";
-import type { Fact, FactKind } from "../event/fact.js";
+import { recordColonyFact } from "../fact/record-fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
-import { groupAt } from "../group/group.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf, replaySpawn, type SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -36,7 +34,11 @@ export function marchArrives(
     if (!isWin(result) || march.level === null) {
         return arrived;
     }
-    return recordWin(pack, arrived, march, "spawn.defeated", { level: march.level });
+    return recordColonyFact(pack, arrived, {
+        kind: "spawn.defeated",
+        occurredAt: march.arrivesAt,
+        attributes: { level: march.level },
+    });
 }
 
 /**
@@ -55,23 +57,10 @@ export function attackLanded(
     if (!isWin(result)) {
         return landed;
     }
-    return recordWin(pack, landed, march, "attack.won", {});
-}
-
-/** Records a fight the march won, at its arrival, with the colony's alliance and group then. */
-function recordWin(
-    pack: ContentPack,
-    colony: Colony,
-    march: March,
-    kind: FactKind,
-    attributes: Fact["attributes"]
-): Colony {
-    return recordFact(pack, colony, {
-        kind,
+    return recordColonyFact(pack, landed, {
+        kind: "attack.won",
         occurredAt: march.arrivesAt,
-        allianceId: allianceAt(colony.memberships, colony.id, march.arrivesAt),
-        groupId: groupAt(colony.groups, march.arrivesAt),
-        attributes,
+        attributes: {},
     });
 }
 
@@ -142,15 +131,12 @@ function recordGathered(pack: ContentPack, colony: Colony, march: March, result:
     }
 
     const nodeLevel = pack.map.nodes.find((node) => node.id === march.nodeId)?.level ?? 1;
-    const allianceId = allianceAt(colony.memberships, colony.id, march.returnsAt);
     let recorded = colony;
     for (const [resourceId, amount] of Object.entries(result.gathered)) {
         if (amount > 0) {
-            recorded = recordFact(pack, recorded, {
+            recorded = recordColonyFact(pack, recorded, {
                 kind: "resource.gathered",
                 occurredAt: march.returnsAt,
-                allianceId,
-                groupId: groupAt(colony.groups, march.returnsAt),
                 attributes: { resourceId, amount, nodeLevel },
             });
         }
