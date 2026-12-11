@@ -28,5 +28,6 @@ export function loadContentPack(directory: string): ContentPack {
         map: readOptionalJson("map.json"),
         events: readOptionalJson("events.json"),
         matches: readOptionalJson("matches.json"),
+        store: readOptionalJson("store.json"),
     });
 }
