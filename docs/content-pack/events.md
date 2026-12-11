@@ -12,6 +12,7 @@ During a settle the engine records generic facts at the moment they land (`occur
 | `building.upgraded`  | `buildingId` (string), `level` (number)                        | When a build finishes (its `endsAt`); `level` is the level it reached.                                                                                                               |
 | `unit.trained`       | `unitId` (string), `count` (number)                            | When a training job finishes, with the units it trained. Heals record nothing.                                                                                                       |
 | `research.completed` | `researchId` (string), `level` (number)                        | When research finishes; `level` is the level it reached.                                                                                                                             |
+| `purchase.made`      | `offerId` (string), `currency` (string), `price` (number)      | When a colony buys a [store](store.md) offer, at the moment of purchase; `currency` is the resource or item id it paid in.                                                           |
 
 A fact counts when it lands, not when the march was sent or the job started, so a march sent (or a build started) before a window that finishes inside it scores there. A finished build or research counts toward `requires` for its own fact.
 

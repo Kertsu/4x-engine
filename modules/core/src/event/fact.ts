@@ -14,6 +14,8 @@ export const FACT_KINDS = {
     "unit.trained": { unitId: "string", count: "number" },
     /** Research finished, bringing `researchId` to `level`. */
     "research.completed": { researchId: "string", level: "number" },
+    /** A store offer was bought for `price` of `currency` (a resource or item id). */
+    "purchase.made": { offerId: "string", currency: "string", price: "number" },
 } as const satisfies Record<string, Record<string, FactAttributeType>>;
 
 export type FactKind = keyof typeof FACT_KINDS;

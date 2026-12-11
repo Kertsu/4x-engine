@@ -81,6 +81,10 @@ export * from "./item/item-errors.js";
 export * from "./item/perk.js";
 export * from "./item/item-commands.js";
 
+export * from "./store/store.js";
+export * from "./store/store-errors.js";
+export * from "./store/store-commands.js";
+
 export * from "./combat/army.js";
 export * from "./combat/combat.js";
 export * from "./combat/combat-errors.js";
