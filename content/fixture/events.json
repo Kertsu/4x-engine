@@ -155,5 +155,32 @@
                 }
             ]
         }
+    },
+    {
+        "id": "spend-drive",
+        "durationSeconds": 3600,
+        "rules": [
+            {
+                "on": "purchase.made",
+                "where": {
+                    "currency": "beta"
+                },
+                "points": {
+                    "per": "price",
+                    "each": 10,
+                    "points": 1
+                }
+            }
+        ],
+        "tiers": [
+            {
+                "points": 10,
+                "reward": {
+                    "resources": {
+                        "alpha": 1
+                    }
+                }
+            }
+        ]
     }
 ]

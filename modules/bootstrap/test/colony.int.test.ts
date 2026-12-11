@@ -2650,3 +2650,70 @@ describe("groups and matches", () => {
         expect((await close()).json().error).toBe("SEASON_CLOSED");
     });
 });
+
+describe("store", () => {
+    type OfferJson = {
+        id: string;
+        purchased: number;
+        remaining: number | null;
+        available: boolean;
+    };
+
+    it("sells offers server-side, within their limit, and scores purchases in events", async () => {
+        const headers = await signUp();
+        const c = {
+            id: (await app.inject({ method: "POST", url: "/colonies", headers })).json().id,
+            headers,
+        };
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "spend-drive",
+                startsAt: iso(0),
+            })
+        ).json();
+        const store = async (): Promise<OfferJson[]> =>
+            (await app.inject({ method: "GET", url: `/colonies/${c.id}/store`, headers })).json()
+                .offers;
+        const buy = (offerId: string) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/store/${offerId}/purchase`,
+                headers,
+            });
+
+        expect((await store()).map((offer) => offer.id)).toEqual([
+            "crate-deal",
+            "speedup-pack",
+            "weekend-deal",
+        ]);
+        expect((await buy("nope")).json().error).toBe("UNKNOWN_OFFER");
+        expect((await buy("speedup-pack")).json().error).toBe("INSUFFICIENT_ITEMS");
+
+        // The fixture's colonies start with 200 beta; crate-deal costs 100 and is limited to 2.
+        const first = await buy("crate-deal");
+        expect(first.statusCode).toBe(200);
+        expect(first.json().items).toMatchObject({ "crate-alpha": 1 });
+        expect((await buy("crate-deal")).statusCode).toBe(200);
+        expect((await buy("crate-deal")).json().error).toBe("PURCHASE_LIMIT_REACHED");
+        expect((await store())[0]).toMatchObject({ purchased: 2, remaining: 0, available: false });
+
+        const reports = await inbox(c);
+        expect(reports.filter((report) => report.type === "store.purchased")).toHaveLength(2);
+
+        const events: EventJson[] = (
+            await app.inject({ method: "GET", url: `/colonies/${c.id}/events`, headers })
+        ).json().events;
+        expect(events.find((event) => event.eventId === window.id)?.points).toBe(20);
+
+        const other = await signUp();
+        const otherId = (
+            await app.inject({ method: "POST", url: "/colonies", headers: other })
+        ).json().id;
+        const foreign = await app.inject({
+            method: "GET",
+            url: `/colonies/${otherId}/store`,
+            headers,
+        });
+        expect(foreign.statusCode).toBe(404);
+    });
+});
