@@ -197,6 +197,13 @@
       "when": 1797002523118,
       "tag": "20261211152203_add_event_slot_choices",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797002973607,
+      "tag": "20261211152933_add_groups",
+      "breakpoints": true
     }
   ]
 }
