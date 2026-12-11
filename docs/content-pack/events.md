@@ -4,7 +4,7 @@ An event is a template in the pack (`events.json`) that scores **facts**, plus *
 
 ## Facts
 
-During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
+During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance and [group](groups.md) at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
 
 | Kind                 | Attributes                                                     | Recorded                                                                                                                                                                             |
 | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -60,7 +60,7 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `claimSeconds` (default 0): how long after a window ends its tiers can still be claimed.
 - `requires` (optional): building or research levels, the same shape as research requirements. A fact scores only if the colony meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
 - `rules`: each is `{ on, where?, points }`. `on` is a fact kind. `where` keys are top-level attributes, all ANDed; a value is a scalar (exact match), an array (one of) or `{ min?, max? }` (inclusive, numbers only). `points` is a number (flat per fact) or `{ per, each = 1, points }`, worth `floor(fact[per] / each) × points`, floored per fact with no carry to the next. Every matching rule adds.
-- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own) and `alliance`. A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
+- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own), `alliance` and `group` (see [Groups](groups.md#event-scope)). A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
 - `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
 - `settleSeconds` (default 0): how long after a window ends its leaderboard is finalised.
@@ -143,14 +143,14 @@ Alliance points are counted when each member settles, so a total includes only w
 
 ## Leaderboards and finalisation
 
-`GET /events/:eventId/leaderboard?scope=personal|alliance` ranks colonies (or alliances) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
+`GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks colonies (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
 
 While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what colonies have saved, so a member whose march landed but who hasn't settled since is missing from it.
 
 From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
 
 1. Every colony last settled before `endsAt` with a march out or a queue job started before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
-2. Both rankings are frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
+2. Every ranking is frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
 3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to the caps), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 
 After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.

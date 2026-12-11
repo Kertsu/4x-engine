@@ -32,6 +32,7 @@ import {
     type ContentPack,
     type EventSchedule,
     type EventScope,
+    type TierScope,
     type EventWindow,
     type Repositories,
     type ScheduleRequest,
@@ -132,7 +133,7 @@ export class EventService {
         colonyId: string,
         eventId: string,
         tier: number,
-        scope: EventScope = "personal"
+        scope: TierScope = "personal"
     ): Promise<EventClaimView> {
         return this.unitOfWork.run(async (repositories) => {
             const colony = requireOwnedColony(
@@ -229,7 +230,7 @@ export class EventService {
 
     /**
      * Finalises a window once: settles every colony whose work may still score in it, freezes
-     * both rankings and pays the rank rewards. Of several concurrent calls (on any server), only
+     * every ranking and pays the rank rewards. Of several concurrent calls (on any server), only
      * the one that saves the result pays; the rest return it.
      */
     private async finalizeWindow(
@@ -252,6 +253,7 @@ export class EventService {
                 finalizedAt: now,
                 personal: rankStandings(standings.personal),
                 alliance: rankStandings(standings.alliance),
+                group: rankStandings(standings.group),
             };
             if (!(await repositories.events.insertResult(result))) {
                 return {
@@ -332,6 +334,18 @@ export class EventService {
                 rewardRanking(this.pack, settled, window, placing, result.finalizedAt)
             );
         }
+    }
+
+    /** The windows by id, in that order. Throws `UNKNOWN_EVENT` for an unknown window. */
+    getWindows(ids: string[]): Promise<EventWindow[]> {
+        return this.unitOfWork.run(async (repositories) => {
+            const windows: EventWindow[] = [];
+            for (const id of ids) {
+                windows.push(await this.getWindow(repositories, id));
+            }
+
+            return windows;
+        });
     }
 
     /** Schedules a window. Throws what scheduleWindow throws. */

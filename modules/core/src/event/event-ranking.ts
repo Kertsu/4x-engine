@@ -2,9 +2,9 @@ import type { Colony } from "../colony/colony.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { addSeconds } from "../shared/time.js";
-import { creditRewards, templateOf, type EventScope, type EventWindow } from "./event.js";
+import { creditRewards, templateOf, type EventWindow, type TierScope } from "./event.js";
 
-/** A colony's (or alliance's) points in one window. */
+/** A colony's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };
 
 /** A standing with its place on the leaderboard, 1 first. */
@@ -16,6 +16,7 @@ export type EventResult = {
     finalizedAt: Date;
     personal: RankedStanding[];
     alliance: RankedStanding[];
+    group: RankedStanding[];
 };
 
 /** When the window can be finalised: `settleSeconds` after it ends. */
@@ -36,7 +37,7 @@ export function hasRankRewards(template: EventTemplate): boolean {
 }
 
 /**
- * Ranks standings with points, most points first. Ties go to the lower id (colony or alliance id),
+ * Ranks standings with points, most points first. Ties go to the lower id (colony, alliance or group id),
  * so every reader ranks the same standings the same way and no two share a rank.
  */
 export function rankStandings(standings: Standing[]): RankedStanding[] {
@@ -78,7 +79,7 @@ export function rewardRanking(
         return colony;
     }
 
-    const rewardOf = (scope: EventScope) => {
+    const rewardOf = (scope: TierScope) => {
         const standing = placing[scope];
         return standing ? rankRewardOf(template.rankRewards[scope], standing.rank) : null;
     };

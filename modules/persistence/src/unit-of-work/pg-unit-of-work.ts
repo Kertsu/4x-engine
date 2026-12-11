@@ -9,6 +9,7 @@ import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgColonyRepository } from "../repository/pg-colony-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
+import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 
@@ -49,5 +50,6 @@ function repositoriesOf(executor: Executor): Repositories {
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         events: new PgEventRepository(executor),
+        matches: new PgMatchRepository(executor),
     };
 }

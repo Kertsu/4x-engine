@@ -4,7 +4,7 @@ How a game's JSON pack is laid out and validated. Per-mechanic rules live in the
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   research.json   items.json   roles.json   events.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   research.json   items.json   roles.json   events.json   matches.json
 ```
 
 ```jsonc
