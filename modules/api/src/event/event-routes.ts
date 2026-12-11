@@ -84,10 +84,16 @@ const CreateScheduleRequest = z.object({
             offsetSeconds: z.number().int().nonnegative(),
             templateId: z.string().min(1).optional(),
             durationSeconds: z.number().int().positive().optional(),
+            options: z.array(z.string().min(1)).optional(),
+            cutoffSeconds: z.number().int().nonnegative().optional(),
         })
     ),
     untilAt: z.iso.datetime({ offset: true }).optional(),
 });
+
+const SlotParams = ScheduleParams.extend({ offsetSeconds: z.coerce.number().int().nonnegative() });
+
+const ChooseSlotTemplateRequest = z.object({ templateId: z.string().min(1) });
 
 /** The event schedule, for operators only: they check a token of their own, not an account. */
 export function registerEventAdminRoutes(
@@ -146,6 +152,14 @@ export function registerEventAdminRoutes(
         const { scheduleId } = ScheduleParams.parse(request.params);
 
         return services.events.stopSchedule(scheduleId);
+    });
+
+    app.put("/admin/event-schedules/:scheduleId/slots/:offsetSeconds/choice", async (request) => {
+        requireAdmin(request.headers.authorization);
+        const { scheduleId, offsetSeconds } = SlotParams.parse(request.params);
+        const { templateId } = ChooseSlotTemplateRequest.parse(request.body);
+
+        return services.events.chooseSlotTemplate(scheduleId, offsetSeconds, templateId);
     });
 
     app.delete("/admin/event-schedules/:scheduleId", async (request, reply) => {

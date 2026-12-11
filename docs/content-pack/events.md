@@ -118,7 +118,7 @@ A slot can let an operator pick its template per window from a fixed set: it lis
 
 Here a daily window at 13:00 runs whichever theme was chosen before 00:00 UTC that day, and gathering until anything is.
 
-- The operator chooses, one choice per slot of a schedule (not per alliance or colony). Every choice is kept with the time it was made.
+- The operator chooses, one choice per slot of a schedule (not per alliance or colony), through `PUT /admin/event-schedules/:id/slots/:offsetSeconds/choice` (see [Getting started](../getting-started.md)). Every choice is kept with the time it was made.
 - A choice applies to every window whose cutoff comes after it, so later windows inherit it until another choice replaces it.
 - Once a window's cutoff has passed, a new choice no longer changes it: its template is frozen.
 - Choices are never applied ahead: a window's template is worked out from the stored choices whenever the window is read, and its length is the chosen template's (or the slot's `durationSeconds`).
