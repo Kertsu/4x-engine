@@ -4,7 +4,7 @@ An event is a template in the pack (`events.json`) that scores **facts**, plus *
 
 ## Facts
 
-During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
+During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance and [group](groups.md) at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
 
 | Kind                 | Attributes                                                     | Recorded                                                                                                                                                                             |
 | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -60,7 +60,7 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `claimSeconds` (default 0): how long after a window ends its tiers can still be claimed.
 - `requires` (optional): building or research levels, the same shape as research requirements. A fact scores only if the colony meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
 - `rules`: each is `{ on, where?, points }`. `on` is a fact kind. `where` keys are top-level attributes, all ANDed; a value is a scalar (exact match), an array (one of) or `{ min?, max? }` (inclusive, numbers only). `points` is a number (flat per fact) or `{ per, each = 1, points }`, worth `floor(fact[per] / each) × points`, floored per fact with no carry to the next. Every matching rule adds.
-- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own) and `alliance`. A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
+- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the colony's own), `alliance` and `group` (see [Groups](groups.md#event-scope)). A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
 - `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
 - `settleSeconds` (default 0): how long after a window ends its leaderboard is finalised.

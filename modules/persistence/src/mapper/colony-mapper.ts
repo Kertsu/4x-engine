@@ -18,7 +18,8 @@ export type ColonyChildren =
     | "researchQueue"
     | "incoming"
     | "events"
-    | "memberships";
+    | "memberships"
+    | "groups";
 
 export type ColonyQueues = Pick<
     Colony,

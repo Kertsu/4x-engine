@@ -14,6 +14,7 @@ import {
 } from "../event/event.js";
 import type { Fact } from "../event/fact.js";
 import type { NodeArrival } from "../gather/node.js";
+import { groupAt } from "../group/group.js";
 import { activePerks } from "../item/perk.js";
 import type { SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -122,6 +123,7 @@ function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Completio
             kind,
             occurredAt: at,
             allianceId: allianceAt(current.memberships, current.id, at),
+            groupId: groupAt(current.groups, at),
             attributes,
         });
 

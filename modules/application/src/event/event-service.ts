@@ -32,6 +32,7 @@ import {
     type ContentPack,
     type EventSchedule,
     type EventScope,
+    type TierScope,
     type EventWindow,
     type Repositories,
     type ScheduleRequest,
@@ -132,7 +133,7 @@ export class EventService {
         colonyId: string,
         eventId: string,
         tier: number,
-        scope: EventScope = "personal"
+        scope: TierScope = "personal"
     ): Promise<EventClaimView> {
         return this.unitOfWork.run(async (repositories) => {
             const colony = requireOwnedColony(
@@ -162,7 +163,7 @@ export class EventService {
      * it ends), finalises it if nothing has yet and returns the frozen result; before that, the
      * live ranking of what colonies have saved. Throws `UNKNOWN_EVENT` for an unknown window.
      */
-    async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
+    async leaderboard(eventId: string, scope: TierScope): Promise<LeaderboardView> {
         const window = await this.unitOfWork.run((repositories) =>
             this.getWindow(repositories, eventId)
         );
@@ -252,6 +253,7 @@ export class EventService {
                 finalizedAt: now,
                 personal: rankStandings(standings.personal),
                 alliance: rankStandings(standings.alliance),
+                group: [],
             };
             if (!(await repositories.events.insertResult(result))) {
                 return {

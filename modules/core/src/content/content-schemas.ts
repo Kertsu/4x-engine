@@ -378,12 +378,14 @@ const FactFilterSchema = z.union([
 ]);
 
 /**
- * What a rule's points are multiplied by in each scope: a colony's own (`personal`) and its
- * alliance's (`alliance`). A missing scope keeps the template's, which defaults to 1.
+ * What a rule's points are multiplied by in each scope: a colony's own (`personal`), its
+ * alliance's (`alliance`) and its group's (`group`). A missing scope keeps the template's, which
+ * defaults to 1.
  */
 export const EventScopesSchema = z.strictObject({
     personal: z.number().nonnegative().optional(),
     alliance: z.number().nonnegative().optional(),
+    group: z.number().nonnegative().optional(),
 });
 
 /**
