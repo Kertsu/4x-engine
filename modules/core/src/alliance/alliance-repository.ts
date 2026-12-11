@@ -32,6 +32,8 @@ export type AllianceRepository = {
     requestsTo(allianceId: string): Promise<JoinRequest[]>;
     /** Deletes the colony's request; returns whether it had one. */
     deleteRequest(colonyId: string): Promise<boolean>;
+    /** The colonies in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */
+    membersAt(allianceIds: string[], at: Date): Promise<{ colonyId: string; allianceId: string }[]>;
     /** Every stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Deletes stints that ended before `before`; returns how many. */

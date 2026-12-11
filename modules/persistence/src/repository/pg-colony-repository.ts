@@ -120,6 +120,39 @@ export class PgColonyRepository implements ColonyRepository {
         return rows.map((row) => row.id);
     }
 
+    async unsettledIds(before: Date): Promise<string[]> {
+        const { colonies, marches, queueJobs: jobs } = schema;
+
+        const rows = await this.db
+            .select({ id: colonies.id })
+            .from(colonies)
+            .where(
+                and(
+                    lt(colonies.resourcesAt, before),
+                    or(
+                        sql`exists (${this.db
+                            .select({ id: marches.id })
+                            .from(marches)
+                            .where(
+                                and(
+                                    eq(marches.colonyId, colonies.id),
+                                    eq(marches.returned, false),
+                                    lt(marches.startedAt, before)
+                                )
+                            )})`,
+                        sql`exists (${this.db
+                            .select({ id: jobs.colonyId })
+                            .from(jobs)
+                            .where(
+                                and(eq(jobs.colonyId, colonies.id), lt(jobs.startedAt, before))
+                            )})`
+                    )
+                )
+            );
+
+        return rows.map((row) => row.id);
+    }
+
     positions(): Promise<ColonyPosition[]> {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })

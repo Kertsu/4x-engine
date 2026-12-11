@@ -33,4 +33,9 @@ export type ColonyRepository = {
      * without a result that arrived then, or an attack on it that landed then with no result.
      */
     staleIds(before: Date): Promise<string[]>;
+    /**
+     * Colonies last settled before `before` that have a march out or a queue job started before
+     * it: work that may still land before `before` and score in a window ending then.
+     */
+    unsettledIds(before: Date): Promise<string[]>;
 };
