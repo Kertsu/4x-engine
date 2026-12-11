@@ -30,6 +30,7 @@ import {
     ResearchDefSchema,
     ResourceDefSchema,
     RoleDefSchema,
+    StoreOfferSchema,
     UnitDefSchema,
 } from "./content-schemas.js";
 import { validateContentPack } from "./content-validation.js";
@@ -56,6 +57,7 @@ export const ContentPackSchema = z
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
         matches: z.array(MatchFormatSchema).default([]),
+        store: z.array(StoreOfferSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -94,6 +96,7 @@ export type EventRule = EventTemplate["rules"][number];
 export type EventTier = EventTemplate["tiers"][number];
 export type RankReward = EventTemplate["rankRewards"]["personal"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
+export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */
@@ -120,6 +123,8 @@ export type ContentPackFiles = {
     events?: unknown;
     /** Optional: a pack without matches.json has no match formats. */
     matches?: unknown;
+    /** Optional: a pack without store.json has no store offers. */
+    store?: unknown;
 };
 
 /**

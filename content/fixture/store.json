@@ -1,0 +1,23 @@
+[
+    {
+        "id": "crate-deal",
+        "currency": "beta",
+        "price": 100,
+        "reward": { "items": { "crate-alpha": 1 } },
+        "limit": 2
+    },
+    {
+        "id": "speedup-pack",
+        "currency": "crate-alpha",
+        "price": 1,
+        "reward": { "items": { "speedup-1m": 3 } }
+    },
+    {
+        "id": "weekend-deal",
+        "currency": "alpha",
+        "price": 50,
+        "reward": { "resources": { "beta": 100 } },
+        "availableFrom": "2026-01-03T00:00:00Z",
+        "availableUntil": "2026-01-05T00:00:00Z"
+    }
+]

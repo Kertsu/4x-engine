@@ -365,6 +365,27 @@ export const RewardSchema = z
         "a reward must grant resources or items"
     );
 
+/**
+ * An offer in the store: `price` of `currency` (a resource or an item the colony holds) buys
+ * `reward`. `limit` caps how often one colony may buy it; `availableFrom` and `availableUntil`
+ * (ISO times, the end exclusive) bound when it can be bought.
+ */
+export const StoreOfferSchema = z.strictObject({
+    id,
+    currency: id,
+    price: z.number().int().positive(),
+    reward: RewardSchema,
+    limit: z.number().int().positive().optional(),
+    availableFrom: z.iso
+        .datetime({ offset: true })
+        .transform((value) => new Date(value))
+        .optional(),
+    availableUntil: z.iso
+        .datetime({ offset: true })
+        .transform((value) => new Date(value))
+        .optional(),
+});
+
 const factValue = z.union([z.string(), z.number()]);
 
 /**

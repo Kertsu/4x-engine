@@ -33,3 +33,4 @@ Each file covers one topic, so read only the one you need.
 | Groups and matches                                     | [docs/content-pack/groups.md](docs/content-pack/groups.md)                                 |
 | Pruning arrival rows                                   | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
+| Store and purchases                                    | [docs/content-pack/store.md](docs/content-pack/store.md)                                   |

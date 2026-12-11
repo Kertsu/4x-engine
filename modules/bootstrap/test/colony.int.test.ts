@@ -1287,7 +1287,7 @@ describe("alliance rewards against Postgres", () => {
         const first = (await rewards(holder)).json<AllianceRewardsView>();
         expect(first.rewards).toHaveLength(50);
         expect(first.next).toEqual(expect.any(String));
-        const second = (await rewards(holder, first.next!)).json<AllianceRewardsView>();
+        const second = (await rewards(holder, first.next)).json<AllianceRewardsView>();
         expect(second.next).toBeNull();
         const listed = [...first.rewards, ...second.rewards];
         expect(listed).toHaveLength(80);
