@@ -1,0 +1,110 @@
+import type { Colony } from "../colony/colony.js";
+import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
+import { fileReport } from "../report/report.js";
+import { addSeconds } from "../shared/time.js";
+import { creditRewards, templateOf, type EventScope, type EventWindow } from "./event.js";
+
+/** A colony's (or alliance's) points in one window. */
+export type Standing = { id: string; points: number };
+
+/** A standing with its place on the leaderboard, 1 first. */
+export type RankedStanding = Standing & { rank: number };
+
+/** A window's frozen leaderboards, saved once when it is finalised. */
+export type EventResult = {
+    windowId: string;
+    finalizedAt: Date;
+    personal: RankedStanding[];
+    alliance: RankedStanding[];
+};
+
+/** When the window can be finalised: `settleSeconds` after it ends. */
+export function finalizesAt(template: EventTemplate, window: EventWindow): Date {
+    return addSeconds(window.endsAt, template.settleSeconds);
+}
+
+/** Whether the window's template is in the pack and its finalisation time has come. */
+export function isFinalizable(pack: ContentPack, window: EventWindow, now: Date): boolean {
+    const template = templateOf(pack, window);
+
+    return template !== undefined && now >= finalizesAt(template, window);
+}
+
+/** Whether the template pays anything by rank. */
+export function hasRankRewards(template: EventTemplate): boolean {
+    return template.rankRewards.personal.length + template.rankRewards.alliance.length > 0;
+}
+
+/**
+ * Ranks standings with points, most points first. Ties go to the lower id (colony or alliance id),
+ * so every reader ranks the same standings the same way and no two share a rank.
+ */
+export function rankStandings(standings: Standing[]): RankedStanding[] {
+    return standings
+        .filter((standing) => standing.points > 0)
+        .toSorted(
+            (left, right) =>
+                right.points - left.points || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+        )
+        .map((standing, index) => ({ ...standing, rank: index + 1 }));
+}
+
+/** The reward for `rank`, or null when no range covers it. */
+export function rankRewardOf(ranges: RankReward[], rank: number): RankReward["reward"] | null {
+    return ranges.find((range) => rank >= range.from && rank <= range.to)?.reward ?? null;
+}
+
+/** Where one colony placed in a finalised window: its own standing, and its alliance's. */
+export type Placing = {
+    personal: RankedStanding | null;
+    /** The alliance the colony was in at `endsAt`, if that alliance ranked. */
+    alliance: RankedStanding | null;
+};
+
+/**
+ * Credits the colony's rank rewards for `window` (resources up to the caps), already settled to
+ * `at`, and files an `event.rewarded` report, id `event-rank:<windowId>`, dated `at`. Returns the
+ * colony unchanged when neither placing earns a reward.
+ */
+export function rewardRanking(
+    pack: ContentPack,
+    colony: Colony,
+    window: EventWindow,
+    placing: Placing,
+    at: Date
+): Colony {
+    const template = templateOf(pack, window);
+    if (!template) {
+        return colony;
+    }
+
+    const rewardOf = (scope: EventScope) => {
+        const standing = placing[scope];
+        return standing ? rankRewardOf(template.rankRewards[scope], standing.rank) : null;
+    };
+    const personal = rewardOf("personal");
+    const alliance = rewardOf("alliance");
+    const rewards = [personal, alliance].filter((reward) => reward !== null);
+    if (rewards.length === 0) {
+        return colony;
+    }
+
+    const credited = creditRewards(pack, colony, rewards);
+    const reports = fileReport(credited.colony.reports, {
+        id: `event-rank:${window.id}`,
+        type: "event.rewarded",
+        at,
+        payload: {
+            eventId: window.id,
+            templateId: template.id,
+            rank: personal ? placing.personal!.rank : null,
+            points: placing.personal?.points ?? 0,
+            allianceId: alliance ? placing.alliance!.id : null,
+            allianceRank: alliance ? placing.alliance!.rank : null,
+            alliancePoints: placing.alliance?.points ?? 0,
+            reward: { resources: credited.resources, items: credited.items },
+        },
+    });
+
+    return { ...credited.colony, reports };
+}

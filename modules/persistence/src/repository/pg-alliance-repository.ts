@@ -9,7 +9,7 @@ import {
     type JoinRequest,
     type Membership,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNull, lt, lte, notInArray, or } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, notInArray, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
@@ -179,6 +179,28 @@ export class PgAllianceRepository implements AllianceRepository {
             })
             .from(memberships)
             .where(inArray(memberships.colonyId, colonyIds));
+    }
+
+    membersAt(
+        allianceIds: string[],
+        at: Date
+    ): Promise<{ colonyId: string; allianceId: string }[]> {
+        if (allianceIds.length === 0) {
+            return Promise.resolve([]);
+        }
+
+        // A stint covers (joinedAt, leftAt], as allianceAt reads it.
+        const memberships = schema.allianceMemberships;
+        return this.db
+            .select({ colonyId: memberships.colonyId, allianceId: memberships.allianceId })
+            .from(memberships)
+            .where(
+                and(
+                    inArray(memberships.allianceId, allianceIds),
+                    lt(memberships.joinedAt, at),
+                    or(isNull(memberships.leftAt), gte(memberships.leftAt, at))
+                )
+            );
     }
 
     async pruneMemberships(before: Date): Promise<number> {

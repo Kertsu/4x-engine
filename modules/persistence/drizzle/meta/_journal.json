@@ -183,6 +183,13 @@
       "when": 1797001493622,
       "tag": "20261211150453_add_event_alliance_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797002054539,
+      "tag": "20261211151414_add_event_results",
+      "breakpoints": true
     }
   ]
 }

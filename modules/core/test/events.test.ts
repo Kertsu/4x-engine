@@ -5,6 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
     claimEventTier,
     emptyProgress,
+    finalizesAt,
+    isFinalizable,
+    rankRewardOf,
+    rankStandings,
+    rewardRanking,
     eventState,
     eventStatus,
     foundColony,
@@ -74,6 +79,8 @@ const template = (rules: Omit<EventRule, "scopes">[]): EventTemplate => ({
     rules: rules.map((rule) => ({ scopes: {}, ...rule })),
     tiers: [],
     allianceTiers: [],
+    settleSeconds: 0,
+    rankRewards: { personal: [], alliance: [] },
 });
 
 /** Parses the fixture pack with one event whose only rule is `rule`. */
@@ -81,6 +88,20 @@ const withRule = (rule: object) => () =>
     parseContentPack({
         ...files,
         events: [{ id: "x", durationSeconds: 60, rules: [rule] }],
+    });
+
+/** Parses the fixture pack with one event paying `personal` rank rewards. */
+const ranked = (personal: object[]) => () =>
+    parseContentPack({
+        ...files,
+        events: [
+            {
+                id: "x",
+                durationSeconds: 60,
+                rules: [{ on: "resource.gathered", points: 1 }],
+                rankRewards: { personal },
+            },
+        ],
     });
 
 describe("event templates", () => {
@@ -411,5 +432,88 @@ describe("alliance scope", () => {
         expect(settle(pack, c, at(4200), { alliancePoints: others(70, "y") }).reports).toEqual(
             c.reports
         );
+    });
+});
+
+describe("rankings", () => {
+    const race = pack.events.find((e) => e.id === "gather-race")!;
+    const w = window("w", "gather-race", at(0), at(3600));
+
+    it("rejects rank ranges that end before they start or overlap", () => {
+        const reward = { resources: { alpha: 1 } };
+
+        expect(ranked([{ from: 3, to: 2, reward }])).toThrow("must not end before it starts");
+        expect(
+            ranked([
+                { from: 1, to: 3, reward },
+                { from: 3, to: 5, reward },
+            ])
+        ).toThrow("rise without overlapping");
+        expect(ranked([{ from: 1, to: 1, reward: { resources: { gold: 1 } } }])).toThrow(
+            'unknown resource "gold"'
+        );
+    });
+
+    it("defaults settleSeconds to 0 and finalises that long after the end", () => {
+        expect(pack.events.find((e) => e.id === "gather-sprint")?.settleSeconds).toBe(0);
+        expect(finalizesAt(race, w)).toEqual(at(3660));
+        expect(isFinalizable(pack, w, at(3659))).toBe(false);
+        expect(isFinalizable(pack, w, at(3660))).toBe(true);
+        expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
+    });
+
+    it("ranks by points, ties to the lower id, leaving out standings without points", () => {
+        expect(
+            rankStandings([
+                { id: "c", points: 5 },
+                { id: "b", points: 9 },
+                { id: "a", points: 5 },
+                { id: "d", points: 0 },
+            ])
+        ).toEqual([
+            { id: "b", points: 9, rank: 1 },
+            { id: "a", points: 5, rank: 2 },
+            { id: "c", points: 5, rank: 3 },
+        ]);
+    });
+
+    it("finds the reward for a rank among the ranges", () => {
+        const ranges = race.rankRewards.personal;
+        expect(rankRewardOf(ranges, 1)).toEqual(ranges[0].reward);
+        expect(rankRewardOf(ranges, 3)).toEqual(ranges[1].reward);
+        expect(rankRewardOf(ranges, 4)).toBeNull();
+    });
+
+    it("credits personal and alliance rank rewards with one report", () => {
+        const c = colony();
+        const rewarded = rewardRanking(
+            pack,
+            c,
+            w,
+            {
+                personal: { id: "a", points: 30, rank: 2 },
+                alliance: { id: "x", points: 90, rank: 1 },
+            },
+            at(3660)
+        );
+
+        expect(rewarded.items).toMatchObject({ "speedup-1m": 1, "crate-alpha": 1 });
+        expect(rewarded.reports.at(-1)).toMatchObject({
+            id: "event-rank:w",
+            type: "event.rewarded",
+            at: at(3660),
+            payload: {
+                eventId: "w",
+                rank: 2,
+                points: 30,
+                allianceId: "x",
+                allianceRank: 1,
+                alliancePoints: 90,
+                reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } },
+            },
+        });
+
+        const unranked = { personal: { id: "a", points: 1, rank: 4 }, alliance: null };
+        expect(rewardRanking(pack, c, w, unranked, at(3660))).toBe(c);
     });
 });

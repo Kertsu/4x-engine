@@ -14,6 +14,13 @@ import {
     eventState,
     eventStatus,
     EventErrors,
+    hasRankRewards,
+    isFinalizable,
+    rankRewardOf,
+    rankStandings,
+    rewardRanking,
+    type EventResult,
+    type RankedStanding,
     maxClaimSeconds,
     requireUpcoming,
     scheduleWindow,
@@ -44,6 +51,24 @@ import {
 
 /** How far ahead the event lists show a schedule's upcoming windows. */
 const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
+
+/**
+ * How long after a window ends maintenance still finalises it. A leaderboard read finalises a
+ * window at any age.
+ */
+export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
+
+/**
+ * A window's leaderboard in one scope: ranked colony (or alliance) ids and points. Provisional
+ * (`final: false`) until the window is finalised.
+ */
+export type LeaderboardView = {
+    eventId: string;
+    scope: EventScope;
+    final: boolean;
+    finalizedAt: string | null;
+    entries: RankedStanding[];
+};
 
 /** What a claim credited (resources up to the caps) and the event afterwards. */
 export type EventClaimView = {
@@ -129,6 +154,183 @@ export class EventService {
                 ),
             };
         });
+    }
+
+    /**
+     * The window's leaderboard in `scope`. Once the window can be finalised (`settleSeconds` after
+     * it ends), finalises it if nothing has yet and returns the frozen result; before that, the
+     * live ranking of what colonies have saved. Throws `UNKNOWN_EVENT` for an unknown window.
+     */
+    async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
+        const window = await this.unitOfWork.run((repositories) =>
+            this.getWindow(repositories, eventId)
+        );
+
+        if (isFinalizable(this.pack, window, this.clock.now())) {
+            const { result } = await this.finalizeWindow(window);
+
+            return {
+                eventId,
+                scope,
+                final: true,
+                finalizedAt: result.finalizedAt.toISOString(),
+                entries: result[scope],
+            };
+        }
+
+        const standings = await this.unitOfWork.run((repositories) =>
+            repositories.events.standings(window.id)
+        );
+
+        return {
+            eventId,
+            scope,
+            final: false,
+            finalizedAt: null,
+            entries: rankStandings(standings[scope]),
+        };
+    }
+
+    /**
+     * Maintenance: finalises every window with rank rewards that could be finalised (within
+     * FINALIZE_LOOKBACK_SECONDS of its end) and has not been. Returns how many it finalised. Safe
+     * to run at any time and from several servers; nothing depends on it running.
+     */
+    async finalizeDueWindows(): Promise<number> {
+        const now = this.clock.now();
+        const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
+        const due = await this.unitOfWork.run(async (repositories) => {
+            const scheduled = (await repositories.events.schedules()).flatMap((schedule) =>
+                scheduledWindows(this.pack, schedule, since, now)
+            );
+            const windows = [
+                ...(await repositories.events.windowsEndingAfter(since)),
+                ...scheduled,
+            ].filter(
+                (window) =>
+                    isFinalizable(this.pack, window, now) &&
+                    hasRankRewards(templateOf(this.pack, window)!)
+            );
+            const finalized = new Set(
+                await repositories.events.finalizedWindowIds(windows.map((window) => window.id))
+            );
+
+            return windows.filter((window) => !finalized.has(window.id));
+        });
+
+        let finalizedCount = 0;
+        for (const window of due) {
+            finalizedCount += (await this.finalizeWindow(window)).finalized ? 1 : 0;
+        }
+
+        return finalizedCount;
+    }
+
+    /**
+     * Finalises a window once: settles every colony whose work may still score in it, freezes
+     * both rankings and pays the rank rewards. Of several concurrent calls (on any server), only
+     * the one that saves the result pays; the rest return it.
+     */
+    private async finalizeWindow(
+        window: EventWindow
+    ): Promise<{ result: EventResult; finalized: boolean }> {
+        const existing = await this.unitOfWork.run((repositories) =>
+            repositories.events.findResult(window.id)
+        );
+        if (existing) {
+            return { result: existing, finalized: false };
+        }
+
+        await this.settleUnsettled(window.endsAt);
+
+        return this.unitOfWork.run(async (repositories) => {
+            const now = this.clock.now();
+            const standings = await repositories.events.standings(window.id);
+            const result: EventResult = {
+                windowId: window.id,
+                finalizedAt: now,
+                personal: rankStandings(standings.personal),
+                alliance: rankStandings(standings.alliance),
+            };
+            if (!(await repositories.events.insertResult(result))) {
+                return {
+                    result: (await repositories.events.findResult(window.id))!,
+                    finalized: false,
+                };
+            }
+
+            await this.payRankRewards(repositories, window, result);
+
+            return { result, finalized: true };
+        });
+    }
+
+    /**
+     * Settles and saves every colony last settled before `endsAt` with work that may land by
+     * then, as its player's next request would, so its facts are counted before the ranking is
+     * frozen. Each colony in its own transaction, as pruning does.
+     */
+    private async settleUnsettled(endsAt: Date) {
+        const colonyIds = await this.unitOfWork.run((repositories) =>
+            repositories.colonies.unsettledIds(endsAt)
+        );
+
+        for (const colonyId of colonyIds) {
+            await this.unitOfWork.run(async (repositories) => {
+                const colony = await repositories.colonies.findByIdForUpdate(colonyId);
+                if (colony) {
+                    await repositories.colonies.update(
+                        await settleColony(this.pack, repositories, colony, this.clock.now())
+                    );
+                }
+            });
+        }
+    }
+
+    /**
+     * Pays each ranked colony its personal rank reward, and each member of a ranked alliance (at
+     * the window's end) the alliance's, settling each colony first. Colonies are locked in id
+     * order.
+     */
+    private async payRankRewards(
+        repositories: Repositories,
+        window: EventWindow,
+        result: EventResult
+    ) {
+        const { rankRewards } = templateOf(this.pack, window)!;
+        const paid = (ranges: typeof rankRewards.personal, standings: RankedStanding[]) =>
+            standings.filter((standing) => rankRewardOf(ranges, standing.rank) !== null);
+        const personal = new Map(
+            paid(rankRewards.personal, result.personal).map((standing) => [standing.id, standing])
+        );
+        const alliances = paid(rankRewards.alliance, result.alliance);
+        const members = await repositories.alliances.membersAt(
+            alliances.map((alliance) => alliance.id),
+            window.endsAt
+        );
+        const allianceOf = new Map(
+            members.map((member) => [
+                member.colonyId,
+                alliances.find((alliance) => alliance.id === member.allianceId)!,
+            ])
+        );
+
+        const colonyIds = [...new Set([...personal.keys(), ...allianceOf.keys()])].toSorted();
+        for (const colonyId of colonyIds) {
+            const colony = await repositories.colonies.findByIdForUpdate(colonyId);
+            if (!colony) {
+                continue;
+            }
+
+            const settled = await settleColony(this.pack, repositories, colony, result.finalizedAt);
+            const placing = {
+                personal: personal.get(colonyId) ?? null,
+                alliance: allianceOf.get(colonyId) ?? null,
+            };
+            await repositories.colonies.update(
+                rewardRanking(this.pack, settled, window, placing, result.finalizedAt)
+            );
+        }
     }
 
     /** Schedules a window. Throws what scheduleWindow throws. */
