@@ -69,6 +69,7 @@ A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires`
             ],
             "grants": { "marches": 1, "researchQueues": 1 },
             "modifiers": [{ "stat": "atk", "percent": 10, "when": "attacking" }],
+            "buildHelpBonusSeconds": 10,
         },
     ],
 }
@@ -76,7 +77,7 @@ A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires`
 
 `levels[i]` is level i + 1. Starting a level deducts its `cost` and takes `researchSeconds`; it finishes lazily, like a build. `requires` lists settled building and research levels (a level can't require its own research at that level or higher). The research queue runs up to `researchQueues` jobs at once (`RESEARCH_BUSY`), and the same research can't be queued twice (`ALREADY_QUEUED`). Finished research files no report. `tab` is an optional, opaque group id for clients that show research in tabs, each holding a tree; the engine ignores it. A tree is expressed through `requires`, and gating a tab or the whole screen behind a research building is done by listing that building in each level's `requires`. Layout (icons, positions) belongs to the client.
 
-Like a building, a research counts only its current level: its `grants` add to the colony's, and its `modifiers` (same shape as `resolveCombat`'s) apply to the colony's units when they fight: on its marches, and when it defends against another colony. Packs write each level's full bonus, not the step from the level before.
+Like a building, a research counts only its current level: its `grants` add to the colony's, and its `modifiers` (same shape as `resolveCombat`'s) apply to the colony's units when they fight: on its marches, and when it defends against another colony. Its optional `buildHelpBonusSeconds` adds to each alliance build help the colony receives. Packs write each level's full bonus, not the step from the level before.
 
 ### Items
 
@@ -266,6 +267,8 @@ Nothing ticks or credits rewards automatically. A client lists available payouts
 Clients poll the first page over HTTP, and can pass the returned cursor to read older posts. There is no WebSocket push.
 
 **Build help.** A pack opts in with `"allianceBuildHelp": { "secondsPerHelp": 30, "maxHelpers": 5 }` in `colony.json`; both values must be positive whole numbers. A current member asks for help on one running upgrade using its `buildingId` and `targetLevel`. Other current members of the same alliance can each shorten that upgrade once, regardless of rank, up to the configured cap. A help cannot finish a build before the time it is given. The feed includes capped requests until the upgrade ends, with the count and whether the caller has helped.
+
+Each help saves `secondsPerHelp` plus the sum of `buildHelpBonusSeconds` from the requester's current settled research levels, one level per research. Bonuses are positive whole seconds; an omitted bonus adds zero. A base of 30 seconds plus a 10-second bonus saves 40 seconds. Research finishing during an active request boosts later helps only; it never changes the timer on its own. Research bonuses don't enable build help without `allianceBuildHelp`.
 
 Requests are scoped to the requester's current membership stint. Leaving, being kicked, or disbanding closes the request. A fresh request after joining does not reset the upgrade's helper count or allow repeat help. Completed builds disappear from the feed even before the colony saves; the next save drops their help state with the job. No rewards, training or research help, ticks, or push notifications.
 

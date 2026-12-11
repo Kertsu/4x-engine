@@ -1462,9 +1462,17 @@ describe("alliance announcements against Postgres", () => {
 describe("alliance build help against Postgres", () => {
     let enabled: FastifyInstance;
     const buildTarget = { buildingId: "alpha-producer", targetLevel: 2 };
+    const buildHelpResearchId = "build-help-research";
+    const researchSeconds = 10;
     type Player = Awaited<ReturnType<typeof member>>;
 
     beforeAll(async () => {
+        enabled = await createBuildHelpApp(1);
+    });
+
+    afterAll(async () => enabled?.close());
+
+    async function createBuildHelpApp(maxHelpers: number) {
         const directory = await mkdtemp(joinPath(tmpdir(), "build-help-pack-"));
         try {
             await cp(
@@ -1481,10 +1489,22 @@ describe("alliance build help against Postgres", () => {
                 JSON.stringify({
                     ...settings,
                     allianceCooldownSeconds: undefined,
-                    allianceBuildHelp: { secondsPerHelp: 30, maxHelpers: 1 },
+                    allianceBuildHelp: { secondsPerHelp: 30, maxHelpers },
                 })
             );
-            enabled = await createApp({
+            const researchPath = joinPath(directory, "research.json");
+            const research = JSON.parse(await readFile(researchPath, "utf8"));
+            await writeFile(
+                researchPath,
+                JSON.stringify([
+                    ...research,
+                    {
+                        id: buildHelpResearchId,
+                        levels: [{ researchSeconds, buildHelpBonusSeconds: 10 }],
+                    },
+                ])
+            );
+            return await createApp({
                 databaseUrl,
                 contentPackDir: directory,
                 authSecret: "test",
@@ -1493,9 +1513,7 @@ describe("alliance build help against Postgres", () => {
         } finally {
             await rm(directory, { recursive: true, force: true });
         }
-    });
-
-    afterAll(async () => enabled?.close());
+    }
 
     async function foundAlliance(leader: Player): Promise<string> {
         const response = await leader.post("", { name: "Builders" });
@@ -1530,13 +1548,13 @@ describe("alliance build help against Postgres", () => {
     const help = (player: Player, requestId: string) =>
         player.post(`/build-help/${requestId}/help`);
 
-    async function startRequest(player: Player) {
-        const started = await build(player);
+    async function startRequest(player: Player, target = buildTarget, api = enabled) {
+        const started = await build(player, target.buildingId, api);
         expect(started.statusCode).toBe(201);
-        const requested = await player.post("/build-help", buildTarget);
+        const requested = await player.post("/build-help", target);
         expect(requested.statusCode).toBe(201);
         expect(requested.json()).toMatchObject({
-            ...buildTarget,
+            ...target,
             colonyId: player.id,
             endsAt: started.json().buildQueue[0].endsAt,
             helpCount: 0,
@@ -1637,6 +1655,51 @@ describe("alliance build help against Postgres", () => {
                 endsAt: new Date(Date.parse(request.endsAt) - 30_000).toISOString(),
             },
         ]);
+    });
+
+    it("adds the requester's newly settled research bonus on the next help", async () => {
+        const api = await createBuildHelpApp(2);
+        try {
+            const owner = await member(api);
+            const first = await member(api);
+            const second = await member(api);
+            const allianceId = await foundAlliance(owner);
+            await admit(owner, first, allianceId);
+            await admit(owner, second, allianceId);
+            const target = { buildingId: "storehouse", targetLevel: 1 };
+            const request = await startRequest(owner, target, api);
+            const researching = await api.inject({
+                method: "POST",
+                url: `/colonies/${owner.id}/research`,
+                headers: owner.headers,
+                payload: { researchId: buildHelpResearchId },
+            });
+            expect(researching.statusCode).toBe(201);
+
+            expect((await help(first, request.id)).statusCode).toBe(204);
+            const firstEnd = Date.parse(request.endsAt) - 30_000;
+            const afterFirstHelp = {
+                id: request.id,
+                endsAt: new Date(firstEnd).toISOString(),
+                helpCount: 1,
+            };
+            expect((await list(second, api)).json().requests).toMatchObject([afterFirstHelp]);
+
+            clock.advance(researchSeconds);
+            expect((await list(second, api)).json().requests).toMatchObject([afterFirstHelp]);
+            expect((await help(second, request.id)).statusCode).toBe(204);
+            const endsAt = new Date(firstEnd - 40_000).toISOString();
+            expect((await read(owner, api)).json()).toMatchObject({
+                research: { [buildHelpResearchId]: 1 },
+                researchQueue: [],
+                buildQueue: [{ ...target, endsAt }],
+            });
+            expect((await list(second, api)).json().requests).toMatchObject([
+                { id: request.id, endsAt, helpCount: 2, helpedByYou: true },
+            ]);
+        } finally {
+            await api.close();
+        }
     });
 
     it("invalidates requests on leave and disband and never revives them on rejoin", async () => {
