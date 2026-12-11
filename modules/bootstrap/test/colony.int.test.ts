@@ -2299,6 +2299,52 @@ describe("timed events", () => {
         expect((await inbox(idle)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
 
+    it("keeps an idle member's alliance tiers through a kick and a prune", async () => {
+        clock.advance(7200);
+        const gatherer = await armedColony();
+        const idle = await armedColony();
+        const allianceId = (await alliance(gatherer, "", { name: "idlers" })).json().id;
+        await join(gatherer, idle, allianceId);
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+
+        // 60 alliance points, as in the test above; the claim saves the gatherer's settle.
+        const gather = () => gatherer.march({ nodeId: "node-1", army: { "unit-a": 2 } });
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${gatherer.id}/events/${window.id}/claim`,
+            headers: gatherer.headers,
+            payload: { tier: 0 },
+        });
+
+        // The idle member's player is away past the claim period, is kicked, and stays away
+        // through a prune that runs past the margin and the cooldown.
+        clock.advance(3600 + 600);
+        expect((await alliance(gatherer, "/kick", { colonyId: idle.id })).statusCode).toBe(200);
+        // A later gather lets the prune cut the node's earlier rows, which would hold stints back.
+        clock.advance(600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await inbox(gatherer);
+        clock.advance(COOLDOWN_SECONDS + 25 * 3600);
+        expect((await prune()).statusCode).toBe(200);
+
+        // Its next settle still delivers the tiers its alliance reached while it was a member.
+        expect((await inbox(idle)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            id: `event:${window.id}`,
+            payload: { tiers: [], allianceId, alliancePoints: 60, allianceTiers: [0, 1] },
+        });
+    });
+
     it("ranks provisionally, finalises once after settleSeconds and pays rank rewards", async () => {
         clock.advance(7200);
         const first = await armedColony();
