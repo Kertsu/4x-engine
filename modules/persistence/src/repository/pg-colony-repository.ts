@@ -159,6 +159,9 @@ export class PgColonyRepository implements ColonyRepository {
             marches: marches.map(fromMarchRow),
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
+            // Event progress and memberships are not stored yet.
+            events: [],
+            memberships: [],
         };
     }
 

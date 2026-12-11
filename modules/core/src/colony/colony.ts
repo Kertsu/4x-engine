@@ -1,7 +1,9 @@
 import type { BuildHelp } from "../alliance-build-help/alliance-build-help.js";
+import type { Membership } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import type { EventProgress } from "../event/event.js";
 import { placeColony } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
@@ -74,6 +76,13 @@ export type Colony = {
     reports: Report[];
     /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
     incoming: IncomingAttack[];
+    /**
+     * Progress in the event windows that can still change for this colony: those ending after
+     * resourcesAt, and those whose unclaimed tiers are not delivered yet.
+     */
+    events: EventProgress[];
+    /** The colony's alliance stints, so a fact records the alliance it was in at that moment. */
+    memberships: Membership[];
     version: number;
 };
 
@@ -111,6 +120,8 @@ export function foundColony(
         marches: [],
         reports: [],
         incoming: [],
+        events: [],
+        memberships: [],
         version: 0,
     };
 }

@@ -2,6 +2,7 @@ import { sameColony, type Allied } from "../alliance/alliance.js";
 import { replaceMarch, type Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { claimEndsAt, deliverEvent, templateOf } from "../event/event.js";
 import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
 import type { SpawnArrival } from "../map/spawn.js";
@@ -80,6 +81,7 @@ function dueCompletions(
         ...jobCompletions(colony, now),
         ...marchCompletions(pack, colony, now, inputs),
         ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
+        ...eventDeliveries(pack, colony, now),
     ];
 
     return due.toSorted((left, right) => compareDates(left.at, right.at));
@@ -220,4 +222,23 @@ function attackLandings(
             at: attack.arrivesAt,
             apply: (current) => attackLands(pack, current, attack.marchId, allied),
         }));
+}
+
+/**
+ * Event windows whose claim period ends by `now` and whose unclaimed tiers aren't delivered yet.
+ * They come after the colony's other changes due at the same moment.
+ */
+function eventDeliveries(pack: ContentPack, colony: Colony, now: Date): Completion[] {
+    return colony.events.flatMap((progress) => {
+        const template = templateOf(pack, progress.window);
+        if (progress.delivered || !template) {
+            return [];
+        }
+
+        const at = claimEndsAt(template, progress.window);
+
+        return at <= now
+            ? [{ at, apply: (current: Colony) => deliverEvent(pack, current, progress.window.id) }]
+            : [];
+    });
 }
