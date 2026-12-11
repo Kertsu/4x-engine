@@ -7,6 +7,7 @@ import {
     type ColonyRepository,
     scheduleIdOf,
     type EventProgress,
+    type EventScope,
 } from "@4x-engine/core";
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm";
 
@@ -228,34 +229,58 @@ export class PgColonyRepository implements ColonyRepository {
             return [];
         }
 
+        const windowIds = rows.map((row) => row.window.id);
         const claims = await this.db
             .select()
             .from(schema.eventClaims)
             .where(
                 and(
                     eq(schema.eventClaims.colonyId, colonyId),
-                    inArray(
-                        schema.eventClaims.windowId,
-                        rows.map((row) => row.window.id)
-                    )
+                    inArray(schema.eventClaims.windowId, windowIds)
                 )
             )
             .orderBy(asc(schema.eventClaims.tier));
+        const given = await this.db
+            .select()
+            .from(schema.eventAlliancePoints)
+            .where(
+                and(
+                    eq(schema.eventAlliancePoints.colonyId, colonyId),
+                    inArray(schema.eventAlliancePoints.windowId, windowIds)
+                )
+            );
+        const tiersOf = (windowId: string, scope: EventScope) =>
+            claims
+                .filter((claim) => claim.windowId === windowId && claim.scope === scope)
+                .map((claim) => claim.tier);
 
         return rows.map((row) => ({
             ...row,
-            alliancePoints: {},
-            allianceClaimedTiers: [],
-            claimedTiers: claims
-                .filter((claim) => claim.windowId === row.window.id)
-                .map((claim) => claim.tier),
+            claimedTiers: tiersOf(row.window.id, "personal"),
+            alliancePoints: Object.fromEntries(
+                given
+                    .filter((entry) => entry.windowId === row.window.id)
+                    .map((entry) => [entry.allianceId, entry.points])
+            ),
+            allianceClaimedTiers: tiersOf(row.window.id, "alliance"),
         }));
     }
 
-    /** Upserts progress where the colony scored or claimed; claims are only ever added. */
+    /**
+     * Upserts progress where the colony scored or claimed, in either scope; claims are only ever
+     * added.
+     */
     private async saveEvents(colony: Colony) {
         for (const progress of colony.events) {
-            if (progress.points === 0 && progress.claimedTiers.length === 0) {
+            const alliancePoints = Object.entries(progress.alliancePoints);
+            const claims = [
+                ...progress.claimedTiers.map((tier) => ({ scope: "personal" as const, tier })),
+                ...progress.allianceClaimedTiers.map((tier) => ({
+                    scope: "alliance" as const,
+                    tier,
+                })),
+            ];
+            if (progress.points === 0 && claims.length === 0 && alliancePoints.length === 0) {
                 continue;
             }
 
@@ -280,17 +305,25 @@ export class PgColonyRepository implements ColonyRepository {
                     set: { points: progress.points, delivered: progress.delivered },
                 });
 
-            if (progress.claimedTiers.length > 0) {
+            if (claims.length > 0) {
                 await this.db
                     .insert(schema.eventClaims)
-                    .values(
-                        progress.claimedTiers.map((tier) => ({
-                            colonyId: colony.id,
-                            windowId,
-                            tier,
-                        }))
-                    )
+                    .values(claims.map((claim) => ({ colonyId: colony.id, windowId, ...claim })))
                     .onConflictDoNothing();
+            }
+
+            for (const [allianceId, points] of alliancePoints) {
+                await this.db
+                    .insert(schema.eventAlliancePoints)
+                    .values({ colonyId: colony.id, windowId, allianceId, points })
+                    .onConflictDoUpdate({
+                        target: [
+                            schema.eventAlliancePoints.colonyId,
+                            schema.eventAlliancePoints.windowId,
+                            schema.eventAlliancePoints.allianceId,
+                        ],
+                        set: { points },
+                    });
             }
         }
     }

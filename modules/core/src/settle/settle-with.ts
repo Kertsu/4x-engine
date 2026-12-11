@@ -2,10 +2,12 @@ import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js"
 import type { Colony } from "../colony/colony.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { EventSchedule } from "../event/event-schedule.js";
+import { maxClaimSeconds, type AlliancePoints } from "../event/event.js";
 import type { NodeArrival } from "../gather/node.js";
 import type { SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
+import { addSeconds } from "../shared/time.js";
 import { settle } from "./settle.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -21,6 +23,12 @@ export type SettleSources = {
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Every recurring event schedule, so facts can score in their windows. */
     eventSchedules(): Promise<EventSchedule[]>;
+    /** Other colonies' event points for `allianceIds` in windows ending after `endedAfter`. */
+    alliancePoints(
+        allianceIds: string[],
+        endedAfter: Date,
+        exceptColonyId: string
+    ): Promise<AlliancePoints[]>;
 };
 
 /**
@@ -41,7 +49,9 @@ export type AttackScope = "all" | "returns";
  * defender has saved a settle past the landing, its stored result is used instead (the defender
  * can no longer be replayed from before that point).
  *
- * The colony also gains the windows of every event schedule that facts up to `now` can score in.
+ * The colony also gains the windows of every event schedule that facts up to `now` can score in,
+ * and other colonies' points for its alliances since its last settle, whose claim periods may end
+ * by `now`.
  */
 export async function settleWith(
     pack: ContentPack,
@@ -74,6 +84,7 @@ export async function settleWith(
     ]);
 
     const schedules = await sources.eventSchedules();
+    const alliancePoints = await alliancePointsFor(pack, sources, colony);
 
     return settle(pack, colony, now, {
         spawnArrivals,
@@ -81,7 +92,29 @@ export async function settleWith(
         nodeArrivals,
         allied,
         schedules,
+        alliancePoints,
     });
+}
+
+/**
+ * Other colonies' points for every alliance the colony was in since its last settle, in windows
+ * whose claim period can end after it: those it may deliver alliance tiers for.
+ */
+function alliancePointsFor(
+    pack: ContentPack,
+    sources: Pick<SettleSources, "alliancePoints">,
+    colony: Colony
+): Promise<AlliancePoints[]> {
+    const allianceIds = colony.memberships
+        .filter((stint) => stint.leftAt === null || stint.leftAt > colony.resourcesAt)
+        .map((stint) => stint.allianceId);
+    if (allianceIds.length === 0) {
+        return Promise.resolve([]);
+    }
+
+    const endedAfter = addSeconds(colony.resourcesAt, -maxClaimSeconds(pack));
+
+    return sources.alliancePoints([...new Set(allianceIds)], endedAfter, colony.id);
 }
 
 /** Who is allied at each of `arrivals`: the history of every colony that sent one. */
