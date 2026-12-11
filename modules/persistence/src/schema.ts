@@ -469,6 +469,24 @@ export const matches = pgTable("matches", {
 });
 
 /**
+ * League seasons: group ids per tier (best first), promote and demote counts, the matches they
+ * count and their phases (times as ISO strings). `closedAt` and `nextTiers` are set once, on close.
+ */
+export const seasons = pgTable("seasons", {
+    id: uuid("id").primaryKey(),
+    tiers: jsonb("tiers").$type<string[][]>().notNull(),
+    promote: integer("promote").notNull(),
+    demote: integer("demote").notNull(),
+    matchIds: jsonb("match_ids").$type<string[]>().notNull(),
+    phases: jsonb("phases")
+        .$type<{ name: string; startsAt: string; endsAt: string; ranked: boolean }[]>()
+        .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
+    nextTiers: jsonb("next_tiers").$type<string[][]>(),
+});
+
+/**
  * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
  * one finalisation save it, and that one pays the rank rewards in the same transaction.
  */
