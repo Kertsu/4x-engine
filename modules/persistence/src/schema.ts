@@ -2,6 +2,7 @@ import type {
     AllianceRewardClaims,
     BuildHelp,
     CombatModifier,
+    EventScope,
     MarchResult,
     ScheduleSlot,
 } from "@4x-engine/core";
@@ -357,7 +358,10 @@ export const eventProgress = pgTable(
     ]
 );
 
-/** Tiers a colony has, claimed or delivered: each at most once per window. */
+/**
+ * Tiers a colony has, claimed or delivered: each at most once per window and scope (`personal`,
+ * or `alliance` for its own copy of an alliance tier).
+ */
 export const eventClaims = pgTable(
     "event_claims",
     {
@@ -365,7 +369,29 @@ export const eventClaims = pgTable(
             .notNull()
             .references(() => colonies.id),
         windowId: text("window_id").notNull(),
+        scope: text("scope").$type<EventScope>().notNull().default("personal"),
         tier: integer("tier").notNull(),
     },
-    (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.tier] })]
+    (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] })]
+);
+
+/**
+ * What a colony's facts gave an alliance in a window, counted at settle. An alliance's points are
+ * the sum over colonies. The colony's `event_progress` row for the window always exists alongside,
+ * and holds a scheduled window's template and times.
+ */
+export const eventAlliancePoints = pgTable(
+    "event_alliance_points",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        windowId: text("window_id").notNull(),
+        allianceId: uuid("alliance_id").notNull(),
+        points: bigint("points", { mode: "number" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.colonyId, t.windowId, t.allianceId] }),
+        index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowId),
+    ]
 );
