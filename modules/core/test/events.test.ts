@@ -23,6 +23,7 @@ import {
     type EventRule,
     type EventTemplate,
     type EventWindow,
+    type Fact,
     type NodeArrival,
     withFrozenTotals,
 } from "../src/index.js";
@@ -63,14 +64,16 @@ const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
 });
 const rows = (c: Colony): NodeArrival[] =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
-const gathered = (amount: number, resourceId = "beta", nodeLevel = 1) => ({
+/** `amount` of `resourceId` gathered at 100 by a colony in no alliance and no group. */
+const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
+    groupId: null,
     attributes: { resourceId, amount, nodeLevel },
 });
 /** 200 beta gathered at 100 by a colony in `allianceId`. */
-const fact = (allianceId: string | null) => ({ ...gathered(200), allianceId });
+const fact = (allianceId: string | null): Fact => ({ ...gathered(200), allianceId });
 const template = (rules: Omit<EventRule, "scopes">[]): EventTemplate => ({
     id: "t",
     durationSeconds: 60,
@@ -398,8 +401,9 @@ describe("alliance scope", () => {
             (current, next) => recordFact(pack, current, next),
             c
         );
-        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact.
+        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; no group.
         expect(scored.events[0]).toMatchObject({ points: 75, alliancePoints: { x: 40, y: 40 } });
+        expect(scored.events[0].groupPoints).toEqual({});
     });
 
     it("lets each member claim its own copy of a tier its alliance reached", () => {
