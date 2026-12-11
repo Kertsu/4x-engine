@@ -1,6 +1,10 @@
 import { fileURLToPath } from "node:url";
 
-import type { AllianceAnnouncementView, AllianceRewardsView } from "@4x-engine/application";
+import type {
+    AllianceAnnouncementView,
+    AllianceRewardsView,
+    AllianceView,
+} from "@4x-engine/application";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -1231,7 +1235,11 @@ describe("alliance rewards against Postgres", () => {
         });
 
         const demoted = await leader.post("/rank", { colonyId: holder.id, rankId: "rank-1" });
-        expect(demoted.json().members[1]).toMatchObject({ rankId: "rank-1", titleId: null });
+        const members = demoted.json<AllianceView>().members;
+        expect(members.find(({ colonyId }) => colonyId === holder.id)).toMatchObject({
+            rankId: "rank-1",
+            titleId: null,
+        });
         clock.advance(11);
         expect((await holder.post("/leave")).statusCode).toBe(200);
         clock.advance(10);
