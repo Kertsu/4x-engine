@@ -23,3 +23,11 @@ A match pits groups (two or more) against each other over a run of event windows
 An operator creates a match (`POST /admin/matches`, see [Getting started](../getting-started.md)) from a format, its groups and one window per `victoryPoints` entry, in that order. The match creation fails with `UNKNOWN_MATCH_FORMAT` for a format the pack doesn't have, and with `INVALID_MATCH` for fewer than two groups, a repeated group or window, or a window count that doesn't match the format.
 
 Nothing is paid or stored when a window ends. A match's standings are worked out when they are read (`GET /matches/:matchId`): each window's group ranking is finalised as its leaderboard would be (see [Leaderboards and finalisation](events.md#leaderboards-and-finalisation)), and once it is, the match group with the most points in that window gets that window's victory points. Groups outside the match don't count, and a tie at the top, or no points at all, gives nobody anything. Until a window is final its points are live and it has no winner. Groups are listed by victory points, ties to the lower group id.
+
+## Leagues and seasons
+
+A season puts groups in leagues: ordered tiers, best first, each a list of group ids. An operator creates it with its tiers, a `promote` and a `demote` count, the matches it counts, and its phases: named time ranges (say prep, warm-up, ranked), each `ranked` or not. Creating one fails with `INVALID_SEASON` for no tiers or an empty one, a group in two tiers, counts that aren't whole numbers or don't fit together (`promote + demote`) in every tier, or a phase that doesn't end after it starts. Every match must exist (`UNKNOWN_MATCH`).
+
+A group's season victory points are what it won in the season's matches, counting only windows that start inside a ranked phase; other phases are for practice. Standings are worked out when read, each tier by victory points, ties to the lower group id.
+
+Nothing ends a season on its own. When an operator closes it, the top `promote` groups of each tier move up a tier (none from the best) and the bottom `demote` move down (none from the last), by the standings then; the result is kept as the season's `nextTiers`, ready to start the next season with. A season closes once (`SEASON_CLOSED`).
