@@ -2061,6 +2061,12 @@ describe("timed events", () => {
             slots: [{ offsetSeconds: 0, templateId: "nope" }],
         });
         expect(unknown.json().error).toBe("UNKNOWN_EVENT_TEMPLATE");
+        // Past what a period or offset is stored in.
+        const huge = await admin("POST", "/admin/event-schedules", {
+            ...request,
+            periodSeconds: 2 ** 31,
+        });
+        expect(huge.statusCode).toBe(400);
 
         const created = await admin("POST", "/admin/event-schedules", request);
         expect(created.statusCode).toBe(201);
