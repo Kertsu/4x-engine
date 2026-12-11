@@ -32,6 +32,7 @@
         {
             "id": "node-1",
             "resource": "beta",
+            "level": 1,
             "amount": 300,
             "ratePerHour": 3600,
             "x": 6,

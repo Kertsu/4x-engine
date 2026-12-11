@@ -67,7 +67,8 @@ describe("event templates", () => {
         );
     });
 
-    it("defaults claimSeconds to 0", () => {
+    it("defaults claimSeconds to 0 and node levels to 1", () => {
         expect(pack.events.find((e) => e.id === "storehouse-gathering")?.claimSeconds).toBe(0);
+        expect(pack.map.nodes[0].level).toBe(1);
     });
 });
