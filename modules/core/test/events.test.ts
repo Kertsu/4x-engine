@@ -195,6 +195,35 @@ describe("scoring a fact", () => {
         );
         expect(built.events.map((e) => e.points)).toEqual([0, 25, 1]);
     });
+
+    it("keeps when each scope's points last rose, for ranking ties", () => {
+        const w = window("w", "gather-sprint", at(0), at(3600));
+        const scored = recordFact(pack, withWindows(colony(), w), {
+            ...gathered(200),
+            allianceId: "x",
+            groupId: "red",
+        });
+        expect(scored.events[0]).toMatchObject({
+            reachedAt: at(100),
+            allianceReachedAt: { x: at(100) },
+            groupReachedAt: { red: at(100) },
+        });
+
+        // A later fact moves the time only in the scopes it scores in: nodeLevel 1 alone is
+        // worth 5 personal points and none for the alliance.
+        const later = recordFact(pack, scored, {
+            ...gathered(5),
+            occurredAt: at(200),
+            allianceId: "x",
+            groupId: "red",
+        });
+        expect(later.events[0]).toMatchObject({
+            points: 30,
+            reachedAt: at(200),
+            allianceReachedAt: { x: at(100) },
+            groupReachedAt: { red: at(200) },
+        });
+    });
 });
 
 describe("events at settle", () => {
@@ -495,19 +524,32 @@ describe("rankings", () => {
         expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
     });
 
-    it("ranks by points, ties to the lower id, leaving out standings without points", () => {
+    it("ranks by points, ties to the earlier time reached, leaving out standings without points", () => {
         expect(
             rankStandings([
-                { id: "c", points: 5 },
-                { id: "b", points: 9 },
-                { id: "a", points: 5 },
-                { id: "d", points: 0 },
+                { id: "c", points: 5, reachedAt: at(10) },
+                { id: "b", points: 9, reachedAt: at(30) },
+                { id: "a", points: 5, reachedAt: at(20) },
+                { id: "e", points: 5, reachedAt: null },
+                { id: "d", points: 0, reachedAt: null },
             ])
         ).toEqual([
             { id: "b", points: 9, rank: 1 },
-            { id: "a", points: 5, rank: 2 },
-            { id: "c", points: 5, rank: 3 },
+            { id: "c", points: 5, rank: 2 },
+            { id: "a", points: 5, rank: 3 },
+            { id: "e", points: 5, rank: 4 },
         ]);
+    });
+
+    it("breaks ties of the same time, or none, by the lower id", () => {
+        expect(
+            rankStandings([
+                { id: "c", points: 5, reachedAt: at(10) },
+                { id: "a", points: 5, reachedAt: at(10) },
+                { id: "e", points: 5, reachedAt: null },
+                { id: "b", points: 5, reachedAt: null },
+            ]).map((standing) => standing.id)
+        ).toEqual(["a", "c", "b", "e"]);
     });
 
     it("finds the reward for a rank among the ranges", () => {

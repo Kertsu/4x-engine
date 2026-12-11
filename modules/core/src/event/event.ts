@@ -36,6 +36,8 @@ export type EventScope = TierScope | "group";
 export type EventProgress = {
     window: EventWindow;
     points: number;
+    /** When `points` last rose (the moment of the last fact that scored), so ties rank by it. */
+    reachedAt: Date | null;
     /** Tier indexes, ascending. */
     claimedTiers: number[];
     delivered: boolean;
@@ -44,10 +46,14 @@ export type EventProgress = {
      * points stay with the old alliance after a transfer.
      */
     alliancePoints: Record<string, number>;
+    /** When this colony's facts last gave each alliance points, by alliance id. */
+    allianceReachedAt: Record<string, Date>;
     /** Alliance tier indexes this colony has (its own copy of each), ascending. */
     allianceClaimedTiers: number[];
     /** What this colony's facts gave each group it was in when they landed, by group id. */
     groupPoints: Record<string, number>;
+    /** When this colony's facts last gave each group points, by group id. */
+    groupReachedAt: Record<string, Date>;
 };
 
 /**
@@ -68,11 +74,14 @@ export function emptyProgress(window: EventWindow): EventProgress {
     return {
         window,
         points: 0,
+        reachedAt: null,
         claimedTiers: [],
         delivered: false,
         alliancePoints: {},
+        allianceReachedAt: {},
         allianceClaimedTiers: [],
         groupPoints: {},
+        groupReachedAt: {},
     };
 }
 
@@ -188,34 +197,60 @@ export function recordFact(pack: ContentPack, colony: Colony, fact: Fact): Colon
             return progress;
         }
 
+        const points = scoreFact(template, fact);
+        const alliance = give(
+            { points: progress.alliancePoints, reachedAt: progress.allianceReachedAt },
+            fact.allianceId,
+            template,
+            fact,
+            "alliance"
+        );
+        const group = give(
+            { points: progress.groupPoints, reachedAt: progress.groupReachedAt },
+            fact.groupId,
+            template,
+            fact,
+            "group"
+        );
+
         return {
             ...progress,
-            points: progress.points + scoreFact(template, fact),
-            alliancePoints: give(
-                progress.alliancePoints,
-                fact.allianceId,
-                template,
-                fact,
-                "alliance"
-            ),
-            groupPoints: give(progress.groupPoints, fact.groupId, template, fact, "group"),
+            points: progress.points + points,
+            reachedAt: points > 0 ? fact.occurredAt : progress.reachedAt,
+            alliancePoints: alliance.points,
+            allianceReachedAt: alliance.reachedAt,
+            groupPoints: group.points,
+            groupReachedAt: group.reachedAt,
         };
     });
 
     return { ...colony, events };
 }
 
-/** `given` plus what `fact` scores in `scope` for `id`; unchanged when `id` is null. */
+/** Points given to alliances (or groups) by id, and when each last rose. */
+type Given = { points: Record<string, number>; reachedAt: Record<string, Date> };
+
+/**
+ * `given` plus what `fact` scores in `scope` for `id`, reached at the fact's moment when it
+ * scores; unchanged when `id` is null.
+ */
 function give(
-    given: Record<string, number>,
+    given: Given,
     id: string | null,
     template: EventTemplate,
     fact: Fact,
     scope: EventScope
-): Record<string, number> {
-    return id === null
-        ? given
-        : { ...given, [id]: (given[id] ?? 0) + scoreFact(template, fact, scope) };
+): Given {
+    if (id === null) {
+        return given;
+    }
+
+    const points = scoreFact(template, fact, scope);
+
+    return {
+        points: { ...given.points, [id]: (given.points[id] ?? 0) + points },
+        reachedAt: points > 0 ? { ...given.reachedAt, [id]: fact.occurredAt } : given.reachedAt,
+    };
 }
 
 /**
