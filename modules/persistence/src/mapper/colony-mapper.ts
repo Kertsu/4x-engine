@@ -51,6 +51,7 @@ export function toColonyRow(colony: Omit<Colony, ColonyChildren>): ColonyRow {
         wounded: colony.wounded,
         research: colony.research,
         items: colony.items,
+        purchases: colony.purchases,
         // jsonb has no dates, so perk times are stored as ISO strings.
         perks: colony.perks.map((perk) => ({
             itemId: perk.itemId,
@@ -75,6 +76,7 @@ export function fromColonyRow(row: ColonyRow): Omit<Colony, ColonyChildren> {
         wounded: row.wounded,
         research: row.research,
         items: row.items,
+        purchases: row.purchases,
         perks: row.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: new Date(perk.startedAt),
