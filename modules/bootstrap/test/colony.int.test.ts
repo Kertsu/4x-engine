@@ -2839,6 +2839,139 @@ describe("groups and matches", () => {
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
     });
+    it("runs a competition week: a selective schedule, a match, finalisation and a season", async () => {
+        clock.advance(4 * 7200);
+        const day = 86_400;
+        // Red only shops; blue gathers.
+        const redHeaders = await signUp();
+        const redId: string = (
+            await app.inject({ method: "POST", url: "/colonies", headers: redHeaders })
+        ).json().id;
+        const red = { id: redId, headers: redHeaders };
+        const blue = await armedColony();
+        await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
+        await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
+
+        // One window a day, its theme chosen per day before a cutoff an hour ahead.
+        const schedule = (
+            await admin("POST", "/admin/event-schedules", {
+                templateId: "gather-race",
+                anchorAt: iso(7200),
+                periodSeconds: day,
+                slots: [
+                    {
+                        offsetSeconds: 0,
+                        options: ["gather-race", "spend-drive"],
+                        cutoffSeconds: 3600,
+                    },
+                ],
+            })
+        ).json();
+        const starts = [7200, 7200 + day, 7200 + 2 * day].map((offset) => iso(offset));
+        const windowIds = starts.map((startsAt) => `${schedule.id}:${startsAt}`);
+        const choose = (templateId: string) =>
+            admin("PUT", `/admin/event-schedules/${schedule.id}/slots/0/choice`, { templateId });
+        const match = (
+            await admin("POST", "/admin/matches", {
+                formatId: "weekly",
+                groupIds: ["red", "blue"],
+                windowIds,
+            })
+        ).json();
+        const season = (
+            await admin("POST", "/admin/seasons", {
+                tiers: [
+                    ["red", "green"],
+                    ["blue", "gold"],
+                ],
+                promote: 1,
+                demote: 1,
+                matchIds: [match.id],
+                phases: [
+                    { name: "ranked", startsAt: starts[0], endsAt: iso(3 * day), ranked: true },
+                ],
+            })
+        ).json();
+        const standings = async () =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/matches/${match.id}`,
+                    headers: red.headers,
+                })
+            ).json();
+        const themes = async () =>
+            (await app.inject({ method: "GET", url: "/events", headers: red.headers }))
+                .json<{ events: { id: string; templateId: string }[] }>()
+                .events.filter((event) => windowIds.includes(event.id))
+                .map((event) => event.templateId);
+
+        // Day 1 is a shopping day; past its cutoff, the rest of the week turns to gathering.
+        expect((await choose("spend-drive")).statusCode).toBe(200);
+        clock.advance(3600 + 1);
+        expect((await choose("gather-race")).statusCode).toBe(200);
+        advanceTo(starts[0]);
+        expect(await themes()).toEqual(["spend-drive", "gather-race"]);
+
+        // Day 1: red buys and wins it. Day 2: nobody scores.
+        const bought = await app.inject({
+            method: "POST",
+            url: `/colonies/${red.id}/store/crate-deal/purchase`,
+            headers: red.headers,
+        });
+        expect(bought.statusCode).toBe(200);
+        clock.advance(3600);
+        expect((await standings()).windows).toMatchObject([
+            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerGroupId: "red" },
+            { final: false, winnerGroupId: null },
+            { final: false, winnerGroupId: null },
+        ]);
+
+        // Day 3, worth 3: blue gathers; the maintenance pass finalises the race and pays its
+        // winner, after which the match reads the frozen ranking.
+        advanceTo(starts[2]);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(3600 + 60);
+        expect((await prune()).json().finalizedWindows).toBeGreaterThanOrEqual(1);
+        // Its alpha is at the storage cap by now, so the reward credits what fits.
+        expect(
+            (await inbox(blue)).find((r) => r.id === `event-rank:${windowIds[2]}`)
+        ).toMatchObject({ payload: { eventId: windowIds[2], rank: 1 } });
+        const week = await standings();
+        expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
+        expect(week.windows[2].points.blue).toBeGreaterThan(0);
+        expect(week).toMatchObject({
+            windows: [{ winnerGroupId: "red" }, { winnerGroupId: null }, { winnerGroupId: "blue" }],
+            groups: [
+                { groupId: "blue", victoryPoints: 3 },
+                { groupId: "red", victoryPoints: 1 },
+            ],
+        });
+
+        // Closing the season moves blue up and green, last of the top tier, down.
+        const closed = await admin("POST", `/admin/seasons/${season.id}/close`);
+        expect(closed.json()).toMatchObject({
+            standings: [
+                [
+                    { groupId: "red", victoryPoints: 1 },
+                    { groupId: "green", victoryPoints: 0 },
+                ],
+                [
+                    { groupId: "blue", victoryPoints: 3 },
+                    { groupId: "gold", victoryPoints: 0 },
+                ],
+            ],
+            nextTiers: [
+                ["red", "blue"],
+                ["gold", "green"],
+            ],
+        });
+        expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
+            200
+        );
+    });
     it("reads and closes a match and season whose window was deleted", async () => {
         clock.advance(4 * 7200);
         const red = await armedColony();
