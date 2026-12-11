@@ -12,6 +12,8 @@ const GroupId = z.string().min(1).max(MAX_GROUP_ID_LENGTH);
 
 const MatchParams = z.object({ matchId: z.uuid() });
 
+const SeasonParams = z.object({ seasonId: z.uuid() });
+
 /** Matches as players see them. */
 export function registerGroupRoutes({ app, services, callers }: RouteContext) {
     app.get("/matches/:matchId", async (request) => {
@@ -19,6 +21,13 @@ export function registerGroupRoutes({ app, services, callers }: RouteContext) {
         const { matchId } = MatchParams.parse(request.params);
 
         return services.groups.matchStandings(matchId);
+    });
+
+    app.get("/seasons/:seasonId", async (request) => {
+        await callers.accountIdOf(request);
+        const { seasonId } = SeasonParams.parse(request.params);
+
+        return services.groups.seasonStandings(seasonId);
     });
 }
 
@@ -30,7 +39,22 @@ const CreateMatchRequest = z.object({
     windowIds: z.array(EventId),
 });
 
-/** Groups and matches, for operators only: they check a token of their own, not an account. */
+const CreateSeasonRequest = z.object({
+    tiers: z.array(z.array(GroupId)),
+    promote: z.number().int().nonnegative(),
+    demote: z.number().int().nonnegative(),
+    matchIds: z.array(z.uuid()),
+    phases: z.array(
+        z.object({
+            name: z.string().min(1),
+            startsAt: z.iso.datetime({ offset: true }),
+            endsAt: z.iso.datetime({ offset: true }),
+            ranked: z.boolean(),
+        })
+    ),
+});
+
+/** Groups, matches and seasons, for operators only: they check a token of their own, not an account. */
 export function registerGroupAdminRoutes(
     { app, services }: RouteContext,
     requireAdmin: (authorization: string | undefined) => void
@@ -54,5 +78,34 @@ export function registerGroupAdminRoutes(
         requireAdmin(request.headers.authorization);
 
         return { matches: await services.groups.listMatches() };
+    });
+
+    app.post("/admin/seasons", async (request, reply) => {
+        requireAdmin(request.headers.authorization);
+        const body = CreateSeasonRequest.parse(request.body);
+
+        const season = await services.groups.createSeason({
+            ...body,
+            phases: body.phases.map((phase) => ({
+                ...phase,
+                startsAt: new Date(phase.startsAt),
+                endsAt: new Date(phase.endsAt),
+            })),
+        });
+
+        return reply.status(StatusCodes.CREATED).send(season);
+    });
+
+    app.get("/admin/seasons", async (request) => {
+        requireAdmin(request.headers.authorization);
+
+        return { seasons: await services.groups.listSeasons() };
+    });
+
+    app.post("/admin/seasons/:seasonId/close", async (request) => {
+        requireAdmin(request.headers.authorization);
+        const { seasonId } = SeasonParams.parse(request.params);
+
+        return services.groups.closeSeason(seasonId);
     });
 }

@@ -2563,4 +2563,90 @@ describe("groups and matches", () => {
             ],
         });
     });
+    it("ranks a season's tiers by ranked-phase victory points and moves groups on close", async () => {
+        clock.advance(4 * 7200);
+        const red = await armedColony();
+        const blue = await armedColony();
+        await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
+        await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
+        clock.advance(1);
+        const windowIds: string[] = [];
+        for (const offset of [0, 3600, 7200]) {
+            const created = await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(offset),
+            });
+            windowIds.push(created.json().id);
+        }
+        const match = (
+            await admin("POST", "/admin/matches", {
+                formatId: "weekly",
+                groupIds: ["red", "blue"],
+                windowIds,
+            })
+        ).json();
+        const season = (body: object = {}) =>
+            admin("POST", "/admin/seasons", {
+                tiers: [
+                    ["red", "green"],
+                    ["blue", "gold"],
+                ],
+                promote: 1,
+                demote: 1,
+                matchIds: [match.id],
+                phases: [
+                    { name: "warm-up", startsAt: iso(0), endsAt: iso(7200), ranked: false },
+                    { name: "ranked", startsAt: iso(7200), endsAt: iso(10800), ranked: true },
+                ],
+                ...body,
+            });
+
+        expect((await season({ promote: 2 })).json().error).toBe("INVALID_SEASON");
+        expect((await season({ matchIds: [crypto.randomUUID()] })).json().error).toBe(
+            "UNKNOWN_MATCH"
+        );
+        const created = await season();
+        expect(created.statusCode).toBe(201);
+        const { id } = created.json();
+        expect((await admin("GET", "/admin/seasons")).json().seasons[0].id).toBe(id);
+
+        // Red wins a warm-up window, which doesn't count; blue wins the ranked one.
+        expect((await red.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(7200 + 60);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1800 + 3600);
+        const read = await app.inject({
+            method: "GET",
+            url: `/seasons/${id}`,
+            headers: red.headers,
+        });
+        expect(read.json()).toMatchObject({
+            closedAt: null,
+            nextTiers: null,
+            standings: [
+                [
+                    { groupId: "green", victoryPoints: 0 },
+                    { groupId: "red", victoryPoints: 0 },
+                ],
+                [
+                    { groupId: "blue", victoryPoints: 3 },
+                    { groupId: "gold", victoryPoints: 0 },
+                ],
+            ],
+        });
+
+        const close = () => admin("POST", `/admin/seasons/${id}/close`);
+        const closed = await close();
+        expect(closed.statusCode).toBe(200);
+        expect(closed.json()).toMatchObject({
+            closedAt: new Date(clock.t).toISOString(),
+            nextTiers: [
+                ["green", "blue"],
+                ["gold", "red"],
+            ],
+        });
+        expect((await close()).json().error).toBe("SEASON_CLOSED");
+    });
 });
