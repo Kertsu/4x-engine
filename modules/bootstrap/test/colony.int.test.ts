@@ -1464,6 +1464,8 @@ describe("alliance build help against Postgres", () => {
     const buildTarget = { buildingId: "alpha-producer", targetLevel: 2 };
     const buildHelpResearchId = "build-help-research";
     const researchSeconds = 10;
+    const buildHelpBuildingId = "build-help-building";
+    const bonusBuildSeconds = 20;
     type Player = Awaited<ReturnType<typeof member>>;
 
     beforeAll(async () => {
@@ -1490,6 +1492,7 @@ describe("alliance build help against Postgres", () => {
                     ...settings,
                     allianceCooldownSeconds: undefined,
                     allianceBuildHelp: { secondsPerHelp: 30, maxHelpers },
+                    grants: { ...settings.grants, buildQueues: 2 },
                 })
             );
             const researchPath = joinPath(directory, "research.json");
@@ -1501,6 +1504,18 @@ describe("alliance build help against Postgres", () => {
                     {
                         id: buildHelpResearchId,
                         levels: [{ researchSeconds, buildHelpBonusSeconds: 10 }],
+                    },
+                ])
+            );
+            const buildingsPath = joinPath(directory, "buildings.json");
+            const buildings = JSON.parse(await readFile(buildingsPath, "utf8"));
+            await writeFile(
+                buildingsPath,
+                JSON.stringify([
+                    ...buildings,
+                    {
+                        id: buildHelpBuildingId,
+                        levels: [{ buildSeconds: bonusBuildSeconds, buildHelpBonusSeconds: 5 }],
                     },
                 ])
             );
@@ -1547,6 +1562,13 @@ describe("alliance build help against Postgres", () => {
         });
     const help = (player: Player, requestId: string) =>
         player.post(`/build-help/${requestId}/help`);
+    const startHelpResearch = (player: Player, api: FastifyInstance) =>
+        api.inject({
+            method: "POST",
+            url: `/colonies/${player.id}/research`,
+            headers: player.headers,
+            payload: { researchId: buildHelpResearchId },
+        });
 
     async function startRequest(player: Player, target = buildTarget, api = enabled) {
         const started = await build(player, target.buildingId, api);
@@ -1668,13 +1690,7 @@ describe("alliance build help against Postgres", () => {
             await admit(owner, second, allianceId);
             const target = { buildingId: "storehouse", targetLevel: 1 };
             const request = await startRequest(owner, target, api);
-            const researching = await api.inject({
-                method: "POST",
-                url: `/colonies/${owner.id}/research`,
-                headers: owner.headers,
-                payload: { researchId: buildHelpResearchId },
-            });
-            expect(researching.statusCode).toBe(201);
+            expect((await startHelpResearch(owner, api)).statusCode).toBe(201);
 
             expect((await help(first, request.id)).statusCode).toBe(204);
             const firstEnd = Date.parse(request.endsAt) - 30_000;
@@ -1692,6 +1708,51 @@ describe("alliance build help against Postgres", () => {
             expect((await read(owner, api)).json()).toMatchObject({
                 research: { [buildHelpResearchId]: 1 },
                 researchQueue: [],
+                buildQueue: [{ ...target, endsAt }],
+            });
+            expect((await list(second, api)).json().requests).toMatchObject([
+                { id: request.id, endsAt, helpCount: 2, helpedByYou: true },
+            ]);
+        } finally {
+            await api.close();
+        }
+    });
+
+    it("adds the requester's newly settled building bonus on the same request's next help", async () => {
+        const api = await createBuildHelpApp(2);
+        try {
+            const owner = await member(api);
+            const first = await member(api);
+            const second = await member(api);
+            const allianceId = await foundAlliance(owner);
+            await admit(owner, first, allianceId);
+            await admit(owner, second, allianceId);
+
+            expect((await startHelpResearch(owner, api)).statusCode).toBe(201);
+            clock.advance(researchSeconds);
+            const target = { buildingId: "storehouse", targetLevel: 1 };
+            const request = await startRequest(owner, target, api);
+            expect((await build(owner, buildHelpBuildingId, api)).statusCode).toBe(201);
+
+            expect((await help(first, request.id)).statusCode).toBe(204);
+            const firstEnd = Date.parse(request.endsAt) - 40_000;
+            const afterFirstHelp = {
+                id: request.id,
+                endsAt: new Date(firstEnd).toISOString(),
+                helpCount: 1,
+            };
+            expect((await list(second, api)).json().requests).toMatchObject([afterFirstHelp]);
+
+            clock.advance(bonusBuildSeconds);
+            expect((await read(owner, api)).json()).toMatchObject({
+                buildings: { [buildHelpBuildingId]: 1 },
+                buildQueue: [{ ...target, endsAt: afterFirstHelp.endsAt }],
+            });
+            expect((await help(second, request.id)).statusCode).toBe(204);
+            const endsAt = new Date(firstEnd - 45_000).toISOString();
+            expect((await read(owner, api)).json()).toMatchObject({
+                buildings: { [buildHelpBuildingId]: 1 },
+                research: { [buildHelpResearchId]: 1 },
                 buildQueue: [{ ...target, endsAt }],
             });
             expect((await list(second, api)).json().requests).toMatchObject([

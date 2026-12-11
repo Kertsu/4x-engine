@@ -7,6 +7,7 @@ export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
 export const amounts = z.record(id, z.number().nonnegative());
 /** Items spent with `cost`, `{ itemId: count }`. */
 const itemCost = z.record(id, z.number().int().positive()).default({});
+const buildHelpBonusSeconds = z.number().int().positive().optional();
 
 export const ResourceDefSchema = z.object({
     id,
@@ -71,7 +72,7 @@ export const ResearchLevelSchema = z.object({
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the colony's marches while this is the current level. */
     modifiers: z.array(CombatModifierSchema).default([]),
-    buildHelpBonusSeconds: z.number().int().positive().optional(),
+    buildHelpBonusSeconds,
 });
 
 export const ResearchDefSchema = z.object({
@@ -109,6 +110,7 @@ export const BuildingLevelSchema = z.object({
         .optional(),
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
+    buildHelpBonusSeconds,
 });
 
 /** Healing costs this percent of a unit's trainCost and trainSeconds unless a pack says otherwise. */
