@@ -163,7 +163,7 @@ export class EventService {
      * it ends), finalises it if nothing has yet and returns the frozen result; before that, the
      * live ranking of what colonies have saved. Throws `UNKNOWN_EVENT` for an unknown window.
      */
-    async leaderboard(eventId: string, scope: TierScope): Promise<LeaderboardView> {
+    async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
         const window = await this.unitOfWork.run((repositories) =>
             this.getWindow(repositories, eventId)
         );
@@ -230,7 +230,7 @@ export class EventService {
 
     /**
      * Finalises a window once: settles every colony whose work may still score in it, freezes
-     * both rankings and pays the rank rewards. Of several concurrent calls (on any server), only
+     * every ranking and pays the rank rewards. Of several concurrent calls (on any server), only
      * the one that saves the result pays; the rest return it.
      */
     private async finalizeWindow(
@@ -253,7 +253,7 @@ export class EventService {
                 finalizedAt: now,
                 personal: rankStandings(standings.personal),
                 alliance: rankStandings(standings.alliance),
-                group: [],
+                group: rankStandings(standings.group),
             };
             if (!(await repositories.events.insertResult(result))) {
                 return {

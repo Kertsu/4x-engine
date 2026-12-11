@@ -143,14 +143,14 @@ Alliance points are counted when each member settles, so a total includes only w
 
 ## Leaderboards and finalisation
 
-`GET /events/:eventId/leaderboard?scope=personal|alliance` ranks colonies (or alliances) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
+`GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks colonies (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to the lower colony or alliance id: the time each reached its score isn't stored, and the id is the same for every reader. Standings without points are left out.
 
 While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what colonies have saved, so a member whose march landed but who hasn't settled since is missing from it.
 
 From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
 
 1. Every colony last settled before `endsAt` with a march out or a queue job started before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
-2. Both rankings are frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
+2. Every ranking is frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
 3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to the caps), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 
 After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.

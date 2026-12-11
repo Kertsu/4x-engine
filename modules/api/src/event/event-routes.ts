@@ -15,7 +15,7 @@ const EventParams = ColonyParams.extend({ eventId: EventId });
 const LeaderboardParams = z.object({ eventId: EventId });
 
 const LeaderboardQuery = z.object({
-    scope: z.enum(["personal", "alliance"]).default("personal"),
+    scope: z.enum(["personal", "alliance", "group"]).default("personal"),
 });
 
 const ClaimTierRequest = z.object({

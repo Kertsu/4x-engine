@@ -2434,3 +2434,60 @@ describe("timed events", () => {
         );
     });
 });
+
+describe("groups and matches", () => {
+    it("assigns groups behind ADMIN_TOKEN and ranks groups by their colonies' facts", async () => {
+        clock.advance(7200);
+        const red = await armedColony();
+        const blue = await armedColony();
+        const assign = (colonyId: string, groupId: string | null, token?: string) =>
+            admin("PUT", `/admin/colonies/${colonyId}/group`, { groupId }, token);
+
+        expect((await assign(red.id, "red", "wrong")).statusCode).toBe(401);
+        expect((await assign(crypto.randomUUID(), "red")).statusCode).toBe(404);
+        expect((await assign(red.id, "")).statusCode).toBe(400);
+        expect((await assign(red.id, "red")).json()).toEqual({ colonyId: red.id, groupId: "red" });
+        expect((await assign(blue.id, "blue")).statusCode).toBe(200);
+        // A stint covers (joinedAt, leftAt]: the group counts from just after the assignment.
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(0),
+            })
+        ).json();
+        const board = (scope: string) =>
+            app.inject({
+                method: "GET",
+                url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                headers: red.headers,
+            });
+
+        expect((await red.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(1200);
+        // Moving the colony later leaves the points with the group it was in when they landed.
+        expect((await assign(red.id, "blue")).statusCode).toBe(200);
+        expect((await assign(blue.id, null)).json()).toEqual({ colonyId: blue.id, groupId: null });
+        clock.advance(3600);
+
+        const personal: { id: string; points: number }[] = (await board("personal")).json().entries;
+        const groupOf = (colonyId: string) => (colonyId === red.id ? "red" : "blue");
+        const expected = personal
+            .map((entry, index) => ({
+                id: groupOf(entry.id),
+                points: entry.points,
+                rank: index + 1,
+            }))
+            .filter((entry) => entry.points > 0);
+        expect(personal).toHaveLength(2);
+        expect((await board("group")).json()).toMatchObject({
+            scope: "group",
+            final: true,
+            entries: expected,
+        });
+    });
+});
