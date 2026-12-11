@@ -324,6 +324,8 @@ export const SpawnDefSchema = z.object({
 export const NodeDefSchema = z.object({
     id,
     resource: id,
+    /** Opaque to gathering; facts record it, so events can score richer nodes higher. */
+    level: z.number().int().positive().default(1),
     amount: z.number().positive(),
     ratePerHour: z.number().positive(),
     x: coord,
