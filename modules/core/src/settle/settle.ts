@@ -1,5 +1,5 @@
 import { allianceAt, sameColony, type Allied } from "../alliance/alliance.js";
-import { replaceMarch, type Colony } from "../colony/colony.js";
+import type { Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
@@ -23,7 +23,7 @@ import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
-import { marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
+import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
 
 /** What a settle needs from outside the colony; see settle. */
 export type SettleInputs = {
@@ -248,7 +248,7 @@ function marchCompletions(
                 const result = attackResults.get(march.id)!;
                 due.push({
                     at: march.arrivesAt,
-                    apply: (current) => replaceMarch(current, { ...march, result }),
+                    apply: (current) => attackLanded(pack, current, march.id, result),
                 });
             }
         }

@@ -19,6 +19,8 @@ import {
     scoreFact,
     settle,
     startGather,
+    startAttack,
+    startMarch,
     type Colony,
     type EventRule,
     type EventTemplate,
@@ -594,5 +596,80 @@ describe("rankings", () => {
 
         const unranked = { personal: { id: "a", points: 1, rank: 4 }, alliance: null };
         expect(rewardRanking(pack, c, w, unranked, at(3660))).toBe(c);
+    });
+});
+
+describe("combat facts", () => {
+    const hunt = parseContentPack({
+        ...files,
+        events: [
+            {
+                id: "hunt",
+                durationSeconds: 60,
+                rules: [
+                    { on: "spawn.defeated", points: { per: "level", points: 10 } },
+                    { on: "attack.won", points: 7 },
+                ],
+            },
+        ],
+    });
+    // 6 tiles from spawn-1 at (10, 10): arrives at 60, home at 120.
+    const hunter = (units: Record<string, number>, spawnId: string) =>
+        startMarch(
+            hunt,
+            { ...colony(units), position: { x: 10, y: 4 } },
+            { id: "m1", spawnId },
+            units,
+            t0
+        );
+
+    it("records spawn.defeated with the level when a march wins, at its arrival", () => {
+        const won = withWindows(
+            hunter({ "unit-a": 5 }, "spawn-1"),
+            window("before", "hunt", at(0), at(60)),
+            window("during", "hunt", at(60), at(100))
+        );
+        expect(settle(hunt, won, at(200)).events.map((e) => e.points)).toEqual([0, 10]);
+
+        const lost = withWindows(
+            hunter({ "unit-a": 1 }, "spawn-3"),
+            window("all", "hunt", at(0), at(1000))
+        );
+        expect(settle(hunt, lost, at(1000)).events[0].points).toBe(0);
+    });
+
+    it("records attack.won when the attacker wins, at the landing, from the result it is given", () => {
+        const defender = {
+            ...foundColony(hunt, { id: "b", accountId: "b" }, t0),
+            position: { x: 6, y: 10 },
+        };
+        const sent = withWindows(
+            startAttack(
+                hunt,
+                colony({ "unit-a": 5 }),
+                { id: "m1", target: defender },
+                { "unit-a": 5 },
+                t0
+            ),
+            window("all", "hunt", at(0), at(1000))
+        );
+        const settled = (winner: "attacker" | "defender") =>
+            settle(hunt, sent, at(1000), {
+                attackResults: new Map([
+                    [
+                        "m1",
+                        {
+                            outcome: "fought",
+                            winner,
+                            rounds: 1,
+                            attackerLosses: {},
+                            defenderLosses: {},
+                            loot: {},
+                        },
+                    ],
+                ]),
+            }).events[0].points;
+        expect(settled("attacker")).toBe(7);
+        expect(settled("defender")).toBe(0);
     });
 });
