@@ -5,6 +5,7 @@ import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordFact } from "../event/event.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
+import { groupAt } from "../group/group.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf, replaySpawn, type SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -107,6 +108,7 @@ function recordGathered(pack: ContentPack, colony: Colony, march: March, result:
                 kind: "resource.gathered",
                 occurredAt: march.returnsAt,
                 allianceId,
+                groupId: groupAt(colony.groups, march.returnsAt),
                 attributes: { resourceId, amount, nodeLevel },
             });
         }

@@ -200,7 +200,7 @@ export class PgEventRepository implements EventRepository {
             .from(schema.eventResults)
             .where(eq(schema.eventResults.windowId, windowId));
 
-        return row ?? null;
+        return row ? { ...row, group: [] } : null;
     }
 
     async insertResult(result: EventResult): Promise<boolean> {

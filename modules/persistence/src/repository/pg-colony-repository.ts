@@ -207,6 +207,7 @@ export class PgColonyRepository implements ColonyRepository {
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt),
             memberships,
+            groups: [],
         };
     }
 
@@ -296,6 +297,7 @@ export class PgColonyRepository implements ColonyRepository {
                     .map((entry) => [entry.allianceId, entry.points])
             ),
             allianceClaimedTiers: tiersOf(row.window.id, "alliance"),
+            groupPoints: {},
         }));
     }
 
