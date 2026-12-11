@@ -238,7 +238,7 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
         queue: z.enum(["build", "training", "heal", "research", "any"]),
     }),
     /**
-     * Adds `grants` and attacker `modifiers` for `seconds`. Using a perk whose `group` (default:
+     * Applies timed effects for `seconds`. Using a perk whose `group` (default:
      * the item id) is already active restarts it instead of stacking or extending.
      */
     z
@@ -248,10 +248,14 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
             group: id.optional(),
             grants: GrantsSchema.default({}),
             modifiers: z.array(CombatModifierSchema).default([]),
+            buildHelpBonusSeconds,
         })
         .refine(
-            (p) => Object.keys(p.grants).length > 0 || p.modifiers.length > 0,
-            "a perk needs grants or modifiers"
+            (perk) =>
+                Object.keys(perk.grants).length > 0 ||
+                perk.modifiers.length > 0 ||
+                perk.buildHelpBonusSeconds !== undefined,
+            "a perk needs grants, modifiers, or a build help bonus"
         ),
 ]);
 
