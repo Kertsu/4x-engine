@@ -1,6 +1,7 @@
 import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import type { ContentPack } from "../content/content-pack.js";
+import type { EventSchedule } from "../event/event-schedule.js";
 import type { NodeArrival } from "../gather/node.js";
 import type { SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -18,6 +19,8 @@ export type SettleSources = {
     attackResult(marchId: string): Promise<MarchResult | null>;
     /** Every alliance stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
+    /** Every recurring event schedule, so facts can score in their windows. */
+    eventSchedules(): Promise<EventSchedule[]>;
 };
 
 /**
@@ -37,6 +40,8 @@ export type AttackScope = "all" | "returns";
  * is written: every reader works out the same result, whichever colony it reads first. Once the
  * defender has saved a settle past the landing, its stored result is used instead (the defender
  * can no longer be replayed from before that point).
+ *
+ * The colony also gains the windows of every event schedule that facts up to `now` can score in.
  */
 export async function settleWith(
     pack: ContentPack,
@@ -68,7 +73,15 @@ export async function settleWith(
         ...nodeArrivals.map((arrival) => arrival.colonyId),
     ]);
 
-    return settle(pack, colony, now, { spawnArrivals, attackResults, nodeArrivals, allied });
+    const schedules = await sources.eventSchedules();
+
+    return settle(pack, colony, now, {
+        spawnArrivals,
+        attackResults,
+        nodeArrivals,
+        allied,
+        schedules,
+    });
 }
 
 /** Who is allied at each of `arrivals`: the history of every colony that sent one. */

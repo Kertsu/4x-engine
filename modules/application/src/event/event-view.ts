@@ -1,4 +1,11 @@
-import type { EventState, EventStatus, EventWindow, Requirement } from "@4x-engine/core";
+import type {
+    EventSchedule,
+    EventState,
+    EventStatus,
+    EventWindow,
+    Requirement,
+    ScheduleSlot,
+} from "@4x-engine/core";
 
 /** A scheduled window as a client (or operator) sees it. */
 export type EventWindowView = {
@@ -36,5 +43,25 @@ export function toColonyEventView(status: EventStatus): ColonyEventView {
         startsAt: status.startsAt.toISOString(),
         endsAt: status.endsAt.toISOString(),
         claimEndsAt: status.claimEndsAt.toISOString(),
+    };
+}
+
+/** A recurring schedule as an operator sees it. */
+export type EventScheduleView = {
+    id: string;
+    templateId: string;
+    anchorAt: string;
+    periodSeconds: number;
+    slots: ScheduleSlot[];
+    untilAt: string | null;
+    createdAt: string;
+};
+
+export function toEventScheduleView(schedule: EventSchedule): EventScheduleView {
+    return {
+        ...schedule,
+        anchorAt: schedule.anchorAt.toISOString(),
+        untilAt: schedule.untilAt?.toISOString() ?? null,
+        createdAt: schedule.createdAt.toISOString(),
     };
 }

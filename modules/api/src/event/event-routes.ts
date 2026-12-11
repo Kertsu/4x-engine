@@ -4,7 +4,13 @@ import { z } from "zod";
 import { ColonyParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const EventParams = ColonyParams.extend({ eventId: z.uuid() });
+/** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
+const EventId = z.union([
+    z.uuid(),
+    z.string().regex(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}:\S+$/i),
+]);
+
+const EventParams = ColonyParams.extend({ eventId: EventId });
 
 const ClaimTierRequest = z.object({ tier: z.number().int().nonnegative() });
 
@@ -48,6 +54,22 @@ const CreateWindowRequest = z.object({
     endsAt: z.iso.datetime({ offset: true }).optional(),
 });
 
+const ScheduleParams = z.object({ scheduleId: z.uuid() });
+
+const CreateScheduleRequest = z.object({
+    templateId: z.string().min(1),
+    anchorAt: z.iso.datetime({ offset: true }),
+    periodSeconds: z.number().int().positive(),
+    slots: z.array(
+        z.object({
+            offsetSeconds: z.number().int().nonnegative(),
+            templateId: z.string().min(1).optional(),
+            durationSeconds: z.number().int().positive().optional(),
+        })
+    ),
+    untilAt: z.iso.datetime({ offset: true }).optional(),
+});
+
 /** The event schedule, for operators only: they check a token of their own, not an account. */
 export function registerEventAdminRoutes(
     { app, services }: RouteContext,
@@ -77,6 +99,41 @@ export function registerEventAdminRoutes(
         const { windowId } = WindowParams.parse(request.params);
 
         await services.events.deleteWindow(windowId);
+
+        return reply.status(StatusCodes.NO_CONTENT).send();
+    });
+
+    app.post("/admin/event-schedules", async (request, reply) => {
+        requireAdmin(request.headers.authorization);
+        const body = CreateScheduleRequest.parse(request.body);
+
+        const schedule = await services.events.createSchedule({
+            ...body,
+            anchorAt: new Date(body.anchorAt),
+            untilAt: body.untilAt === undefined ? undefined : new Date(body.untilAt),
+        });
+
+        return reply.status(StatusCodes.CREATED).send(schedule);
+    });
+
+    app.get("/admin/event-schedules", async (request) => {
+        requireAdmin(request.headers.authorization);
+
+        return { schedules: await services.events.listSchedules() };
+    });
+
+    app.post("/admin/event-schedules/:scheduleId/stop", async (request) => {
+        requireAdmin(request.headers.authorization);
+        const { scheduleId } = ScheduleParams.parse(request.params);
+
+        return services.events.stopSchedule(scheduleId);
+    });
+
+    app.delete("/admin/event-schedules/:scheduleId", async (request, reply) => {
+        requireAdmin(request.headers.authorization);
+        const { scheduleId } = ScheduleParams.parse(request.params);
+
+        await services.events.deleteSchedule(scheduleId);
 
         return reply.status(StatusCodes.NO_CONTENT).send();
     });
