@@ -1,5 +1,6 @@
 import { AccountService } from "./account/account-service.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
+import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { ColonyCommandRunner } from "./colony/colony-commands.js";
@@ -13,6 +14,7 @@ import type { ServiceDependencies } from "./shared/service-dependencies.js";
 export * from "./account/account-service.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
+export * from "./alliance-build-help/alliance-build-help-service.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
@@ -36,6 +38,7 @@ export type Services = {
     map: MapService;
     alliances: AllianceService;
     allianceAnnouncements: AllianceAnnouncementService;
+    allianceBuildHelp: AllianceBuildHelpService;
     allianceRewards: AllianceRewardService;
     maintenance: PruneService;
 };
@@ -57,6 +60,7 @@ export function createServices({
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork),
+        allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };
