@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import type { Requirement } from "../colony/requirements.js";
-import { FACT_KINDS } from "../event/fact.js";
+import { FACT_KINDS } from "../fact/fact.js";
 import type {
     AllianceReward,
     EventTemplate,

@@ -28,7 +28,7 @@ export type FactKind = keyof typeof FACT_KINDS;
 
 /**
  * Something that happened to a colony, recorded during settle at the moment it lands
- * (`occurredAt`), with the colony's alliance and group then. Events score facts; they are not
+ * (`occurredAt`), with the colony's alliance and group then. Events and quests score facts; they are not
  * stored.
  */
 export type Fact = {
@@ -38,3 +38,36 @@ export type Fact = {
     groupId: string | null;
     attributes: Record<string, string | number>;
 };
+import type { FactRule } from "../content/content-pack.js";
+
+/** Unweighted points for a matching fact, or zero if the fact does not match. */
+export function pointsForFact(rule: FactRule, fact: Fact): number {
+    if (rule.on !== fact.kind || !matches(rule, fact)) {
+        return 0;
+    }
+    if (typeof rule.points === "number") {
+        return rule.points;
+    }
+
+    const counted = Number(fact.attributes[rule.points.per]);
+    return Math.floor(counted / rule.points.each) * rule.points.points;
+}
+
+function matches(rule: FactRule, fact: Fact): boolean {
+    return Object.entries(rule.where).every(([key, filter]) => {
+        const value = fact.attributes[key];
+
+        if (Array.isArray(filter)) {
+            return filter.includes(value);
+        }
+        if (typeof filter === "object") {
+            return (
+                typeof value === "number" &&
+                (filter.min === undefined || value >= filter.min) &&
+                (filter.max === undefined || value <= filter.max)
+            );
+        }
+
+        return value === filter;
+    });
+}

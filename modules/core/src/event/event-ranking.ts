@@ -1,14 +1,9 @@
 import type { Colony } from "../colony/colony.js";
+import { creditRewards } from "../colony/reward.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { addSeconds } from "../shared/time.js";
-import {
-    creditRewards,
-    templateOf,
-    type AlliancePoints,
-    type EventWindow,
-    type TierScope,
-} from "./event.js";
+import { templateOf, type AlliancePoints, type EventWindow, type TierScope } from "./event.js";
 
 /** A colony's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };

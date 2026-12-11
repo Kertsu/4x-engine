@@ -43,13 +43,43 @@ export * from "./colony/grants.js";
 export * from "./colony/inventory.js";
 export * from "./colony/modifiers.js";
 export * from "./colony/requirements.js";
+export * from "./colony/reward.js";
 
-export * from "./event/fact.js";
-export * from "./event/event.js";
+export { FACT_KINDS, type Fact, type FactAttributeType, type FactKind } from "./fact/fact.js";
+export { recordFact } from "./fact/record-fact.js";
+export {
+    alliancePointsIn,
+    claimEndsAt,
+    claimEventTier,
+    deliverEvent,
+    emptyProgress,
+    eventState,
+    eventStatus,
+    maxClaimSeconds,
+    requireUpcoming,
+    scheduleWindow,
+    scoreFact,
+    templateOf,
+    type AlliancePoints,
+    type ClaimOptions,
+    type EventProgress,
+    type EventScope,
+    type EventState,
+    type EventStatus,
+    type EventWindow,
+    type TierCredit,
+    type TierScope,
+    type WindowRequest,
+} from "./event/event.js";
 export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";
 export * from "./event/event-repository.js";
+
+export { questStatuses, type QuestProgress, type QuestStatus } from "./quest/quest.js";
+export * from "./quest/quest-commands.js";
+export * from "./quest/quest-errors.js";
+
 export * from "./group/group.js";
 export * from "./group/group-errors.js";
 export * from "./group/match.js";

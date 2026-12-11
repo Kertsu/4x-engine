@@ -213,6 +213,7 @@ export class PgColonyRepository implements ColonyRepository {
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt),
+            questProgress: [],
             memberships,
             groups: await this.db
                 .select({
