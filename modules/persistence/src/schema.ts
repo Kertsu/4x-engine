@@ -457,6 +457,18 @@ export const eventGroupPoints = pgTable(
 );
 
 /**
+ * Matches between groups, created by operators. `windowIds` are in the format's order: the window
+ * at index i pays the format's `victoryPoints[i]`. Standings are worked out when read.
+ */
+export const matches = pgTable("matches", {
+    id: uuid("id").primaryKey(),
+    formatId: text("format_id").notNull(),
+    groupIds: jsonb("group_ids").$type<string[]>().notNull(),
+    windowIds: jsonb("window_ids").$type<string[]>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
  * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
  * one finalisation save it, and that one pays the rank rewards in the same transaction.
  */
