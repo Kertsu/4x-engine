@@ -58,6 +58,7 @@ export function createServices({
     authenticator,
 }: ServiceDependencies): Services {
     const commands = new ColonyCommandRunner(pack, clock, unitOfWork);
+    const events = new EventService(pack, clock, unitOfWork);
 
     return {
         accounts: new AccountService(clock, unitOfWork, authenticator),
@@ -69,8 +70,8 @@ export function createServices({
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork),
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
-        events: new EventService(pack, clock, unitOfWork),
-        groups: new GroupService(pack, clock, unitOfWork),
+        events,
+        groups: new GroupService(pack, clock, unitOfWork, events),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };
 }

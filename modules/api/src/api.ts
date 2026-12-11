@@ -9,7 +9,7 @@ import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerColonyRoutes } from "./colony/colony-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
-import { registerGroupAdminRoutes } from "./group/group-routes.js";
+import { registerGroupAdminRoutes, registerGroupRoutes } from "./group/group-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -31,7 +31,7 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, groups) for callers that send it
+     * Enables the `/admin` routes (event windows and schedules, groups, matches) for callers that send it
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
@@ -53,6 +53,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceBuildHelpRoutes(context);
     registerMapRoutes(context);
     registerEventRoutes(context);
+    registerGroupRoutes(context);
 
     const { adminToken } = options;
     if (adminToken) {

@@ -336,6 +336,18 @@ export class EventService {
         }
     }
 
+    /** The windows by id, in that order. Throws `UNKNOWN_EVENT` for an unknown window. */
+    getWindows(ids: string[]): Promise<EventWindow[]> {
+        return this.unitOfWork.run(async (repositories) => {
+            const windows: EventWindow[] = [];
+            for (const id of ids) {
+                windows.push(await this.getWindow(repositories, id));
+            }
+
+            return windows;
+        });
+    }
+
     /** Schedules a window. Throws what scheduleWindow throws. */
     createWindow(request: WindowRequest): Promise<EventWindowView> {
         return this.unitOfWork.run(async (repositories) => {
