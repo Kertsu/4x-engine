@@ -4,13 +4,16 @@ An event is a template in the pack (`events.json`) that scores **facts**, plus *
 
 ## Facts
 
-During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots. For now there is one kind:
+During a settle the engine records generic facts at the moment they land (`occurredAt`), with the colony's alliance at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
 
-| Kind                | Attributes                                                     | Recorded                                                                                                                                                                             |
-| ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `resource.gathered` | `resourceId` (string), `amount` (number), `nodeLevel` (number) | When a gathering march comes home (its `returnsAt`), once per resource it brought. `amount` is what it gathered, before storage caps; `nodeLevel` is the node's `level` (default 1). |
+| Kind                 | Attributes                                                     | Recorded                                                                                                                                                                             |
+| -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `resource.gathered`  | `resourceId` (string), `amount` (number), `nodeLevel` (number) | When a gathering march comes home (its `returnsAt`), once per resource it brought. `amount` is what it gathered, before storage caps; `nodeLevel` is the node's `level` (default 1). |
+| `building.upgraded`  | `buildingId` (string), `level` (number)                        | When a build finishes (its `endsAt`); `level` is the level it reached.                                                                                                               |
+| `unit.trained`       | `unitId` (string), `count` (number)                            | When a training job finishes, with the units it trained. Heals record nothing.                                                                                                       |
+| `research.completed` | `researchId` (string), `level` (number)                        | When research finishes; `level` is the level it reached.                                                                                                                             |
 
-A fact counts when it lands, not when the march was sent, so a march sent before a window that comes home inside it scores there.
+A fact counts when it lands, not when the march was sent or the job started, so a march sent (or a build started) before a window that finishes inside it scores there. A finished build or research counts toward `requires` for its own fact.
 
 ## Templates
 
