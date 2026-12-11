@@ -24,6 +24,7 @@ import {
     type EventTemplate,
     type EventWindow,
     type NodeArrival,
+    withFrozenTotals,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -432,6 +433,38 @@ describe("alliance scope", () => {
         expect(settle(pack, c, at(4200), { alliancePoints: others(70, "y") }).reports).toEqual(
             c.reports
         );
+    });
+
+    it("claims and delivers by the frozen totals once the window is finalised", () => {
+        const result = {
+            windowId: "w",
+            finalizedAt: at(3600),
+            personal: [],
+            alliance: [{ id: "x", points: 45, rank: 1 }],
+            group: [],
+        };
+        const frozen = withFrozenTotals([...others(20), ...others(20, "y")], [result]);
+        // An alliance the ranking left out scored nothing.
+        expect(frozen.map((entry) => [entry.allianceId, entry.points, entry.final])).toEqual([
+            ["x", 45, true],
+            ["y", 0, true],
+        ]);
+        expect(withFrozenTotals(others(20), [])).toEqual(others(20));
+
+        // Saved, the gatherer's 40 and others' 20 would reach tier 1; frozen, 45 reaches tier 0.
+        const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
+        expect(() =>
+            claimEventTier(pack, c, w, 1, at(3700), { scope: "alliance", others: frozen })
+        ).toThrow("TIER_NOT_REACHED");
+        expect(
+            claimEventTier(pack, c, w, 0, at(3700), { scope: "alliance", others: frozen }).resources
+        ).toEqual({ alpha: 20 });
+        expect(eventStatus(pack, c, w, at(3700), frozen).alliance?.points).toBe(45);
+
+        const done = settle(pack, member("x"), at(4200), { alliancePoints: frozen });
+        expect(done.reports.at(-1)).toMatchObject({
+            payload: { allianceId: "x", alliancePoints: 45, allianceTiers: [0] },
+        });
     });
 });
 

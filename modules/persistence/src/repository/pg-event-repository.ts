@@ -214,6 +214,17 @@ export class PgEventRepository implements EventRepository {
         return row ?? null;
     }
 
+    async results(windowIds: string[]): Promise<EventResult[]> {
+        if (windowIds.length === 0) {
+            return [];
+        }
+
+        return this.db
+            .select()
+            .from(schema.eventResults)
+            .where(inArray(schema.eventResults.windowId, windowIds));
+    }
+
     async insertResult(result: EventResult): Promise<boolean> {
         const inserted = await this.db
             .insert(schema.eventResults)

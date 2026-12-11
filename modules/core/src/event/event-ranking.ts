@@ -2,7 +2,13 @@ import type { Colony } from "../colony/colony.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { addSeconds } from "../shared/time.js";
-import { creditRewards, templateOf, type EventWindow, type TierScope } from "./event.js";
+import {
+    creditRewards,
+    templateOf,
+    type AlliancePoints,
+    type EventWindow,
+    type TierScope,
+} from "./event.js";
 
 /** A colony's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };
@@ -108,4 +114,25 @@ export function rewardRanking(
     });
 
     return { ...credited.colony, reports };
+}
+
+/**
+ * `others` with the frozen alliance totals of the windows in `results`: once a window is
+ * finalised, alliance tiers are claimed and delivered by its frozen ranking (an alliance it left
+ * out scored nothing), not by what colonies have saved since.
+ */
+export function withFrozenTotals(
+    others: AlliancePoints[],
+    results: EventResult[]
+): AlliancePoints[] {
+    return others.map((entry) => {
+        const result = results.find((candidate) => candidate.windowId === entry.window.id);
+        if (!result) {
+            return entry;
+        }
+
+        const standing = result.alliance.find((candidate) => candidate.id === entry.allianceId);
+
+        return { ...entry, points: standing?.points ?? 0, final: true };
+    });
 }

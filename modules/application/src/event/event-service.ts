@@ -7,6 +7,7 @@ import {
     chooseSlotTemplate,
     createSchedule,
     findScheduledWindow,
+    frozenAlliancePoints,
     scheduledWindows,
     scheduleIdOf,
     stopSchedule,
@@ -40,7 +41,7 @@ import {
     type WindowRequest,
 } from "@4x-engine/core";
 
-import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
+import { requireOwnedColony, settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
 import {
     toColonyEventView,
     toEventScheduleView,
@@ -457,7 +458,8 @@ export class EventService {
 
     /**
      * Other colonies' points for the colony's alliance now, in windows that are not closed. They
-     * count only what those colonies have settled.
+     * count only what those colonies have settled, until a window is finalised: its frozen totals
+     * then.
      */
     private othersInAlliance(
         repositories: Repositories,
@@ -469,7 +471,12 @@ export class EventService {
 
         return allianceId === null
             ? Promise.resolve([])
-            : repositories.events.alliancePoints([allianceId], endedSince, colony.id);
+            : frozenAlliancePoints(
+                  settleSourcesOf(repositories),
+                  [allianceId],
+                  endedSince,
+                  colony.id
+              );
     }
 
     private async getSchedule(repositories: Repositories, id: string): Promise<EventSchedule> {
