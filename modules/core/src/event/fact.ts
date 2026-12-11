@@ -1,0 +1,24 @@
+/** The type of one fact attribute; rules are checked against it at boot. */
+export type FactAttributeType = "string" | "number";
+
+/**
+ * Every fact kind the engine records, with its typed attributes. Event rules may only name these
+ * kinds and filter or count by these attributes.
+ */
+export const FACT_KINDS = {
+    /** A march came home with `amount` of `resourceId` gathered at a node of `nodeLevel`. */
+    "resource.gathered": { resourceId: "string", amount: "number", nodeLevel: "number" },
+} as const satisfies Record<string, Record<string, FactAttributeType>>;
+
+export type FactKind = keyof typeof FACT_KINDS;
+
+/**
+ * Something that happened to a colony, recorded during settle at the moment it lands
+ * (`occurredAt`), with the colony's alliance then. Events score facts; they are not stored.
+ */
+export type Fact = {
+    kind: string;
+    occurredAt: Date;
+    allianceId: string | null;
+    attributes: Record<string, string | number>;
+};

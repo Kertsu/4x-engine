@@ -43,6 +43,7 @@ beforeAll(async () => {
         authSecret: "test",
         clock,
         maintenanceToken: "maintenance",
+        adminToken: "admin",
     });
     databaseUrl = url;
     // Spawn state is shared by every colony and the clock restarts each run, so a reused test
@@ -1908,5 +1909,127 @@ describe("alliance build help against Postgres", () => {
                 endsAt: new Date(clock.t + 60_000).toISOString(),
             },
         ]);
+    });
+});
+
+/** Calls an admin route with the admin token (or `token`). */
+const admin = (method: "GET" | "POST" | "DELETE", url: string, payload?: object, token = "admin") =>
+    app.inject({
+        method,
+        url,
+        headers: { authorization: `Bearer ${token}` },
+        ...(payload ? { payload } : {}),
+    });
+/** `offsetSeconds` from the fake clock's now, as ISO. */
+const iso = (offsetSeconds: number) => new Date(clock.t + offsetSeconds * 1000).toISOString();
+
+type EventJson = {
+    eventId: string;
+    points: number;
+    state: string;
+    eligible: boolean;
+    tiers: { claimed: boolean; reached: boolean }[];
+};
+
+describe("timed events", () => {
+    it("schedules windows behind ADMIN_TOKEN and deletes them only while upcoming", async () => {
+        expect((await admin("GET", "/admin/event-windows", undefined, "wrong")).statusCode).toBe(
+            401
+        );
+        const past = await admin("POST", "/admin/event-windows", {
+            templateId: "gather-sprint",
+            startsAt: iso(-1),
+        });
+        expect(past.json().error).toBe("INVALID_EVENT_WINDOW");
+        const unknown = await admin("POST", "/admin/event-windows", {
+            templateId: "nope",
+            startsAt: iso(10),
+        });
+        expect(unknown.json().error).toBe("UNKNOWN_EVENT_TEMPLATE");
+
+        const created = await admin("POST", "/admin/event-windows", {
+            templateId: "gather-sprint",
+            startsAt: iso(10),
+        });
+        expect(created.statusCode).toBe(201);
+        const window = created.json();
+        expect(window.endsAt).toBe(iso(10 + 3600));
+        const listed = (await admin("GET", "/admin/event-windows")).json().windows;
+        expect(listed.map((w: { id: string }) => w.id)).toContain(window.id);
+
+        clock.advance(10);
+        const started = await admin("DELETE", `/admin/event-windows/${window.id}`);
+        expect(started.json().error).toBe("EVENT_STARTED");
+
+        const upcoming = await admin("POST", "/admin/event-windows", {
+            templateId: "gather-sprint",
+            startsAt: iso(100),
+            endsAt: iso(200),
+        });
+        expect(
+            (await admin("DELETE", `/admin/event-windows/${upcoming.json().id}`)).statusCode
+        ).toBe(204);
+        expect(
+            (await admin("DELETE", `/admin/event-windows/${upcoming.json().id}`)).statusCode
+        ).toBe(404);
+    });
+
+    it("scores gathering at the return, lets tiers be claimed, and delivers the rest", async () => {
+        // Let anything an earlier test left on node-1 come home and the node refill.
+        clock.advance(7200);
+        const c = await armedColony();
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+        const events = async (): Promise<EventJson[]> =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/colonies/${c.id}/events`,
+                    headers: c.headers,
+                })
+            ).json().events;
+        const claim = (tier: number) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/events/${window.id}/claim`,
+                headers: c.headers,
+                payload: { tier },
+            });
+
+        const listed = (
+            await app.inject({ method: "GET", url: "/events", headers: c.headers })
+        ).json();
+        expect(listed.events.find((e: { id: string }) => e.id === window.id)).toMatchObject({
+            state: "active",
+        });
+        expect((await claim(0)).json()).toMatchObject({ error: "TIER_NOT_REACHED" });
+
+        expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(1200);
+        // 200 beta: floor(200 / 10) + 5 for the level-1 node.
+        const mine = (await events()).find((e) => e.eventId === window.id)!;
+        expect(mine).toMatchObject({ points: 25, eligible: true, state: "active" });
+
+        const claimed = await claim(0);
+        expect(claimed.statusCode).toBe(200);
+        expect(claimed.json().event.tiers[0]).toMatchObject({ reached: true, claimed: true });
+        expect((await claim(0)).json().error).toBe("ALREADY_CLAIMED");
+
+        // Past endsAt + claimSeconds: the next settle delivers tier 1 and files a report.
+        clock.advance(3600 + 600);
+        expect((await claim(1)).json().error).toBe("EVENT_CLOSED");
+        const rewarded = (await inbox(c)).find((r) => r.type === "event.rewarded");
+        expect(rewarded).toMatchObject({
+            id: `event:${window.id}`,
+            payload: { eventId: window.id, points: 25, tiers: [1] },
+        });
+        const colony = await c.get();
+        expect(colony.items["speedup-1m"]).toBe(2);
+        clock.advance(60);
+        expect((await inbox(c)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
 });

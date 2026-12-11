@@ -30,6 +30,7 @@ export async function createApp(config: AppConfig): Promise<FastifyInstance> {
         logger: config.logger,
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
+        adminToken: config.adminToken,
     });
 
     if (config.pruneIntervalMs) {

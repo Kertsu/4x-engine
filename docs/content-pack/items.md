@@ -20,4 +20,3 @@ A perk is stored as `{ itemId, startedAt, endsAt }`. While it is active its `gra
 Building levels, research levels and units take an optional `itemCost`, `{ itemId: count }`, deducted together with `cost` (per unit for training, like `trainCost`); without enough items the job is refused with `INSUFFICIENT_ITEMS` and nothing is spent.
 
 Items come from encounter rewards (see below). Purchases, a store and trading are not part of the engine yet.
-

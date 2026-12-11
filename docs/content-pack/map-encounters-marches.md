@@ -32,6 +32,7 @@
         {
             "id": "node-1",
             "resource": "beta",
+            "level": 1,
             "amount": 300,
             "ratePerHour": 3600,
             "x": 6,
@@ -75,4 +76,3 @@ Settling stays lazy, and `GET /colonies/:id` stays read-only. A report a read wo
 ## Shared spawns, lazily
 
 Spawn state is never stored and nothing ticks. When a march is sent, the server writes an arrival row `(spawnId, marchId, arrivesAt, army, modifiers)`, and that row never changes. `modifiers` are the attacker's research modifiers at the moment the march was sent, so research that finishes later never changes the fight, and no reader needs another colony's state to replay it. A spawn's state at any moment comes from replaying its arrivals up to that moment, ordered by `arrivesAt` then march id: an arrival while the spawn is up fights its full army, and a win depletes it. Combat is pure and every arrival is recorded before it happens, so every reader replays the same list and gets the same results, whichever colony is read first. If colony B's player opens the app before colony A's, but A's march arrived first, A still wins and B still finds nothing. A newly sent march always arrives in the future, so it can only change outcomes that haven't happened yet. No locks are needed. Rows no replay can need again are pruned (see [Pruning arrival rows](pruning.md)).
-
