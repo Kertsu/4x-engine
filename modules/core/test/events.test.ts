@@ -19,6 +19,7 @@ import {
     scoreFact,
     settle,
     startGather,
+    startMarch,
     type Colony,
     type EventRule,
     type EventTemplate,
@@ -594,5 +595,42 @@ describe("rankings", () => {
 
         const unranked = { personal: { id: "a", points: 1, rank: 4 }, alliance: null };
         expect(rewardRanking(pack, c, w, unranked, at(3660))).toBe(c);
+    });
+});
+
+describe("combat facts", () => {
+    const hunt = parseContentPack({
+        ...files,
+        events: [
+            {
+                id: "hunt",
+                durationSeconds: 60,
+                rules: [{ on: "spawn.defeated", points: { per: "level", points: 10 } }],
+            },
+        ],
+    });
+    // 6 tiles from spawn-1 at (10, 10): arrives at 60, home at 120.
+    const hunter = (units: Record<string, number>, spawnId: string) =>
+        startMarch(
+            hunt,
+            { ...colony(units), position: { x: 10, y: 4 } },
+            { id: "m1", spawnId },
+            units,
+            t0
+        );
+
+    it("records spawn.defeated with the level when a march wins, at its arrival", () => {
+        const won = withWindows(
+            hunter({ "unit-a": 5 }, "spawn-1"),
+            window("before", "hunt", at(0), at(60)),
+            window("during", "hunt", at(60), at(100))
+        );
+        expect(settle(hunt, won, at(200)).events.map((e) => e.points)).toEqual([0, 10]);
+
+        const lost = withWindows(
+            hunter({ "unit-a": 1 }, "spawn-3"),
+            window("all", "hunt", at(0), at(1000))
+        );
+        expect(settle(hunt, lost, at(1000)).events[0].points).toBe(0);
     });
 });

@@ -17,7 +17,8 @@ import type { Completion } from "./completion.js";
 
 /**
  * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
- * resolving it once and storing it equals resolving it on read.
+ * resolving it once and storing it equals resolving it on read. A win records a `spawn.defeated`
+ * fact at the arrival, with the level the march set out against.
  */
 export function marchArrives(
     pack: ContentPack,
@@ -29,8 +30,18 @@ export function marchArrives(
     const result = replaySpawn(pack, march.spawnId!, spawnArrivals, march.arrivesAt).results.get(
         march.id
     )!;
+    const arrived = replaceMarch(colony, { ...march, result });
 
-    return replaceMarch(colony, { ...march, result });
+    if (!isWin(result) || march.level === null) {
+        return arrived;
+    }
+    return recordFact(pack, arrived, {
+        kind: "spawn.defeated",
+        occurredAt: march.arrivesAt,
+        allianceId: allianceAt(colony.memberships, colony.id, march.arrivesAt),
+        groupId: groupAt(colony.groups, march.arrivesAt),
+        attributes: { level: march.level },
+    });
 }
 
 /**
