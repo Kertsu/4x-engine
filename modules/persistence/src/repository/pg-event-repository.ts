@@ -48,7 +48,8 @@ export class PgEventRepository implements EventRepository {
     }
 
     async insertSchedule(schedule: EventSchedule): Promise<void> {
-        await this.db.insert(schema.eventSchedules).values(schedule);
+        const { choices: _choices, ...row } = schedule;
+        await this.db.insert(schema.eventSchedules).values(row);
     }
 
     async findSchedule(id: string): Promise<EventSchedule | null> {
@@ -57,14 +58,16 @@ export class PgEventRepository implements EventRepository {
             .from(schema.eventSchedules)
             .where(eq(schema.eventSchedules.id, id));
 
-        return row ?? null;
+        return row ? { ...row, choices: [] } : null;
     }
 
-    schedules(): Promise<EventSchedule[]> {
-        return this.db
+    async schedules(): Promise<EventSchedule[]> {
+        const rows = await this.db
             .select()
             .from(schema.eventSchedules)
             .orderBy(asc(schema.eventSchedules.anchorAt), asc(schema.eventSchedules.id));
+
+        return rows.map((row) => ({ ...row, choices: [] }));
     }
 
     async updateSchedule(schedule: EventSchedule): Promise<void> {

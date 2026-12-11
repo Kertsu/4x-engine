@@ -6,6 +6,7 @@ export const EventErrors = defineErrors({
     UNKNOWN_TIER: "invalid",
     INVALID_EVENT_WINDOW: "invalid",
     INVALID_EVENT_SCHEDULE: "invalid",
+    INVALID_EVENT_CHOICE: "invalid",
     EVENT_NOT_STARTED: "conflict",
     EVENT_CLOSED: "conflict",
     EVENT_STARTED: "conflict",

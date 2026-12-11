@@ -97,6 +97,34 @@ An event calendar of themed 1-hour windows, in an 8-slot pattern that repeats ev
 
 (and so on to offset 82800). Themes are templates scoring the fact kinds above.
 
+## Selective slots
+
+A slot can let an operator pick its template per window from a fixed set: it lists `options` (template ids) and optionally `cutoffSeconds` (default 0). Each of its windows runs the template last chosen before its cutoff, `cutoffSeconds` before the window starts; with no choice made yet, it runs the slot's default, its `templateId` (else the schedule's), which must be one of the options.
+
+```json
+{
+    "templateId": "gathering",
+    "anchorAt": "2027-01-04T00:00:00Z",
+    "periodSeconds": 86400,
+    "slots": [
+        {
+            "offsetSeconds": 46800,
+            "options": ["gathering", "building", "training"],
+            "cutoffSeconds": 46800
+        }
+    ]
+}
+```
+
+Here a daily window at 13:00 runs whichever theme was chosen before 00:00 UTC that day, and gathering until anything is.
+
+- The operator chooses, one choice per slot of a schedule (not per alliance or colony). Every choice is kept with the time it was made.
+- A choice applies to every window whose cutoff comes after it, so later windows inherit it until another choice replaces it.
+- Once a window's cutoff has passed, a new choice no longer changes it: its template is frozen.
+- Choices are never applied ahead: a window's template is worked out from the stored choices whenever the window is read, and its length is the chosen template's (or the slot's `durationSeconds`).
+
+Boot is not involved: a schedule is rejected when created if a slot's options are empty, repeat, name an unknown template or leave out its default, or if a slot without options has a cutoff.
+
 ## Points, claims and delivery
 
 A colony's points per window are counters (`event_progress`), added to when a settle records a fact, because pruning later deletes the arrival rows the facts came from. A colony claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to the storage caps, as gathering does.
