@@ -69,6 +69,8 @@ export type Colony = {
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
     perks: Perk[];
+    /** How many times the colony has bought each store offer: `{ offerId: count }`. */
+    purchases: Record<string, number>;
     /** Saved line-ups by slot; slots past the end are empty and don't defend. */
     formations: Formation[];
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
@@ -119,6 +121,7 @@ export function foundColony(
         researchQueue: [],
         items: {},
         perks: [],
+        purchases: {},
         formations: [],
         marches: [],
         reports: [],

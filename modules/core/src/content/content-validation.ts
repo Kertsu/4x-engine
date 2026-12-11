@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
 import { FACT_KINDS } from "../event/fact.js";
-import type { AllianceReward, EventTemplate, MatchFormat } from "./content-pack.js";
+import type { AllianceReward, EventTemplate, MatchFormat, StoreOffer } from "./content-pack.js";
 import type {
     BuildingDefSchema,
     ColonySettingsSchema,
@@ -28,6 +28,7 @@ export type UncheckedPack = {
     map: z.infer<typeof MapDefSchema>;
     events: EventTemplate[];
     matches: MatchFormat[];
+    store: StoreOffer[];
     colony: z.infer<typeof ColonySettingsSchema>;
 };
 
@@ -79,6 +80,37 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateAllianceRanks(pack, known, report);
     validateEvents(pack, known, report);
     validateMatchFormats(pack, report);
+    validateStore(pack, known, report);
+}
+
+/**
+ * Offer ids are unique; each currency is a resource or an item, rewards name known ids, and an
+ * availability that is set ends after it starts.
+ */
+function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const offerIds = new Set<string>();
+
+    pack.store.forEach((offer, offerIndex) => {
+        const path = ["store", offerIndex];
+        trackId(offerIds, offer.id, "store offer", path, report);
+
+        const isResource = known.resources.has(offer.currency);
+        const isItem = known.items.has(offer.currency);
+        if (isResource === isItem) {
+            const problem = isResource
+                ? "is both a resource and an item"
+                : "is no resource or item";
+            report([...path, "currency"], `"${offer.currency}" ${problem}`);
+        }
+        if (
+            offer.availableFrom &&
+            offer.availableUntil &&
+            offer.availableUntil <= offer.availableFrom
+        ) {
+            report([...path, "availableUntil"], "an offer must end after it starts");
+        }
+        validateReward(offer.reward, known, [...path, "reward"], report);
+    });
 }
 
 /** Match format ids are unique. */
