@@ -7,6 +7,7 @@ import type { ColonyRepository } from "../colony/colony-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { MatchRepository } from "../group/match-repository.js";
+import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 
 export type Repositories = {
@@ -20,6 +21,7 @@ export type Repositories = {
     allianceBuildHelp: AllianceBuildHelpRepository;
     events: EventRepository;
     matches: MatchRepository;
+    seasons: SeasonRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;
