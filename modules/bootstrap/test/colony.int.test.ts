@@ -2305,6 +2305,74 @@ describe("timed events", () => {
         expect((await inbox(idle)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
 
+    it("claims and delivers alliance tiers by the frozen totals once finalised", async () => {
+        clock.advance(7200);
+        const gatherer = await armedColony();
+        const teammate = await armedColony();
+        const allianceId = (await alliance(gatherer, "", { name: "freezers" })).json().id;
+        await join(gatherer, teammate, allianceId);
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+        const allianceOf = async (c: { id: string; headers: object }) =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/colonies/${c.id}/events`,
+                    headers: c.headers,
+                })
+            )
+                .json()
+                .events.find((e: EventJson) => e.eventId === window.id).alliance;
+
+        // 60 alliance points, as in the test above; the claim saves the gatherer's settle.
+        const gather = () => gatherer.march({ nodeId: "node-1", army: { "unit-a": 2 } });
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${gatherer.id}/events/${window.id}/claim`,
+            headers: gatherer.headers,
+            payload: { tier: 0 },
+        });
+
+        // Past the end (gather-sprint settles at once), a leaderboard read freezes 60.
+        clock.advance(3600 - 3000);
+        const board = await app.inject({
+            method: "GET",
+            url: `/events/${window.id}/leaderboard?scope=alliance`,
+            headers: teammate.headers,
+        });
+        expect(board.json()).toMatchObject({ final: true, entries: [{ id: allianceId }] });
+        const frozen: number = board.json().entries[0].points;
+
+        // A saved total that moves after that (here by hand) no longer changes the tiers.
+        const { db, close } = connect(databaseUrl);
+        await new PgUnitOfWork(db).run(async (repositories) => {
+            const saved = (await repositories.colonies.findByIdForUpdate(gatherer.id))!;
+            await repositories.colonies.update({
+                ...saved,
+                events: saved.events.map((progress) =>
+                    progress.window.id === window.id
+                        ? { ...progress, alliancePoints: { [allianceId]: 1000 } }
+                        : progress
+                ),
+            });
+        });
+        await close();
+        expect(await allianceOf(teammate)).toMatchObject({ allianceId, points: frozen });
+        clock.advance(600);
+        expect((await inbox(teammate)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            payload: { allianceId, alliancePoints: frozen },
+        });
+    });
+
     it("keeps an idle member's alliance tiers through a kick and a prune", async () => {
         clock.advance(7200);
         const gatherer = await armedColony();

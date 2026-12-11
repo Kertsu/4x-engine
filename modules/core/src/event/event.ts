@@ -52,9 +52,16 @@ export type EventProgress = {
 
 /**
  * What every other colony has given one alliance in one window, as saved. Totals span colonies
- * that may not be settled yet, so they are provisional until those settle.
+ * that may not be settled yet, so they are provisional until those settle. Once the window is
+ * finalised, `final` is set and `points` is the alliance's frozen total instead, the colony's own
+ * points included (see withFrozenTotals).
  */
-export type AlliancePoints = { window: EventWindow; allianceId: string; points: number };
+export type AlliancePoints = {
+    window: EventWindow;
+    allianceId: string;
+    points: number;
+    final?: boolean;
+};
 
 /** A colony's progress in a window it has no points in yet. */
 export function emptyProgress(window: EventWindow): EventProgress {
@@ -212,8 +219,8 @@ function give(
 }
 
 /**
- * An alliance's points in `window`: what `others` (every other colony) gave it, plus what the
- * colony's own facts gave it.
+ * An alliance's points in `window`: its frozen total once the window is finalised, else what
+ * `others` (every other colony) gave it plus what the colony's own facts gave it.
  */
 export function alliancePointsIn(
     colony: Colony,
@@ -221,9 +228,15 @@ export function alliancePointsIn(
     allianceId: string,
     others: AlliancePoints[]
 ): number {
-    const theirs = others
-        .filter((entry) => entry.window.id === window.id && entry.allianceId === allianceId)
-        .reduce((total, entry) => total + entry.points, 0);
+    const entries = others.filter(
+        (entry) => entry.window.id === window.id && entry.allianceId === allianceId
+    );
+    const frozen = entries.find((entry) => entry.final);
+    if (frozen) {
+        return frozen.points;
+    }
+
+    const theirs = entries.reduce((total, entry) => total + entry.points, 0);
 
     return theirs + (progressOf(colony, window).alliancePoints[allianceId] ?? 0);
 }

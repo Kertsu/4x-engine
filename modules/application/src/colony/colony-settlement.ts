@@ -18,6 +18,7 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
         eventSchedules: () => repositories.events.schedules(),
         alliancePoints: (allianceIds, endedAfter, exceptColonyId) =>
             repositories.events.alliancePoints(allianceIds, endedAfter, exceptColonyId),
+        eventResults: (windowIds) => repositories.events.results(windowIds),
     };
 }
 

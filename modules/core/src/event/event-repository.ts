@@ -35,6 +35,8 @@ export type EventRepository = {
      */
     standings(windowId: string): Promise<Record<EventScope, Standing[]>>;
     findResult(windowId: string): Promise<EventResult | null>;
+    /** The results of those of `windowIds` that are finalised. */
+    results(windowIds: string[]): Promise<EventResult[]>;
     /**
      * Saves the window's result unless it has one; returns whether this call saved it. Of several
      * transactions saving one window's result, exactly one succeeds.
