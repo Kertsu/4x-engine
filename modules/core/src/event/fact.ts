@@ -8,6 +8,12 @@ export type FactAttributeType = "string" | "number";
 export const FACT_KINDS = {
     /** A march came home with `amount` of `resourceId` gathered at a node of `nodeLevel`. */
     "resource.gathered": { resourceId: "string", amount: "number", nodeLevel: "number" },
+    /** A build finished, bringing `buildingId` to `level`. */
+    "building.upgraded": { buildingId: "string", level: "number" },
+    /** A training job finished: `count` units of `unitId` joined the colony. */
+    "unit.trained": { unitId: "string", count: "number" },
+    /** Research finished, bringing `researchId` to `level`. */
+    "research.completed": { researchId: "string", level: "number" },
 } as const satisfies Record<string, Record<string, FactAttributeType>>;
 
 export type FactKind = keyof typeof FACT_KINDS;

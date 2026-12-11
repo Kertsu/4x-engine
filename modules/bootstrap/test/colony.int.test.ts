@@ -2032,4 +2032,117 @@ describe("timed events", () => {
         clock.advance(60);
         expect((await inbox(c)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
+
+    it("keeps recurring schedules behind ADMIN_TOKEN, deletable only before they start", async () => {
+        expect((await admin("GET", "/admin/event-schedules", undefined, "wrong")).statusCode).toBe(
+            401
+        );
+        const request = {
+            templateId: "gather-sprint",
+            anchorAt: iso(10),
+            periodSeconds: 7200,
+            slots: [
+                { offsetSeconds: 0 },
+                { offsetSeconds: 3600, templateId: "storehouse-gathering" },
+            ],
+        };
+        const past = await admin("POST", "/admin/event-schedules", {
+            ...request,
+            anchorAt: iso(-1),
+        });
+        expect(past.json().error).toBe("INVALID_EVENT_SCHEDULE");
+        const unknown = await admin("POST", "/admin/event-schedules", {
+            ...request,
+            slots: [{ offsetSeconds: 0, templateId: "nope" }],
+        });
+        expect(unknown.json().error).toBe("UNKNOWN_EVENT_TEMPLATE");
+
+        const created = await admin("POST", "/admin/event-schedules", request);
+        expect(created.statusCode).toBe(201);
+        const schedule = created.json();
+        expect(schedule).toMatchObject({ ...request, untilAt: null });
+        const listed = (await admin("GET", "/admin/event-schedules")).json().schedules;
+        expect(listed.map((s: { id: string }) => s.id)).toContain(schedule.id);
+
+        clock.advance(3600 + 20);
+        const started = await admin("DELETE", `/admin/event-schedules/${schedule.id}`);
+        expect(started.json().error).toBe("EVENT_STARTED");
+        // Stopping keeps the window that started (the second slot) and makes no more.
+        const stopped = await admin("POST", `/admin/event-schedules/${schedule.id}/stop`);
+        expect(stopped.json()).toMatchObject({ id: schedule.id, untilAt: iso(0) });
+        const runningIds = [`${schedule.id}:${iso(-3610)}`, `${schedule.id}:${iso(-10)}`];
+        const { headers } = await armedColony();
+        const { events } = (await app.inject({ method: "GET", url: "/events", headers })).json<{
+            events: { id: string }[];
+        }>();
+        // The first slot's window has ended but is still claimable.
+        expect(events.map((e) => e.id).filter((id) => id.startsWith(`${schedule.id}:`))).toEqual(
+            runningIds
+        );
+
+        const upcoming = await admin("POST", "/admin/event-schedules", {
+            ...request,
+            anchorAt: iso(100),
+        });
+        const remove = () => admin("DELETE", `/admin/event-schedules/${upcoming.json().id}`);
+        expect((await remove()).statusCode).toBe(204);
+        expect((await remove()).statusCode).toBe(404);
+    });
+
+    it("scores, claims and delivers in a scheduled window like a one-off one", async () => {
+        clock.advance(7200);
+        const c = await armedColony();
+        const schedule = (
+            await admin("POST", "/admin/event-schedules", {
+                templateId: "gather-sprint",
+                anchorAt: iso(0),
+                periodSeconds: 7200,
+                slots: [{ offsetSeconds: 0 }],
+            })
+        ).json();
+        const windowId = `${schedule.id}:${iso(0)}`;
+        const nextId = `${schedule.id}:${iso(7200)}`;
+        const claim = (tier: number) =>
+            app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/events/${windowId}/claim`,
+                headers: c.headers,
+                payload: { tier },
+            });
+
+        const listed = (
+            await app.inject({ method: "GET", url: "/events", headers: c.headers })
+        ).json<{ events: { id: string }[] }>().events;
+        // Windows starting up to a day ahead are listed: now, then every 2 hours through +24h.
+        const ofSchedule = listed.filter((e) => e.id.startsWith(`${schedule.id}:`));
+        expect(ofSchedule).toHaveLength(13);
+        expect(ofSchedule.slice(0, 2)).toMatchObject([
+            { id: windowId, templateId: "gather-sprint", state: "active" },
+            { id: nextId, state: "upcoming" },
+        ]);
+
+        // Two marches in turn take the node's whole pool of 300 beta, whatever an earlier test
+        // left in it: floor(300 / 10) + 2 × 5 = 40 points.
+        expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
+        clock.advance(1200);
+        const mine = (
+            await app.inject({ method: "GET", url: `/colonies/${c.id}/events`, headers: c.headers })
+        )
+            .json()
+            .events.find((e: EventJson) => e.eventId === windowId);
+        expect(mine).toMatchObject({ points: 40, state: "active" });
+        expect((await claim(0)).statusCode).toBe(200);
+        expect((await claim(0)).json().error).toBe("ALREADY_CLAIMED");
+
+        clock.advance(3600 + 600);
+        expect((await inbox(c)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            id: `event:${windowId}`,
+            payload: { eventId: windowId, points: 40, tiers: [1] },
+        });
+        expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
+            200
+        );
+    });
 });

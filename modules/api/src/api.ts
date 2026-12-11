@@ -30,7 +30,7 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin/event-windows` routes for callers that send it as a bearer token.
+     * Enables the `/admin/event-windows` and `/admin/event-schedules` routes for callers that send it as a bearer token.
      * Without it they don't exist.
      */
     adminToken?: string;
