@@ -1,4 +1,10 @@
-import type { AllianceRewardClaims, BuildHelp, CombatModifier, MarchResult } from "@4x-engine/core";
+import type {
+    AllianceRewardClaims,
+    BuildHelp,
+    CombatModifier,
+    MarchResult,
+    ScheduleSlot,
+} from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
     bigint,
@@ -308,9 +314,26 @@ export const eventWindows = pgTable(
 );
 
 /**
+ * Recurring windows: from `anchorAt`, every `periodSeconds`, one window per slot, until `untilAt`.
+ * Their windows are computed, never stored. Deleted only before `anchorAt`.
+ */
+export const eventSchedules = pgTable("event_schedules", {
+    id: uuid("id").primaryKey(),
+    templateId: text("template_id").notNull(),
+    anchorAt: timestamp("anchor_at", { withTimezone: true, mode: "date" }).notNull(),
+    periodSeconds: integer("period_seconds").notNull(),
+    slots: jsonb("slots").$type<ScheduleSlot[]>().notNull(),
+    untilAt: timestamp("until_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
  * A colony's points in a window, counted at settle (arrival rows that scored them may be pruned
  * since). `delivered` is set once the colony's unclaimed tiers were credited after the claim
  * period. Only windows where the colony scored or claimed have a row.
+ *
+ * `windowId` is an `event_windows` id, or `<scheduleId>:<startsAt>` for a scheduled window. Those
+ * are not stored, so their row keeps the window's template and times (`window*`, null otherwise).
  */
 export const eventProgress = pgTable(
     "event_progress",
@@ -318,11 +341,13 @@ export const eventProgress = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        windowId: uuid("window_id")
-            .notNull()
-            .references(() => eventWindows.id),
+        windowId: text("window_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         delivered: boolean("delivered").notNull(),
+        windowTemplateId: text("window_template_id"),
+        windowStartsAt: timestamp("window_starts_at", { withTimezone: true, mode: "date" }),
+        windowEndsAt: timestamp("window_ends_at", { withTimezone: true, mode: "date" }),
+        windowCreatedAt: timestamp("window_created_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.colonyId, t.windowId] }),
@@ -339,9 +364,7 @@ export const eventClaims = pgTable(
         colonyId: uuid("colony_id")
             .notNull()
             .references(() => colonies.id),
-        windowId: uuid("window_id")
-            .notNull()
-            .references(() => eventWindows.id),
+        windowId: text("window_id").notNull(),
         tier: integer("tier").notNull(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.tier] })]
