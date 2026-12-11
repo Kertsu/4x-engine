@@ -1,0 +1,30 @@
+# Attacking colonies
+
+A march can target another colony instead of a spawn: `POST /colonies/:id/marches` with `{ colonyId, army }`. Sending works as for a spawn (limits, units leave at once, recall), and travel is measured from centre to centre. The march has `targetColonyId` and its anchor tile as `target`; `spawnId`, `encounterId` and `level` are null. An unknown colony, or the sender itself, is `UNKNOWN_COLONY` (400), and a colony in the sender's alliance is `ALLIED_TARGET` (409). An attack already on its way is judged again when it lands: if the two colonies are in the same alliance at `arrivesAt` (see [Alliances](alliances.md)), it gets `{ "outcome": "no-target" }` exactly as under a shield. Joining at the very moment it lands is too late, and leaving before it lands lets it fight. `GET /map` lists every colony's id and tile so players can pick one.
+
+## When it lands
+
+At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of every resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
+
+## What is snapshotted and what is read at the fight
+
+The attacker's side is fixed when the march is sent: its army, its modifiers (research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at the moment of landing: the garrison (ticked formations, units at home), its research levels, role and perks active then, and its resources and `protected` amounts. Combat modifiers apply by their `when`, so a defender's `defending` and `always` modifiers count and its `attacking` ones don't. A research finishing or a perk used after the attack was sent still counts if it happens before the landing; anything after the landing doesn't.
+
+## Reports
+
+The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. The attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. The fight result is the same on both sides, with the loot also in `result.loot`.
+
+## Lazy, deterministic resolution
+
+Nothing ticks, and nothing about the defender is copied when the march is sent other than the attack itself. When a march is sent at a colony, the server writes an attack row on the defender (`colony_attacks`), as it writes a spawn arrival. The defender lists the attacks not yet landed as `incoming`, and settling it lands each one whose `arrivesAt` has passed, in time order, after the defender's own changes due at the same moment (builds, training, returns), with ties broken by march id. The first save of the defender past a landing also stores that attack's result in its row, once.
+
+The attacker's march result is the defender's state at the landing, so settling the attacker works it out (`settleWith` in core): if the defender has stored the result, that is used. If not, the defender hasn't been saved past the landing, so its stored state is from before it and the server replays the defender up to `arrivesAt`, without saving, to find the result. The defender's state at that moment depends on its own marches only through their returns before then, and a march returns strictly after it arrives, so that replay only ever looks further back in time and always ends. Every input is recorded before the moment it affects, and combat is pure, so whichever colony is read first, every reader gets the same result. `GET /colonies/:id` stays read-only for both sides.
+
+**Two colonies attacking each other** at the same moment both resolve: each attack meets the garrison left at home while the other colony's own march is out, so neither depends on the other's landing. In general **a colony whose marches are out** defends only with the units at home: marching units are away until their march returns, and a return due at the same moment as an attack lands first.
+
+## Shields
+
+A colony whose `shield` grant is above 0 can't be attacked: sending to it fails with `TARGET_SHIELDED` (409). A shield normally comes from a perk (`"grants": { "shield": 1 }`), so it lasts the perk's `seconds`, but any grant source works. Marches already on their way are judged when they land: if the defender is shielded at `arrivesAt`, even by a shield used after the march was sent, the attack gets `{ "outcome": "no-target" }`, nothing is fought or taken, every unit comes home, and the defender still gets a `colony.attacked` report with that result and `lost: {}`. A shield that has ended by the landing doesn't count. Sending an attack ends the sender's own shield perks at once, so a shield can't cover a colony that is attacking; shields from other sources (a building, research or role) stay.
+
+A recall before arrival deletes the attack row in the same transaction, exactly as it does a spawn arrival: the attack never lands. A send writes its attack row more than a second before it can land (travel is at least 1 s), so a save of the defender can't pass the landing without seeing it. Attack rows are pruned once both sides have saved past them (see [Pruning arrival rows](pruning.md)).
+

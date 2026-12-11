@@ -28,7 +28,7 @@ function durationEnv(name: string, msPerUnit: number): number | undefined {
     return value ? Number(value) * msPerUnit : undefined;
 }
 
-/** The server's configuration from its environment variables (see the README). */
+/** The server's configuration from its environment variables (see docs/getting-started.md). */
 export function appConfigFromEnvironment(): AppConfig {
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
