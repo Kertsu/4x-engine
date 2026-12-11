@@ -54,6 +54,8 @@ export * from "./group/group.js";
 export * from "./group/group-errors.js";
 export * from "./group/match.js";
 export * from "./group/match-repository.js";
+export * from "./group/season.js";
+export * from "./group/season-repository.js";
 
 export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";
