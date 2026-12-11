@@ -31,20 +31,41 @@ let app: FastifyInstance;
 let databaseUrl: string;
 const clock = new FakeClock();
 
+/**
+ * The fixture's map is 20 × 20 tiles, 96 free blocks; this file founds more colonies than that,
+ * so its app runs the fixture on a map this many tiles a side (2 more blocks each way).
+ */
+const MAP_SIZE = 22;
+
+/** A copy of the fixture pack on a MAP_SIZE map. */
+async function largerMapPack(): Promise<string> {
+    const directory = await mkdtemp(joinPath(tmpdir(), "larger-map-pack-"));
+    await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
+        recursive: true,
+    });
+    const mapPath = joinPath(directory, "map.json");
+    const map = JSON.parse(await readFile(mapPath, "utf8"));
+    await writeFile(mapPath, JSON.stringify({ ...map, width: MAP_SIZE, height: MAP_SIZE }));
+
+    return directory;
+}
+
 beforeAll(async () => {
     let url = process.env.TEST_DATABASE_URL;
     if (!url) {
         container = await new PostgreSqlContainer("postgres:17-alpine").start();
         url = container.getConnectionUri();
     }
+    const packDir = await largerMapPack();
     app = await createApp({
         databaseUrl: url,
-        contentPackDir: fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
+        contentPackDir: packDir,
         authSecret: "test",
         clock,
         maintenanceToken: "maintenance",
         adminToken: "admin",
     });
+    await rm(packDir, { recursive: true, force: true });
     databaseUrl = url;
     // Spawn state is shared by every colony and the clock restarts each run, so a reused test
     // database would replay the previous run's arrivals. Migrations have run by now.
@@ -345,9 +366,9 @@ describe("colony flow against Postgres", () => {
             expect(p.x % 2).toBe(0);
             expect(p.y % 2).toBe(0);
             expect(p.x).toBeGreaterThanOrEqual(0);
-            expect(p.x).toBeLessThan(19);
+            expect(p.x).toBeLessThan(MAP_SIZE - 1);
             expect(p.y).toBeGreaterThanOrEqual(0);
-            expect(p.y).toBeLessThan(19);
+            expect(p.y).toBeLessThan(MAP_SIZE - 1);
         }
         expect(a.position).not.toEqual(b.position);
     });
@@ -357,7 +378,7 @@ describe("colony flow against Postgres", () => {
 
         expect((await app.inject({ method: "GET", url: "/map" })).statusCode).toBe(401);
         const map = await getMap(headers);
-        expect(map).toMatchObject({ width: 20, height: 20, colonySize: 2 });
+        expect(map).toMatchObject({ width: MAP_SIZE, height: MAP_SIZE, colonySize: 2 });
         expect(map.spawns).toHaveLength(3);
         await untilSpawn1Up(headers);
         expect(await spawn1(headers)).toMatchObject({
@@ -2061,6 +2082,12 @@ describe("timed events", () => {
             slots: [{ offsetSeconds: 0, templateId: "nope" }],
         });
         expect(unknown.json().error).toBe("UNKNOWN_EVENT_TEMPLATE");
+        // Past what a period or offset is stored in.
+        const huge = await admin("POST", "/admin/event-schedules", {
+            ...request,
+            periodSeconds: 2 ** 31,
+        });
+        expect(huge.statusCode).toBe(400);
 
         const created = await admin("POST", "/admin/event-schedules", request);
         expect(created.statusCode).toBe(201);
@@ -2299,6 +2326,120 @@ describe("timed events", () => {
         expect((await inbox(idle)).filter((r) => r.type === "event.rewarded")).toHaveLength(1);
     });
 
+    it("claims and delivers alliance tiers by the frozen totals once finalised", async () => {
+        clock.advance(7200);
+        const gatherer = await armedColony();
+        const teammate = await armedColony();
+        const allianceId = (await alliance(gatherer, "", { name: "freezers" })).json().id;
+        await join(gatherer, teammate, allianceId);
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+        const allianceOf = async (c: { id: string; headers: object }) =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/colonies/${c.id}/events`,
+                    headers: c.headers,
+                })
+            )
+                .json()
+                .events.find((e: EventJson) => e.eventId === window.id).alliance;
+
+        // 60 alliance points, as in the test above; the claim saves the gatherer's settle.
+        const gather = () => gatherer.march({ nodeId: "node-1", army: { "unit-a": 2 } });
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${gatherer.id}/events/${window.id}/claim`,
+            headers: gatherer.headers,
+            payload: { tier: 0 },
+        });
+
+        // Past the end (gather-sprint settles at once), a leaderboard read freezes 60.
+        clock.advance(3600 - 3000);
+        const board = await app.inject({
+            method: "GET",
+            url: `/events/${window.id}/leaderboard?scope=alliance`,
+            headers: teammate.headers,
+        });
+        expect(board.json()).toMatchObject({ final: true, entries: [{ id: allianceId }] });
+        const frozen: number = board.json().entries[0].points;
+
+        // A saved total that moves after that (here by hand) no longer changes the tiers.
+        const { db, close } = connect(databaseUrl);
+        await new PgUnitOfWork(db).run(async (repositories) => {
+            const saved = (await repositories.colonies.findByIdForUpdate(gatherer.id))!;
+            await repositories.colonies.update({
+                ...saved,
+                events: saved.events.map((progress) =>
+                    progress.window.id === window.id
+                        ? { ...progress, alliancePoints: { [allianceId]: 1000 } }
+                        : progress
+                ),
+            });
+        });
+        await close();
+        expect(await allianceOf(teammate)).toMatchObject({ allianceId, points: frozen });
+        clock.advance(600);
+        expect((await inbox(teammate)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            payload: { allianceId, alliancePoints: frozen },
+        });
+    });
+
+    it("keeps an idle member's alliance tiers through a kick and a prune", async () => {
+        clock.advance(7200);
+        const gatherer = await armedColony();
+        const idle = await armedColony();
+        const allianceId = (await alliance(gatherer, "", { name: "idlers" })).json().id;
+        await join(gatherer, idle, allianceId);
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "gather-sprint",
+                startsAt: iso(0),
+            })
+        ).json();
+
+        // 60 alliance points, as in the test above; the claim saves the gatherer's settle.
+        const gather = () => gatherer.march({ nodeId: "node-1", army: { "unit-a": 2 } });
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200 + 600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await app.inject({
+            method: "POST",
+            url: `/colonies/${gatherer.id}/events/${window.id}/claim`,
+            headers: gatherer.headers,
+            payload: { tier: 0 },
+        });
+
+        // The idle member's player is away past the claim period, is kicked, and stays away
+        // through a prune that runs past the margin and the cooldown.
+        clock.advance(3600 + 600);
+        expect((await alliance(gatherer, "/kick", { colonyId: idle.id })).statusCode).toBe(200);
+        // A later gather lets the prune cut the node's earlier rows, which would hold stints back.
+        clock.advance(600);
+        expect((await gather()).statusCode).toBe(201);
+        clock.advance(1200);
+        await inbox(gatherer);
+        clock.advance(COOLDOWN_SECONDS + 25 * 3600);
+        expect((await prune()).statusCode).toBe(200);
+
+        // Its next settle still delivers the tiers its alliance reached while it was a member.
+        expect((await inbox(idle)).find((r) => r.type === "event.rewarded")).toMatchObject({
+            id: `event:${window.id}`,
+            payload: { tiers: [], allianceId, alliancePoints: 60, allianceTiers: [0, 1] },
+        });
+    });
+
     it("ranks provisionally, finalises once after settleSeconds and pays rank rewards", async () => {
         clock.advance(7200);
         const first = await armedColony();
@@ -2399,6 +2540,55 @@ describe("timed events", () => {
         expect((await prune()).json().finalizedWindows).toBe(0);
         expect((await board()).json().entries).toHaveLength(2);
         expect(await rankReports(winner)).toHaveLength(1);
+    });
+
+    it("ranks equal scores by who reached them first, before the lower id", async () => {
+        const colonies = [];
+        for (let index = 0; index < 2; index++) {
+            const headers = await signUp();
+            const id: string = (
+                await app.inject({ method: "POST", url: "/colonies", headers })
+            ).json().id;
+            colonies.push({ id, headers });
+        }
+        // The colony with the higher id, in the later group name, scores first.
+        const [late, early] = colonies.toSorted((left, right) => (left.id < right.id ? -1 : 1));
+        await admin("PUT", `/admin/colonies/${early.id}/group`, { groupId: "tie-b" });
+        await admin("PUT", `/admin/colonies/${late.id}/group`, { groupId: "tie-a" });
+        clock.advance(1);
+        const window = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "spend-drive",
+                startsAt: iso(0),
+            })
+        ).json();
+        const board = async (scope: string) =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/events/${window.id}/leaderboard?scope=${scope}`,
+                    headers: early.headers,
+                })
+            ).json().entries;
+
+        for (const c of [early, late]) {
+            const bought = await app.inject({
+                method: "POST",
+                url: `/colonies/${c.id}/store/crate-deal/purchase`,
+                headers: c.headers,
+            });
+            expect(bought.statusCode).toBe(200);
+            clock.advance(60);
+        }
+
+        expect(await board("personal")).toEqual([
+            { id: early.id, points: 10, rank: 1 },
+            { id: late.id, points: 10, rank: 2 },
+        ]);
+        expect(await board("group")).toEqual([
+            { id: "tie-b", points: 10, rank: 1 },
+            { id: "tie-a", points: 10, rank: 2 },
+        ]);
     });
 
     it("finalises a scheduled window with rank rewards in the maintenance pass", async () => {
@@ -2648,6 +2838,194 @@ describe("groups and matches", () => {
             ],
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
+    });
+    it("runs a competition week: a selective schedule, a match, finalisation and a season", async () => {
+        clock.advance(4 * 7200);
+        const day = 86_400;
+        // Red only shops; blue gathers.
+        const redHeaders = await signUp();
+        const redId: string = (
+            await app.inject({ method: "POST", url: "/colonies", headers: redHeaders })
+        ).json().id;
+        const red = { id: redId, headers: redHeaders };
+        const blue = await armedColony();
+        await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
+        await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
+
+        // One window a day, its theme chosen per day before a cutoff an hour ahead.
+        const schedule = (
+            await admin("POST", "/admin/event-schedules", {
+                templateId: "gather-race",
+                anchorAt: iso(7200),
+                periodSeconds: day,
+                slots: [
+                    {
+                        offsetSeconds: 0,
+                        options: ["gather-race", "spend-drive"],
+                        cutoffSeconds: 3600,
+                    },
+                ],
+            })
+        ).json();
+        const starts = [7200, 7200 + day, 7200 + 2 * day].map((offset) => iso(offset));
+        const windowIds = starts.map((startsAt) => `${schedule.id}:${startsAt}`);
+        const choose = (templateId: string) =>
+            admin("PUT", `/admin/event-schedules/${schedule.id}/slots/0/choice`, { templateId });
+        const match = (
+            await admin("POST", "/admin/matches", {
+                formatId: "weekly",
+                groupIds: ["red", "blue"],
+                windowIds,
+            })
+        ).json();
+        const season = (
+            await admin("POST", "/admin/seasons", {
+                tiers: [
+                    ["red", "green"],
+                    ["blue", "gold"],
+                ],
+                promote: 1,
+                demote: 1,
+                matchIds: [match.id],
+                phases: [
+                    { name: "ranked", startsAt: starts[0], endsAt: iso(3 * day), ranked: true },
+                ],
+            })
+        ).json();
+        const standings = async () =>
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `/matches/${match.id}`,
+                    headers: red.headers,
+                })
+            ).json();
+        const themes = async () =>
+            (await app.inject({ method: "GET", url: "/events", headers: red.headers }))
+                .json<{ events: { id: string; templateId: string }[] }>()
+                .events.filter((event) => windowIds.includes(event.id))
+                .map((event) => event.templateId);
+
+        // Day 1 is a shopping day; past its cutoff, the rest of the week turns to gathering.
+        expect((await choose("spend-drive")).statusCode).toBe(200);
+        clock.advance(3600 + 1);
+        expect((await choose("gather-race")).statusCode).toBe(200);
+        advanceTo(starts[0]);
+        expect(await themes()).toEqual(["spend-drive", "gather-race"]);
+
+        // Day 1: red buys and wins it. Day 2: nobody scores.
+        const bought = await app.inject({
+            method: "POST",
+            url: `/colonies/${red.id}/store/crate-deal/purchase`,
+            headers: red.headers,
+        });
+        expect(bought.statusCode).toBe(200);
+        clock.advance(3600);
+        expect((await standings()).windows).toMatchObject([
+            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerGroupId: "red" },
+            { final: false, winnerGroupId: null },
+            { final: false, winnerGroupId: null },
+        ]);
+
+        // Day 3, worth 3: blue gathers; the maintenance pass finalises the race and pays its
+        // winner, after which the match reads the frozen ranking.
+        advanceTo(starts[2]);
+        expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
+            201
+        );
+        clock.advance(3600 + 60);
+        expect((await prune()).json().finalizedWindows).toBeGreaterThanOrEqual(1);
+        // Its alpha is at the storage cap by now, so the reward credits what fits.
+        expect(
+            (await inbox(blue)).find((r) => r.id === `event-rank:${windowIds[2]}`)
+        ).toMatchObject({ payload: { eventId: windowIds[2], rank: 1 } });
+        const week = await standings();
+        expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
+        expect(week.windows[2].points.blue).toBeGreaterThan(0);
+        expect(week).toMatchObject({
+            windows: [{ winnerGroupId: "red" }, { winnerGroupId: null }, { winnerGroupId: "blue" }],
+            groups: [
+                { groupId: "blue", victoryPoints: 3 },
+                { groupId: "red", victoryPoints: 1 },
+            ],
+        });
+
+        // Closing the season moves blue up and green, last of the top tier, down.
+        const closed = await admin("POST", `/admin/seasons/${season.id}/close`);
+        expect(closed.json()).toMatchObject({
+            standings: [
+                [
+                    { groupId: "red", victoryPoints: 1 },
+                    { groupId: "green", victoryPoints: 0 },
+                ],
+                [
+                    { groupId: "blue", victoryPoints: 3 },
+                    { groupId: "gold", victoryPoints: 0 },
+                ],
+            ],
+            nextTiers: [
+                ["red", "blue"],
+                ["gold", "green"],
+            ],
+        });
+        expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
+            200
+        );
+    });
+    it("reads and closes a match and season whose window was deleted", async () => {
+        clock.advance(4 * 7200);
+        const red = await armedColony();
+        const windowIds: string[] = [];
+        for (const offset of [10, 3600, 7200]) {
+            const created = await admin("POST", "/admin/event-windows", {
+                templateId: "gather-race",
+                startsAt: iso(offset),
+            });
+            windowIds.push(created.json().id);
+        }
+        const match = (
+            await admin("POST", "/admin/matches", {
+                formatId: "weekly",
+                groupIds: ["red", "blue"],
+                windowIds,
+            })
+        ).json();
+        const season = (
+            await admin("POST", "/admin/seasons", {
+                tiers: [["red", "blue"]],
+                promote: 0,
+                demote: 0,
+                matchIds: [match.id],
+                phases: [{ name: "ranked", startsAt: iso(0), endsAt: iso(10800), ranked: true }],
+            })
+        ).json();
+
+        // The last window is still upcoming, so an operator may delete it.
+        expect((await admin("DELETE", `/admin/event-windows/${windowIds[2]}`)).statusCode).toBe(
+            204
+        );
+
+        // A window that no longer exists scores nothing and is won by nobody.
+        const standings = await app.inject({
+            method: "GET",
+            url: `/matches/${match.id}`,
+            headers: red.headers,
+        });
+        expect(standings.statusCode).toBe(200);
+        expect(standings.json().windows[2]).toEqual({
+            windowId: windowIds[2],
+            victoryPoints: 3,
+            final: true,
+            points: { red: 0, blue: 0 },
+            winnerGroupId: null,
+        });
+        const read = await app.inject({
+            method: "GET",
+            url: `/seasons/${season.id}`,
+            headers: red.headers,
+        });
+        expect(read.statusCode).toBe(200);
+        expect((await admin("POST", `/admin/seasons/${season.id}/close`)).statusCode).toBe(200);
     });
 });
 

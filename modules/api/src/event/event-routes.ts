@@ -75,23 +75,30 @@ const CreateWindowRequest = z.object({
 
 const ScheduleParams = z.object({ scheduleId: z.uuid() });
 
+/** The most seconds a schedule's period or offsets may hold: they are stored as Postgres integers. */
+const MAX_SCHEDULE_SECONDS = 2_147_483_647;
+
+const ScheduleSeconds = z.number().int().max(MAX_SCHEDULE_SECONDS);
+
 const CreateScheduleRequest = z.object({
     templateId: z.string().min(1),
     anchorAt: z.iso.datetime({ offset: true }),
-    periodSeconds: z.number().int().positive(),
+    periodSeconds: ScheduleSeconds.positive(),
     slots: z.array(
         z.object({
-            offsetSeconds: z.number().int().nonnegative(),
+            offsetSeconds: ScheduleSeconds.nonnegative(),
             templateId: z.string().min(1).optional(),
-            durationSeconds: z.number().int().positive().optional(),
+            durationSeconds: ScheduleSeconds.positive().optional(),
             options: z.array(z.string().min(1)).optional(),
-            cutoffSeconds: z.number().int().nonnegative().optional(),
+            cutoffSeconds: ScheduleSeconds.nonnegative().optional(),
         })
     ),
     untilAt: z.iso.datetime({ offset: true }).optional(),
 });
 
-const SlotParams = ScheduleParams.extend({ offsetSeconds: z.coerce.number().int().nonnegative() });
+const SlotParams = ScheduleParams.extend({
+    offsetSeconds: z.coerce.number().int().nonnegative().max(MAX_SCHEDULE_SECONDS),
+});
 
 const ChooseSlotTemplateRequest = z.object({ templateId: z.string().min(1) });
 

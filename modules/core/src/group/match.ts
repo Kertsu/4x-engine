@@ -71,6 +71,12 @@ export function matchFormatOf(pack: ContentPack, formatId: string): MatchFormat 
 /** A window's group standings: frozen once it is finalised, live before. */
 export type GroupBoard = { final: boolean; entries: Standing[] };
 
+/**
+ * The board of a match window that no longer exists (deleted while upcoming, or past the end of
+ * a stopped schedule): nobody scores in it, so it is final and won by nobody.
+ */
+export const REMOVED_WINDOW_BOARD: GroupBoard = { final: true, entries: [] };
+
 /** One window of a match: each match group's points, and the winner once it is final. */
 export type MatchWindowStanding = {
     windowId: string;

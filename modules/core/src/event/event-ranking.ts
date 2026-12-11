@@ -2,10 +2,22 @@ import type { Colony } from "../colony/colony.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { addSeconds } from "../shared/time.js";
-import { creditRewards, templateOf, type EventWindow, type TierScope } from "./event.js";
+import {
+    creditRewards,
+    templateOf,
+    type AlliancePoints,
+    type EventWindow,
+    type TierScope,
+} from "./event.js";
 
 /** A colony's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };
+
+/**
+ * A standing with when it reached its points: the moment of its last scoring fact (for an
+ * alliance or group, the latest of its colonies'). Null for points saved before that was kept.
+ */
+export type TimedStanding = Standing & { reachedAt: Date | null };
 
 /** A standing with its place on the leaderboard, 1 first. */
 export type RankedStanding = Standing & { rank: number };
@@ -36,18 +48,27 @@ export function hasRankRewards(template: EventTemplate): boolean {
     return template.rankRewards.personal.length + template.rankRewards.alliance.length > 0;
 }
 
+/** Where a standing with no reached time sorts among those with one: after all of them. */
+const UNKNOWN_REACHED_TIME = Number.MAX_SAFE_INTEGER;
+
 /**
- * Ranks standings with points, most points first. Ties go to the lower id (colony, alliance or group id),
- * so every reader ranks the same standings the same way and no two share a rank.
+ * Ranks standings with points, most points first. Ties go to whoever reached its points first
+ * (a standing with no time after those with one), then to the lower id (colony, alliance or
+ * group id), so every reader ranks the same standings the same way and no two share a rank.
  */
-export function rankStandings(standings: Standing[]): RankedStanding[] {
+export function rankStandings(standings: TimedStanding[]): RankedStanding[] {
+    const reachedTime = (standing: TimedStanding) =>
+        standing.reachedAt?.getTime() ?? UNKNOWN_REACHED_TIME;
+
     return standings
         .filter((standing) => standing.points > 0)
         .toSorted(
             (left, right) =>
-                right.points - left.points || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+                right.points - left.points ||
+                reachedTime(left) - reachedTime(right) ||
+                (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
         )
-        .map((standing, index) => ({ ...standing, rank: index + 1 }));
+        .map(({ id, points }, index) => ({ id, points, rank: index + 1 }));
 }
 
 /** The reward for `rank`, or null when no range covers it. */
@@ -108,4 +129,25 @@ export function rewardRanking(
     });
 
     return { ...credited.colony, reports };
+}
+
+/**
+ * `others` with the frozen alliance totals of the windows in `results`: once a window is
+ * finalised, alliance tiers are claimed and delivered by its frozen ranking (an alliance it left
+ * out scored nothing), not by what colonies have saved since.
+ */
+export function withFrozenTotals(
+    others: AlliancePoints[],
+    results: EventResult[]
+): AlliancePoints[] {
+    return others.map((entry) => {
+        const result = results.find((candidate) => candidate.windowId === entry.window.id);
+        if (!result) {
+            return entry;
+        }
+
+        const standing = result.alliance.find((candidate) => candidate.id === entry.allianceId);
+
+        return { ...entry, points: standing?.points ?? 0, final: true };
+    });
 }

@@ -36,7 +36,10 @@ export type AllianceRepository = {
     membersAt(allianceIds: string[], at: Date): Promise<{ colonyId: string; allianceId: string }[]>;
     /** Every stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
-    /** Deletes stints that ended before `before`; returns how many. */
+    /**
+     * Deletes stints that ended before `before` and whose colony has settled since they ended;
+     * returns how many.
+     */
     pruneMemberships(before: Date): Promise<number>;
     /** Open role stints and those that ended after `cutoff`; optionally locks them for a claim. */
     roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<AllianceRoleStint[]>;
