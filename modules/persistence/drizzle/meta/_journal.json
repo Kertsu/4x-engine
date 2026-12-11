@@ -162,6 +162,13 @@
       "when": 1796957052075,
       "tag": "20261211024412_alliance_build_help",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796999848741,
+      "tag": "20261211143728_add_events",
+      "breakpoints": true
     }
   ]
 }

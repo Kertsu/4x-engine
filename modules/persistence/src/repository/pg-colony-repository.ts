@@ -5,8 +5,9 @@ import {
     type Colony,
     type ColonyPosition,
     type ColonyRepository,
+    type EventProgress,
 } from "@4x-engine/core";
-import { and, asc, eq, isNotNull, isNull, lt, min } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
@@ -153,16 +154,104 @@ export class PgColonyRepository implements ColonyRepository {
                 )
             );
 
+        const memberships = await this.db
+            .select({
+                colonyId: schema.allianceMemberships.colonyId,
+                allianceId: schema.allianceMemberships.allianceId,
+                joinedAt: schema.allianceMemberships.joinedAt,
+                leftAt: schema.allianceMemberships.leftAt,
+            })
+            .from(schema.allianceMemberships)
+            .where(eq(schema.allianceMemberships.colonyId, row.id));
+
         return {
             ...fromColonyRow(row),
             ...fromJobRows(jobs),
             marches: marches.map(fromMarchRow),
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
-            // Event progress and memberships are not stored yet.
-            events: [],
-            memberships: [],
+            events: await this.loadEvents(row.id, row.resourcesAt),
+            memberships,
         };
+    }
+
+    /**
+     * Windows that can still change for the colony: those ending after its last settle (facts
+     * from then on may score), and those it has points in that are not delivered yet.
+     */
+    private async loadEvents(colonyId: string, resourcesAt: Date): Promise<EventProgress[]> {
+        const { eventWindows: windows, eventProgress: progress } = schema;
+        const rows = await this.db
+            .select({ window: windows, points: progress.points, delivered: progress.delivered })
+            .from(windows)
+            .leftJoin(
+                progress,
+                and(eq(progress.windowId, windows.id), eq(progress.colonyId, colonyId))
+            )
+            .where(or(gt(windows.endsAt, resourcesAt), eq(progress.delivered, false)))
+            .orderBy(asc(windows.startsAt), asc(windows.id));
+        if (rows.length === 0) {
+            return [];
+        }
+
+        const claims = await this.db
+            .select()
+            .from(schema.eventClaims)
+            .where(
+                and(
+                    eq(schema.eventClaims.colonyId, colonyId),
+                    inArray(
+                        schema.eventClaims.windowId,
+                        rows.map((row) => row.window.id)
+                    )
+                )
+            )
+            .orderBy(asc(schema.eventClaims.tier));
+
+        return rows.map((row) => ({
+            window: row.window,
+            points: row.points ?? 0,
+            claimedTiers: claims
+                .filter((claim) => claim.windowId === row.window.id)
+                .map((claim) => claim.tier),
+            delivered: row.delivered ?? false,
+        }));
+    }
+
+    /** Upserts progress where the colony scored or claimed; claims are only ever added. */
+    private async saveEvents(colony: Colony) {
+        for (const progress of colony.events) {
+            if (progress.points === 0 && progress.claimedTiers.length === 0) {
+                continue;
+            }
+
+            const windowId = progress.window.id;
+            await this.db
+                .insert(schema.eventProgress)
+                .values({
+                    colonyId: colony.id,
+                    windowId,
+                    points: progress.points,
+                    delivered: progress.delivered,
+                })
+                .onConflictDoUpdate({
+                    target: [schema.eventProgress.colonyId, schema.eventProgress.windowId],
+                    set: { points: progress.points, delivered: progress.delivered },
+                });
+
+            if (progress.claimedTiers.length > 0) {
+                await this.db
+                    .insert(schema.eventClaims)
+                    .values(
+                        progress.claimedTiers.map((tier) => ({
+                            colonyId: colony.id,
+                            windowId,
+                            tier,
+                        }))
+                    )
+                    .onConflictDoNothing();
+            }
+        }
     }
 
     private async saveChildren(colony: Colony) {
@@ -170,6 +259,7 @@ export class PgColonyRepository implements ColonyRepository {
         await this.saveMarches(colony);
         await this.saveReports(colony);
         await this.saveJobs(colony);
+        await this.saveEvents(colony);
     }
 
     /** Stores the result of each attack this colony's settle has landed; set once, never changed. */

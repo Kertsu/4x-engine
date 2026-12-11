@@ -1,6 +1,7 @@
 import type { AllianceRewardClaims, BuildHelp, CombatModifier, MarchResult } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
+    bigint,
     boolean,
     doublePrecision,
     index,
@@ -288,4 +289,60 @@ export const allianceMemberships = pgTable(
             .where(sql`${t.leftAt} is null`),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
     ]
+);
+
+/**
+ * The event schedule: one row per one-off window of a pack template. Deleted only while upcoming,
+ * so no colony has progress in a deleted window.
+ */
+export const eventWindows = pgTable(
+    "event_windows",
+    {
+        id: uuid("id").primaryKey(),
+        templateId: text("template_id").notNull(),
+        startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
+        endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [index("event_windows_ends_at_idx").on(t.endsAt)]
+);
+
+/**
+ * A colony's points in a window, counted at settle (arrival rows that scored them may be pruned
+ * since). `delivered` is set once the colony's unclaimed tiers were credited after the claim
+ * period. Only windows where the colony scored or claimed have a row.
+ */
+export const eventProgress = pgTable(
+    "event_progress",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        windowId: uuid("window_id")
+            .notNull()
+            .references(() => eventWindows.id),
+        points: bigint("points", { mode: "number" }).notNull(),
+        delivered: boolean("delivered").notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.colonyId, t.windowId] }),
+        index("event_progress_undelivered_idx")
+            .on(t.colonyId)
+            .where(sql`${t.delivered} = false`),
+    ]
+);
+
+/** Tiers a colony has, claimed or delivered: each at most once per window. */
+export const eventClaims = pgTable(
+    "event_claims",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        windowId: uuid("window_id")
+            .notNull()
+            .references(() => eventWindows.id),
+        tier: integer("tier").notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.tier] })]
 );
