@@ -4,6 +4,7 @@ import { addCapped } from "../colony/economy.js";
 import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordFact } from "../event/event.js";
+import type { Fact, FactKind } from "../event/fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { groupAt } from "../group/group.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
@@ -17,7 +18,8 @@ import type { Completion } from "./completion.js";
 
 /**
  * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
- * resolving it once and storing it equals resolving it on read.
+ * resolving it once and storing it equals resolving it on read. A win records a `spawn.defeated`
+ * fact at the arrival, with the level the march set out against.
  */
 export function marchArrives(
     pack: ContentPack,
@@ -29,8 +31,48 @@ export function marchArrives(
     const result = replaySpawn(pack, march.spawnId!, spawnArrivals, march.arrivesAt).results.get(
         march.id
     )!;
+    const arrived = replaceMarch(colony, { ...march, result });
 
-    return replaceMarch(colony, { ...march, result });
+    if (!isWin(result) || march.level === null) {
+        return arrived;
+    }
+    return recordWin(pack, arrived, march, "spawn.defeated", { level: march.level });
+}
+
+/**
+ * An attack on another colony has landed, with the result its defender's side worked out. A win
+ * records an `attack.won` fact at the landing.
+ */
+export function attackLanded(
+    pack: ContentPack,
+    colony: Colony,
+    marchId: string,
+    result: MarchResult
+): Colony {
+    const march = getMarch(colony, marchId);
+    const landed = replaceMarch(colony, { ...march, result });
+
+    if (!isWin(result)) {
+        return landed;
+    }
+    return recordWin(pack, landed, march, "attack.won", {});
+}
+
+/** Records a fight the march won, at its arrival, with the colony's alliance and group then. */
+function recordWin(
+    pack: ContentPack,
+    colony: Colony,
+    march: March,
+    kind: FactKind,
+    attributes: Fact["attributes"]
+): Colony {
+    return recordFact(pack, colony, {
+        kind,
+        occurredAt: march.arrivesAt,
+        allianceId: allianceAt(colony.memberships, colony.id, march.arrivesAt),
+        groupId: groupAt(colony.groups, march.arrivesAt),
+        attributes,
+    });
 }
 
 /**
