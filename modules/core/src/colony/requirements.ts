@@ -13,16 +13,22 @@ export function requireLevels(
     colony: Pick<Colony, "buildings" | "research">,
     requirements: Requirement[]
 ) {
-    for (const requirement of requirements) {
-        const [kind, id, currentLevel] =
-            "buildingId" in requirement
-                ? ["building", requirement.buildingId, colony.buildings[requirement.buildingId]]
-                : ["research", requirement.researchId, colony.research[requirement.researchId]];
-
-        if ((currentLevel ?? 0) < requirement.level) {
-            throw ColonyErrors.PREREQUISITE_NOT_MET(
-                `requires ${kind} ${id} level ${requirement.level}`
-            );
-        }
+    const [unmet] = unmetRequirements(colony, requirements);
+    if (unmet) {
+        const [kind, id] =
+            "buildingId" in unmet ? ["building", unmet.buildingId] : ["research", unmet.researchId];
+        throw ColonyErrors.PREREQUISITE_NOT_MET(`requires ${kind} ${id} level ${unmet.level}`);
     }
+}
+
+/** The requirements in `requirements` whose building or research level isn't reached yet. */
+export function unmetRequirements(
+    colony: Pick<Colony, "buildings" | "research">,
+    requirements: Requirement[]
+): Requirement[] {
+    return requirements.filter((requirement) =>
+        "buildingId" in requirement
+            ? (colony.buildings[requirement.buildingId] ?? 0) < requirement.level
+            : (colony.research[requirement.researchId] ?? 0) < requirement.level
+    );
 }

@@ -12,6 +12,7 @@ export {
     CombatModifierSchema,
     EncounterDefSchema,
     EncounterLevelSchema,
+    EventTemplateSchema,
     GrantsSchema,
     ItemDefSchema,
     ItemEffectSchema,
@@ -42,6 +43,11 @@ export * from "./colony/grants.js";
 export * from "./colony/inventory.js";
 export * from "./colony/modifiers.js";
 export * from "./colony/requirements.js";
+
+export * from "./event/fact.js";
+export * from "./event/event.js";
+export * from "./event/event-errors.js";
+export * from "./event/event-repository.js";
 
 export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";

@@ -1,6 +1,5 @@
 # Architecture
 
-
 A pnpm workspace. Each module is a package, so an import that breaks the dependency graph fails the build.
 
 | Module                   | Responsibility                                                                                                                                                  |
@@ -26,4 +25,3 @@ The graph is acyclic.
 ```
 
 `core` declares interfaces (repositories, clock). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.
-

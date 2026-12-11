@@ -1,4 +1,5 @@
 import type { Services } from "@4x-engine/application";
+import { CommonErrors } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
@@ -7,6 +8,7 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerColonyRoutes } from "./colony/colony-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
+import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -15,6 +17,7 @@ import { registerMapRoutes } from "./map/map-routes.js";
 import { registerMarchRoutes } from "./march/march-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
+import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
 
 export type ApiOptions = {
@@ -26,6 +29,11 @@ export type ApiOptions = {
     maintenanceToken?: string;
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
+    /**
+     * Enables the `/admin/event-windows` routes for callers that send it as a bearer token.
+     * Without it they don't exist.
+     */
+    adminToken?: string;
 };
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
@@ -43,6 +51,16 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBuildHelpRoutes(context);
     registerMapRoutes(context);
+    registerEventRoutes(context);
+
+    const { adminToken } = options;
+    if (adminToken) {
+        registerEventAdminRoutes(context, (authorization) => {
+            if (!safeEquals(`Bearer ${adminToken}`, authorization ?? "")) {
+                throw CommonErrors.UNAUTHORIZED();
+            }
+        });
+    }
 
     if (options.maintenanceToken) {
         registerMaintenanceRoutes(context, {

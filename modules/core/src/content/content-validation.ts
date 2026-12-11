@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import type { AllianceReward } from "./content-pack.js";
+import { FACT_KINDS } from "../event/fact.js";
+import type { AllianceReward, EventTemplate } from "./content-pack.js";
 import type {
     BuildingDefSchema,
     ColonySettingsSchema,
@@ -25,6 +26,7 @@ export type UncheckedPack = {
     items: z.infer<typeof ItemDefSchema>[];
     roles: z.infer<typeof RoleDefSchema>[];
     map: z.infer<typeof MapDefSchema>;
+    events: EventTemplate[];
     colony: z.infer<typeof ColonySettingsSchema>;
 };
 
@@ -74,6 +76,76 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
     validateAllianceRanks(pack, known, report);
+    validateEvents(pack, known, report);
+}
+
+/**
+ * Template ids are unique; rules name a known fact kind and filter or count only by its
+ * attributes, with values of the attribute's type; requires and rewards name known ids; tier
+ * points rise.
+ */
+function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const templateIds = new Set<string>();
+
+    pack.events.forEach((template, templateIndex) => {
+        const path = ["events", templateIndex];
+        trackId(templateIds, template.id, "event", path, report);
+
+        template.requires.forEach((requirement, requirementIndex) => {
+            const [kind, ids, requiredId] =
+                "buildingId" in requirement
+                    ? ["building", known.buildings, requirement.buildingId]
+                    : ["research", known.research, requirement.researchId];
+            if (!ids.has(requiredId)) {
+                report([...path, "requires", requirementIndex], `unknown ${kind} "${requiredId}"`);
+            }
+        });
+
+        template.rules.forEach((rule, ruleIndex) =>
+            validateEventRule(rule, [...path, "rules", ruleIndex], report)
+        );
+
+        template.tiers.forEach((tier, tierIndex) => {
+            const tierPath = [...path, "tiers", tierIndex];
+            if (tierIndex > 0 && tier.points <= template.tiers[tierIndex - 1].points) {
+                report([...tierPath, "points"], "tier points must rise");
+            }
+            validateReward(tier.reward, known, [...tierPath, "reward"], report);
+        });
+    });
+}
+
+function validateEventRule(
+    rule: EventTemplate["rules"][number],
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const kinds: Record<string, Record<string, string>> = FACT_KINDS;
+    const attributes = Object.hasOwn(kinds, rule.on) ? kinds[rule.on] : undefined;
+    if (!attributes) {
+        report([...path, "on"], `unknown fact kind "${rule.on}"`);
+        return;
+    }
+
+    for (const [key, filter] of Object.entries(rule.where)) {
+        const type = attributes[key];
+        if (!type) {
+            report([...path, "where", key], `"${key}" is not an attribute of ${rule.on}`);
+            continue;
+        }
+
+        const values = Array.isArray(filter) ? filter : [filter];
+        const fits = values.every((value) =>
+            typeof value === "object" ? type === "number" : typeof value === type
+        );
+        if (!fits) {
+            report([...path, "where", key], `${key} is a ${type}`);
+        }
+    }
+
+    if (typeof rule.points === "object" && attributes[rule.points.per] !== "number") {
+        report([...path, "points", "per"], "per must name a number attribute");
+    }
 }
 
 /** Rank and title ids are unique, a rank lists each permission once, and minRank is a rank. */
@@ -87,7 +159,7 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
         if (new Set(rank.permissions).size !== rank.permissions.length) {
             report([...path, "permissions"], "a permission is listed twice");
         }
-        validateAllianceReward(rank.reward, known, [...path, "reward"], report);
+        validateReward(rank.reward, known, [...path, "reward"], report);
     });
     pack.colony.allianceTitles.forEach((title, index) => {
         const path = ["colony", "allianceTitles", index];
@@ -95,7 +167,7 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
         if (title.minRank !== undefined && !rankIds.has(title.minRank)) {
             report([...path, "minRank"], `unknown alliance rank "${title.minRank}"`);
         }
-        validateAllianceReward(title.reward, known, [...path, "reward"], report);
+        validateReward(title.reward, known, [...path, "reward"], report);
     });
 
     if (
@@ -106,8 +178,8 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
     }
 }
 
-function validateAllianceReward(
-    reward: AllianceReward | undefined,
+function validateReward(
+    reward: Pick<AllianceReward, "resources" | "items"> | undefined,
     known: KnownIds,
     path: IssuePath,
     report: ReportIssue

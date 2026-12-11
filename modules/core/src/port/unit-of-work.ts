@@ -4,6 +4,7 @@ import type { AllianceBuildHelpRepository } from "../alliance-build-help/allianc
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
 import type { ColonyRepository } from "../colony/colony-repository.js";
+import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 
@@ -16,6 +17,7 @@ export type Repositories = {
     alliances: AllianceRepository;
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
+    events: EventRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;

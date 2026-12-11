@@ -21,6 +21,7 @@ import {
     DEFAULT_HEAL,
     DEFAULT_MAP,
     EncounterDefSchema,
+    EventTemplateSchema,
     id,
     ItemDefSchema,
     MapDefSchema,
@@ -52,6 +53,7 @@ export const ContentPackSchema = z
             allianceTitles: [],
         }),
         map: MapDefSchema.default(DEFAULT_MAP),
+        events: z.array(EventTemplateSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -85,6 +87,9 @@ export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
 export type NodeDef = z.infer<typeof NodeDefSchema>;
 export type MapDef = z.infer<typeof MapDefSchema>;
+export type EventTemplate = z.infer<typeof EventTemplateSchema>;
+export type EventRule = EventTemplate["rules"][number];
+export type EventTier = EventTemplate["tiers"][number];
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */
@@ -107,6 +112,8 @@ export type ContentPackFiles = {
     roles?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
+    /** Optional: a pack without events.json has no event templates. */
+    events?: unknown;
 };
 
 /**
