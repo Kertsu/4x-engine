@@ -1,6 +1,8 @@
 import type { AllianceRewardClaims, AllianceRoleStint } from "./alliance-rewards.js";
 import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
+export type CurrentMembership = { id: string; allianceId: string };
+
 /**
  * Alliances, their membership history and the requests to join them. A colony is a member of at
  * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
@@ -14,6 +16,8 @@ export type AllianceRepository = {
     findByIdForUpdate(id: string): Promise<Alliance | null>;
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
+    /** Reads the current stint under a shared alliance lock, blocking membership changes. */
+    lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null>;
     /**
      * Saves the leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one. Same failure as insert.

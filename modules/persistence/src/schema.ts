@@ -1,4 +1,4 @@
-import type { AllianceRewardClaims, CombatModifier, MarchResult } from "@4x-engine/core";
+import type { AllianceRewardClaims, BuildHelp, CombatModifier, MarchResult } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
     boolean,
@@ -186,6 +186,7 @@ export const queueJobs = pgTable(
         amount: integer("amount").notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
 );

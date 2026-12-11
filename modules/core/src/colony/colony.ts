@@ -1,3 +1,4 @@
+import type { BuildHelp } from "../alliance-build-help/alliance-build-help.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
@@ -16,6 +17,7 @@ export type TimedJob = {
 export type BuildJob = TimedJob & {
     buildingId: string;
     targetLevel: number;
+    help?: BuildHelp;
 };
 
 /** Trains `count` units at once; they all arrive at endsAt. */

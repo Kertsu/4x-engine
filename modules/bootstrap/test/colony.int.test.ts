@@ -1,3 +1,6 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type {
@@ -55,8 +58,8 @@ afterAll(async () => {
     await container?.stop();
 });
 
-async function signUp() {
-    const res = await app.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } });
+async function signUp(api = app) {
+    const res = await api.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } });
     expect(res.statusCode).toBe(201);
     return { authorization: `Bearer ${res.json().token}` };
 }
@@ -888,11 +891,11 @@ describe("colony flow against Postgres", () => {
 const COOLDOWN_SECONDS = 172_800;
 
 /** A new colony with helpers to call its alliance routes. */
-async function member() {
-    const headers = await signUp();
-    const id: string = (await app.inject({ method: "POST", url: "/colonies", headers })).json().id;
+async function member(api = app) {
+    const headers = await signUp(api);
+    const id: string = (await api.inject({ method: "POST", url: "/colonies", headers })).json().id;
     const post = (path: string, payload?: object) =>
-        app.inject({
+        api.inject({
             method: "POST",
             url: `/colonies/${id}/alliance${path}`,
             headers,
@@ -1453,5 +1456,248 @@ describe("alliance announcements against Postgres", () => {
             announcements: [otherPost.json()],
             next: null,
         });
+    });
+});
+
+describe("alliance build help against Postgres", () => {
+    let enabled: FastifyInstance;
+    const buildTarget = { buildingId: "alpha-producer", targetLevel: 2 };
+    type Player = Awaited<ReturnType<typeof member>>;
+
+    beforeAll(async () => {
+        const directory = await mkdtemp(joinPath(tmpdir(), "build-help-pack-"));
+        try {
+            await cp(
+                fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
+                directory,
+                {
+                    recursive: true,
+                }
+            );
+            const settingsPath = joinPath(directory, "colony.json");
+            const settings = JSON.parse(await readFile(settingsPath, "utf8"));
+            await writeFile(
+                settingsPath,
+                JSON.stringify({
+                    ...settings,
+                    allianceCooldownSeconds: undefined,
+                    allianceBuildHelp: { secondsPerHelp: 30, maxHelpers: 1 },
+                })
+            );
+            enabled = await createApp({
+                databaseUrl,
+                contentPackDir: directory,
+                authSecret: "test",
+                clock,
+            });
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
+
+    afterAll(async () => enabled?.close());
+
+    async function foundAlliance(leader: Player): Promise<string> {
+        const response = await leader.post("", { name: "Builders" });
+        expect(response.statusCode).toBe(201);
+        return response.json().id;
+    }
+
+    async function admit(leader: Player, applicant: Player, allianceId: string) {
+        expect((await applicant.post("/request", { allianceId })).statusCode).toBe(200);
+        expect((await leader.post("/approve", { colonyId: applicant.id })).statusCode).toBe(200);
+    }
+
+    const list = (player: Player, api = enabled) =>
+        api.inject({
+            method: "GET",
+            url: `/colonies/${player.id}/alliance/build-help`,
+            headers: player.headers,
+        });
+    const read = (player: Player, api = enabled) =>
+        api.inject({
+            method: "GET",
+            url: `/colonies/${player.id}`,
+            headers: player.headers,
+        });
+    const build = (player: Player, buildingId = buildTarget.buildingId, api = enabled) =>
+        api.inject({
+            method: "POST",
+            url: `/colonies/${player.id}/builds`,
+            headers: player.headers,
+            payload: { buildingId },
+        });
+    const help = (player: Player, requestId: string) =>
+        player.post(`/build-help/${requestId}/help`);
+
+    async function startRequest(player: Player) {
+        const started = await build(player);
+        expect(started.statusCode).toBe(201);
+        const requested = await player.post("/build-help", buildTarget);
+        expect(requested.statusCode).toBe(201);
+        expect(requested.json()).toMatchObject({
+            ...buildTarget,
+            colonyId: player.id,
+            endsAt: started.json().buildQueue[0].endsAt,
+            helpCount: 0,
+            helpedByYou: false,
+        });
+        return requested.json<{ id: string; endsAt: string }>();
+    }
+
+    it("shows the request to another member and accepts only one concurrent help from them", async () => {
+        const owner = await member(enabled);
+        const helper = await member(enabled);
+        const allianceId = await foundAlliance(owner);
+        const request = await startRequest(owner);
+
+        expect((await list(helper)).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await help(helper, request.id)).json().error).toBe("NOT_IN_ALLIANCE");
+        expect((await helper.post("/build-help", buildTarget)).json().error).toBe(
+            "NOT_IN_ALLIANCE"
+        );
+        expect((await list({ ...owner, headers: {} })).statusCode).toBe(401);
+        expect((await list({ ...owner, headers: helper.headers })).statusCode).toBe(404);
+        await admit(owner, helper, allianceId);
+
+        expect((await list(helper)).json()).toEqual({
+            maxHelpers: 1,
+            requests: [
+                {
+                    ...request,
+                    ...buildTarget,
+                    colonyId: owner.id,
+                    helpCount: 0,
+                    helpedByYou: false,
+                },
+            ],
+        });
+        expect((await help(owner, request.id)).json().error).toBe("BUILD_HELP_SELF");
+        const helpWithUppercaseIds = (player: Player) =>
+            enabled.inject({
+                method: "POST",
+                headers: player.headers,
+                url: `/colonies/${player.id.toUpperCase()}/alliance/build-help/${request.id.toUpperCase()}/help`,
+            });
+        expect((await helpWithUppercaseIds(owner)).json().error).toBe("BUILD_HELP_SELF");
+        expect((await owner.post("/build-help", buildTarget)).json().error).toBe(
+            "BUILD_HELP_ALREADY_REQUESTED"
+        );
+        expect(
+            (await owner.post("/build-help", { ...buildTarget, targetLevel: 3 })).json().error
+        ).toBe("UNKNOWN_ACTIVE_UPGRADE");
+
+        const responses = await Promise.all([
+            help(helper, request.id),
+            helpWithUppercaseIds(helper),
+        ]);
+        expect(
+            responses.map((response) => response.statusCode).toSorted((left, right) => left - right)
+        ).toEqual([204, 409]);
+        expect(responses.find((response) => response.statusCode === 409)?.json().error).toBe(
+            "BUILD_HELP_ALREADY_GIVEN"
+        );
+        const shortenedEnd = new Date(Date.parse(request.endsAt) - 30_000).toISOString();
+        expect((await read(owner)).json().buildQueue).toMatchObject([{ endsAt: shortenedEnd }]);
+        expect((await list(helper)).json().requests).toMatchObject([
+            { endsAt: shortenedEnd, helpCount: 1, helpedByYou: true },
+        ]);
+
+        clock.advance(30);
+        expect((await list(helper)).json().requests).toEqual([]);
+        expect((await read(owner)).json().buildings[buildTarget.buildingId]).toBe(2);
+        expect((await help(helper, request.id)).json().error).toBe("UNKNOWN_BUILD_HELP_REQUEST");
+        expect((await build(owner, "hospital")).statusCode).toBe(201);
+        expect((await help(helper, request.id)).statusCode).toBe(404);
+        expect((await read(owner)).json().buildQueue[0].endsAt).toBe(
+            new Date(clock.t + 60_000).toISOString()
+        );
+    });
+
+    it("enforces the cap atomically across different helpers", async () => {
+        const owner = await member(enabled);
+        const first = await member(enabled);
+        const second = await member(enabled);
+        const allianceId = await foundAlliance(owner);
+        await admit(owner, first, allianceId);
+        await admit(owner, second, allianceId);
+        const request = await startRequest(owner);
+
+        const responses = await Promise.all([help(first, request.id), help(second, request.id)]);
+        expect(
+            responses.map((response) => response.statusCode).toSorted((left, right) => left - right)
+        ).toEqual([204, 409]);
+        expect(responses.find((response) => response.statusCode === 409)?.json().error).toBe(
+            "BUILD_HELP_LIMIT_REACHED"
+        );
+        expect((await list(owner)).json().requests).toMatchObject([
+            {
+                id: request.id,
+                helpCount: 1,
+                endsAt: new Date(Date.parse(request.endsAt) - 30_000).toISOString(),
+            },
+        ]);
+    });
+
+    it("invalidates requests on leave and disband and never revives them on rejoin", async () => {
+        const leader = await member(enabled);
+        const owner = await member(enabled);
+        const helper = await member(enabled);
+        const allianceId = await foundAlliance(leader);
+        await admit(leader, owner, allianceId);
+        await admit(leader, helper, allianceId);
+        const request = await startRequest(owner);
+        expect((await help(helper, request.id)).statusCode).toBe(204);
+
+        expect((await helper.post("/leave")).statusCode).toBe(200);
+        expect((await help(helper, request.id)).json().error).toBe("NOT_IN_ALLIANCE");
+        await foundAlliance(helper);
+        expect((await list(helper)).json().requests).toEqual([]);
+        expect((await help(helper, request.id)).json().error).toBe("UNKNOWN_BUILD_HELP_REQUEST");
+
+        expect((await owner.post("/leave")).statusCode).toBe(200);
+        expect((await list(leader)).json().requests).toEqual([]);
+        await admit(leader, owner, allianceId);
+        expect((await list(leader)).json().requests).toEqual([]);
+        expect((await help(leader, request.id)).json().error).toBe("UNKNOWN_BUILD_HELP_REQUEST");
+        const renewed = await owner.post("/build-help", buildTarget);
+        expect(renewed.statusCode).toBe(201);
+        expect(renewed.json().id).not.toBe(request.id);
+        expect(renewed.json().helpCount).toBe(1);
+        expect((await help(leader, renewed.json().id)).json().error).toBe(
+            "BUILD_HELP_LIMIT_REACHED"
+        );
+
+        expect((await leader.post("/disband")).statusCode).toBe(200);
+        const newAllianceId = await foundAlliance(owner);
+        await admit(owner, leader, newAllianceId);
+        expect((await list(leader)).json().requests).toEqual([]);
+        expect((await help(leader, renewed.json().id)).json().error).toBe(
+            "UNKNOWN_BUILD_HELP_REQUEST"
+        );
+    });
+
+    it("leaves ordinary builds and alliances unchanged when the pack opts out", async () => {
+        const owner = await member();
+        const allianceId = await foundAlliance(owner);
+        const helper = await member();
+        await admit(owner, helper, allianceId);
+        expect((await build(owner, buildTarget.buildingId, app)).statusCode).toBe(201);
+
+        const responses = await Promise.all([
+            list(helper, app),
+            owner.post("/build-help", buildTarget),
+            help(helper, allianceId),
+        ]);
+        for (const response of responses) {
+            expect(response.statusCode).toBe(404);
+            expect(response.json().error).toBe("ALLIANCE_BUILD_HELP_DISABLED");
+        }
+        expect((await read(owner, app)).json().buildQueue).toMatchObject([
+            {
+                ...buildTarget,
+                endsAt: new Date(clock.t + 60_000).toISOString(),
+            },
+        ]);
     });
 });

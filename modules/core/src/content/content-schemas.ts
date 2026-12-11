@@ -178,6 +178,12 @@ export const ColonySettingsSchema = z.object({
     allianceTitles: z.array(AllianceTitleSchema).default([]),
     /** How long a completed rank or title reward remains claimable. Required for rewarded seats. */
     allianceRewardExpirySeconds: z.number().int().positive().optional(),
+    allianceBuildHelp: z
+        .strictObject({
+            secondsPerHelp: z.number().int().positive(),
+            maxHelpers: z.number().int().positive(),
+        })
+        .optional(),
 });
 
 export const BuildingDefSchema = z.object({
