@@ -19,6 +19,7 @@ import {
     scoreFact,
     settle,
     startGather,
+    startAttack,
     startMarch,
     type Colony,
     type EventRule,
@@ -605,7 +606,10 @@ describe("combat facts", () => {
             {
                 id: "hunt",
                 durationSeconds: 60,
-                rules: [{ on: "spawn.defeated", points: { per: "level", points: 10 } }],
+                rules: [
+                    { on: "spawn.defeated", points: { per: "level", points: 10 } },
+                    { on: "attack.won", points: 7 },
+                ],
             },
         ],
     });
@@ -632,5 +636,40 @@ describe("combat facts", () => {
             window("all", "hunt", at(0), at(1000))
         );
         expect(settle(hunt, lost, at(1000)).events[0].points).toBe(0);
+    });
+
+    it("records attack.won when the attacker wins, at the landing, from the result it is given", () => {
+        const defender = {
+            ...foundColony(hunt, { id: "b", accountId: "b" }, t0),
+            position: { x: 6, y: 10 },
+        };
+        const sent = withWindows(
+            startAttack(
+                hunt,
+                colony({ "unit-a": 5 }),
+                { id: "m1", target: defender },
+                { "unit-a": 5 },
+                t0
+            ),
+            window("all", "hunt", at(0), at(1000))
+        );
+        const settled = (winner: "attacker" | "defender") =>
+            settle(hunt, sent, at(1000), {
+                attackResults: new Map([
+                    [
+                        "m1",
+                        {
+                            outcome: "fought",
+                            winner,
+                            rounds: 1,
+                            attackerLosses: {},
+                            defenderLosses: {},
+                            loot: {},
+                        },
+                    ],
+                ]),
+            }).events[0].points;
+        expect(settled("attacker")).toBe(7);
+        expect(settled("defender")).toBe(0);
     });
 });
