@@ -1,6 +1,7 @@
 import type { BuildJob, Colony } from "../colony/colony.js";
 import { speedUpQueuedJob } from "../colony/queue-speedup.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { currentResearchLevels } from "../research/research.js";
 import { AllianceBuildHelpErrors } from "./alliance-build-help-errors.js";
 
 export type BuildHelp = {
@@ -77,6 +78,10 @@ export function helpBuildUpgrade(
         throw AllianceBuildHelpErrors.BUILD_HELP_LIMIT_REACHED();
     }
 
+    const reductionSeconds = currentResearchLevels(pack, settled.research).reduce(
+        (seconds, level) => seconds + (level.buildHelpBonusSeconds ?? 0),
+        secondsPerHelp
+    );
     const help = { ...job.help, helperColonyIds: [...job.help.helperColonyIds, helperColonyId] };
     return speedUpQueuedJob(
         pack,
@@ -84,7 +89,7 @@ export function helpBuildUpgrade(
         "buildQueue",
         index,
         { ...job, help },
-        secondsPerHelp,
+        reductionSeconds,
         now
     );
 }
