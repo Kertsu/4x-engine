@@ -8,6 +8,8 @@ export type AppConfig = {
     logger?: boolean;
     /** Enables `POST /maintenance/prune` with this bearer token. */
     maintenanceToken?: string;
+    /** Enables the `/admin/event-windows` routes with this bearer token. */
+    adminToken?: string;
     /** If set, the server prunes arrival rows itself this often. */
     pruneIntervalMs?: number;
     /** Kept this long past the point they are unneeded; default 24 h. */
