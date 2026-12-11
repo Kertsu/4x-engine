@@ -1,5 +1,6 @@
 import type {
     AlliancePoints,
+    EventScope,
     EventRepository,
     EventResult,
     EventSchedule,
@@ -11,6 +12,10 @@ import { and, asc, eq, gt, inArray, ne, sql, sum } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
+
+/** Standings from rows whose points are a SQL sum. */
+const summed = (rows: { id: string; points: string | null }[]): Standing[] =>
+    rows.map((row) => ({ id: row.id, points: Number(row.points) }));
 
 /** Event windows and schedules; colony progress is stored by PgColonyRepository. */
 export class PgEventRepository implements EventRepository {
@@ -175,8 +180,12 @@ export class PgEventRepository implements EventRepository {
         }));
     }
 
-    async standings(windowId: string): Promise<{ personal: Standing[]; alliance: Standing[] }> {
-        const { eventProgress: progress, eventAlliancePoints: given } = schema;
+    async standings(windowId: string): Promise<Record<EventScope, Standing[]>> {
+        const {
+            eventProgress: progress,
+            eventAlliancePoints: given,
+            eventGroupPoints: givenToGroups,
+        } = schema;
 
         const personal = await this.db
             .select({ id: progress.colonyId, points: progress.points })
@@ -187,11 +196,13 @@ export class PgEventRepository implements EventRepository {
             .from(given)
             .where(eq(given.windowId, windowId))
             .groupBy(given.allianceId);
+        const group = await this.db
+            .select({ id: givenToGroups.groupId, points: sum(givenToGroups.points) })
+            .from(givenToGroups)
+            .where(eq(givenToGroups.windowId, windowId))
+            .groupBy(givenToGroups.groupId);
 
-        return {
-            personal,
-            alliance: alliance.map((row) => ({ id: row.id, points: Number(row.points) })),
-        };
+        return { personal, alliance: summed(alliance), group: summed(group) };
     }
 
     async findResult(windowId: string): Promise<EventResult | null> {
@@ -200,7 +211,7 @@ export class PgEventRepository implements EventRepository {
             .from(schema.eventResults)
             .where(eq(schema.eventResults.windowId, windowId));
 
-        return row ? { ...row, group: [] } : null;
+        return row ?? null;
     }
 
     async insertResult(result: EventResult): Promise<boolean> {

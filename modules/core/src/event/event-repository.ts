@@ -1,6 +1,6 @@
 import type { EventResult, Standing } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
-import type { AlliancePoints, EventWindow } from "./event.js";
+import type { AlliancePoints, EventScope, EventWindow } from "./event.js";
 
 /** The event schedule. A colony's progress is loaded and saved with the colony. */
 export type EventRepository = {
@@ -30,10 +30,10 @@ export type EventRepository = {
         exceptColonyId: string
     ): Promise<AlliancePoints[]>;
     /**
-     * Every colony's and every alliance's saved points in the window: provisional until each
+     * Every colony's, alliance's and group's saved points in the window: provisional until each
      * colony has settled past its end.
      */
-    standings(windowId: string): Promise<{ personal: Standing[]; alliance: Standing[] }>;
+    standings(windowId: string): Promise<Record<EventScope, Standing[]>>;
     findResult(windowId: string): Promise<EventResult | null>;
     /**
      * Saves the window's result unless it has one; returns whether this call saved it. Of several
