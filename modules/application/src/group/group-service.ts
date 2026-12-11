@@ -9,8 +9,10 @@ import {
     GroupErrors,
     matchStandings,
     seasonStandings,
+    REMOVED_WINDOW_BOARD,
     type Clock,
     type ContentPack,
+    type GroupBoard,
     type Match,
     type MatchRequest,
     type MatchWindowStanding,
@@ -114,14 +116,18 @@ export class GroupService {
 
     /**
      * The match's standings. Reads each window's group leaderboard, which finalises a window that
-     * is due. Throws `UNKNOWN_MATCH` for an unknown match.
+     * is due; a window that no longer exists has an empty, final board. Throws `UNKNOWN_MATCH`
+     * for an unknown match.
      */
     async matchStandings(matchId: string): Promise<MatchStandingsView> {
         const match = await this.getMatch(matchId);
+        const windows = await this.events.findWindows(match.windowIds);
 
-        const boards = [];
-        for (const windowId of match.windowIds) {
-            boards.push(await this.events.leaderboard(windowId, "group"));
+        const boards: GroupBoard[] = [];
+        for (const window of windows) {
+            boards.push(
+                window ? await this.events.leaderboard(window.id, "group") : REMOVED_WINDOW_BOARD
+            );
         }
 
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };
@@ -183,11 +189,15 @@ export class GroupService {
         const windows: SeasonWindow[] = [];
         for (const matchId of season.matchIds) {
             const match = await this.getMatch(matchId);
-            const starts = await this.events.getWindows(match.windowIds);
+            const starts = await this.events.findWindows(match.windowIds);
             const { windows: played } = await this.matchStandings(matchId);
-            played.forEach((window, index) =>
-                windows.push({ ...window, startsAt: starts[index].startsAt })
-            );
+            // A window that no longer exists is won by nobody, so it counts for no phase.
+            played.forEach((window, index) => {
+                const startsAt = starts[index]?.startsAt;
+                if (startsAt) {
+                    windows.push({ ...window, startsAt });
+                }
+            });
         }
 
         return seasonStandings(season, windows);

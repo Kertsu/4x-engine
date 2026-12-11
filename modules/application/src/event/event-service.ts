@@ -337,11 +337,24 @@ export class EventService {
     }
 
     /** The windows by id, in that order. Throws `UNKNOWN_EVENT` for an unknown window. */
-    getWindows(ids: string[]): Promise<EventWindow[]> {
+    async getWindows(ids: string[]): Promise<EventWindow[]> {
+        const windows = await this.findWindows(ids);
+        if (windows.includes(null)) {
+            throw EventErrors.UNKNOWN_EVENT();
+        }
+
+        return windows.filter((window) => window !== null);
+    }
+
+    /**
+     * The windows by id, in that order, with null for one that doesn't exist (any more: deleted
+     * while upcoming, or past the end of a stopped schedule).
+     */
+    findWindows(ids: string[]): Promise<(EventWindow | null)[]> {
         return this.unitOfWork.run(async (repositories) => {
-            const windows: EventWindow[] = [];
+            const windows: (EventWindow | null)[] = [];
             for (const id of ids) {
-                windows.push(await this.getWindow(repositories, id));
+                windows.push(await this.findWindow(repositories, id));
             }
 
             return windows;
@@ -468,18 +481,26 @@ export class EventService {
         return schedule;
     }
 
-    /** A one-off window by id, or a schedule's window by `<scheduleId>:<startsAt>`. */
+    /** Throws `UNKNOWN_EVENT` for an unknown window; see findWindow. */
     private async getWindow(repositories: Repositories, id: string): Promise<EventWindow> {
-        const scheduleId = scheduleIdOf(id);
-        const schedule = scheduleId ? await repositories.events.findSchedule(scheduleId) : null;
-        const window = scheduleId
-            ? schedule && findScheduledWindow(this.pack, schedule, id)
-            : await repositories.events.findWindow(id);
+        const window = await this.findWindow(repositories, id);
         if (!window) {
             throw EventErrors.UNKNOWN_EVENT();
         }
 
         return window;
+    }
+
+    /** A one-off window by id, or a schedule's window by `<scheduleId>:<startsAt>`; else null. */
+    private async findWindow(repositories: Repositories, id: string): Promise<EventWindow | null> {
+        const scheduleId = scheduleIdOf(id);
+        if (!scheduleId) {
+            return repositories.events.findWindow(id);
+        }
+
+        const schedule = await repositories.events.findSchedule(scheduleId);
+
+        return schedule && findScheduledWindow(this.pack, schedule, id);
     }
 
     private async openWindows(repositories: Repositories, now: Date): Promise<EventWindow[]> {
