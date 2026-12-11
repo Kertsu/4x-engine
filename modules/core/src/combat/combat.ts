@@ -55,7 +55,7 @@ type Stack = {
 
 /**
  * Resolves a fight between two armies. Pure and deterministic: no randomness.
- * See README "Combat" for the formula. `modifiers` come from the caller (research, leaders, ...).
+ * See docs/content-pack/combat.md for the formula. `modifiers` come from the caller (research, leaders, ...).
  *
  * Throws `INVALID_COUNT` for a count that is not a whole number, `UNIT_CANNOT_FIGHT` for a unit
  * without combat stats, and `INVALID_MODIFIER` when modifiers leave a unit with no hp.
