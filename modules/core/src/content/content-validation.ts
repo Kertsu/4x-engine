@@ -1,7 +1,15 @@
 import type { z } from "zod";
 
+import type { Requirement } from "../colony/requirements.js";
 import { FACT_KINDS } from "../event/fact.js";
-import type { AllianceReward, EventTemplate, MatchFormat, StoreOffer } from "./content-pack.js";
+import type {
+    AllianceReward,
+    EventTemplate,
+    FactRule,
+    MatchFormat,
+    QuestPack,
+    StoreOffer,
+} from "./content-pack.js";
 import type {
     BuildingDefSchema,
     ColonySettingsSchema,
@@ -27,6 +35,7 @@ export type UncheckedPack = {
     roles: z.infer<typeof RoleDefSchema>[];
     map: z.infer<typeof MapDefSchema>;
     events: EventTemplate[];
+    quests: QuestPack;
     matches: MatchFormat[];
     store: StoreOffer[];
     colony: z.infer<typeof ColonySettingsSchema>;
@@ -79,6 +88,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMap(pack, known, report);
     validateAllianceRanks(pack, known, report);
     validateEvents(pack, known, report);
+    validateQuests(pack.quests, known, report);
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
 }
@@ -134,18 +144,10 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
         const path = ["events", templateIndex];
         trackId(templateIds, template.id, "event", path, report);
 
-        template.requires.forEach((requirement, requirementIndex) => {
-            const [kind, ids, requiredId] =
-                "buildingId" in requirement
-                    ? ["building", known.buildings, requirement.buildingId]
-                    : ["research", known.research, requirement.researchId];
-            if (!ids.has(requiredId)) {
-                report([...path, "requires", requirementIndex], `unknown ${kind} "${requiredId}"`);
-            }
-        });
+        validateRequirements(template.requires, known, [...path, "requires"], report);
 
         template.rules.forEach((rule, ruleIndex) =>
-            validateEventRule(rule, [...path, "rules", ruleIndex], report)
+            validateFactRule(rule, [...path, "rules", ruleIndex], report)
         );
 
         for (const key of ["tiers", "allianceTiers"] as const) {
@@ -174,11 +176,7 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
     });
 }
 
-function validateEventRule(
-    rule: EventTemplate["rules"][number],
-    path: IssuePath,
-    report: ReportIssue
-) {
+function validateFactRule(rule: FactRule, path: IssuePath, report: ReportIssue) {
     const kinds: Record<string, Record<string, string>> = FACT_KINDS;
     const attributes = Object.hasOwn(kinds, rule.on) ? kinds[rule.on] : undefined;
     if (!attributes) {
@@ -187,7 +185,7 @@ function validateEventRule(
     }
 
     for (const [key, filter] of Object.entries(rule.where)) {
-        const type = attributes[key];
+        const type = Object.hasOwn(attributes, key) ? attributes[key] : undefined;
         if (!type) {
             report([...path, "where", key], `"${key}" is not an attribute of ${rule.on}`);
             continue;
@@ -204,6 +202,64 @@ function validateEventRule(
 
     if (typeof rule.points === "object" && attributes[rule.points.per] !== "number") {
         report([...path, "points", "per"], "per must name a number attribute");
+    }
+}
+
+function validateRequirements(
+    requirements: Requirement[],
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    requirements.forEach((requirement, index) => {
+        const [kind, ids, requiredId] =
+            "buildingId" in requirement
+                ? ["building", known.buildings, requirement.buildingId]
+                : ["research", known.research, requirement.researchId];
+        if (!ids.has(requiredId)) {
+            report([...path, index], `unknown ${kind} "${requiredId}"`);
+        }
+    });
+}
+
+function validateQuests({ quests }: QuestPack, known: KnownIds, report: ReportIssue) {
+    const seenIds = new Set<string>();
+    const indexById = new Map(quests.map((quest, index) => [quest.id, index]));
+
+    quests.forEach((quest, index) => {
+        const path = ["quests", "quests", index];
+        trackId(seenIds, quest.id, "quest", path, report);
+        if (quest.after !== undefined && !indexById.has(quest.after)) {
+            report([...path, "after"], `unknown quest "${quest.after}"`);
+        }
+        validateRequirements(quest.requires, known, [...path, "requires"], report);
+        quest.steps.forEach((step, stepIndex) => {
+            const stepPath = [...path, "steps", stepIndex];
+            if ("count" in step) {
+                validateFactRule(step.count, [...stepPath, "count"], report);
+            } else {
+                validateRequirements(step.reach, known, [...stepPath, "reach"], report);
+            }
+            validateReward(step.reward, known, [...stepPath, "reward"], report);
+        });
+    });
+
+    const checked = new Set<number>();
+    for (const start of indexById.values()) {
+        const chain = new Set<number>();
+        let index: number | undefined = start;
+        while (index !== undefined && !checked.has(index)) {
+            if (chain.has(index)) {
+                report(["quests", "quests", index, "after"], "quest chain contains a cycle");
+                break;
+            }
+            chain.add(index);
+            const after: string | undefined = quests[index].after;
+            index = after === undefined ? undefined : indexById.get(after);
+        }
+        for (const visited of chain) {
+            checked.add(visited);
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 export type FactAttributeType = "string" | "number";
 
 /**
- * Every fact kind the engine records, with its typed attributes. Event rules may only name these
+ * Every fact kind the engine records, with its typed attributes. Fact rules may only name these
  * kinds and filter or count by these attributes.
  */
 export const FACT_KINDS = {
@@ -20,6 +20,8 @@ export const FACT_KINDS = {
     "spawn.defeated": { level: "number" },
     /** A march beat another colony's garrison. */
     "attack.won": {},
+    /** A player claimed a quest's zero-based `step`, worth `activity` activity points. */
+    "quest.claimed": { questId: "string", step: "number", activity: "number" },
 } as const satisfies Record<string, Record<string, FactAttributeType>>;
 
 export type FactKind = keyof typeof FACT_KINDS;
