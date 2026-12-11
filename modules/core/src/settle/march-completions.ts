@@ -4,6 +4,7 @@ import { addCapped } from "../colony/economy.js";
 import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordFact } from "../event/event.js";
+import type { Fact, FactKind } from "../event/fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { groupAt } from "../group/group.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
@@ -35,12 +36,42 @@ export function marchArrives(
     if (!isWin(result) || march.level === null) {
         return arrived;
     }
-    return recordFact(pack, arrived, {
-        kind: "spawn.defeated",
+    return recordWin(pack, arrived, march, "spawn.defeated", { level: march.level });
+}
+
+/**
+ * An attack on another colony has landed, with the result its defender's side worked out. A win
+ * records an `attack.won` fact at the landing.
+ */
+export function attackLanded(
+    pack: ContentPack,
+    colony: Colony,
+    marchId: string,
+    result: MarchResult
+): Colony {
+    const march = getMarch(colony, marchId);
+    const landed = replaceMarch(colony, { ...march, result });
+
+    if (!isWin(result)) {
+        return landed;
+    }
+    return recordWin(pack, landed, march, "attack.won", {});
+}
+
+/** Records a fight the march won, at its arrival, with the colony's alliance and group then. */
+function recordWin(
+    pack: ContentPack,
+    colony: Colony,
+    march: March,
+    kind: FactKind,
+    attributes: Fact["attributes"]
+): Colony {
+    return recordFact(pack, colony, {
+        kind,
         occurredAt: march.arrivesAt,
         allianceId: allianceAt(colony.memberships, colony.id, march.arrivesAt),
         groupId: groupAt(colony.groups, march.arrivesAt),
-        attributes: { level: march.level },
+        attributes,
     });
 }
 

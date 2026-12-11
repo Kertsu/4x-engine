@@ -18,6 +18,8 @@ export const FACT_KINDS = {
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
     /** A march won its fight at a spawn holding an encounter at `level`. */
     "spawn.defeated": { level: "number" },
+    /** A march beat another colony's garrison. */
+    "attack.won": {},
 } as const satisfies Record<string, Record<string, FactAttributeType>>;
 
 export type FactKind = keyof typeof FACT_KINDS;
