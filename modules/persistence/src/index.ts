@@ -7,6 +7,7 @@ export * from "./repository/pg-alliance-repository.js";
 export * from "./repository/pg-attack-repository.js";
 export * from "./repository/pg-colony-repository.js";
 export * from "./repository/pg-event-repository.js";
+export * from "./repository/pg-match-repository.js";
 export * from "./repository/pg-node-repository.js";
 export * from "./repository/pg-spawn-repository.js";
 export * from "./unit-of-work/pg-unit-of-work.js";
