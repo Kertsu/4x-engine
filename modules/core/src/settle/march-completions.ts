@@ -1,8 +1,9 @@
-import type { Allied } from "../alliance/alliance.js";
+import { allianceAt, type Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
 import { addCapped } from "../colony/economy.js";
 import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
+import { recordFact } from "../event/event.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf, replaySpawn, type SpawnArrival } from "../map/spawn.js";
@@ -83,10 +84,35 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
         },
     });
 
-    return replaceMarch(
+    const returned = replaceMarch(
         { ...home, units, resources, items, reports },
         { ...march, returned: true }
     );
+
+    return recordGathered(pack, returned, march, result);
+}
+
+/** Records one `resource.gathered` fact per resource a gathering march brought home. */
+function recordGathered(pack: ContentPack, colony: Colony, march: March, result: MarchResult) {
+    if (result.outcome !== "gathered" || march.nodeId === null) {
+        return colony;
+    }
+
+    const nodeLevel = pack.map.nodes.find((node) => node.id === march.nodeId)?.level ?? 1;
+    const allianceId = allianceAt(colony.memberships, colony.id, march.returnsAt);
+    let recorded = colony;
+    for (const [resourceId, amount] of Object.entries(result.gathered)) {
+        if (amount > 0) {
+            recorded = recordFact(pack, recorded, {
+                kind: "resource.gathered",
+                occurredAt: march.returnsAt,
+                allianceId,
+                attributes: { resourceId, amount, nodeLevel },
+            });
+        }
+    }
+
+    return recorded;
 }
 
 /** The units a march lost: in its fight, or defending the node it gathered at. */

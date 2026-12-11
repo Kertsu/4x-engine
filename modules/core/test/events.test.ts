@@ -2,7 +2,22 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { parseContentPack } from "../src/index.js";
+import {
+    claimEventTier,
+    eventState,
+    eventStatus,
+    foundColony,
+    nodeArrivalOf,
+    parseContentPack,
+    recordFact,
+    scoreFact,
+    settle,
+    startGather,
+    type Colony,
+    type EventTemplate,
+    type EventWindow,
+    type NodeArrival,
+} from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
@@ -18,6 +33,41 @@ const files = {
     map: { ...load("map.json"), colonySize: 1 },
 };
 const pack = parseContentPack(files);
+
+const t0 = new Date("2026-01-01T00:00:00Z");
+const at = (s: number) => new Date(t0.getTime() + s * 1000);
+const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): EventWindow => ({
+    id,
+    templateId,
+    startsAt,
+    endsAt,
+    createdAt: t0,
+});
+const withWindows = (colony: Colony, ...windows: EventWindow[]): Colony => ({
+    ...colony,
+    events: windows.map((w) => ({ window: w, points: 0, claimedTiers: [], delivered: false })),
+});
+const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
+    ...foundColony(pack, { id: "a", accountId: "a" }, t0),
+    position: { x: 6, y: 4 },
+    units,
+});
+const rows = (c: Colony): NodeArrival[] =>
+    c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
+const gathered = (amount: number, resourceId = "beta", nodeLevel = 1) => ({
+    kind: "resource.gathered",
+    occurredAt: at(100),
+    allianceId: null,
+    attributes: { resourceId, amount, nodeLevel },
+});
+const template = (rules: EventTemplate["rules"]): EventTemplate => ({
+    id: "t",
+    durationSeconds: 60,
+    claimSeconds: 0,
+    requires: [],
+    rules,
+    tiers: [],
+});
 
 /** Parses the fixture pack with one event whose only rule is `rule`. */
 const withRule = (rule: object) => () =>
@@ -70,5 +120,134 @@ describe("event templates", () => {
     it("defaults claimSeconds to 0 and node levels to 1", () => {
         expect(pack.events.find((e) => e.id === "storehouse-gathering")?.claimSeconds).toBe(0);
         expect(pack.map.nodes[0].level).toBe(1);
+    });
+});
+
+describe("scoring a fact", () => {
+    it("adds every matching rule: exact, one-of and range filters, flat and per points", () => {
+        const t = template([
+            { on: "resource.gathered", where: { resourceId: "beta" }, points: 2 },
+            { on: "resource.gathered", where: { resourceId: ["alpha", "beta"] }, points: 3 },
+            { on: "resource.gathered", where: { nodeLevel: { min: 2, max: 3 } }, points: 100 },
+            {
+                on: "resource.gathered",
+                where: { amount: { min: 50 } },
+                points: { per: "amount", each: 30, points: 7 },
+            },
+        ]);
+        // 2 + 3 + floor(95 / 30) × 7 = 26; level 1 misses the range.
+        expect(scoreFact(t, gathered(95))).toBe(26);
+        expect(scoreFact(t, gathered(95, "beta", 3))).toBe(126);
+        expect(scoreFact(t, gathered(40, "alpha"))).toBe(3);
+        expect(scoreFact(t, { ...gathered(40), kind: "other" })).toBe(0);
+    });
+
+    it("floors per fact, with no carry between facts", () => {
+        const t = template([
+            { on: "resource.gathered", where: {}, points: { per: "amount", each: 10, points: 1 } },
+        ]);
+        expect(scoreFact(t, gathered(19))).toBe(1);
+    });
+
+    it("counts only in windows containing occurredAt, and only when requires are met then", () => {
+        const c = withWindows(
+            colony(),
+            window("w1", "gather-sprint", at(0), at(100)),
+            window("w2", "gather-sprint", at(100), at(200)),
+            window("w3", "storehouse-gathering", at(0), at(200))
+        );
+        // At 100 the fact falls in w2, not w1 ([startsAt, endsAt)); w3 needs a storehouse.
+        const scored = recordFact(pack, c, gathered(200));
+        expect(scored.events.map((e) => e.points)).toEqual([0, 25, 0]);
+        const built = recordFact(
+            pack,
+            { ...c, buildings: { ...c.buildings, storehouse: 1 } },
+            gathered(200)
+        );
+        expect(built.events.map((e) => e.points)).toEqual([0, 25, 1]);
+    });
+});
+
+describe("events at settle", () => {
+    it("scores resource.gathered when the march comes home, in the window then", () => {
+        // Gathers 200 beta, home at 320.
+        const sent = startGather(
+            pack,
+            colony(),
+            { id: "m1", nodeId: "node-1" },
+            { "unit-a": 2 },
+            t0
+        );
+        const c = withWindows(
+            sent,
+            window("before", "gather-sprint", at(0), at(320)),
+            window("during", "gather-sprint", at(300), at(4000))
+        );
+        const home = settle(pack, c, at(400), { nodeArrivals: rows(c) });
+        expect(home.events.map((e) => e.points)).toEqual([0, 25]);
+    });
+
+    it("delivers reached, unclaimed tiers once at endsAt + claimSeconds and files a report", () => {
+        const c = withWindows(colony(), window("w", "gather-sprint", at(0), at(3600)));
+        const scored = recordFact(pack, c, gathered(200));
+        const claimed = claimEventTier(pack, scored, scored.events[0].window, 0, at(200));
+        expect(claimed.colony.resources.alpha).toBe(c.resources.alpha + 50);
+
+        // Still claimable until 4200: nothing delivered yet.
+        expect(settle(pack, claimed.colony, at(4199)).events[0].delivered).toBe(false);
+        const done = settle(pack, claimed.colony, at(4200));
+        expect(done.events[0]).toMatchObject({ delivered: true, claimedTiers: [0, 1] });
+        expect(done.items["speedup-1m"]).toBe(2);
+        expect(done.reports.at(-1)).toMatchObject({
+            id: "event:w",
+            type: "event.rewarded",
+            at: at(4200),
+            payload: { eventId: "w", templateId: "gather-sprint", points: 25, tiers: [1] },
+        });
+        const again = settle(pack, done, at(9000));
+        expect(again.reports).toEqual(done.reports);
+        expect(again.resources.alpha).toBe(done.resources.alpha);
+    });
+});
+
+describe("claiming a tier", () => {
+    const c = recordFact(
+        pack,
+        withWindows(colony(), window("w", "gather-sprint", at(0), at(3600))),
+        gathered(100)
+    );
+    const w = c.events[0].window;
+
+    it("refuses tiers not reached, claimed twice, or outside the claim period", () => {
+        expect(c.events[0].points).toBe(15);
+        expect(() => claimEventTier(pack, c, w, 1, at(200))).toThrow("TIER_NOT_REACHED");
+        const once = claimEventTier(pack, c, w, 0, at(200)).colony;
+        expect(() => claimEventTier(pack, once, w, 0, at(200))).toThrow("ALREADY_CLAIMED");
+        expect(() => claimEventTier(pack, c, w, 0, at(4200))).toThrow("EVENT_CLOSED");
+        const later = { ...w, startsAt: at(500), endsAt: at(900) };
+        expect(() => claimEventTier(pack, c, later, 0, at(200))).toThrow("EVENT_NOT_STARTED");
+        expect(() => claimEventTier(pack, c, w, 9, at(200))).toThrow("no tier 9");
+    });
+
+    it("can claim while ended, during claimSeconds", () => {
+        expect(eventState(pack, w, at(3700))).toBe("ended");
+        expect(claimEventTier(pack, c, w, 0, at(3700)).colony.events[0].claimedTiers).toEqual([0]);
+    });
+});
+
+describe("the colony's event view", () => {
+    it("shows state, tiers, eligibility and unmet requirements", () => {
+        const w = window("w", "storehouse-gathering", at(0), at(3600));
+        const view = eventStatus(pack, colony(), w, at(10));
+        expect(view).toMatchObject({
+            eventId: "w",
+            state: "active",
+            points: 0,
+            eligible: false,
+            unmet: [{ buildingId: "storehouse", level: 1 }],
+            tiers: [{ points: 1, reached: false, claimed: false }],
+        });
+        expect(eventState(pack, w, at(-1))).toBe("upcoming");
+        expect(eventState(pack, w, at(3600))).toBe("closed");
     });
 });
