@@ -14,20 +14,20 @@ A reusable backend for mobile 4X / colony-builder games. The engine knows how a 
 
 Each file covers one topic, so read only the one you need.
 
-| Topic | File |
-| --- | --- |
-| Stack, setup, environment and HTTP API | [docs/getting-started.md](docs/getting-started.md) |
-| Modules and their dependency graph | [docs/architecture.md](docs/architecture.md) |
-| Code layout, naming, errors, commits | [docs/conventions.md](docs/conventions.md) |
-| Running a game on the engine | [docs/using-from-a-game.md](docs/using-from-a-game.md) |
-| Content pack files, buildings, units, grants, training | [docs/content-pack/README.md](docs/content-pack/README.md) |
-| Research | [docs/content-pack/research.md](docs/content-pack/research.md) |
-| Items | [docs/content-pack/items.md](docs/content-pack/items.md) |
-| Roles | [docs/content-pack/roles.md](docs/content-pack/roles.md) |
-| Combat | [docs/content-pack/combat.md](docs/content-pack/combat.md) |
-| Map, encounters and marches | [docs/content-pack/map-encounters-marches.md](docs/content-pack/map-encounters-marches.md) |
-| Attacking colonies | [docs/content-pack/attacking-colonies.md](docs/content-pack/attacking-colonies.md) |
-| Gathering | [docs/content-pack/gathering.md](docs/content-pack/gathering.md) |
-| Wounded and hospitals | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md) |
-| Alliances | [docs/content-pack/alliances.md](docs/content-pack/alliances.md) |
-| Pruning arrival rows | [docs/content-pack/pruning.md](docs/content-pack/pruning.md) |
+| Topic                                                  | File                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Stack, setup, environment and HTTP API                 | [docs/getting-started.md](docs/getting-started.md)                                         |
+| Modules and their dependency graph                     | [docs/architecture.md](docs/architecture.md)                                               |
+| Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
+| Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
+| Content pack files, buildings, units, grants, training | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
+| Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
+| Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
+| Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
+| Combat                                                 | [docs/content-pack/combat.md](docs/content-pack/combat.md)                                 |
+| Map, encounters and marches                            | [docs/content-pack/map-encounters-marches.md](docs/content-pack/map-encounters-marches.md) |
+| Attacking colonies                                     | [docs/content-pack/attacking-colonies.md](docs/content-pack/attacking-colonies.md)         |
+| Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
+| Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
+| Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |
+| Pruning arrival rows                                   | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |

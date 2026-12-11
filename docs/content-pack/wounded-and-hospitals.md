@@ -16,4 +16,3 @@ A node fight's losses are the march's `result` from replaying the node's rows, s
 `POST /colonies/:id/heal` with `{ unitId, count }` heals wounded units as a queue job, like training: it costs `heal.costPercent` % of `count × trainCost`, rounded up per resource, takes `heal.timePercent` % of `count × trainSeconds`, rounded up to whole seconds, and the units rejoin `units` when it ends, lazily. Both percents are set in `colony.json` (`"heal": { "costPercent": 50, "timePercent": 50 }`, the defaults). One heal job runs at a time (`HEAL_BUSY`), and healing units keep their hospital room until they are done. Healing more than are wounded is `INSUFFICIENT_WOUNDED`; an unknown unit or a bad count fail as for training. A speed-up item with `queue: "heal"` or `"any"` shortens a heal job, with the target `{ queue: "heal", index: 0 }`.
 
 The engine treats `"knight"`, `"food"` and `"barracks"` as opaque ids. Balance changes are pack edits and ship without a client update.
-
