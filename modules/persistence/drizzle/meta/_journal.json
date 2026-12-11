@@ -218,6 +218,13 @@
       "when": 1797003397643,
       "tag": "20261211153637_add_seasons",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797003743608,
+      "tag": "20261211154223_add_purchases",
+      "breakpoints": true
     }
   ]
 }
