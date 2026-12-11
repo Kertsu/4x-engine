@@ -1466,6 +1466,8 @@ describe("alliance build help against Postgres", () => {
     const researchSeconds = 10;
     const buildHelpBuildingId = "build-help-building";
     const bonusBuildSeconds = 20;
+    const buildHelpPerkId = "build-help-perk";
+    const perkSeconds = 10;
     type Player = Awaited<ReturnType<typeof member>>;
 
     beforeAll(async () => {
@@ -1516,6 +1518,18 @@ describe("alliance build help against Postgres", () => {
                     {
                         id: buildHelpBuildingId,
                         levels: [{ buildSeconds: bonusBuildSeconds, buildHelpBonusSeconds: 5 }],
+                    },
+                ])
+            );
+            const itemsPath = joinPath(directory, "items.json");
+            const items = JSON.parse(await readFile(itemsPath, "utf8"));
+            await writeFile(
+                itemsPath,
+                JSON.stringify([
+                    ...items,
+                    {
+                        id: buildHelpPerkId,
+                        effect: { type: "perk", seconds: perkSeconds, buildHelpBonusSeconds: 5 },
                     },
                 ])
             );
@@ -1755,6 +1769,77 @@ describe("alliance build help against Postgres", () => {
                 research: { [buildHelpResearchId]: 1 },
                 buildQueue: [{ ...target, endsAt }],
             });
+            expect((await list(second, api)).json().requests).toMatchObject([
+                { id: request.id, endsAt, helpCount: 2, helpedByYou: true },
+            ]);
+        } finally {
+            await api.close();
+        }
+    });
+
+    it("adds the requester's perk bonus only on helps before it expires", async () => {
+        const api = await createBuildHelpApp(2);
+        try {
+            const owner = await member(api);
+            const first = await member(api);
+            const second = await member(api);
+            const allianceId = await foundAlliance(owner);
+            await admit(owner, first, allianceId);
+            await admit(owner, second, allianceId);
+
+            expect((await startHelpResearch(owner, api)).statusCode).toBe(201);
+            expect((await build(owner, buildHelpBuildingId, api)).statusCode).toBe(201);
+            clock.advance(Math.max(researchSeconds, bonusBuildSeconds));
+            const target = { buildingId: "storehouse", targetLevel: 1 };
+            const request = await startRequest(owner, target, api);
+
+            const { db, close } = connect(databaseUrl);
+            try {
+                await new PgUnitOfWork(db).run(async ({ colonies }) => {
+                    const colony = await colonies.findByIdForUpdate(owner.id);
+                    if (!colony) {
+                        throw new Error("missing build help requester");
+                    }
+                    await colonies.update({
+                        ...colony,
+                        items: { ...colony.items, [buildHelpPerkId]: 1 },
+                    });
+                });
+            } finally {
+                await close();
+            }
+            const used = await api.inject({
+                method: "POST",
+                url: `/colonies/${owner.id}/items/${buildHelpPerkId}/use`,
+                headers: owner.headers,
+                payload: {},
+            });
+            expect(used.statusCode).toBe(200);
+            expect(used.json()).toMatchObject({
+                items: { [buildHelpPerkId]: 0 },
+                perks: [{ itemId: buildHelpPerkId }],
+                buildQueue: [{ ...target, endsAt: request.endsAt }],
+            });
+
+            expect((await help(first, request.id)).statusCode).toBe(204);
+            const firstEnd = Date.parse(request.endsAt) - 50_000;
+            const afterFirstHelp = {
+                id: request.id,
+                endsAt: new Date(firstEnd).toISOString(),
+                helpCount: 1,
+            };
+            expect((await list(second, api)).json().requests).toMatchObject([afterFirstHelp]);
+
+            clock.advance(perkSeconds);
+            expect((await read(owner, api)).json()).toMatchObject({
+                perks: [],
+                buildQueue: [{ ...target, endsAt: afterFirstHelp.endsAt }],
+            });
+            expect((await help(second, request.id)).statusCode).toBe(204);
+            const endsAt = new Date(firstEnd - 45_000).toISOString();
+            expect((await read(owner, api)).json().buildQueue).toMatchObject([
+                { ...target, endsAt },
+            ]);
             expect((await list(second, api)).json().requests).toMatchObject([
                 { id: request.id, endsAt, helpCount: 2, helpedByYou: true },
             ]);

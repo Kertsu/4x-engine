@@ -2,6 +2,7 @@ import type { BuildJob, Colony } from "../colony/colony.js";
 import { currentBuildingLevels } from "../colony/economy.js";
 import { speedUpQueuedJob } from "../colony/queue-speedup.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { perkEffects } from "../item/perk.js";
 import { currentResearchLevels } from "../research/research.js";
 import { AllianceBuildHelpErrors } from "./alliance-build-help-errors.js";
 
@@ -82,7 +83,8 @@ export function helpBuildUpgrade(
     const reductionSeconds = [
         ...currentBuildingLevels(pack, settled.buildings),
         ...currentResearchLevels(pack, settled.research),
-    ].reduce((seconds, level) => seconds + (level.buildHelpBonusSeconds ?? 0), secondsPerHelp);
+        ...perkEffects(pack, settled, now),
+    ].reduce((seconds, source) => seconds + (source.buildHelpBonusSeconds ?? 0), secondsPerHelp);
     const help = { ...job.help, helperColonyIds: [...job.help.helperColonyIds, helperColonyId] };
     return speedUpQueuedJob(
         pack,
