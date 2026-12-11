@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { PERCENT } from "../shared/percent.js";
+import { SECONDS_PER_DAY } from "../shared/time.js";
 
 /** Every id in a pack is a lowercase slug. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
@@ -52,22 +53,19 @@ export const CombatModifierSchema = z.strictObject({
     when: z.enum(["always", "attacking", "defending"]).optional(),
 });
 
-/** A research level may require building levels and other research levels. */
-const researchRequires = z
-    .array(
-        z.union([
-            z.strictObject({ buildingId: id, level: z.number().int().positive() }),
-            z.strictObject({ researchId: id, level: z.number().int().positive() }),
-        ])
-    )
-    .default([]);
+const RequirementSchema = z.union([
+    z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+    z.strictObject({ researchId: id, level: z.number().int().positive() }),
+]);
+
+const levelRequirements = z.array(RequirementSchema).default([]);
 
 /** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
 export const ResearchLevelSchema = z.object({
     cost: amounts.default({}),
     itemCost,
     researchSeconds: z.number().int().nonnegative(),
-    requires: researchRequires,
+    requires: levelRequirements,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the colony's marches while this is the current level. */
@@ -410,10 +408,9 @@ export const EventScopesSchema = z.strictObject({
 });
 
 /**
- * `points` is flat per fact, or `floor(fact[per] / each) × points`, floored per fact. `scopes`
- * weights them per scope, floored again per fact.
+ * `points` is flat per fact, or `floor(fact[per] / each) × points`, floored per fact.
  */
-export const EventRuleSchema = z.strictObject({
+export const FactRuleSchema = z.strictObject({
     on: z.string(),
     where: z.record(z.string(), FactFilterSchema).default({}),
     points: z.union([
@@ -424,8 +421,10 @@ export const EventRuleSchema = z.strictObject({
             points: z.number().int().positive(),
         }),
     ]),
-    scopes: EventScopesSchema.default({}),
 });
+
+/** Events also weight each rule by scope, flooring again per fact. */
+export const EventRuleSchema = FactRuleSchema.extend({ scopes: EventScopesSchema.default({}) });
 
 /**
  * A tier: reached at `points` (the colony's own, or its alliance's), it grants `reward` once to
@@ -468,7 +467,7 @@ export const EventTemplateSchema = z.strictObject({
      */
     settleSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a colony needs, when a fact happens, for it to score. */
-    requires: researchRequires,
+    requires: levelRequirements,
     /** Each scope's coefficient for every rule that doesn't set its own. */
     scopes: EventScopesSchema.default({}),
     rules: z.array(EventRuleSchema).min(1),
@@ -486,3 +485,42 @@ export const EventTemplateSchema = z.strictObject({
         })
         .default({ personal: [], alliance: [] }),
 });
+
+export const WEEKDAYS = [
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+] as const;
+
+const DEFAULT_QUEST_RESET = { offsetSeconds: 0, weekStartsOn: "monday" } as const;
+
+const QuestResetSchema = z.strictObject({
+    offsetSeconds: z.number().int().nonnegative().lt(SECONDS_PER_DAY).default(0),
+    weekStartsOn: z.enum(WEEKDAYS).default("monday"),
+});
+
+const stepReward = { reward: RewardSchema, activity: z.number().int().nonnegative().default(0) };
+
+const QuestStepSchema = z.union([
+    z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() }),
+    z.strictObject({ ...stepReward, reach: z.array(RequirementSchema).min(1) }),
+]);
+
+const QuestDefSchema = z.strictObject({
+    id,
+    reset: z.enum(["daily", "weekly", "none"]),
+    requires: levelRequirements,
+    after: id.optional(),
+    steps: z.array(QuestStepSchema).min(1),
+});
+
+export const QuestPackSchema = z
+    .strictObject({
+        reset: QuestResetSchema.default(DEFAULT_QUEST_RESET),
+        quests: z.array(QuestDefSchema),
+    })
+    .default({ reset: DEFAULT_QUEST_RESET, quests: [] });
