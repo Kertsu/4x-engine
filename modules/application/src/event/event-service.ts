@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     addSeconds,
+    allianceAt,
     claimEndsAt,
     createSchedule,
     findScheduledWindow,
@@ -17,9 +18,12 @@ import {
     requireUpcoming,
     scheduleWindow,
     templateOf,
+    type AlliancePoints,
     type Clock,
+    type Colony,
     type ContentPack,
     type EventSchedule,
+    type EventScope,
     type EventWindow,
     type Repositories,
     type ScheduleRequest,
@@ -84,22 +88,25 @@ export class EventService {
             );
             const now = this.clock.now();
             const settled = await settleColony(this.pack, repositories, colony, now);
+            const others = await this.othersInAlliance(repositories, settled, now);
 
             return (await this.openWindows(repositories, now)).map((window) =>
-                toColonyEventView(eventStatus(this.pack, settled, window, now))
+                toColonyEventView(eventStatus(this.pack, settled, window, now, others))
             );
         });
     }
 
     /**
-     * Claims one reached tier. Throws `NOT_FOUND` for an unowned colony, `UNKNOWN_EVENT` for an
-     * unknown window, and what claimEventTier throws.
+     * Claims one reached tier, personal or the colony's copy of an alliance tier. Throws
+     * `NOT_FOUND` for an unowned colony, `UNKNOWN_EVENT` for an unknown window, and what
+     * claimEventTier throws.
      */
     claimTier(
         accountId: string,
         colonyId: string,
         eventId: string,
-        tier: number
+        tier: number,
+        scope: EventScope = "personal"
     ): Promise<EventClaimView> {
         return this.unitOfWork.run(async (repositories) => {
             const colony = requireOwnedColony(
@@ -110,13 +117,16 @@ export class EventService {
             const now = this.clock.now();
 
             const settled = await settleColony(this.pack, repositories, colony, now);
-            const credit = claimEventTier(this.pack, settled, window, tier, now);
+            const others = await this.othersInAlliance(repositories, settled, now);
+            const credit = claimEventTier(this.pack, settled, window, tier, now, { scope, others });
             await repositories.colonies.update(credit.colony);
 
             return {
                 resources: credit.resources,
                 items: credit.items,
-                event: toColonyEventView(eventStatus(this.pack, credit.colony, window, now)),
+                event: toColonyEventView(
+                    eventStatus(this.pack, credit.colony, window, now, others)
+                ),
             };
         });
     }
@@ -188,6 +198,23 @@ export class EventService {
 
             await repositories.events.deleteSchedule(schedule.id);
         });
+    }
+
+    /**
+     * Other colonies' points for the colony's alliance now, in windows that are not closed. They
+     * count only what those colonies have settled.
+     */
+    private othersInAlliance(
+        repositories: Repositories,
+        colony: Colony,
+        now: Date
+    ): Promise<AlliancePoints[]> {
+        const allianceId = allianceAt(colony.memberships, colony.id, now);
+        const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
+
+        return allianceId === null
+            ? Promise.resolve([])
+            : repositories.events.alliancePoints([allianceId], endedSince, colony.id);
     }
 
     private async getSchedule(repositories: Repositories, id: string): Promise<EventSchedule> {
