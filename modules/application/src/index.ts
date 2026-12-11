@@ -10,6 +10,7 @@ import { GroupService } from "./group/group-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
+import { QuestService } from "./quest/quest-service.js";
 import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { StoreService } from "./store/store-service.js";
@@ -31,6 +32,8 @@ export * from "./maintenance/prune-service.js";
 export * from "./map/map-service.js";
 export * from "./map/map-view.js";
 export * from "./march/march-service.js";
+export * from "./quest/quest-service.js";
+export * from "./quest/quest-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
@@ -49,6 +52,7 @@ export type Services = {
     allianceBuildHelp: AllianceBuildHelpService;
     allianceRewards: AllianceRewardService;
     events: EventService;
+    quests: QuestService;
     groups: GroupService;
     store: StoreService;
     maintenance: PruneService;
@@ -75,6 +79,7 @@ export function createServices({
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
         events,
+        quests: new QuestService(pack, clock, unitOfWork),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
         maintenance: new PruneService(pack, clock, unitOfWork),

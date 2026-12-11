@@ -16,6 +16,7 @@ import {
 } from "./maintenance/maintenance-routes.js";
 import { registerMapRoutes } from "./map/map-routes.js";
 import { registerMarchRoutes } from "./march/march-routes.js";
+import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { safeEquals } from "./security/dev-authenticator.js";
@@ -54,6 +55,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceBuildHelpRoutes(context);
     registerMapRoutes(context);
     registerEventRoutes(context);
+    registerQuestRoutes(context);
     registerGroupRoutes(context);
     registerStoreRoutes(context);
 
