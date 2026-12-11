@@ -1,3 +1,4 @@
+import type { EventResult, Standing } from "./event-ranking.js";
 import type { EventSchedule } from "./event-schedule.js";
 import type { AlliancePoints, EventWindow } from "./event.js";
 
@@ -26,4 +27,17 @@ export type EventRepository = {
         endedAfter: Date,
         exceptColonyId: string
     ): Promise<AlliancePoints[]>;
+    /**
+     * Every colony's and every alliance's saved points in the window: provisional until each
+     * colony has settled past its end.
+     */
+    standings(windowId: string): Promise<{ personal: Standing[]; alliance: Standing[] }>;
+    findResult(windowId: string): Promise<EventResult | null>;
+    /**
+     * Saves the window's result unless it has one; returns whether this call saved it. Of several
+     * transactions saving one window's result, exactly one succeeds.
+     */
+    insertResult(result: EventResult): Promise<boolean>;
+    /** Which of `windowIds` have a result. */
+    finalizedWindowIds(windowIds: string[]): Promise<string[]>;
 };

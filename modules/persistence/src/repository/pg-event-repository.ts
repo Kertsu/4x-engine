@@ -1,4 +1,11 @@
-import type { AlliancePoints, EventRepository, EventSchedule, EventWindow } from "@4x-engine/core";
+import type {
+    AlliancePoints,
+    EventRepository,
+    EventResult,
+    EventSchedule,
+    EventWindow,
+    Standing,
+} from "@4x-engine/core";
 import { and, asc, eq, gt, inArray, ne, sql, sum } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
@@ -127,5 +134,56 @@ export class PgEventRepository implements EventRepository {
             allianceId,
             points: Number(points),
         }));
+    }
+
+    async standings(windowId: string): Promise<{ personal: Standing[]; alliance: Standing[] }> {
+        const { eventProgress: progress, eventAlliancePoints: given } = schema;
+
+        const personal = await this.db
+            .select({ id: progress.colonyId, points: progress.points })
+            .from(progress)
+            .where(and(eq(progress.windowId, windowId), gt(progress.points, 0)));
+        const alliance = await this.db
+            .select({ id: given.allianceId, points: sum(given.points) })
+            .from(given)
+            .where(eq(given.windowId, windowId))
+            .groupBy(given.allianceId);
+
+        return {
+            personal,
+            alliance: alliance.map((row) => ({ id: row.id, points: Number(row.points) })),
+        };
+    }
+
+    async findResult(windowId: string): Promise<EventResult | null> {
+        const [row] = await this.db
+            .select()
+            .from(schema.eventResults)
+            .where(eq(schema.eventResults.windowId, windowId));
+
+        return row ?? null;
+    }
+
+    async insertResult(result: EventResult): Promise<boolean> {
+        const inserted = await this.db
+            .insert(schema.eventResults)
+            .values(result)
+            .onConflictDoNothing()
+            .returning({ windowId: schema.eventResults.windowId });
+
+        return inserted.length > 0;
+    }
+
+    async finalizedWindowIds(windowIds: string[]): Promise<string[]> {
+        if (windowIds.length === 0) {
+            return [];
+        }
+
+        const rows = await this.db
+            .select({ windowId: schema.eventResults.windowId })
+            .from(schema.eventResults)
+            .where(inArray(schema.eventResults.windowId, windowIds));
+
+        return rows.map((row) => row.windowId);
     }
 }
