@@ -24,6 +24,15 @@ const files = {
             ],
         },
         { id: "storage", levels: [{ buildSeconds: 120 }] },
+        {
+            id: "workshop",
+            levels: [
+                { buildSeconds: 10, buildHelpBonusSeconds: 3 },
+                { buildSeconds: 10, buildHelpBonusSeconds: 5 },
+                { buildSeconds: 10 },
+            ],
+        },
+        { id: "office", levels: [{ buildSeconds: 10, buildHelpBonusSeconds: 7 }] },
     ],
     items: [{ id: "speedup", effect: { type: "speedup", queue: "build", seconds: 60 } }],
     research: [
@@ -86,6 +95,20 @@ describe("alliance build help settings", () => {
         ).toThrow(expect.objectContaining({ code: "INVALID_CONTENT_PACK" }));
     });
 
+    it.each([0, -1, 1.5, "5", null])("rejects invalid building bonuses %j", (bonus) => {
+        expect(() =>
+            parseContentPack({
+                ...files,
+                buildings: [
+                    {
+                        id: "workshop",
+                        levels: [{ buildSeconds: 10, buildHelpBonusSeconds: bonus }],
+                    },
+                ],
+            })
+        ).toThrow(expect.objectContaining({ code: "INVALID_CONTENT_PACK" }));
+    });
+
     it("does not enable build help from research alone", () => {
         const disabled = packWith();
         const researching = startResearch(disabled, requested, "help-a", at(0));
@@ -93,6 +116,13 @@ describe("alliance build help settings", () => {
         expect(researched.research).toEqual({ "help-a": 1 });
         expect(() =>
             helpBuildUpgrade(disabled, researched, original.requestId, "helper", at(10))
+        ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
+    });
+
+    it("does not enable build help from buildings alone", () => {
+        const built = { ...requested, buildings: { ...requested.buildings, workshop: 2 } };
+        expect(() =>
+            helpBuildUpgrade(packWith(), built, original.requestId, "helper", at(0))
         ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
     });
 });
@@ -134,6 +164,23 @@ describe("alliance build help", () => {
         const helped = helpBuildUpgrade(pack, researched, original.requestId, "helper", at(0));
         expect(helped.buildQueue[0].endsAt).toEqual(endsAt);
     });
+
+    it.each([
+        { level: 1, endsAt: at(10) },
+        { level: 2, endsAt: at(8) },
+        { level: 3, endsAt: at(13) },
+    ])(
+        "stacks current building levels with research (workshop level $level)",
+        ({ level, endsAt }) => {
+            const built = {
+                ...requested,
+                buildings: { ...requested.buildings, workshop: level, office: 1 },
+                research: { "help-a": 1 },
+            };
+            const helped = helpBuildUpgrade(pack, built, original.requestId, "helper", at(0));
+            expect(helped.buildQueue[0].endsAt).toEqual(endsAt);
+        }
+    );
 
     it("uses a newly settled research bonus only on subsequent helps", () => {
         const multiHelpPack = packWith({ ...settings, maxHelpers: 2 });
