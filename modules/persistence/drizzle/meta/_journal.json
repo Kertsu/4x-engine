@@ -155,6 +155,13 @@
       "when": 1796898031510,
       "tag": "20261210102031_add_alliance_announcements",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796957052075,
+      "tag": "20261211024412_alliance_build_help",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import {
     type AllianceRepository,
     type AllianceRewardClaims,
     type AllianceRoleStint,
+    type CurrentMembership,
     type JoinRequest,
     type Membership,
 } from "@4x-engine/core";
@@ -57,13 +58,36 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async allianceOf(colonyId: string): Promise<string | null> {
+        return (await this.currentMembershipOf(colonyId))?.allianceId ?? null;
+    }
+
+    async lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null> {
+        const initial = await this.currentMembershipOf(colonyId);
+        if (!initial) {
+            return null;
+        }
+        const alliances = schema.alliances;
+        const [locked] = await this.db
+            .select({ id: alliances.id })
+            .from(alliances)
+            .where(eq(alliances.id, initial.allianceId))
+            .for("share");
+        if (!locked) {
+            return null;
+        }
+
+        const current = await this.currentMembershipOf(colonyId);
+        return current?.allianceId === locked.id ? current : null;
+    }
+
+    private async currentMembershipOf(colonyId: string): Promise<CurrentMembership | null> {
         const memberships = schema.allianceMemberships;
         const [row] = await this.db
-            .select({ allianceId: memberships.allianceId })
+            .select({ id: memberships.id, allianceId: memberships.allianceId })
             .from(memberships)
             .where(and(eq(memberships.colonyId, colonyId), isNull(memberships.leftAt)));
 
-        return row?.allianceId ?? null;
+        return row ?? null;
     }
 
     async update(alliance: Alliance, at: Date): Promise<void> {

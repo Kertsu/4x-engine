@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+
+import {
+    foundColony,
+    helpBuildUpgrade,
+    parseContentPack,
+    requestBuildHelp,
+    settle,
+    startUpgrade,
+    useItem,
+} from "../src/index.js";
+
+const files = {
+    resources: [{ id: "resource", starting: 0, baseStorage: 1000 }],
+    buildings: [
+        {
+            id: "producer",
+            startingLevel: 1,
+            levels: [
+                { buildSeconds: 0, productionPerHour: { resource: 360 } },
+                { buildSeconds: 60, productionPerHour: { resource: 720 } },
+                { buildSeconds: 60 },
+            ],
+        },
+        { id: "storage", levels: [{ buildSeconds: 120 }] },
+    ],
+    items: [{ id: "speedup", effect: { type: "speedup", queue: "build", seconds: 60 } }],
+};
+const settings = { secondsPerHelp: 30, maxHelpers: 1 };
+const packWith = (allianceBuildHelp?: unknown) =>
+    parseContentPack({ ...files, colony: { allianceBuildHelp, grants: { buildQueues: 2 } } });
+const pack = packWith(settings);
+const at = (seconds: number) => new Date(seconds * 1000);
+const target = { buildingId: "producer", targetLevel: 2 };
+const original = { requestId: "request-1", requesterMembershipId: "membership-1" };
+const replacement = { requestId: "request-2", requesterMembershipId: "membership-2" };
+const owner = foundColony(pack, { id: "owner", accountId: "account" }, at(0));
+const building = startUpgrade(pack, owner, target.buildingId, at(0));
+const requested = requestBuildHelp(building, target, original, at(0)).colony;
+
+describe("alliance build help settings", () => {
+    it("is opt-in and accepts positive whole settings", () => {
+        expect(packWith().colony.allianceBuildHelp).toBeUndefined();
+        expect(pack.colony.allianceBuildHelp).toEqual(settings);
+        expect(() =>
+            helpBuildUpgrade(packWith(), requested, original.requestId, "helper", at(0))
+        ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
+    });
+
+    it.each([
+        null,
+        {},
+        { secondsPerHelp: 30 },
+        { maxHelpers: 1 },
+        { ...settings, secondsPerHelp: 0 },
+        { ...settings, secondsPerHelp: "30" },
+        { ...settings, maxHelpers: -1 },
+        { ...settings, maxHelpers: 1.5 },
+        { ...settings, training: true },
+    ])("rejects invalid settings %j", (value) => {
+        expect(() => packWith(value)).toThrow(
+            expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
+        );
+    });
+});
+
+describe("alliance build help", () => {
+    it("targets one exact level among parallel builds and leaves other jobs alone", () => {
+        const parallel = startUpgrade(pack, requested, "storage", at(0));
+        expect(() =>
+            requestBuildHelp(parallel, { ...target, targetLevel: 3 }, replacement, at(0))
+        ).toThrow(expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" }));
+        const helped = helpBuildUpgrade(pack, parallel, original.requestId, "helper", at(0));
+        expect(helped.buildQueue).toEqual([
+            {
+                ...requested.buildQueue[0],
+                endsAt: at(30),
+                help: { ...original, helperColonyIds: ["helper"] },
+            },
+            parallel.buildQueue[1],
+        ]);
+        expect(() =>
+            requestBuildHelp(helped, target, { ...original, requestId: "duplicate" }, at(0))
+        ).toThrow(expect.objectContaining({ code: "BUILD_HELP_ALREADY_REQUESTED" }));
+    });
+
+    it("completes no earlier than the help; production uses the old level until then", () => {
+        const settled = settle(pack, requested, at(45));
+        const helped = helpBuildUpgrade(pack, settled, original.requestId, "helper", at(45));
+        expect(helped.buildQueue).toEqual([]);
+        expect(helped.buildings.producer).toBe(2);
+        expect(helped.resources.resource).toBeCloseTo(4.5);
+        expect(settle(pack, helped, at(55)).resources.resource).toBeCloseTo(6.5);
+    });
+
+    it("keeps the per-upgrade cap and helper identity when a different stint requests help", () => {
+        expect(() =>
+            helpBuildUpgrade(pack, requested, original.requestId, owner.id, at(0))
+        ).toThrow(expect.objectContaining({ code: "BUILD_HELP_SELF" }));
+        const helped = helpBuildUpgrade(pack, requested, original.requestId, "helper", at(0));
+        const renewed = requestBuildHelp(helped, target, replacement, at(0)).colony;
+        expect(() => helpBuildUpgrade(pack, renewed, original.requestId, "helper", at(0))).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_BUILD_HELP_REQUEST" })
+        );
+        expect(() =>
+            helpBuildUpgrade(pack, renewed, replacement.requestId, "helper", at(0))
+        ).toThrow(expect.objectContaining({ code: "BUILD_HELP_ALREADY_GIVEN" }));
+        expect(() =>
+            helpBuildUpgrade(pack, renewed, replacement.requestId, "another-helper", at(0))
+        ).toThrow(expect.objectContaining({ code: "BUILD_HELP_LIMIT_REACHED" }));
+    });
+
+    it("does not carry help or stale IDs into a successor started at the same instant", () => {
+        const spedUp = useItem(pack, { ...requested, items: { speedup: 1 } }, "speedup", at(0), {
+            target: { queue: "build", index: 0 },
+        });
+        const successor = startUpgrade(pack, spedUp, target.buildingId, at(0));
+        expect(successor.buildQueue).toEqual([
+            { buildingId: target.buildingId, targetLevel: 3, startedAt: at(0), endsAt: at(60) },
+        ]);
+        expect(() => requestBuildHelp(successor, target, replacement, at(0))).toThrow(
+            expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" })
+        );
+        expect(() =>
+            helpBuildUpgrade(pack, successor, original.requestId, "helper", at(0))
+        ).toThrow(expect.objectContaining({ code: "UNKNOWN_BUILD_HELP_REQUEST" }));
+    });
+});
