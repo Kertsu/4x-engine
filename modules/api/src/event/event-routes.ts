@@ -12,6 +12,12 @@ const EventId = z.union([
 
 const EventParams = ColonyParams.extend({ eventId: EventId });
 
+const LeaderboardParams = z.object({ eventId: EventId });
+
+const LeaderboardQuery = z.object({
+    scope: z.enum(["personal", "alliance"]).default("personal"),
+});
+
 const ClaimTierRequest = z.object({
     tier: z.number().int().nonnegative(),
     /** `alliance` claims the colony's own copy of an alliance tier. */
@@ -24,6 +30,14 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
         await callers.accountIdOf(request);
 
         return { events: await services.events.listEvents() };
+    });
+
+    app.get("/events/:eventId/leaderboard", async (request) => {
+        await callers.accountIdOf(request);
+        const { eventId } = LeaderboardParams.parse(request.params);
+        const { scope } = LeaderboardQuery.parse(request.query);
+
+        return services.events.leaderboard(eventId, scope);
     });
 
     app.get("/colonies/:colonyId/events", async (request) => {

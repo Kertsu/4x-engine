@@ -34,7 +34,13 @@ export async function createApp(config: AppConfig): Promise<FastifyInstance> {
     });
 
     if (config.pruneIntervalMs) {
-        schedulePruning(app, services.maintenance, config.pruneIntervalMs, pruneMarginMs);
+        schedulePruning(
+            app,
+            services.maintenance,
+            services.events,
+            config.pruneIntervalMs,
+            pruneMarginMs
+        );
     }
     app.addHook("onClose", close);
 
