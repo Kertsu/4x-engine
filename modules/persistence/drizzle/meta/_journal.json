@@ -169,6 +169,13 @@
       "when": 1796999848741,
       "tag": "20261211143728_add_events",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797000818283,
+      "tag": "20261211145338_add_event_schedules",
+      "breakpoints": true
     }
   ]
 }

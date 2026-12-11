@@ -45,6 +45,7 @@ const src: SettleSources = {
     spawnArrivals: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
+    eventSchedules: async () => [],
 };
 
 // 2 × 2 colonies 6 tiles apart, centre to centre: 60 s each way.

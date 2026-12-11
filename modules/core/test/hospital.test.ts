@@ -127,6 +127,7 @@ describe("hospitals", () => {
             spawnArrivals: async () => [],
             attackResult: async () => null,
             memberships: async () => [],
+            eventSchedules: async () => [],
         };
         const sent = startAttack(
             pack,

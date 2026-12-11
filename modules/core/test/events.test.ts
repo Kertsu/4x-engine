@@ -43,6 +43,7 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
     endsAt,
     createdAt: t0,
 });
+const job = (endsAt: Date) => ({ startedAt: t0, endsAt });
 const withWindows = (colony: Colony, ...windows: EventWindow[]): Colony => ({
     ...colony,
     events: windows.map((w) => ({ window: w, points: 0, claimedTiers: [], delivered: false })),
@@ -249,5 +250,46 @@ describe("the colony's event view", () => {
         });
         expect(eventState(pack, w, at(-1))).toBe("upcoming");
         expect(eventState(pack, w, at(3600))).toBe("closed");
+    });
+});
+
+describe("job completion facts", () => {
+    it("lets rules name building, training and research facts", () => {
+        for (const [on, per] of [
+            ["building.upgraded", "level"],
+            ["unit.trained", "count"],
+            ["research.completed", "level"],
+        ]) {
+            expect(withRule({ on, points: { per, points: 1 } })).not.toThrow();
+        }
+    });
+
+    it("records each when its job finishes, in the window then", () => {
+        const sprint = parseContentPack({
+            ...files,
+            events: [
+                {
+                    id: "growth",
+                    durationSeconds: 60,
+                    rules: [
+                        { on: "building.upgraded", where: { buildingId: "storehouse" }, points: 1 },
+                        { on: "unit.trained", points: { per: "count", points: 2 } },
+                        { on: "research.completed", where: { level: { min: 1 } }, points: 10 },
+                    ],
+                },
+            ],
+        });
+        const c = withWindows(
+            {
+                ...colony(),
+                buildQueue: [{ ...job(at(50)), buildingId: "storehouse", targetLevel: 1 }],
+                trainingQueue: [{ ...job(at(150)), unitId: "unit-a", count: 3 }],
+                researchQueue: [{ ...job(at(250)), researchId: "research-a", targetLevel: 1 }],
+            },
+            window("early", "growth", at(0), at(100)),
+            window("late", "growth", at(100), at(300))
+        );
+        const settled = settle(sprint, c, at(400));
+        expect(settled.events.map((e) => e.points)).toEqual([1, 16]);
     });
 });

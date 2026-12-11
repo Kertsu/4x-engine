@@ -323,8 +323,11 @@ export function scheduleWindow(
     return { id, templateId: template.id, startsAt: request.startsAt, endsAt, createdAt: now };
 }
 
-/** Throws `EVENT_STARTED` once the window has started: only upcoming windows can be deleted. */
-export function requireUpcoming(window: EventWindow, now: Date) {
+/**
+ * Throws `EVENT_STARTED` once the window (or schedule, from its anchor) has started: only upcoming
+ * ones can be deleted.
+ */
+export function requireUpcoming(window: Pick<EventWindow, "startsAt">, now: Date) {
     if (now >= window.startsAt) {
         throw EventErrors.EVENT_STARTED();
     }
