@@ -9,7 +9,7 @@ An item is an id plus one `effect` from a fixed set the engine understands; an u
 
 | Effect      | Fields                                                                      | Using it                                                                                   |
 | ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `resources` | `amounts`                                                                   | Adds `amounts`, up to the storage caps.                                                    |
+| `resources` | `amounts`                                                                   | Adds `amounts`, up to each resource's [storage cap](README.md#resources).                  |
 | `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)       | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
 | `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds` | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
 

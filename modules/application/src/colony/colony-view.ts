@@ -23,7 +23,7 @@ import { toTimesView, type TimesView } from "../shared/time-view.js";
 /** Rates are rounded to this many decimals per hour, to hide per-second float noise. */
 const RATE_PRECISION = 1e6;
 
-export type ResourceView = { amount: number; cap: number; perHour: number };
+export type ResourceView = { amount: number; cap: number | null; perHour: number };
 
 export type BuildJobView = TimesView & { buildingId: string; targetLevel: number };
 
@@ -112,7 +112,7 @@ export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
         role: colony.role,
         resources: mapValues(colony.resources, (amount, resourceId) => ({
             amount: Math.floor(amount),
-            cap: caps[resourceId] ?? 0,
+            cap: caps[resourceId] === Infinity ? null : (caps[resourceId] ?? 0),
             // Net of consumption for the buildings running now.
             perHour:
                 Math.round((ratePerSecond[resourceId] ?? 0) * SECONDS_PER_HOUR * RATE_PRECISION) /

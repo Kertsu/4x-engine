@@ -39,7 +39,7 @@ An unlocked quest's reached steps can be claimed once each, in any order. An `af
 
 Daily and weekly periods include their start but not their end. On the next settle, the engine catches up on crossed resets in order. At each reset it credits any reached, unclaimed count steps and any unclaimed reach steps met while unlocked just before the boundary. Work finishing exactly at a reset belongs to the new period. An idle colony can still meet reach goals in each elapsed period. A `none` quest never resets or auto-delivers.
 
-Delivery files one `quest.rewarded` report per quest and expired period that paid a reward, dated at the boundary. Its payload is `{ questId, periodStart, steps, reward: { resources, items } }`; `steps` lists the zero-based indexes paid. Resources credit up to the storage caps; items credit in full. Delivery does not record a claim or award activity. Use a new quest id if changing the cadence or reordering existing steps.
+Delivery files one `quest.rewarded` report per quest and expired period that paid a reward, dated at the boundary. Its payload is `{ questId, periodStart, steps, reward: { resources, items } }`; `steps` lists the zero-based indexes paid. Resources credit up to their [storage caps](README.md#resources); items credit in full. Delivery does not record a claim or award activity. Use a new quest id if changing the cadence or reordering existing steps.
 
 Count points and claims are stored by colony, quest id and period start in `quest_progress`. The [prune pass](pruning.md#quest-periods) removes only expired periods the colony has settled and saved.
 

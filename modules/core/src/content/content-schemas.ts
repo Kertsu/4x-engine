@@ -10,11 +10,23 @@ export const amounts = z.record(id, z.number().nonnegative());
 const itemCost = z.record(id, z.number().int().positive()).default({});
 const buildHelpBonusSeconds = z.number().int().positive().optional();
 
-export const ResourceDefSchema = z.object({
+const resourceFields = {
     id,
     starting: z.number().nonnegative().default(0),
-    baseStorage: z.number().nonnegative(),
-});
+};
+
+export const ResourceDefSchema = z.discriminatedUnion("premium", [
+    z.object({
+        ...resourceFields,
+        premium: z.literal(false).optional(),
+        baseStorage: z.number().nonnegative(),
+    }),
+    z.object({
+        ...resourceFields,
+        premium: z.literal(true),
+        baseStorage: z.never({ error: "premium resources cannot set baseStorage" }).optional(),
+    }),
+]);
 
 const requires = z
     .array(z.object({ buildingId: id, level: z.number().int().positive() }))
@@ -65,6 +77,7 @@ export const ResearchLevelSchema = z.object({
     cost: amounts.default({}),
     itemCost,
     researchSeconds: z.number().int().nonnegative(),
+    storage: z.never({ error: "research cannot grant resource storage" }).optional(),
     requires: levelRequirements,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
