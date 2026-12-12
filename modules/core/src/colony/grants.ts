@@ -14,6 +14,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
         garrisonCapacity: null,
         transfers: 0,
         transferLoad: null,
+        scouts: 0,
+        scoutDetail: 0,
+        antiScout: 0,
         buildQueues: 0,
         trainingQueues: 0,
         researchQueues: 0,
@@ -23,6 +26,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
     for (const source of sources) {
         total.marches += source.marches ?? 0;
         total.transfers += source.transfers ?? 0;
+        total.scouts += source.scouts ?? 0;
+        total.scoutDetail += source.scoutDetail ?? 0;
+        total.antiScout += source.antiScout ?? 0;
         total.buildQueues += source.buildQueues ?? 0;
         total.trainingQueues += source.trainingQueues ?? 0;
         total.researchQueues += source.researchQueues ?? 0;

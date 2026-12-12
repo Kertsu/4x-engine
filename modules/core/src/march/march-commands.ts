@@ -8,7 +8,7 @@ import { CombatErrors } from "../combat/combat-errors.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { GatherErrors, type NodeArrival } from "../gather/node.js";
-import { isShieldPerk } from "../item/perk.js";
+import { endShieldPerks } from "../item/perk.js";
 import { levelOf } from "../map/spawn.js";
 import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { RallyErrors } from "../rally/rally-errors.js";
@@ -21,6 +21,7 @@ import {
     isGathering,
     KEPT_RETURNED_MARCHES,
     MarchErrors,
+    marchSlotsUsed,
     type March,
     type MarchDestination,
     type RecallMode,
@@ -93,7 +94,7 @@ export function startAttack(
 
     return launch(
         pack,
-        endAttackShield(pack, colony),
+        endShieldPerks(pack, colony),
         destination,
         army,
         now,
@@ -137,9 +138,7 @@ export function requireOtherColony(attackerId: string, targetId: string): void {
     }
 }
 
-export function endAttackShield(pack: ContentPack, colony: Colony): Colony {
-    return { ...colony, perks: colony.perks.filter((perk) => !isShieldPerk(pack, perk)) };
-}
+export { endShieldPerks as endAttackShield };
 
 /** What the defender records when `march` (just sent by `attacker`) is on its way. */
 export function attackOf(pack: ContentPack, attacker: Colony, march: March): SoloColonyAttack {
@@ -256,11 +255,7 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
     requireValidArmy(pack, army);
 
     const grants = grantsAt(pack, colony, now);
-    const marchesOut =
-        colony.marches.filter((march) => !march.returned).length +
-        colony.reinforcements.filter((row) => row.senderColonyId === colony.id && !row.returned)
-            .length;
-    if (marchesOut >= grants.marches) {
+    if (marchSlotsUsed(colony) >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
 
