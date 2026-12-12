@@ -24,7 +24,16 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
 
-`RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production. The Google Play adapter is not implemented yet.
+`RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
+
+Set both variables to enable [Google Play receipts and refunds](content-pack/receipts.md#google-play):
+
+| Variable                          | Value                                                 |
+| --------------------------------- | ----------------------------------------------------- |
+| `GOOGLE_PLAY_PACKAGE_NAME`        | Android application ID as listed in Play Console.     |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY` | Path to a service-account JSON key, not its contents. |
+
+Enable the Google Play Developer API and [grant the service account access](https://developers.google.com/android-publisher/getting_started#service-account) in Play Console. Keep the key file out of source control. If both variables are set but the key is unreadable or invalid, boot fails. If either is unset or empty, submissions for `google-play` return `UNKNOWN_RECEIPT_PROVIDER` and maintenance does not poll Play.
 
 ## API
 

@@ -1,5 +1,6 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
+import type { ReceiptProvider } from "@4x-engine/core";
 import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
@@ -8,6 +9,7 @@ import type { AppConfig } from "./config/app-config.js";
 import { loadContentPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
+import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
@@ -19,15 +21,27 @@ export async function createApp(
     fakeReceipts = new FakeReceiptProvider()
 ): Promise<FastifyInstance> {
     const pack = loadContentPack(config.contentPackDir);
+    const clock = config.clock ?? systemClock;
+    const receiptProviders = new Map<string, ReceiptProvider>();
+    if (config.receiptsFake) {
+        receiptProviders.set("fake", fakeReceipts);
+    }
+    if (config.googlePlay) {
+        receiptProviders.set(
+            "google-play",
+            new GooglePlayReceiptProvider(config.googlePlay, clock)
+        );
+    }
+
     const { db, close } = connect(config.databaseUrl);
     await runMigrations(db);
 
     const services = createServices({
         pack,
-        clock: config.clock ?? systemClock,
+        clock,
         unitOfWork: new PgUnitOfWork(db),
         authenticator: new DevAuthenticator(config.authSecret),
-        receiptProviders: config.receiptsFake ? new Map([["fake", fakeReceipts]]) : undefined,
+        receiptProviders,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
