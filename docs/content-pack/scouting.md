@@ -11,3 +11,24 @@ Scouts use their own slots, not march slots. No slots granted means `SCOUTING_NO
 A missing target or the sender itself is `UNKNOWN_COLONY` (400). An alliance-mate is `ALLIED_TARGET` (409), and a shielded target is `TARGET_SHIELDED` (409). The trip is centre to centre in a straight line. Each leg takes distance divided by the dispatch speed, rounded up to whole seconds, at least one second. The slot stays occupied until `returnsAt`, not just until arrival.
 
 Before `arrivesAt`, a scout can turn around and take exactly as long to return as it has walked. Recall does not refund the cost. A scout that is already returning or back cannot be recalled (`SCOUT_NOT_RECALLABLE`, 409).
+
+## Landing and intel
+
+An unrecalled scout reads the target at `arrivesAt`, after the target's changes due then. At landing, an alliance-mate or a shield blocks all intel. Recall skips the landing and both reports, so the target never knows.
+
+The detail level is the sender's `scoutDetail` at arrival minus the target's `antiScout` then, clamped to 0–3:
+
+| Level | Intel                                                                                                                     |
+| ----- | ------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Exact stored resource balances (including premium and protected resources) and whether a garrison exists.                 |
+| 1     | Also the combined garrison count per unit type: `floor(count × 0.75)` through `ceil(count × 1.25)`.                       |
+| 2     | Replaces ranges with exact counts, split between the target and each reinforcing sender colony id.                        |
+| 3     | Also building and research levels and the number of march slots occupied (including outbound reinforcements, not scouts). |
+
+The garrison is the same force that would defend an attack: units in defending formations and surviving stationed reinforcements. Travelling or recalled reinforcements and other units at home are not part of it.
+
+The sender gets a `scout.report` with intel and effective `level`, or `scout.blocked` with a reason. The target gets `colony.scouted` with the sender's colony id in either case, never the intel. All reports are dated `arrivesAt`, not `returnsAt`. Only a successful scout records the `colony.scouted` fact for the sender's events and quests.
+
+## Core settlement contract
+
+Core dispatch and recall operate on locked, settled inputs supplied by the caller. On replay, resolve the target against its state at `arrivesAt`, using the sender's detail grant and alliance history at that time. Store or reuse the filtered result separately from applying the sender's report and fact at the same timestamp. Reports and scoring do not change the fields the scout observes, so same-time scouting need not replay other scouts' reports to capture intel. Apply each side once on its own timeline. Persistence and routes are separate; do not enable scouting until the server supports them.
