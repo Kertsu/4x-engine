@@ -45,6 +45,7 @@ export const GrantsSchema = z.strictObject({
      */
     marchSize: z.number().int().nonnegative().optional(),
     rallySize: z.number().int().nonnegative().optional(),
+    garrisonCapacity: z.number().int().nonnegative().optional(),
     /** Build jobs that may run at once. */
     buildQueues: z.number().int().nonnegative().optional(),
     /** Training jobs that may run at once in each training building. */

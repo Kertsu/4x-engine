@@ -16,6 +16,10 @@ A spawn rally and its join rows are removed with its one spawn arrival, includin
 
 A colony rally and its joins are removed with its single attack row. That row stays past the arrival margin until the defender and every deployment (leader and joins) have saved a result, or no longer keep their march. Cancellation is saved as a recalled result on the attack row at its scheduled arrival without a defender report. As with spawn rallies, a recalled or dropped deployment no longer needs the shared rows after saving its turn and return time.
 
+## Reinforcements
+
+A [reinforcement](reinforcements.md) stays while travelling or stationed, however old it is. After recall it goes only once the sender has saved its return and `returnsAt` is older than the margin. If needed, the pass settles and saves the sender first, just as it would for an unresolved march.
+
 ## Quest periods
 
 The same pass prunes expired [quest progress](quests.md) once the period end is beyond the margin and the colony has saved a settle at or past that reset. A colony that hasn't saved its settlement still needs that period's progress and claims to deliver the right rewards. Permanent quests are never pruned.

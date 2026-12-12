@@ -30,6 +30,7 @@ import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
 import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
+import { reinforcementReturns } from "./reinforcement-returns.js";
 
 /** What a settle needs from outside the colony; see settle. */
 export type SettleInputs = {
@@ -141,6 +142,7 @@ function dueCompletions(
         ...dueQuestResets(pack, colony.resourcesAt, now),
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
+        ...reinforcementReturns(colony, now),
         ...attackLandings(pack, colony, now, inputs),
         ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
     ];

@@ -21,6 +21,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { recallReinforcementsOf } from "../reinforcement/reinforcement-service.js";
 import {
     toAllianceView,
     toJoinRequestView,
@@ -205,6 +206,7 @@ export class AllianceService {
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const remaining = leaveAlliance(this.pack, alliance, ownedId);
             const now = this.clock.now();
+            await recallReinforcementsOf(repositories, [ownedId], now);
 
             if (remaining) {
                 await repositories.alliances.update(remaining, now);
@@ -304,8 +306,11 @@ export class AllianceService {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             requireLeader(alliance, ownedId);
+            const now = this.clock.now();
 
-            await repositories.alliances.remove(alliance.id, this.clock.now());
+            const memberIds = alliance.members.map((member) => member.colonyId);
+            await recallReinforcementsOf(repositories, memberIds, now);
+            await repositories.alliances.remove(alliance.id, now);
 
             return { alliance: null, request: null };
         });
@@ -322,8 +327,13 @@ export class AllianceService {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const changed = change(alliance, ownedId);
+            const now = this.clock.now();
 
-            await repositories.alliances.update(changed, this.clock.now());
+            const departed = alliance.members
+                .map((member) => member.colonyId)
+                .filter((id) => !changed.members.some((member) => member.colonyId === id));
+            await recallReinforcementsOf(repositories, departed, now);
+            await repositories.alliances.update(changed, now);
 
             return toAllianceView(changed);
         };

@@ -274,6 +274,13 @@
       "when": 1797076583842,
       "tag": "20261212115623_add_colony_rallies",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797085680965,
+      "tag": "20261212142800_add_reinforcements",
+      "breakpoints": true
     }
   ]
 }
