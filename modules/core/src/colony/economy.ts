@@ -13,8 +13,7 @@ const MAX_PRODUCTION_STEPS = 1000;
 
 export type Economy = { ratePerSecond: Amounts; caps: Amounts };
 
-/** What adding resources up to the caps gave: the new amounts and what was actually added. */
-export type CappedAddition = { resources: Amounts; added: Amounts };
+export type ResourceCredit = { colony: Colony; added: Amounts; debtPaid: Amounts };
 
 /** The current level of every built building. */
 export function currentBuildingLevels(
@@ -70,7 +69,8 @@ export function protectedFor(pack: ContentPack, buildings: Record<string, number
 export function economy(
     pack: ContentPack,
     buildings: Record<string, number>,
-    resources: Amounts
+    resources: Amounts,
+    debt: Amounts = {}
 ): Economy {
     const caps = capsFor(pack, buildings);
     const levels = currentBuildingLevels(pack, buildings);
@@ -114,7 +114,8 @@ export function economy(
                 outputs.length > 0 &&
                 outputs.every(
                     (resourceId) =>
-                        (resources[resourceId] ?? 0) >= caps[resourceId] && rate[resourceId] > 0
+                        (resources[resourceId] ?? 0) >=
+                            caps[resourceId] + (debt[resourceId] ?? 0) && rate[resourceId] > 0
                 );
 
             if (isStarved || isFull) {
@@ -182,39 +183,67 @@ function secondsToNextLimit(resources: Amounts, ratePerSecond: Amounts, caps: Am
  */
 export function advanceProduction(pack: ContentPack, colony: Colony, to: Date): Colony {
     let resources = colony.resources;
+    const debt = { ...colony.debt };
     let atMs = colony.resourcesAt.getTime();
     const endMs = to.getTime();
 
     for (let step = 0; atMs < endMs && step < MAX_PRODUCTION_STEPS; step++) {
-        const { ratePerSecond, caps } = economy(pack, colony.buildings, resources);
+        const { ratePerSecond, caps } = economy(pack, colony.buildings, resources, debt);
+        for (const [resourceId, owed] of Object.entries(debt)) {
+            caps[resourceId] = (caps[resourceId] ?? Infinity) + owed;
+        }
         const seconds = Math.min(
             (endMs - atMs) / MS_PER_SECOND,
             secondsToNextLimit(resources, ratePerSecond, caps)
         );
 
-        resources = accrue(resources, ratePerSecond, caps, seconds);
+        const accrued = accrue(resources, ratePerSecond, caps, seconds);
+        for (const resourceId of Object.keys(debt)) {
+            const gain = (accrued[resourceId] ?? 0) - (resources[resourceId] ?? 0);
+            if (gain > 0) {
+                accrued[resourceId] -= payDebt(debt, resourceId, gain);
+            }
+        }
+        resources = accrued;
         atMs = Math.min(endMs, atMs + seconds * MS_PER_SECOND);
     }
 
-    return { ...colony, resources, resourcesAt: to };
+    return { ...colony, resources, debt, resourcesAt: to };
 }
 
-/** Adds `amounts` up to the storage caps; returns the new amounts and what was actually added. */
-export function addCapped(
+function payDebt(debt: Amounts, resourceId: string, gain: number): number {
+    const owed = debt[resourceId] ?? 0;
+    const paid = Math.min(owed, gain);
+    if (paid === owed) {
+        delete debt[resourceId];
+    } else {
+        debt[resourceId] = owed - paid;
+    }
+    return paid;
+}
+
+/** Pays resource debt first, then fills storage. Only `added` is spendable. */
+export function creditResources(
     pack: ContentPack,
-    colony: Pick<Colony, "buildings" | "resources">,
+    colony: Colony,
     amounts: Amounts
-): CappedAddition {
+): ResourceCredit {
     const caps = capsFor(pack, colony.buildings);
     const resources = { ...colony.resources };
+    const debt = { ...colony.debt };
     const added: Amounts = {};
+    const debtPaid: Amounts = {};
 
     for (const [resourceId, amount] of Object.entries(amounts)) {
+        const paid = payDebt(debt, resourceId, amount);
+        if (paid > 0) {
+            debtPaid[resourceId] = paid;
+        }
         const room = Math.max(0, (caps[resourceId] ?? Infinity) - (resources[resourceId] ?? 0));
 
-        added[resourceId] = Math.min(amount, room);
+        added[resourceId] = Math.min(amount - paid, room);
         resources[resourceId] = (resources[resourceId] ?? 0) + added[resourceId];
     }
 
-    return { resources, added };
+    return { colony: { ...colony, resources, debt }, added, debtPaid };
 }

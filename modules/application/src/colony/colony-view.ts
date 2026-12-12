@@ -69,6 +69,7 @@ export type ColonyView = {
     /** The role (account class) picked, or null. */
     role: string | null;
     resources: Record<string, ResourceView>;
+    debt: Record<string, number>;
     buildings: Record<string, number>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
     buildQueue: BuildJobView[];
@@ -101,7 +102,7 @@ export type ColonyView = {
 
 export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
     const asOf = colony.resourcesAt;
-    const { ratePerSecond, caps } = economy(pack, colony.buildings, colony.resources);
+    const { ratePerSecond, caps } = economy(pack, colony.buildings, colony.resources, colony.debt);
     const grants = grantsFor(pack, colony, perkGrants(pack, colony, asOf));
 
     return {
@@ -110,6 +111,7 @@ export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
         position: colony.position,
         size: pack.map.colonySize,
         role: colony.role,
+        debt: colony.debt,
         resources: mapValues(colony.resources, (amount, resourceId) => ({
             amount: Math.floor(amount),
             cap: caps[resourceId] === Infinity ? null : (caps[resourceId] ?? 0),

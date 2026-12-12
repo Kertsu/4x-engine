@@ -86,6 +86,27 @@ describe("receipt scoring", () => {
 });
 
 describe("granting a verified product", () => {
+    it("pays debt before caps and counts only spendable receipt credits", () => {
+        const now = new Date("2026-01-02T00:00:00Z");
+        const pack = parseContentPack({ ...files, products: [product] });
+        const settled = {
+            ...foundColony(pack, { id: "colony", accountId: "account" }, now),
+            debt: { alpha: 10, premium: 600 },
+        };
+
+        const { colony, grant } = grantReceipt(
+            pack,
+            settled,
+            getProduct(pack, product.id),
+            "fake",
+            now
+        );
+
+        expect(colony.debt).toEqual({ premium: 100 });
+        expect(grant.amounts).toEqual({ alpha: 40, premium: 0 });
+        expect(colony.items).toEqual({ crate: 2 });
+    });
+
     it("credits capped resources and records only this grant's window and quest deltas", () => {
         const now = new Date("2026-01-02T00:00:00Z");
         const startsAt = new Date("2026-01-01T23:59:30Z");

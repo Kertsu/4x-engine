@@ -53,6 +53,7 @@ export type Colony = {
     /** The role (account class) the colony picked, or null until it picks one. */
     role: string | null;
     resources: Amounts;
+    debt: Amounts;
     resourcesAt: Date;
     buildings: Record<string, number>;
     /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
@@ -111,6 +112,7 @@ export function foundColony(
         resources: Object.fromEntries(
             pack.resources.map((resource) => [resource.id, resource.starting])
         ),
+        debt: {},
         resourcesAt: now,
         buildings: Object.fromEntries(
             pack.buildings.map((building) => [building.id, building.startingLevel])

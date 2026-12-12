@@ -1,6 +1,6 @@
 import type { Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
-import { addCapped } from "../colony/economy.js";
+import { creditResources } from "../colony/economy.js";
 import { addItems } from "../colony/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordColonyFact } from "../fact/record-fact.js";
@@ -90,14 +90,10 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     const { colony: home, admitted } = admitWounded(pack, colony, losses);
 
     const encounterLevel = isWin(result) ? encounterLevelOf(pack, march) : undefined;
-    const { resources, added } = addCapped(
-        pack,
-        colony,
-        encounterLevel?.reward ?? broughtHome(result)
-    );
+    const credit = creditResources(pack, home, encounterLevel?.reward ?? broughtHome(result));
     const wonItems = encounterLevel?.items ?? {};
     const items = addItems(colony.items, wonItems);
-    const reward = isEmpty(wonItems) ? added : { ...added, items: wonItems };
+    const reward = isEmpty(wonItems) ? credit.added : { ...credit.added, items: wonItems };
 
     const reports = fileReport(colony.reports, {
         id: march.id,
@@ -117,7 +113,7 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     });
 
     const returned = replaceMarch(
-        { ...home, units, resources, items, reports },
+        { ...credit.colony, units, items, reports },
         { ...march, returned: true }
     );
 

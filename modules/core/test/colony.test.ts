@@ -92,6 +92,24 @@ describe("colony rules", () => {
         expect(settle(pack, c, clock.now()).resources.alpha).toBe(1000);
     });
 
+    it("uses positive production to pay debt before filling storage", () => {
+        const clock = new FakeClock();
+        const colony = { ...fresh(clock), resources: { alpha: 0, beta: 200 }, debt: { alpha: 30 } };
+
+        clock.advance(200);
+        const owing = settle(pack, colony, clock.now());
+        expect(owing.resources.alpha).toBe(0);
+        expect(owing.debt).toEqual({ alpha: 10 });
+
+        clock.advance(200);
+        const repaid = settle(pack, owing, clock.now());
+        expect(repaid.resources.alpha).toBe(10);
+        expect(repaid.debt).toEqual({});
+
+        clock.advance(10_500);
+        expect(settle(pack, colony, clock.now()).resources.alpha).toBe(1000);
+    });
+
     it("deducts cost, rejects a busy queue, and completes on read", () => {
         const clock = new FakeClock();
         let c = startUpgrade(pack, fresh(clock), "alpha-producer", clock.now());
