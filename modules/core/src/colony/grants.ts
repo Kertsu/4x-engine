@@ -11,6 +11,7 @@ export function sumGrants(sources: GrantSource[]): Grants {
         marches: 0,
         marchSize: null,
         rallySize: null,
+        garrisonCapacity: null,
         buildQueues: 0,
         trainingQueues: 0,
         researchQueues: 0,
@@ -28,6 +29,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
         }
         if (source.rallySize !== undefined) {
             total.rallySize = (total.rallySize ?? 0) + source.rallySize;
+        }
+        if (source.garrisonCapacity !== undefined) {
+            total.garrisonCapacity = (total.garrisonCapacity ?? 0) + source.garrisonCapacity;
         }
     }
 

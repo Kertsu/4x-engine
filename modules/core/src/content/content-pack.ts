@@ -80,6 +80,7 @@ export type Grants = {
     marches: number;
     marchSize: number | null;
     rallySize: number | null;
+    garrisonCapacity: number | null;
     buildQueues: number;
     trainingQueues: number;
     researchQueues: number;
