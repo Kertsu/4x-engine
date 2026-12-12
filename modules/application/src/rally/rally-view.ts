@@ -1,9 +1,8 @@
 import type { Rally, RallyDeployment } from "@4x-engine/core";
 
-export type RallyView = {
+export type RallyView = ({ spawnId: string } | { targetColonyId: string }) & {
     rallyId: string;
     leaderColonyId: string;
-    spawnId: string;
     phase: "gathering" | "marching";
     launchAt: string;
     arrivesAt: string;
@@ -14,7 +13,9 @@ export function toRallyView(rally: Rally, participants: RallyDeployment[], now: 
     return {
         rallyId: rally.id,
         leaderColonyId: rally.leader.colonyId,
-        spawnId: rally.target.spawnId,
+        ...("spawnId" in rally.target
+            ? { spawnId: rally.target.spawnId }
+            : { targetColonyId: rally.target.colonyId }),
         phase: now < rally.launchAt ? "gathering" : "marching",
         launchAt: rally.launchAt.toISOString(),
         arrivesAt: rally.arrivesAt.toISOString(),
