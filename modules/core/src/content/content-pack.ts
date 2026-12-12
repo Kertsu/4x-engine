@@ -20,7 +20,6 @@ import type {
 import {
     BuildingDefSchema,
     ColonySettingsSchema,
-    DEFAULT_HEAL,
     DEFAULT_MAP,
     EncounterDefSchema,
     EventTemplateSchema,
@@ -29,7 +28,6 @@ import {
     ItemDefSchema,
     MapDefSchema,
     ProductSchema,
-    QUEUE_DEFAULTS,
     QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
@@ -52,12 +50,7 @@ export const ContentPackSchema = z
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
         roles: z.array(RoleDefSchema).default([]),
-        colony: ColonySettingsSchema.default({
-            grants: { marches: 1, ...QUEUE_DEFAULTS },
-            heal: DEFAULT_HEAL,
-            allianceRanks: [],
-            allianceTitles: [],
-        }),
+        colony: ColonySettingsSchema.prefault({}),
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
         quests: QuestPackSchema,
@@ -81,6 +74,8 @@ export type Grants = {
     marchSize: number | null;
     rallySize: number | null;
     garrisonCapacity: number | null;
+    transfers: number;
+    transferLoad: number | null;
     buildQueues: number;
     trainingQueues: number;
     researchQueues: number;
