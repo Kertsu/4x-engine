@@ -1,5 +1,5 @@
-import type { Transfer, TransferRepository } from "@4x-engine/core";
-import { and, eq, exists, gt, gte, lt, lte, or, type SQLWrapper } from "drizzle-orm";
+import type { Transfer, TransferPageQuery, TransferRepository } from "@4x-engine/core";
+import { and, desc, eq, exists, gt, gte, lt, lte, or, type SQLWrapper } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { colonies, transfers } from "../schema.js";
@@ -12,11 +12,41 @@ export function transferAfterCheckpoint(checkpoint: Date | SQLWrapper) {
     return gt(transfers.arrivesAt, checkpoint);
 }
 
+function inFlightAt(now: Date) {
+    return and(lte(transfers.sentAt, now), gt(transfers.arrivesAt, now));
+}
+
 export class PgTransferRepository implements TransferRepository {
     constructor(private readonly db: Executor) {}
 
     async insert(transfer: Transfer): Promise<void> {
         await this.db.insert(transfers).values(transfer);
+    }
+
+    outgoingInFlight(colonyId: string, now: Date): Promise<Transfer[]> {
+        return this.db
+            .select()
+            .from(transfers)
+            .where(and(eq(transfers.fromColonyId, colonyId), inFlightAt(now)));
+    }
+
+    listInFlight(
+        colonyId: string,
+        now: Date,
+        { after, limit }: TransferPageQuery
+    ): Promise<Transfer[]> {
+        const older =
+            after &&
+            or(
+                lt(transfers.sentAt, after.sentAt),
+                and(eq(transfers.sentAt, after.sentAt), lt(transfers.id, after.id))
+            );
+        return this.db
+            .select()
+            .from(transfers)
+            .where(and(transfersInvolving(colonyId), inFlightAt(now), older))
+            .orderBy(desc(transfers.sentAt), desc(transfers.id))
+            .limit(limit);
     }
 
     arrivals(colonyId: string, after: Date, upTo: Date): Promise<Transfer[]> {

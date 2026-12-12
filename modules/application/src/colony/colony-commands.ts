@@ -13,6 +13,8 @@ export type ColonyCommand = (
     repositories: Repositories
 ) => Colony | Promise<Colony>;
 
+type CommandOutcome<Result> = { colony: Colony; result: Result };
+
 /**
  * Runs player commands on a colony: each one locks the colony, settles it, applies the change
  * and saves it in one unit of work.
@@ -39,7 +41,29 @@ export class ColonyCommandRunner {
         command: ColonyCommand,
         consistency: "shared" | "exclusive" = "shared"
     ): Promise<ColonyView> {
-        const work: Work<ColonyView> = async (repositories) => {
+        return this.runReturning(
+            accountId,
+            colonyId,
+            async (settled, now, repositories) => {
+                const colony = await command(settled, now, repositories);
+                return { colony, result: toColonyView(this.pack, colony) };
+            },
+            consistency
+        );
+    }
+
+    /** Same command transaction, with a feature result instead of the colony view. */
+    runReturning<Result>(
+        accountId: string,
+        colonyId: string,
+        command: (
+            settled: Colony,
+            now: Date,
+            repositories: Repositories
+        ) => Promise<CommandOutcome<Result>>,
+        consistency: "shared" | "exclusive" = "shared"
+    ): Promise<Result> {
+        const work: Work<Result> = async (repositories) => {
             const colony = requireOwnedColony(
                 await repositories.colonies.findByIdForUpdate(colonyId),
                 accountId
@@ -47,11 +71,11 @@ export class ColonyCommandRunner {
             const now = this.clock.now();
 
             const settled = await settleColony(this.pack, repositories, colony, now);
-            const changed = await command(settled, now, repositories);
+            const { colony: changed, result } = await command(settled, now, repositories);
 
             await repositories.colonies.update(changed);
 
-            return toColonyView(this.pack, changed);
+            return result;
         };
         return consistency === "exclusive"
             ? this.unitOfWork.runAlone(work)

@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { addMilliseconds, addSeconds, startTransfer, type ContentPack } from "@4x-engine/core";
+import {
+    addMilliseconds,
+    addSeconds,
+    startTransfer,
+    type Amounts,
+    type ContentPack,
+} from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -33,10 +39,26 @@ beforeAll(async () => {
             colonyPath,
             JSON.stringify({
                 ...settings,
-                grants: { ...settings.grants, transfers: 1, transferLoad: 800 },
+                grants: { ...settings.grants, transferLoad: 800 },
                 transferSpeed: 3600,
                 transferTaxPercent: 25,
             })
+        );
+        const rolePath = join(directory, "roles.json");
+        const roles = JSON.parse(await readFile(rolePath, "utf8"));
+        await writeFile(
+            rolePath,
+            JSON.stringify([
+                ...roles,
+                { id: "carrier", grants: { transfers: 1 } },
+                { id: "fleet-carrier", grants: { transfers: 20 } },
+            ])
+        );
+        const resourcePath = join(directory, "resources.json");
+        const resources = JSON.parse(await readFile(resourcePath, "utf8"));
+        await writeFile(
+            resourcePath,
+            JSON.stringify([...resources, { id: "gems", premium: true, starting: 100 }])
         );
         await writeFile(
             join(directory, "quests.json"),
@@ -92,7 +114,7 @@ afterAll(async () => {
     await container?.stop();
 });
 
-async function player() {
+async function player(role?: string) {
     const account = await app.inject({
         method: "POST",
         url: "/accounts",
@@ -102,7 +124,11 @@ async function player() {
     const created = await app.inject({ method: "POST", url: "/colonies", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
-    return { id, headers, url: `/colonies/${id}` };
+    const owner = { id, headers, url: `/colonies/${id}` };
+    if (role) {
+        expect((await post(owner, "/role", { roleId: role })).statusCode).toBe(200);
+    }
+    return owner;
 }
 
 type Player = Awaited<ReturnType<typeof player>>;
@@ -110,6 +136,20 @@ type Player = Awaited<ReturnType<typeof player>>;
 const read = (owner: Player, suffix: string) =>
     app.inject({ url: `${owner.url}${suffix}`, headers: owner.headers });
 const stored = (id: string) => transactions.run(({ colonies }) => colonies.findById(id));
+
+const post = (owner: Player, suffix: string, payload?: object) =>
+    app.inject({ method: "POST", url: `${owner.url}${suffix}`, headers: owner.headers, payload });
+
+const send = (sender: Player, toColonyId: string, resources: Amounts) =>
+    post(sender, "/transfers", { toColonyId, resources });
+
+async function ally(leader: Player, member: Player) {
+    const created = await post(leader, "/alliance", { name: `shippers-${leader.id}` });
+    expect(created.statusCode).toBe(201);
+    const { id: allianceId } = created.json<{ id: string }>();
+    await post(member, "/alliance/request", { allianceId });
+    expect((await post(leader, "/alliance/approve", { colonyId: member.id })).statusCode).toBe(200);
+}
 
 async function seedTransfer(sender: Player, receiver: Player) {
     return transactions.runAlone(async ({ colonies, transfers }) => {
@@ -129,7 +169,7 @@ async function seedTransfer(sender: Player, receiver: Player) {
 }
 
 it("saves each side once at arrival and retains unsaved landings for replay", async () => {
-    const sender = await player();
+    const sender = await player("carrier");
     const receiver = await player();
     const transfer = await seedTransfer(sender, receiver);
     expect((await read(receiver, "")).json().resources.beta.amount).toBe(200);
@@ -178,7 +218,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
 });
 
 it("counts an unsaved sender's transfer when finalizing a ranked event", async () => {
-    const sender = await player();
+    const sender = await player("carrier");
     const receiver = await player();
     const created = await app.inject({
         method: "POST",
@@ -197,4 +237,177 @@ it("counts an unsaved sender's transfer when finalizing a ranked event", async (
         headers: sender.headers,
     });
     expect(board.json()).toMatchObject({ final: true, entries: [{ id: sender.id, points: 15 }] });
+});
+
+it("dispatches taxed cargo, lists it for either side, and lands it after the receiver leaves", async () => {
+    const sender = await player("carrier");
+    const receiver = await player();
+    await ally(sender, receiver);
+
+    const sent = await send(sender, receiver.id, { alpha: 9, beta: 20 });
+    expect(sent.statusCode).toBe(201);
+    const transfer = sent.json<{ id: string; arrivesAt: string }>();
+    expect(transfer).toEqual({
+        id: expect.any(String),
+        fromColonyId: sender.id,
+        toColonyId: receiver.id,
+        sent: { alpha: 9, beta: 20 },
+        delivered: { alpha: 7, beta: 15 },
+        sentAt: now.toISOString(),
+        arrivesAt: expect.any(String),
+    });
+    expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
+    expect((await read(receiver, "")).json().resources.beta.amount).toBe(200);
+    expect((await post(receiver, "/alliance/leave")).statusCode).toBe(200);
+
+    for (const owner of [sender, receiver]) {
+        const page = await read(owner, "/transfers");
+        expect(page.statusCode).toBe(200);
+        expect(page.json()).toEqual({ transfers: [transfer], next: null });
+    }
+
+    now = new Date(transfer.arrivesAt);
+    expect((await read(sender, "/transfers")).json()).toEqual({ transfers: [], next: null });
+    expect((await read(receiver, "/transfers")).json()).toEqual({ transfers: [], next: null });
+    expect((await read(receiver, "")).json().resources.beta.amount).toBe(215);
+});
+
+it("enforces ownership and dispatch rules without debiting rejected requests", async () => {
+    const sender = await player("carrier");
+    const receiver = await player();
+    const stranger = await player();
+    await ally(sender, receiver);
+
+    const foreign = { ...sender, headers: stranger.headers };
+    expect((await read(foreign, "/transfers")).statusCode).toBe(404);
+    const failures = [
+        { actor: foreign, to: receiver.id, cargo: { beta: 20 }, status: 404, error: "NOT_FOUND" },
+        {
+            actor: receiver,
+            to: sender.id,
+            cargo: { beta: 20 },
+            status: 403,
+            error: "TRANSFERS_NOT_ALLOWED",
+        },
+        {
+            actor: sender,
+            to: sender.id,
+            cargo: { beta: 20 },
+            status: 400,
+            error: "CANNOT_TRANSFER_TO_SELF",
+        },
+        {
+            actor: sender,
+            to: stranger.id,
+            cargo: { beta: 20 },
+            status: 409,
+            error: "NOT_SAME_ALLIANCE",
+        },
+        {
+            actor: sender,
+            to: randomUUID(),
+            cargo: { beta: 20 },
+            status: 409,
+            error: "NOT_SAME_ALLIANCE",
+        },
+        {
+            actor: sender,
+            to: receiver.id,
+            cargo: { gems: 1 },
+            status: 400,
+            error: "RESOURCE_NOT_TRANSFERABLE",
+        },
+        {
+            actor: sender,
+            to: receiver.id,
+            cargo: {},
+            status: 400,
+            error: "INVALID_TRANSFER_RESOURCES",
+        },
+        {
+            actor: sender,
+            to: receiver.id,
+            cargo: { beta: 1.5 },
+            status: 400,
+            error: "INVALID_TRANSFER_RESOURCES",
+        },
+        {
+            actor: sender,
+            to: receiver.id,
+            cargo: { beta: 801 },
+            status: 400,
+            error: "TRANSFER_TOO_LARGE",
+        },
+        {
+            actor: sender,
+            to: receiver.id,
+            cargo: { beta: 201 },
+            status: 409,
+            error: "INSUFFICIENT_RESOURCES",
+        },
+    ] satisfies { actor: Player; to: string; cargo: Amounts; status: number; error: string }[];
+    for (const { actor, to, cargo, status, error } of failures) {
+        const denied = await send(actor, to, cargo);
+        expect(denied.statusCode, error).toBe(status);
+        expect(denied.json().error).toBe(error);
+    }
+    expect((await read(sender, "/transfers")).json()).toEqual({ transfers: [], next: null });
+    expect((await read(sender, "")).json().resources.beta.amount).toBe(200);
+});
+
+it("only spends one slot and one load for concurrent dispatches and reuses the slot at arrival", async () => {
+    const sender = await player("carrier");
+    const receiver = await player();
+    await ally(sender, receiver);
+
+    const responses = await Promise.all([
+        send(sender, receiver.id, { beta: 20 }),
+        send(sender, receiver.id, { beta: 20 }),
+    ]);
+    const sent = responses.find(({ statusCode }) => statusCode === 201)!;
+    const rejected = responses.find(({ statusCode }) => statusCode === 409)!;
+    expect(rejected.json().error).toBe("TOO_MANY_TRANSFERS");
+    expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
+    expect((await read(sender, "/transfers")).json()).toEqual({
+        transfers: [sent.json()],
+        next: null,
+    });
+
+    now = new Date(sent.json().arrivesAt);
+    const next = await send(sender, receiver.id, { beta: 20 });
+    expect(next.statusCode).toBe(201);
+    expect((await read(sender, "/transfers")).json()).toEqual({
+        transfers: [next.json()],
+        next: null,
+    });
+    expect((await read(sender, "/reports")).json().reports).toMatchObject([
+        { id: sent.json().id, type: "transfer.sent" },
+    ]);
+});
+
+it("paginates incoming and outgoing transfers without dropping tied dispatches", async () => {
+    const sender = await player("fleet-carrier");
+    const receiver = await player("carrier");
+    await ally(sender, receiver);
+
+    const incoming = await Promise.all(
+        Array.from({ length: 20 }, () => send(sender, receiver.id, { beta: 1 }))
+    );
+    expect(incoming.map(({ statusCode }) => statusCode)).toEqual(Array(20).fill(201));
+    const ids = incoming
+        .map((response) => response.json<{ id: string }>().id)
+        .toSorted((left, right) => right.localeCompare(left));
+    now = addMilliseconds(now, 1);
+    const outgoing = await send(receiver, sender.id, { beta: 1 });
+    expect(outgoing.statusCode).toBe(201);
+
+    const first = await read(receiver, "/transfers");
+    expect(first.statusCode).toBe(200);
+    const page = first.json<{ transfers: { id: string }[]; next: string }>();
+    expect(page.transfers.map(({ id }) => id)).toEqual([outgoing.json().id, ...ids.slice(0, 19)]);
+    expect(page.next).toBeTruthy();
+    const second = await read(receiver, `/transfers?after=${encodeURIComponent(page.next)}`);
+    expect(second.statusCode).toBe(200);
+    expect(second.json()).toMatchObject({ transfers: [{ id: ids[19] }], next: null });
+    expect((await read(receiver, "/transfers?after=invalid")).statusCode).toBe(400);
 });

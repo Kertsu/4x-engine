@@ -25,6 +25,7 @@ import { CallerResolver } from "./security/caller-resolver.js";
 import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
+import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 
 export type ApiOptions = {
     logger?: boolean;
@@ -54,6 +55,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerMarchRoutes(context);
     registerRallyRoutes(context);
     registerReinforcementRoutes(context);
+    registerTransferRoutes(context);
     registerReportRoutes(context);
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);

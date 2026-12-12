@@ -255,6 +255,15 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.colonies);
     }
 
+    async findPosition(id: string): Promise<Colony["position"] | null> {
+        const { colonies } = schema;
+        const [position] = await this.db
+            .select({ x: colonies.x, y: colonies.y })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return position ?? null;
+    }
+
     async pruneQuestProgress(before: Date): Promise<number> {
         const { colonies, questProgress } = schema;
         const settled = this.db
