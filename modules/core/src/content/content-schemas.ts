@@ -3,7 +3,7 @@ import { z } from "zod";
 import { PERCENT } from "../shared/percent.js";
 import { SECONDS_PER_DAY } from "../shared/time.js";
 
-/** Every id in a pack is a lowercase slug. */
+/** Engine-owned ids are lowercase slugs. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
 export const amounts = z.record(id, z.number().nonnegative());
 /** Items spent with `cost`, `{ itemId: count }`. */
@@ -397,10 +397,12 @@ export const StoreOfferSchema = z.strictObject({
         .optional(),
 });
 
+export const ProductSchema = z.strictObject({ id: z.string().min(1), reward: RewardSchema });
+
 const factValue = z.union([z.string(), z.number()]);
 
 /**
- * Which facts a rule counts, by top-level attribute, all ANDed: a scalar matches exactly, an array
+ * Which facts a rule counts, by attribute, all ANDed: a scalar matches exactly, an array
  * matches one of its values, and `{ min?, max? }` is an inclusive number range.
  */
 const FactFilterSchema = z.union([

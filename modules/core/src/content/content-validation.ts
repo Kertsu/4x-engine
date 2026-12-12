@@ -1,12 +1,13 @@
 import type { z } from "zod";
 
 import type { Requirement } from "../colony/requirements.js";
-import { FACT_KINDS } from "../fact/fact.js";
+import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import type {
     AllianceReward,
     EventTemplate,
     FactRule,
     MatchFormat,
+    Product,
     QuestPack,
     ResourceDef,
     StoreOffer,
@@ -39,6 +40,7 @@ export type UncheckedPack = {
     quests: QuestPack;
     matches: MatchFormat[];
     store: StoreOffer[];
+    products: Product[];
     colony: z.infer<typeof ColonySettingsSchema>;
 };
 
@@ -92,6 +94,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateQuests(pack.quests, known, report);
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
+    validateProducts(pack, known, report);
 }
 
 /**
@@ -124,6 +127,16 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     });
 }
 
+function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const productIds = new Set<string>();
+
+    pack.products.forEach((product, productIndex) => {
+        const path = ["products", productIndex];
+        trackId(productIds, product.id, "product", path, report);
+        validateReward(product.reward, known, [...path, "reward"], report);
+    });
+}
+
 /** Match format ids are unique. */
 function validateMatchFormats(pack: UncheckedPack, report: ReportIssue) {
     const formatIds = new Set<string>();
@@ -148,7 +161,7 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
         validateRequirements(template.requires, known, [...path, "requires"], report);
 
         template.rules.forEach((rule, ruleIndex) =>
-            validateFactRule(rule, [...path, "rules", ruleIndex], report)
+            validateFactRule(rule, known, [...path, "rules", ruleIndex], report)
         );
 
         for (const key of ["tiers", "allianceTiers"] as const) {
@@ -177,16 +190,23 @@ function validateEvents(pack: UncheckedPack, known: KnownIds, report: ReportIssu
     });
 }
 
-function validateFactRule(rule: FactRule, path: IssuePath, report: ReportIssue) {
-    const kinds: Record<string, Record<string, string>> = FACT_KINDS;
-    const attributes = Object.hasOwn(kinds, rule.on) ? kinds[rule.on] : undefined;
+function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, report: ReportIssue) {
+    const attributes = attributesOf(rule.on);
     if (!attributes) {
         report([...path, "on"], `unknown fact kind "${rule.on}"`);
         return;
     }
 
+    const typeOf = (key: string) => {
+        const attribute = ruleAttribute(attributes, key);
+        if (attribute?.resourceId !== undefined && !known.resources.has(attribute.resourceId)) {
+            return undefined;
+        }
+        return attribute?.type;
+    };
+
     for (const [key, filter] of Object.entries(rule.where)) {
-        const type = Object.hasOwn(attributes, key) ? attributes[key] : undefined;
+        const type = typeOf(key);
         if (!type) {
             report([...path, "where", key], `"${key}" is not an attribute of ${rule.on}`);
             continue;
@@ -201,7 +221,7 @@ function validateFactRule(rule: FactRule, path: IssuePath, report: ReportIssue) 
         }
     }
 
-    if (typeof rule.points === "object" && attributes[rule.points.per] !== "number") {
+    if (typeof rule.points === "object" && typeOf(rule.points.per) !== "number") {
         report([...path, "points", "per"], "per must name a number attribute");
     }
 }
@@ -242,7 +262,7 @@ function validateQuests({ quests }: QuestPack, known: KnownIds, report: ReportIs
         quest.steps.forEach((step, stepIndex) => {
             const stepPath = [...path, "steps", stepIndex];
             if ("count" in step) {
-                validateFactRule(step.count, [...stepPath, "count"], report);
+                validateFactRule(step.count, known, [...stepPath, "count"], report);
             } else {
                 validateRequirements(step.reach, known, [...stepPath, "reach"], report);
             }

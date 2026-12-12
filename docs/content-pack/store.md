@@ -38,4 +38,4 @@ The colony keeps `purchases`, `{ offerId: count }`, so a limit holds for good, e
 
 A purchase records a `purchase.made` fact at the moment of purchase, so event templates can score it like any other fact (see [Timed events](events.md#facts)). A rule `{ "on": "purchase.made", "where": { "currency": "gems" }, "points": { "per": "price", "points": 1 } }` gives a point per premium unit spent.
 
-Real-money payments and receipt checks are not part of the engine yet, so nothing grants a premium currency for money.
+Real-money product rewards are configured separately in [Receipts](receipts.md).
