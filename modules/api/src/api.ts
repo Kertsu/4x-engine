@@ -21,6 +21,7 @@ import { registerRallyRoutes } from "./rally/rally-routes.js";
 import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
 import { registerReinforcementRoutes } from "./reinforcement/reinforcement-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
+import { registerScoutRoutes } from "./scout/scout-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
@@ -56,6 +57,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerRallyRoutes(context);
     registerReinforcementRoutes(context);
     registerTransferRoutes(context);
+    registerScoutRoutes(context);
     registerReportRoutes(context);
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);

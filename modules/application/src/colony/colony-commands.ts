@@ -13,6 +13,13 @@ export type ColonyCommand = (
     repositories: Repositories
 ) => Colony | Promise<Colony>;
 
+type AllianceColonyCommand = (
+    settled: Colony,
+    now: Date,
+    repositories: Repositories,
+    allianceId: string | null
+) => Colony | Promise<Colony>;
+
 type CommandOutcome<Result> = { colony: Colony; result: Result };
 type ResultCommand<Result> = (
     settled: Colony,
@@ -23,7 +30,7 @@ type ResultCommand<Result> = (
 /** Known row ids or a lookup of immutable participants before taking any row locks. */
 type AdditionalColonyIds =
     | readonly string[]
-    | ((repositories: Repositories) => Promise<readonly string[]>);
+    | ((repositories: Repositories, colonyId: string) => Promise<readonly string[]>);
 type CommandLocks = { lockAlso: AdditionalColonyIds };
 
 /**
@@ -70,6 +77,40 @@ export class ColonyCommandRunner {
                 command
             )
         );
+    }
+
+    /** Locks the current alliance, if any, before the colony set. Retries changed membership. */
+    async runWithCurrentAlliance(
+        accountId: string,
+        colonyId: string,
+        command: AllianceColonyCommand,
+        locks: CommandLocks
+    ): Promise<ColonyView> {
+        const retry = Symbol();
+        for (;;) {
+            const outcome = await this.unitOfWork.run(async (repositories) => {
+                const { alliances, colonies } = repositories;
+                const { id } = requireOwnedColony(await colonies.findIdentity(colonyId), accountId);
+                const initial = await alliances.allianceOf(id);
+                const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
+                const colony = await this.lockAndLoad(repositories, id, locks);
+                if ((await alliances.allianceOf(id)) !== allianceId) {
+                    return retry;
+                }
+
+                return this.execute(
+                    repositories,
+                    accountId,
+                    colony,
+                    this.returningView((settled, now) =>
+                        command(settled, now, repositories, allianceId)
+                    )
+                );
+            });
+            if (outcome !== retry) {
+                return outcome;
+            }
+        }
     }
 
     /** Runs a command in the caller's transaction, after it has locked all affected colonies. */
@@ -119,7 +160,7 @@ export class ColonyCommandRunner {
 
         const { lockAlso } = locks;
         const additionalIds =
-            typeof lockAlso === "function" ? await lockAlso(repositories) : lockAlso;
+            typeof lockAlso === "function" ? await lockAlso(repositories, colonyId) : lockAlso;
         await colonies.lockByIds([colonyId, ...additionalIds]);
         return colonies.findById(colonyId);
     }

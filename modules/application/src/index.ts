@@ -17,6 +17,7 @@ import { ReceiptRefundService } from "./receipt/receipt-refund-service.js";
 import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
+import { ScoutService } from "./scout/scout-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { StoreService } from "./store/store-service.js";
 import { TransferService } from "./transfer/transfer-service.js";
@@ -50,6 +51,8 @@ export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
+export * from "./scout/scout-service.js";
+export * from "./scout/scout-view.js";
 export * from "./store/store-service.js";
 export * from "./store/store-view.js";
 export * from "./transfer/transfer-service.js";
@@ -63,6 +66,7 @@ export type Services = {
     rallies: RallyService;
     reinforcements: ReinforcementService;
     transfers: TransferService;
+    scouts: ScoutService;
     reports: ReportService;
     map: MapService;
     alliances: AllianceService;
@@ -95,6 +99,7 @@ export function createServices({
         rallies: new RallyService(pack, clock, unitOfWork, commands),
         reinforcements: new ReinforcementService(pack, commands),
         transfers: new TransferService(pack, clock, unitOfWork, commands),
+        scouts: new ScoutService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),
