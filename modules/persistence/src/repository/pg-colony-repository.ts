@@ -49,6 +49,7 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import * as schema from "../schema.js";
 import { reinforcementsForColony } from "./pg-reinforcement-repository.js";
+import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
 /** Two colonies may not share a tile; see the colonies table. */
 const POSITION_CONSTRAINT = "colonies_position_key";
@@ -157,7 +158,7 @@ export class PgColonyRepository implements ColonyRepository {
     async staleIds(before: Date): Promise<string[]> {
         const marches = schema.marches;
         const attacks = schema.colonyAttacks;
-        const { colonies, reinforcements } = schema;
+        const { colonies, reinforcements, transfers } = schema;
 
         const rows = await this.db
             .select({ id: marches.colonyId })
@@ -186,13 +187,25 @@ export class PgColonyRepository implements ColonyRepository {
                             lt(colonies.resourcesAt, reinforcements.recalledAt)
                         )
                     )
+            )
+            .union(
+                this.db
+                    .select({ id: colonies.id })
+                    .from(transfers)
+                    .innerJoin(colonies, transfersInvolving(colonies.id))
+                    .where(
+                        and(
+                            lt(transfers.arrivesAt, before),
+                            transferAfterCheckpoint(colonies.resourcesAt)
+                        )
+                    )
             );
 
         return rows.map((row) => row.id);
     }
 
     async unsettledIds(before: Date): Promise<string[]> {
-        const { colonies, marches, queueJobs: jobs } = schema;
+        const { colonies, marches, queueJobs: jobs, transfers } = schema;
 
         const rows = await this.db
             .select({ id: colonies.id })
@@ -216,7 +229,19 @@ export class PgColonyRepository implements ColonyRepository {
                             .from(jobs)
                             .where(
                                 and(eq(jobs.colonyId, colonies.id), lt(jobs.startedAt, before))
-                            )})`
+                            )})`,
+                        exists(
+                            this.db
+                                .select({ id: transfers.id })
+                                .from(transfers)
+                                .where(
+                                    and(
+                                        eq(transfers.fromColonyId, colonies.id),
+                                        transferAfterCheckpoint(colonies.resourcesAt),
+                                        lt(transfers.arrivesAt, before)
+                                    )
+                                )
+                        )
                     )
                 )
             );
@@ -228,6 +253,15 @@ export class PgColonyRepository implements ColonyRepository {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
             .from(schema.colonies);
+    }
+
+    async findPosition(id: string): Promise<Colony["position"] | null> {
+        const { colonies } = schema;
+        const [position] = await this.db
+            .select({ x: colonies.x, y: colonies.y })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return position ?? null;
     }
 
     async pruneQuestProgress(before: Date): Promise<number> {

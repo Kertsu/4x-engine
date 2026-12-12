@@ -1,6 +1,7 @@
 import type {
     AllianceRewardClaims,
     AttackResult,
+    Amounts,
     BuildHelp,
     CombatModifier,
     EventContribution,
@@ -314,6 +315,29 @@ export const reinforcements = pgTable(
             "reinforcements_recall_times",
             sql`(${t.recalledAt} is null) = (${t.returnsAt} is null)`
         ),
+    ]
+);
+
+/** Immutable shipments, replayed by each colony until its checkpoint passes arrival. */
+export const transfers = pgTable(
+    "transfers",
+    {
+        id: uuid("id").primaryKey(),
+        fromColonyId: uuid("from_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        toColonyId: uuid("to_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        sent: jsonb("sent").$type<Amounts>().notNull(),
+        delivered: jsonb("delivered").$type<Amounts>().notNull(),
+        sentAt: timestamp("sent_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        index("transfers_from_arrives_at_idx").on(table.fromColonyId, table.arrivesAt),
+        index("transfers_to_arrives_at_idx").on(table.toColonyId, table.arrivesAt),
+        index("transfers_arrives_at_idx").on(table.arrivesAt),
     ]
 );
 

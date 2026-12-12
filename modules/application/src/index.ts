@@ -19,6 +19,7 @@ import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { StoreService } from "./store/store-service.js";
+import { TransferService } from "./transfer/transfer-service.js";
 
 export * from "./account/account-service.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
@@ -51,6 +52,8 @@ export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
 export * from "./store/store-service.js";
 export * from "./store/store-view.js";
+export * from "./transfer/transfer-service.js";
+export * from "./transfer/transfer-view.js";
 
 /** Every service the API calls, one per feature. */
 export type Services = {
@@ -59,6 +62,7 @@ export type Services = {
     marches: MarchService;
     rallies: RallyService;
     reinforcements: ReinforcementService;
+    transfers: TransferService;
     reports: ReportService;
     map: MapService;
     alliances: AllianceService;
@@ -90,6 +94,7 @@ export function createServices({
         marches: new MarchService(pack, commands),
         rallies: new RallyService(pack, clock, unitOfWork, commands),
         reinforcements: new ReinforcementService(pack, commands),
+        transfers: new TransferService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),

@@ -22,6 +22,8 @@ export type ColonyRepository = {
      * stores the result of each one a settle has landed.
      */
     findById(id: string): Promise<Colony | null>;
+    /** The colony's tile without loading its private state. */
+    findPosition(id: string): Promise<Tile | null>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: string[]): Promise<Colony | null>;
     /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
@@ -36,12 +38,12 @@ export type ColonyRepository = {
     /**
      * Colonies whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement whose return is due but unsaved.
+     * reinforcement return or transfer landing that hasn't been saved.
      */
     staleIds(before: Date): Promise<string[]>;
     /**
-     * Colonies last settled before `before` that have a march out or a queue job started before
-     * it: work that may still land before `before` and score in a window ending then.
+     * Colonies with unsaved work that may score in a window ending at `before`: marches or jobs
+     * started before then, or outgoing transfers landing before then.
      */
     unsettledIds(before: Date): Promise<string[]>;
     /** Deletes expired quest periods at or before `before` whose colony has saved past the reset. */

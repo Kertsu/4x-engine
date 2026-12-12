@@ -16,6 +16,7 @@ import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
 import { PgReinforcementRepository } from "../repository/pg-reinforcement-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
+import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 
 /** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
 const WORK_LOCK = 4_000_000_001;
@@ -50,6 +51,7 @@ function repositoriesOf(executor: Executor): Repositories {
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
+        transfers: new PgTransferRepository(executor),
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
         alliances: new PgAllianceRepository(executor),

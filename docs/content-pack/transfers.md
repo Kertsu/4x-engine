@@ -8,6 +8,8 @@ Transfers are shipments of regular resources between allies. Packs opt in with [
 
 In `colony.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [role effects](roles.md) can change both.
 
+Enable transfer grants only once every server supports landing. Before downgrading, disable dispatch and let maintenance save both sides of all remaining shipments.
+
 ## Dispatch
 
 The receiver must be another colony in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's role effects and is clamped to 0–100 %.
@@ -31,4 +33,6 @@ At `arrivesAt`, the receiver gains the post-tax cargo even if either colony left
 
 The sender gets a `transfer.sent` report and the receiver a `transfer.received` report, both dated `arrivesAt` with `{ transferId, fromColonyId, toColonyId, delivered }`. `delivered` is the post-tax cargo before storage caps or debt. Each positive delivered amount records a `resource.transferred` fact for the sender, at `arrivesAt`, for [events](events.md#facts) and [quests](quests.md).
 
-Nothing ticks. The core exposes separate landing operations so the caller can apply each side once as that colony settles through `arrivesAt`. Persistence and routes are not part of this slice.
+Nothing ticks. Each colony applies its side independently as it settles through `arrivesAt`. At the same instant, transfers land after jobs, march returns and attacks, before event deliveries. Saving a colony commits its resources, reports and scores with its settlement time, so later settlements never apply those shipments again. Maintenance settles overdue sides and prunes shipments only after both sides have saved their landing and the pruning margin has passed.
+
+The [transfer endpoints](../getting-started.md#transfers) show shipments to either owner, even after leaving the alliance. Shipments leave the list at `arrivesAt`, whether or not either colony has saved the landing.
