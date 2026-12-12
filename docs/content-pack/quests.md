@@ -43,6 +43,8 @@ Delivery files one `quest.rewarded` report per quest and expired period that pai
 
 Count points and claims are stored by colony, quest id and period start in `quest_progress`. Count-step claims keep their target and exactly what was credited, including debt paid. The [prune pass](pruning.md#quest-periods) removes only expired periods the colony has settled and saved.
 
+A [refund](receipts.md#refunds) subtracts its saved points in the current period, including permanent quests. A paid step that falls below its saved target is revoked and can be earned again; the server takes back the saved credit and records any resource shortfall as debt. Expired periods and legacy claims without a saved credit are left paid. Revocation does not undo historical `quest.claimed` facts or relock a successor already unlocked.
+
 ## Daily chest recipe
 
 Give ordinary steps `activity` (for example, 10 on the hunt above). Add a separate daily quest with count steps that sum activity from `quest.claimed`. Each step uses the same rule but a different target. Leave chest-step activity at its default of 0 so opening a chest doesn't advance the bar.

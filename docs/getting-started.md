@@ -22,7 +22,7 @@ Run the server against the fixture pack (migrations run on boot):
 DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-engine/bootstrap start
 ```
 
-`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run that maintenance pass (finalising event windows, then pruning) on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
+`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
 
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production. The Google Play adapter is not implemented yet.
 
@@ -101,4 +101,6 @@ Send `Authorization: Bearer <token>` on every colony route and on `/map` and `/e
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.
 
-`POST /maintenance/prune` first finalises event windows with rank rewards that are due (see [Leaderboards](content-pack/events.md#leaderboards-and-finalisation)), then prunes arrival rows, alliance history and old quest periods (see [Pruning](content-pack/pruning.md)). It returns how many rows it deleted from each table, including `questProgress`, and `finalizedWindows`. It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
+`POST /colonies/:id/receipts` returns the original credits and `status: "voided"` on a verified replay after a refund. A purchase voided before any grant returns 409 `RECEIPT_VOIDED`.
+
+`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts. It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).

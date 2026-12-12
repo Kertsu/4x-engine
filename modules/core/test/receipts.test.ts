@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    claimEventTier,
+    claimQuestStep,
     clawBackReceipt,
     emptyProgress,
     foundColony,
     getProduct,
     grantReceipt,
     parseContentPack,
+    recordReceiptVoid,
+    retractReceipt,
     scoreFact,
+    type Colony,
 } from "../src/index.js";
 
 const files = {
@@ -223,4 +228,94 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
     expect(recovered.colony.debt).toEqual({ premium: 120, retired: 5 });
     expect(recovered.colony.items).toEqual({});
     expect(recovered.unrecoveredItems).toEqual({ crate: 2 });
+});
+
+it("retracts only saved contributions to mutable scores and recovers lost claims", () => {
+    const grantedAt = new Date("2026-01-01T23:59:00Z");
+    const joinedAt = new Date("2026-01-01T23:58:00Z");
+    const at = new Date("2026-01-02T00:00:00Z");
+    const count = { on: "receipt.granted", points: 5 };
+    const pack = parseContentPack({
+        ...files,
+        products: [product],
+        events: [
+            {
+                id: "spending",
+                durationSeconds: 300,
+                rules: [
+                    count,
+                    {
+                        on: "receipt.voided",
+                        where: { productId: product.id },
+                        points: 7,
+                        scopes: { alliance: 0, group: 0 },
+                    },
+                ],
+                scopes: { alliance: 2, group: 3 },
+                tiers: [
+                    { points: 5, reward: { resources: { premium: 10 } } },
+                    { points: 10, reward: { resources: { premium: 40 } } },
+                ],
+            },
+        ],
+        quests: {
+            quests: [
+                {
+                    id: "permanent",
+                    reset: "none",
+                    steps: [{ count, target: 10, reward: { resources: { premium: 70 } } }],
+                },
+                {
+                    id: "daily",
+                    reset: "daily",
+                    steps: [{ count, target: 5, reward: { items: { crate: 1 } } }],
+                },
+            ],
+        },
+    });
+    const window = {
+        id: "live",
+        templateId: "spending",
+        createdAt: grantedAt,
+        startsAt: grantedAt,
+        endsAt: new Date("2026-01-02T00:05:00Z"),
+    };
+    const settled = {
+        ...foundColony(pack, { id: "colony", accountId: "account" }, grantedAt),
+        events: [emptyProgress(window), emptyProgress({ ...window, id: "frozen", endsAt: at })],
+        memberships: [{ colonyId: "colony", allianceId: "old", joinedAt, leftAt: null }],
+        groups: [{ groupId: "old-group", joinedAt, leftAt: null }],
+    };
+    const buy = (colony: Colony) =>
+        grantReceipt(pack, colony, getProduct(pack, product.id), "fake", grantedAt);
+    const original = buy(settled);
+    const twoGrants = buy(original.colony).colony;
+    const low = claimEventTier(pack, twoGrants, window, 0, grantedAt).colony;
+    const high = claimEventTier(pack, low, window, 1, grantedAt).colony;
+    const paid = claimQuestStep(pack, high, "permanent", 0, grantedAt).colony;
+
+    const { colony } = retractReceipt(paid, original.grant, {
+        at,
+        unfinalizedEventPoints: original.grant.eventPoints.filter(
+            ({ windowId }) => windowId === window.id
+        ),
+    });
+
+    expect(colony.resources.premium).toBe(510);
+    expect(colony.events[0]).toMatchObject({
+        points: 5,
+        alliancePoints: { old: 10 },
+        groupPoints: { "old-group": 15 },
+        claims: [{ tier: 0 }],
+    });
+    expect(colony.events[1]).toEqual(paid.events[1]);
+    expect(colony.questProgress.find(({ questId }) => questId === "permanent")).toMatchObject({
+        points: { 0: 5 },
+        claimedSteps: [],
+        completedAt: grantedAt,
+    });
+    expect(colony.questProgress.find(({ questId }) => questId === "daily")).toMatchObject({
+        points: { 0: 10 },
+    });
+    expect(recordReceiptVoid(pack, colony, product.id, at).events[0].points).toBe(12);
 });

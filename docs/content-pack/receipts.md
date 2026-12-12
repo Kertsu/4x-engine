@@ -21,7 +21,15 @@ The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row reco
 
 Send `POST /colonies/:id/receipts` with `{ provider, receipt }` and the player's bearer token. The provider verifies the opaque receipt and returns its transaction id, product id and account UUID. A binding that does not match the caller is rejected.
 
-The server saves the colony and receipt together. A verified resend from the same owner returns the original `granted` response, including its `grantedAt` and credits, without granting or scoring again. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge the purchase through its store after `200`; resend pending purchases on restart. The server does not acknowledge them.
+The server saves the colony and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant rejects a later submission with `RECEIPT_VOIDED`. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
+
+## Refunds
+
+Maintenance polls each enabled provider's `listVoided(since)` before finalising event windows. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A failed poll or refund does not advance that provider's cursor. Voids are idempotent, including when several passes run at once. There are no webhooks.
+
+Reconciliation marks the receipt `voided` and recovers its saved credits, not the product's current reward. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
+
+The same transaction subtracts the receipt's saved event and quest contributions from [unfinalised windows](events.md#leaderboards-and-finalisation) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Finalised event scores and rewards are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
 
 ## Fake provider
 
@@ -34,4 +42,4 @@ With `RECEIPTS_FAKE=1`, a local client can send:
 }
 ```
 
-Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. The fake provider trusts this payload and is for development and tests only. No real store adapter or refund processing is enabled in this slice.
+Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. The fake provider trusts this payload and is for development and tests only. A test can pass a `FakeReceiptProvider` instance to `createApp`, call `provider.void(transactionId, voidedAt)`, and run maintenance. Its staged voids are in memory; the ledger and cursor persist. No real store adapter is included yet.

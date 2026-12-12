@@ -29,6 +29,13 @@ export type EventRepository = {
         endedAfter: Date,
         exceptColonyId: string
     ): Promise<AlliancePoints[]>;
+    alliancePointsInWindow(
+        windowId: string,
+        allianceId: string,
+        exceptColonyId: string
+    ): Promise<number>;
+    /** Holders of paid tiers for this alliance, including former members. */
+    allianceTierClaimants(windowId: string, allianceId: string): Promise<string[]>;
     /**
      * Every colony's, alliance's and group's saved points in the window: provisional until each
      * colony has settled past its end.

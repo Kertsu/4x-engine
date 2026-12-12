@@ -27,7 +27,8 @@ export class ReceiptService {
      * a conflicting insert after the lookup can only have claimed the receipt for another colony.
      * Throws `NOT_FOUND` for a colony the caller doesn't own, `UNKNOWN_RECEIPT_PROVIDER` when
      * unavailable, `INVALID_RECEIPT` when verification fails, `RECEIPT_ACCOUNT_MISMATCH` for a
-     * foreign binding or grant, and `UNKNOWN_PRODUCT` for a new grant not configured in the pack.
+     * foreign binding or grant, `RECEIPT_VOIDED` for a purchase voided before it was granted,
+     * and `UNKNOWN_PRODUCT` for a new grant not configured in the pack.
      */
     async grant(
         accountId: string,
@@ -57,6 +58,9 @@ export class ReceiptService {
                     throw ReceiptErrors.RECEIPT_ACCOUNT_MISMATCH();
                 }
                 return existing;
+            }
+            if (await repositories.receipts.hasUnmatchedVoid(key)) {
+                throw ReceiptErrors.RECEIPT_VOIDED();
             }
 
             const product = getProduct(this.pack, purchase.productId);
