@@ -163,6 +163,10 @@ export * from "./transfer/transfer-errors.js";
 export * from "./transfer/transfer-landing.js";
 export * from "./transfer/transfer-repository.js";
 
+export * from "./scout/scout.js";
+export * from "./scout/scout-commands.js";
+export * from "./scout/scout-errors.js";
+
 export * from "./gather/node.js";
 export * from "./gather/node-repository.js";
 

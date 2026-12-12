@@ -39,3 +39,7 @@ export function perkGrants(
 export function isShieldPerk(pack: ContentPack, perk: Perk): boolean {
     return (perkEffectOf(pack, perk.itemId)?.grants.shield ?? 0) > 0;
 }
+
+export function endShieldPerks(pack: ContentPack, colony: Colony): Colony {
+    return { ...colony, perks: colony.perks.filter((perk) => !isShieldPerk(pack, perk)) };
+}

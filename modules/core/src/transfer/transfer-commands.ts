@@ -5,14 +5,12 @@ import { grantsAt } from "../colony/grants.js";
 import { deductResources } from "../colony/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { colonyCentre, travelSecondsAtRate } from "../map/tile.js";
-import { roleEffectPercent } from "../role/role.js";
+import { roleEffectPercent, roleTravelSpeed } from "../role/role.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
-import { PERCENT, percentOf } from "../shared/percent.js";
+import { PERCENT } from "../shared/percent.js";
 import { addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
 import { TransferErrors } from "./transfer-errors.js";
 import { isTransferInFlight, type Transfer } from "./transfer.js";
-
-const MIN_TRANSFER_SPEED_PERCENT = 1;
 
 type TransferOrder = {
     id: string;
@@ -71,13 +69,7 @@ export function startTransfer(
     if (baseSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send transfers");
     }
-    const speed = percentOf(
-        baseSpeed,
-        Math.max(
-            MIN_TRANSFER_SPEED_PERCENT,
-            PERCENT + roleEffectPercent(pack, sender, "transferSpeed")
-        )
-    );
+    const speed = roleTravelSpeed(pack, sender, "transferSpeed", baseSpeed);
     const travel = travelSecondsAtRate(
         colonyCentre(pack, sender.position),
         colonyCentre(pack, receiver.position),
