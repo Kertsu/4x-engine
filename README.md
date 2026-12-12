@@ -29,6 +29,7 @@ Each file covers one topic, so read only the one you need.
 | Rallies                                                | [docs/content-pack/rallies.md](docs/content-pack/rallies.md)                               |
 | Reinforcements                                         | [docs/content-pack/reinforcements.md](docs/content-pack/reinforcements.md)                 |
 | Resource transfers                                     | [docs/content-pack/transfers.md](docs/content-pack/transfers.md)                           |
+| Scouting                                               | [docs/content-pack/scouting.md](docs/content-pack/scouting.md)                             |
 | Attacking colonies                                     | [docs/content-pack/attacking-colonies.md](docs/content-pack/attacking-colonies.md)         |
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |

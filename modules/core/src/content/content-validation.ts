@@ -86,7 +86,14 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateResearch(pack, known, report);
     known.items = validateItems(pack, known, report);
     validateRoles(pack, known, report);
-    validateTransferSpeed(pack, report);
+    validateGrantSpeeds(pack, report);
+    requireKnownResources(
+        pack.colony.scoutCost,
+        known,
+        ["colony", "scoutCost"],
+        report,
+        "forbidden"
+    );
     validateItemCosts(pack, known, report);
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
@@ -98,30 +105,26 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateProducts(pack, known, report);
 }
 
-function enablesTransfers(grants: GrantSource): boolean {
-    return (grants.transfers ?? 0) > 0;
-}
+function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
+    const sources: GrantSource[] = [
+        pack.colony.grants,
+        ...pack.roles.map((role) => role.grants),
+        ...pack.buildings.flatMap(({ levels }) => levels.map((level) => level.grants)),
+        ...pack.research.flatMap(({ levels }) => levels.map((level) => level.grants)),
+        ...pack.items.flatMap(({ effect }) => (effect.type === "perk" ? [effect.grants] : [])),
+    ];
+    const grantSpeeds = [
+        ["transfers", "transferSpeed"],
+        ["scouts", "scoutSpeed"],
+    ] as const;
 
-function validateTransferSpeed(pack: UncheckedPack, report: ReportIssue) {
-    if (pack.colony.transferSpeed !== undefined) {
-        return;
-    }
-
-    if (
-        enablesTransfers(pack.colony.grants) ||
-        pack.roles.some((role) => enablesTransfers(role.grants)) ||
-        pack.buildings.some((building) =>
-            building.levels.some((level) => enablesTransfers(level.grants))
-        ) ||
-        pack.research.some((research) =>
-            research.levels.some((level) => enablesTransfers(level.grants))
-        ) ||
-        pack.items.some(({ effect }) => effect.type === "perk" && enablesTransfers(effect.grants))
-    ) {
-        report(
-            ["colony", "transferSpeed"],
-            "a positive speed is required when a source grants transfers"
-        );
+    for (const [grant, speed] of grantSpeeds) {
+        if (
+            pack.colony[speed] === undefined &&
+            sources.some((source) => (source[grant] ?? 0) > 0)
+        ) {
+            report(["colony", speed], `a positive speed is required when a source grants ${grant}`);
+        }
     }
 }
 

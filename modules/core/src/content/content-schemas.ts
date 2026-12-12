@@ -48,6 +48,9 @@ export const GrantsSchema = z.strictObject({
     garrisonCapacity: z.number().int().nonnegative().optional(),
     transfers: z.number().int().nonnegative().optional(),
     transferLoad: z.number().int().nonnegative().optional(),
+    scouts: z.number().int().nonnegative().optional(),
+    scoutDetail: z.number().int().nonnegative().optional(),
+    antiScout: z.number().int().nonnegative().optional(),
     /** Build jobs that may run at once. */
     buildQueues: z.number().int().nonnegative().optional(),
     /** Training jobs that may run at once in each training building. */
@@ -181,6 +184,8 @@ export const ColonySettingsSchema = z.object({
     rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
     transferTaxPercent: z.number().min(0).max(PERCENT).default(0),
     transferSpeed: z.number().positive().optional(),
+    scoutSpeed: z.number().positive().optional(),
+    scoutCost: amounts.default({}),
     /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
     heal: z
         .object({
@@ -291,6 +296,7 @@ export const RoleEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
     z.strictObject({ type: z.literal("transferTax"), percent: z.number() }),
     z.strictObject({ type: z.literal("transferSpeed"), percent: z.number().min(-PERCENT) }),
+    z.strictObject({ type: z.literal("scoutSpeed"), percent: z.number().min(-PERCENT) }),
 ]);
 
 /**
