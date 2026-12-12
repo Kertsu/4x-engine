@@ -19,8 +19,8 @@ import { total, type Amounts } from "../shared/amounts.js";
  * Another colony's march lands, at its arrivesAt. It fights the garrison at that moment, with the
  * defender's modifiers at that moment and the attacker's snapshotted ones. Some garrison losses
  * may be wounded (see admitWounded); the rest are permanent. If the attacker wins, its survivors
- * take resources above the protected amounts, up to their carrying capacity, the same share of
- * each. Files a `colony.attacked` report dated arrivesAt. An attack that lands under a shield, or
+ * take non-premium resources above the protected amounts, up to their carrying capacity, the
+ * same share of each. Files a `colony.attacked` report dated arrivesAt. An attack under a shield, or
  * from a colony `allied` with the defender at that moment, finds `no-target` instead.
  */
 export function attackLands(
@@ -56,8 +56,8 @@ export function attackLands(
 }
 
 /**
- * Takes the attacker's loot out of `resources`: the same share of every resource above the
- * protected amounts, up to what the attacker's survivors can carry. Returns what was taken.
+ * Takes the attacker's loot out of `resources`: the same share of each non-premium resource above
+ * the protected amounts, up to what the attacker's survivors can carry. Returns what was taken.
  */
 function plunder(
     pack: ContentPack,
@@ -72,9 +72,15 @@ function plunder(
     );
     const capacity = carryCapacity(pack, survivors, attack.loadPercent);
     const safe = protectedFor(pack, colony.buildings);
-    const lootable = mapValues(resources, (amount, resourceId) =>
-        Math.max(0, amount - (safe[resourceId] ?? 0))
+    const premiumIds = new Set(
+        pack.resources.flatMap((resource) => (resource.premium ? [resource.id] : []))
     );
+    const lootable: Amounts = {};
+    for (const [resourceId, amount] of Object.entries(resources)) {
+        if (!premiumIds.has(resourceId)) {
+            lootable[resourceId] = Math.max(0, amount - (safe[resourceId] ?? 0));
+        }
+    }
     const totalLootable = total(lootable);
     const share = totalLootable > 0 ? Math.min(1, capacity / totalLootable) : 0;
 

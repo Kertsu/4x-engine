@@ -131,7 +131,7 @@ Boot is not involved: a schedule is rejected when created if a slot's options ar
 
 ## Points, claims and delivery
 
-A colony's points per window are counters (`event_progress`), added to when a settle records a fact, because pruning later deletes the arrival rows the facts came from. A colony claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to the storage caps, as gathering does.
+A colony's points per window are counters (`event_progress`), added to when a settle records a fact, because pruning later deletes the arrival rows the facts came from. A colony claims a reached tier while the window is `active` or `ended`; each tier at most once (`event_claims`). Resources are credited up to their [storage caps](README.md#resources), as gathering does.
 
 At `endsAt + claimSeconds`, the colony's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a colony with nothing left to deliver gets no report.
 
@@ -155,6 +155,6 @@ From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass fi
 
 1. Every colony last settled before `endsAt` with a march out or a queue job started before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
 2. Every ranking is frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
-3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to the caps), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
+3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to their [storage caps](README.md#resources)), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 
 After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.

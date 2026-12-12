@@ -8,6 +8,7 @@ import type {
     FactRule,
     MatchFormat,
     QuestPack,
+    ResourceDef,
     StoreOffer,
 } from "./content-pack.js";
 import type {
@@ -47,7 +48,7 @@ type ReportIssue = (path: IssuePath, message: string) => void;
 
 /** The ids each section declares, collected as the sections are checked in order. */
 type KnownIds = {
-    resources: Set<string>;
+    resources: ReadonlyMap<string, ResourceDef>;
     buildings: Set<string>;
     units: Set<string>;
     classes: Set<string>;
@@ -328,11 +329,15 @@ function requireKnownResources(
     amounts: Record<string, number>,
     known: KnownIds,
     path: IssuePath,
-    report: ReportIssue
+    report: ReportIssue,
+    premium: "allowed" | "forbidden" = "allowed"
 ) {
     for (const resourceId of Object.keys(amounts)) {
-        if (!known.resources.has(resourceId)) {
+        const resource = known.resources.get(resourceId);
+        if (!resource) {
             report([...path, resourceId], `unknown resource "${resourceId}"`);
+        } else if (resource.premium && premium === "forbidden") {
+            report([...path, resourceId], `premium resource "${resourceId}" is not allowed here`);
         }
     }
 }
@@ -350,8 +355,11 @@ function requireKnownClasses(
     });
 }
 
-function validateResources(pack: UncheckedPack, report: ReportIssue): Set<string> {
-    const resourceIds = new Set<string>();
+function validateResources(
+    pack: UncheckedPack,
+    report: ReportIssue
+): ReadonlyMap<string, ResourceDef> {
+    const resources = new Map<string, ResourceDef>();
 
     pack.resources.forEach((resource, index) => {
         const path = ["resources", index, "id"];
@@ -359,22 +367,22 @@ function validateResources(pack: UncheckedPack, report: ReportIssue): Set<string
         if (resource.id === RESERVED_RESOURCE_ID) {
             report(path, `"${RESERVED_RESOURCE_ID}" is reserved`);
         }
-        if (resourceIds.has(resource.id)) {
+        if (resources.has(resource.id)) {
             report(path, `duplicate resource "${resource.id}"`);
         }
-        resourceIds.add(resource.id);
+        resources.set(resource.id, resource);
     });
 
-    return resourceIds;
+    return resources;
 }
 
-/** Resource fields of a building level whose keys must be resource ids. */
-const BUILDING_AMOUNT_FIELDS = [
-    "cost",
-    "productionPerHour",
-    "consumptionPerHour",
-    "storage",
-    "protected",
+/** Resource fields of a building level and whether they allow premium ids. */
+const BUILDING_RESOURCE_FIELDS = [
+    ["cost", "allowed"],
+    ["productionPerHour", "forbidden"],
+    ["consumptionPerHour", "allowed"],
+    ["storage", "forbidden"],
+    ["protected", "allowed"],
 ] as const;
 
 function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
@@ -388,9 +396,9 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
         }
 
         building.levels.forEach((level, levelIndex) => {
-            for (const field of BUILDING_AMOUNT_FIELDS) {
+            for (const [field, premium] of BUILDING_RESOURCE_FIELDS) {
                 const path = ["buildings", buildingIndex, "levels", levelIndex, field];
-                requireKnownResources(level[field], known, path, report);
+                requireKnownResources(level[field], known, path, report, premium);
             }
         });
     });
