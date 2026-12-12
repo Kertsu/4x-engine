@@ -13,18 +13,39 @@ export type CombatWinner = "attacker" | "defender" | "draw";
 type CombatOutcome = {
     winner: CombatWinner;
     rounds: number;
-    defenderLosses: Army;
 };
 
-export type CombatResult = CombatOutcome & { attackerLosses: Army };
+export type CombatResult = CombatOutcome & { attackerLosses: Army; defenderLosses: Army };
 
 export type LossesByOwner = Record<string, Army>;
 
-export type RallyCombatResult = CombatOutcome & { attackerLossesByOwner: LossesByOwner };
+export type RallyCombatResult = CombatOutcome & {
+    attackerLossesByOwner: LossesByOwner;
+    defenderLosses: Army;
+};
+
+export type GarrisonCombatResult = CombatOutcome & {
+    attackerLosses: Army;
+    defenderLossesByOwner: LossesByOwner;
+};
+
+export type RallyGarrisonCombatResult = CombatOutcome & {
+    attackerLossesByOwner: LossesByOwner;
+    defenderLossesByOwner: LossesByOwner;
+};
+
+type CombatParticipants = Readonly<
+    Record<string, { army: Army; modifiers?: readonly CombatModifier[] }>
+>;
 
 export type RallyAttack = {
     leaderColonyId: string;
-    participants: Readonly<Record<string, { army: Army; modifiers?: readonly CombatModifier[] }>>;
+    participants: CombatParticipants;
+};
+
+export type GarrisonDefense = {
+    hostColonyId: string;
+    participants: CombatParticipants;
 };
 
 /** Fights end in a draw if neither side is wiped out by then. */
@@ -61,14 +82,17 @@ type Stack = {
     hitPoints: number;
 };
 
+type StacksByOwner = Map<string, Stack[]>;
+
 /**
- * Resolves a fight between two armies, with an optional rally on the attacking side.
+ * Resolves a fight between armies: attackers may rally and defenders may share a garrison.
  * Pure and deterministic: no randomness.
  * See docs/content-pack/combat.md for the formula. `modifiers` come from the caller (research, leaders, ...).
  *
  * Throws `INVALID_COUNT` for a count that is not a whole number, `UNIT_CANNOT_FIGHT` for a unit
  * without combat stats, and `INVALID_MODIFIER` when modifiers leave a unit with no hp.
  * Throws `RALLY_LEADER_MISSING` when a rally's leader is not in its participants.
+ * Throws `GARRISON_HOST_MISSING` when a garrison's host is not in its participants.
  */
 export function resolveCombat(
     pack: ContentPack,
@@ -84,32 +108,38 @@ export function resolveCombat(
 ): RallyCombatResult;
 export function resolveCombat(
     pack: ContentPack,
+    attacker: Army,
+    defender: GarrisonDefense,
+    modifiers?: { attacker?: CombatModifier[]; defender?: never }
+): GarrisonCombatResult;
+export function resolveCombat(
+    pack: ContentPack,
+    attacker: RallyAttack,
+    defender: GarrisonDefense,
+    modifiers?: { attacker?: never; defender?: never }
+): RallyGarrisonCombatResult;
+export function resolveCombat(
+    pack: ContentPack,
     attacker: Army | RallyAttack,
-    defender: Army,
+    defender: Army | GarrisonDefense,
     modifiers: CombatModifiers = {}
-): CombatResult | RallyCombatResult {
-    if (isRallyAttack(attacker)) {
-        const stacksByOwner = rallyStacksByOwner(pack, attacker);
-        const attackers = stacksByOwner.flatMap(([, stacks]) => stacks);
-        const outcome = fightAgainst(pack, attackers, defender, modifiers.defender);
+): CombatResult | RallyCombatResult | GarrisonCombatResult | RallyGarrisonCombatResult {
+    const attackers = isRallyAttack(attacker)
+        ? rallyStacksByOwner(pack, attacker)
+        : toStacks(pack, attacker, modifiersForSide(modifiers.attacker, "attacking"));
+    const defenders = isGarrisonDefense(defender)
+        ? garrisonStacksByOwner(pack, defender)
+        : toStacks(pack, defender, modifiersForSide(modifiers.defender, "defending"));
 
-        return {
-            ...outcome,
-            attackerLossesByOwner: Object.fromEntries(
-                stacksByOwner.map(([colonyId, stacks]) => [colonyId, lossesOf(stacks)])
-            ),
-        };
-    }
-
-    const attackers = toStacks(pack, attacker, modifiersForSide(modifiers.attacker, "attacking"));
-    const { winner, rounds, defenderLosses } = fightAgainst(
-        pack,
-        attackers,
-        defender,
-        modifiers.defender
-    );
-
-    return { winner, rounds, attackerLosses: lossesOf(attackers), defenderLosses };
+    return {
+        ...fight(pack, allStacks(attackers), allStacks(defenders)),
+        ...(Array.isArray(attackers)
+            ? { attackerLosses: lossesOf(attackers) }
+            : { attackerLossesByOwner: lossesByOwner(attackers) }),
+        ...(Array.isArray(defenders)
+            ? { defenderLosses: lossesOf(defenders) }
+            : { defenderLossesByOwner: lossesByOwner(defenders) }),
+    };
 }
 
 function isRallyAttack(attacker: Army | RallyAttack): attacker is RallyAttack {
@@ -120,7 +150,18 @@ function isRallyAttack(attacker: Army | RallyAttack): attacker is RallyAttack {
     );
 }
 
-function rallyStacksByOwner(pack: ContentPack, { leaderColonyId, participants }: RallyAttack) {
+function isGarrisonDefense(defender: Army | GarrisonDefense): defender is GarrisonDefense {
+    return (
+        typeof defender.hostColonyId === "string" &&
+        typeof defender.participants === "object" &&
+        defender.participants !== null
+    );
+}
+
+function rallyStacksByOwner(
+    pack: ContentPack,
+    { leaderColonyId, participants }: RallyAttack
+): StacksByOwner {
     if (!Object.hasOwn(participants, leaderColonyId)) {
         throw CombatErrors.RALLY_LEADER_MISSING(`rally has no participant "${leaderColonyId}"`);
     }
@@ -128,26 +169,45 @@ function rallyStacksByOwner(pack: ContentPack, { leaderColonyId, participants }:
     const rallyModifiers =
         participants[leaderColonyId].modifiers?.filter(({ when }) => when === "rallying") ?? [];
 
-    return Object.keys(participants)
-        .toSorted()
-        .map((colonyId) => {
-            const { army, modifiers } = participants[colonyId];
-            const stacks = toStacks(pack, army, [
-                ...modifiersForSide(modifiers, "attacking"),
-                ...rallyModifiers,
-            ]);
-            return [colonyId, stacks] as const;
-        });
+    return stacksByOwner(pack, participants, "attacking", rallyModifiers);
 }
 
-function fightAgainst(
+function garrisonStacksByOwner(
     pack: ContentPack,
-    attackers: Stack[],
-    defender: Army,
-    defenderModifiers?: readonly CombatModifier[]
-): CombatOutcome {
-    const defenders = toStacks(pack, defender, modifiersForSide(defenderModifiers, "defending"));
+    { hostColonyId, participants }: GarrisonDefense
+): StacksByOwner {
+    if (!Object.hasOwn(participants, hostColonyId)) {
+        throw CombatErrors.GARRISON_HOST_MISSING(`garrison has no participant "${hostColonyId}"`);
+    }
 
+    const garrisonModifiers =
+        participants[hostColonyId].modifiers?.filter(({ when }) => when === "garrisoning") ?? [];
+
+    return stacksByOwner(pack, participants, "defending", garrisonModifiers);
+}
+
+function stacksByOwner(
+    pack: ContentPack,
+    participants: CombatParticipants,
+    side: CombatSide,
+    sharedModifiers: readonly CombatModifier[]
+): StacksByOwner {
+    const owners: StacksByOwner = new Map();
+    for (const colonyId of Object.keys(participants).toSorted()) {
+        const { army, modifiers } = participants[colonyId];
+        owners.set(
+            colonyId,
+            toStacks(pack, army, [...modifiersForSide(modifiers, side), ...sharedModifiers])
+        );
+    }
+    return owners;
+}
+
+function allStacks(side: Stack[] | StacksByOwner): Stack[] {
+    return Array.isArray(side) ? side : [...side.values()].flat();
+}
+
+function fight(pack: ContentPack, attackers: Stack[], defenders: Stack[]): CombatOutcome {
     let rounds = 0;
     while (rounds < MAX_COMBAT_ROUNDS && isStanding(attackers) && isStanding(defenders)) {
         fightRound(pack, attackers, defenders);
@@ -157,7 +217,6 @@ function fightAgainst(
     return {
         winner: winnerOf(isStanding(attackers), isStanding(defenders)),
         rounds,
-        defenderLosses: lossesOf(defenders),
     };
 }
 
@@ -239,6 +298,10 @@ function lossesOf(side: Stack[]): Army {
     return Object.fromEntries(
         side.map((stack) => [stack.unitId, stack.count - unitsStanding(stack)])
     );
+}
+
+function lossesByOwner(side: StacksByOwner): LossesByOwner {
+    return Object.fromEntries([...side].map(([colonyId, stacks]) => [colonyId, lossesOf(stacks)]));
 }
 
 function classMultiplier(pack: ContentPack, striker: Stack, target: Stack): number {
