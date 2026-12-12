@@ -303,17 +303,17 @@ it("uses the configured weekly boundary and live levels just before it", () => {
     });
 });
 
-it("keeps earned count progress when a predecessor resets ahead of its successor", () => {
+it("keeps a weekly quest unlocked across resets after its permanent predecessor is claimed", () => {
     const pack = packWith([
         {
-            id: "daily",
-            reset: "daily",
+            id: "permanent",
+            reset: "none",
             steps: [{ reach: [{ buildingId: "alpha-producer", level: 1 }], reward }],
         },
         {
             id: "weekly",
             reset: "weekly",
-            after: "daily",
+            after: "permanent",
             requires: [{ buildingId: "storehouse", level: 1 }],
             steps: [{ count: { on: "unit.trained", points: 1 }, target: 1, reward }],
         },
@@ -332,16 +332,22 @@ it("keeps earned count progress when a predecessor resets ahead of its successor
             endsAt,
         })),
     };
-    const unlocked = claimQuestStep(pack, colony, "daily", 0, start).colony;
-    const nextDay = at("02T00:00:00");
+    const unlocked = claimQuestStep(pack, colony, "permanent", 0, start).colony;
+    const beforeReset = at("04T23:59:59");
     const nextWeek = at("05T00:00:00");
-    const settled = settle(pack, unlocked, nextDay);
-    expect(status(pack, settled, "weekly", nextDay)).toMatchObject({
-        locked: true,
+    const settled = settle(pack, unlocked, beforeReset);
+    expect(status(pack, settled, "weekly", beforeReset)).toMatchObject({
+        locked: false,
         unmet: [],
         steps: [{ points: 1, reached: true, claimed: false }],
     });
-    expect(settle(pack, settled, nextWeek).reports).toContainEqual(
+    const reset = settle(pack, settled, nextWeek);
+    expect(status(pack, reset, "weekly", nextWeek)).toMatchObject({
+        locked: false,
+        periodStart: nextWeek,
+        steps: [{ points: 0, reached: false, claimed: false }],
+    });
+    expect(reset.reports).toContainEqual(
         expect.objectContaining({
             type: "quest.rewarded",
             at: nextWeek,

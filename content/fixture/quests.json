@@ -3,6 +3,7 @@
     "quests": [
         {
             "id": "daily-drills",
+            "after": "supply-check",
             "reset": "daily",
             "steps": [
                 {
@@ -43,7 +44,6 @@
         },
         {
             "id": "supply-check",
-            "after": "daily-chests",
             "reset": "none",
             "steps": [
                 {

@@ -5,7 +5,7 @@ import { parseContentPack } from "../src/index.js";
 const files = { resources: [{ id: "supply", baseStorage: 100 }], buildings: [] };
 const reward = { resources: { supply: 1 } };
 const countStep = { count: { on: "attack.won", points: 1 }, target: 1, reward };
-const quest = (id: string, after?: string) => ({ id, after, reset: "daily", steps: [countStep] });
+const quest = (id: string, after?: string) => ({ id, after, reset: "none", steps: [countStep] });
 const withQuests = (quests: unknown[]) => () => parseContentPack({ ...files, quests: { quests } });
 
 describe("quests in the pack", () => {
@@ -80,6 +80,23 @@ describe("quests in the pack", () => {
             /quest chain.*cycle/
         );
         expect(withQuests([quest("next", "last"), quest("last")])).not.toThrow();
+    });
+
+    it.each(["daily", "weekly"])("rejects a %s quest as a predecessor", (reset) => {
+        expect(withQuests([quest("next", "previous"), { ...quest("previous"), reset }])).toThrow(
+            expect.objectContaining({
+                code: "INVALID_CONTENT_PACK",
+                message: expect.stringMatching(
+                    /quest "previous" must have reset: "none"\n\s*→ at quests\.quests\[0\]\.after/
+                ),
+            })
+        );
+    });
+
+    it.each(["daily", "weekly"])("allows a %s quest after a permanent quest", (reset) => {
+        expect(
+            withQuests([{ ...quest("next", "previous"), reset }, quest("previous")])
+        ).not.toThrow();
     });
 
     it("rejects a reset offset outside the UTC day or an unknown weekday", () => {
