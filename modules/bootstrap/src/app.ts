@@ -7,6 +7,7 @@ import { systemClock } from "./clock/system-clock.js";
 import type { AppConfig } from "./config/app-config.js";
 import { loadContentPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
+import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
@@ -23,6 +24,9 @@ export async function createApp(config: AppConfig): Promise<FastifyInstance> {
         clock: config.clock ?? systemClock,
         unitOfWork: new PgUnitOfWork(db),
         authenticator: new DevAuthenticator(config.authSecret),
+        receiptProviders: config.receiptsFake
+            ? new Map([["fake", new FakeReceiptProvider()]])
+            : undefined,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 

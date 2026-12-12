@@ -1,4 +1,10 @@
-import type { Authenticator, Clock, ContentPack, UnitOfWork } from "@4x-engine/core";
+import type {
+    Authenticator,
+    Clock,
+    ContentPack,
+    ReceiptProvider,
+    UnitOfWork,
+} from "@4x-engine/core";
 
 /** What every service is built from; bootstrap supplies the implementations. */
 export type ServiceDependencies = {
@@ -6,4 +12,5 @@ export type ServiceDependencies = {
     clock: Clock;
     unitOfWork: UnitOfWork;
     authenticator: Authenticator;
+    receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
 };
