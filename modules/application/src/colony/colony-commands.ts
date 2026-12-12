@@ -1,4 +1,4 @@
-import type { Clock, Colony, ContentPack, Repositories, UnitOfWork, Work } from "@4x-engine/core";
+import type { Clock, Colony, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
 
 import { requireOwnedColony, settleColony } from "./colony-settlement.js";
 import { toColonyView, type ColonyView } from "./colony-view.js";
@@ -14,12 +14,17 @@ export type ColonyCommand = (
 ) => Colony | Promise<Colony>;
 
 type CommandOutcome<Result> = { colony: Colony; result: Result };
+type ResultCommand<Result> = (
+    settled: Colony,
+    now: Date,
+    repositories: Repositories
+) => Promise<CommandOutcome<Result>>;
 
 /** Known row ids or a lookup of immutable participants before taking any row locks. */
 type AdditionalColonyIds =
     | readonly string[]
     | ((repositories: Repositories) => Promise<readonly string[]>);
-type CommandLocks = "shared" | "exclusive" | { lockAlso: AdditionalColonyIds };
+type CommandLocks = { lockAlso: AdditionalColonyIds };
 
 /**
  * Runs player commands on a colony: each one locks the colony, settles it, applies the change
@@ -45,50 +50,70 @@ export class ColonyCommandRunner {
         accountId: string,
         colonyId: string,
         command: ColonyCommand,
-        locks: CommandLocks = "shared"
+        locks?: CommandLocks
     ): Promise<ColonyView> {
-        return this.runReturning(
-            accountId,
-            colonyId,
-            async (settled, now, repositories) => {
-                const colony = await command(settled, now, repositories);
-                return { colony, result: toColonyView(this.pack, colony) };
-            },
-            locks
-        );
+        return this.runReturning(accountId, colonyId, this.returningView(command), locks);
     }
 
     /** Same command transaction, with a feature result instead of the colony view. */
     runReturning<Result>(
         accountId: string,
         colonyId: string,
-        command: (
-            settled: Colony,
-            now: Date,
-            repositories: Repositories
-        ) => Promise<CommandOutcome<Result>>,
-        locks: CommandLocks = "shared"
+        command: ResultCommand<Result>,
+        locks?: CommandLocks
     ): Promise<Result> {
-        const work: Work<Result> = async (repositories) => {
-            const colony = requireOwnedColony(
+        return this.unitOfWork.run(async (repositories) =>
+            this.execute(
+                repositories,
+                accountId,
                 await this.lockAndLoad(repositories, colonyId, locks),
-                accountId
-            );
-            const now = this.clock.now();
-
-            const settled = await settleColony(this.pack, repositories, colony, now);
-            const { colony: changed, result } = await command(settled, now, repositories);
-
-            await repositories.colonies.update(changed);
-
-            return result;
-        };
-        return locks === "exclusive" ? this.unitOfWork.runAlone(work) : this.unitOfWork.run(work);
+                command
+            )
+        );
     }
 
-    private async lockAndLoad(repositories: Repositories, colonyId: string, locks: CommandLocks) {
+    /** Runs a command in the caller's transaction, after it has locked all affected colonies. */
+    async runLocked(
+        repositories: Repositories,
+        accountId: string,
+        colonyId: string,
+        command: ColonyCommand
+    ): Promise<ColonyView> {
+        return this.execute(
+            repositories,
+            accountId,
+            await repositories.colonies.findById(colonyId),
+            this.returningView(command)
+        );
+    }
+
+    private returningView(command: ColonyCommand): ResultCommand<ColonyView> {
+        return async (settled, now, repositories) => {
+            const colony = await command(settled, now, repositories);
+            return { colony, result: toColonyView(this.pack, colony) };
+        };
+    }
+
+    private async execute<Result>(
+        repositories: Repositories,
+        accountId: string,
+        found: Colony | null,
+        command: ResultCommand<Result>
+    ): Promise<Result> {
+        const colony = requireOwnedColony(found, accountId);
+        const now = this.clock.now();
+
+        const settled = await settleColony(this.pack, repositories, colony, now);
+        const { colony: changed, result } = await command(settled, now, repositories);
+
+        await repositories.colonies.update(changed);
+
+        return result;
+    }
+
+    private async lockAndLoad(repositories: Repositories, colonyId: string, locks?: CommandLocks) {
         const { colonies } = repositories;
-        if (typeof locks === "string") {
+        if (!locks) {
             return colonies.findByIdForUpdate(colonyId);
         }
 

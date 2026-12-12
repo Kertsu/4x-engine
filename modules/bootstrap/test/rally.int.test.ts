@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
+import { behindAllianceLock, behindColonyLock } from "./postgres-locks.js";
 
 const waitSeconds = 300;
 let timestamp = Date.parse("2026-01-01T00:00:00Z");
@@ -338,6 +339,31 @@ it("hides a cancelled colony rally without landing it or filing a defender repor
     expect((await prune()).json().colonyAttacks).toBe(1);
 });
 
+it("locks the defender for rally start and join, and the joiner for leader recall", async () => {
+    const [defender, leader, joiner] = [await player(), await player(), await player()].toSorted(
+        (left, right) => left.id.localeCompare(right.id)
+    );
+    await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+
+    const [started] = await behindColonyLock(database.db, defender.id, () => [
+        requestRally(leader, "", { colonyId: defender.id, army, waitSeconds }),
+    ]);
+    expect(started.statusCode).toBe(201);
+    const [{ rallyId }] = started.json().marches;
+    advance(1);
+    const [joined] = await behindColonyLock(database.db, defender.id, () => [
+        requestRally(joiner, `/${rallyId}/join`, { army }),
+    ]);
+    expect(joined.statusCode).toBe(201);
+    advance(1);
+    const [recalled] = await behindColonyLock(database.db, joiner.id, () => [
+        requestRally(leader, `/${rallyId}/recall`),
+    ]);
+    expect(recalled.statusCode).toBe(200);
+    expect((await getColony(defender)).incoming).toEqual([]);
+});
+
 it("starts, shares and recalls spawn rallies through the colony API", async () => {
     const leader = await player();
     const joiner = await player();
@@ -378,7 +404,7 @@ it("starts, shares and recalls spawn rallies through the colony API", async () =
     ).toBe(200);
     advance(1);
     const candidates = [joiner, rival];
-    const joins = await Promise.all(
+    const joins = await behindAllianceLock(database.db, allianceId, () =>
         candidates.map((candidate) => requestRally(candidate, `/${rallyId}/join`, { army }))
     );
     expect(
@@ -481,4 +507,26 @@ it("replays a joiner's building modifiers from join, not launch", async () => {
         outcome: "fought",
         winner: "attacker",
     });
+});
+
+it("locks a gathering rally's defender when its leader leaves", async () => {
+    const leader = await player();
+    const joiner = await player();
+    const defender = await player();
+    await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { colonyId: defender.id, army, waitSeconds });
+    expect(started.statusCode).toBe(201);
+    const [{ arrivesAt }] = started.json().marches;
+
+    const [left] = await behindColonyLock(database.db, defender.id, () => [
+        app.inject({
+            method: "POST",
+            url: `${leader.url}/alliance/leave`,
+            headers: leader.headers,
+        }),
+    ]);
+    expect(left.statusCode).toBe(200);
+    timestamp = Date.parse(arrivesAt);
+    expect(await reports(defender)).toEqual([]);
 });

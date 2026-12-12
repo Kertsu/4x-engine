@@ -6,7 +6,6 @@ import {
     startReinforcement,
     type Army,
     type ContentPack,
-    type Repositories,
 } from "@4x-engine/core";
 
 import type { ColonyCommandRunner } from "../colony/colony-commands.js";
@@ -88,19 +87,5 @@ export class ReinforcementService {
                     reinforcements.participantIds(reinforcementId, colonyId),
             }
         );
-    }
-}
-
-/**
- * Recalls, at `now`, every deployment sent by or to the colonies leaving an alliance. Run it in
- * the membership change's exclusive unit of work, so no send can slip between the two.
- */
-export async function recallReinforcementsOf(
-    repositories: Repositories,
-    colonyIds: string[],
-    now: Date
-): Promise<void> {
-    for (const row of await repositories.reinforcements.activeInvolving(colonyIds)) {
-        await repositories.reinforcements.recall(recallReinforcement(row, now));
     }
 }
