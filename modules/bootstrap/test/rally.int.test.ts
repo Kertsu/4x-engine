@@ -199,6 +199,129 @@ const requestRally = (owner: Player, path = "", payload?: object) =>
         payload,
     });
 
+const getColony = async (owner: Player) =>
+    (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
+
+it("shows one private colony rally roster and retains the landing until every march can replay it", async () => {
+    const leader = await player();
+    const joiner = await player();
+    const defender = await player();
+    const army = { "unit-a": 2 };
+    const payload = { colonyId: defender.id, army, waitSeconds };
+
+    expect((await requestRally(leader, "", payload)).json().error).toBe("NOT_IN_ALLIANCE");
+    await allies(leader, joiner);
+    expect((await requestRally(leader, "", { ...payload, colonyId: joiner.id })).json().error).toBe(
+        "ALLIED_TARGET"
+    );
+    expect((await requestRally(leader, "", { ...payload, spawnId: "spawn-1" })).statusCode).toBe(
+        400
+    );
+    await transactions.run(async ({ colonies }) => {
+        const colony = (await colonies.findByIdForUpdate(defender.id))!;
+        await colonies.update({ ...colony, resources: { alpha: 1000, beta: 0 } });
+    });
+
+    const started = await requestRally(leader, "", payload);
+    expect(started.statusCode).toBe(201);
+    const [march] = started.json().marches;
+    const { rallyId, arrivesAt, launchAt } = march;
+    const status = { rallyId, arrivesAt, launchAt, leaderColonyId: leader.id };
+    expect(march).toMatchObject({ targetColonyId: defender.id, spawnId: null, phase: "gathering" });
+    expect((await getColony(defender)).incoming).toEqual([
+        { ...status, phase: "gathering", participantColonyIds: [leader.id] },
+    ]);
+
+    advance(1);
+    const joined = await requestRally(joiner, `/${rallyId}/join`, { army: { "unit-a": 1 } });
+    expect(joined.statusCode).toBe(201);
+    const gathering = {
+        ...status,
+        phase: "gathering",
+        participantColonyIds: [leader.id, joiner.id],
+    };
+    expect((await getColony(defender)).incoming).toEqual([gathering]);
+    expect((await requestRally(leader)).json()).toEqual({
+        rallies: [{ ...gathering, targetColonyId: defender.id }],
+    });
+
+    timestamp = Date.parse(launchAt);
+    expect((await getColony(defender)).incoming).toEqual([{ ...gathering, phase: "marching" }]);
+    advance(1);
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: `${joiner.url}/alliance/leave`,
+                headers: joiner.headers,
+            })
+        ).statusCode
+    ).toBe(200);
+    expect((await getColony(defender)).incoming).toEqual([{ ...gathering, phase: "marching" }]);
+
+    timestamp = Date.parse(arrivesAt);
+    expect((await getColony(joiner)).marches[0].result).toMatchObject({
+        outcome: "fought",
+        loot: { alpha: 100 },
+    });
+    expect((await getColony(defender)).incoming).toEqual([]);
+    expect(await reports(defender)).toMatchObject([
+        {
+            type: "colony.attacked",
+            payload: {
+                rallyId,
+                participantColonyIds: [leader.id, joiner.id],
+                lost: { alpha: 300 },
+            },
+        },
+    ]);
+    const saveColony = (owner: Player) =>
+        app.inject({
+            method: "PUT",
+            url: `${owner.url}/formations/0`,
+            headers: owner.headers,
+            payload: { army: {}, defends: false },
+        });
+    expect((await saveColony(leader)).statusCode).toBe(200);
+
+    advance(25 * 3600);
+    expect(await transactions.runAlone(({ attacks }) => attacks.prune(clock.now()))).toBe(0);
+    expect((await prune()).json().colonyAttacks).toBe(1);
+    expect(await reports(joiner)).toMatchObject([
+        { type: "march.fought", payload: { rallyId, reward: { alpha: 100 } } },
+    ]);
+    expect(await reports(leader)).toMatchObject([
+        { type: "march.fought", payload: { rallyId, reward: { alpha: 200 } } },
+    ]);
+    await transactions.run(async ({ attacks, rallies }) => {
+        expect(await attacks.result(rallyId)).toBeNull();
+        expect(await rallies.findByIds([rallyId])).toEqual([]);
+    });
+    expect(await reports(defender)).toHaveLength(1);
+    expect(await reports(joiner)).toHaveLength(1);
+});
+
+it("hides a cancelled colony rally without landing it or filing a defender report", async () => {
+    const leader = await player();
+    const joiner = await player();
+    const defender = await player();
+    await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { colonyId: defender.id, army, waitSeconds });
+    expect(started.statusCode).toBe(201);
+    const [{ rallyId, arrivesAt }] = started.json().marches;
+    advance(1);
+    expect((await requestRally(joiner, `/${rallyId}/join`, { army })).statusCode).toBe(201);
+    advance(1);
+    expect((await requestRally(leader, `/${rallyId}/recall`)).statusCode).toBe(200);
+    expect((await getColony(defender)).incoming).toEqual([]);
+
+    timestamp = Date.parse(arrivesAt) + 25 * 3600 * 1000;
+    expect(await reports(defender)).toEqual([]);
+    expect(await reports(joiner)).toMatchObject([{ type: "march.recalled", payload: { rallyId } }]);
+    expect((await prune()).json().colonyAttacks).toBe(1);
+});
+
 it("starts, shares and recalls spawn rallies through the colony API", async () => {
     const leader = await player();
     const joiner = await player();
