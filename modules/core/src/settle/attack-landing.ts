@@ -6,7 +6,7 @@ import type { Colony } from "../colony/colony.js";
 import { protectedFor } from "../colony/economy.js";
 import { grantsAt } from "../colony/grants.js";
 import { colonyModifiers } from "../colony/modifiers.js";
-import { resolveCombat, type Army } from "../combat/combat.js";
+import { resolveCombat, type Army, type GarrisonDefense } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
@@ -56,12 +56,19 @@ export function attackLands(
         );
     }
 
-    const defenders = garrison(pack, colony, attack.arrivesAt);
-    const defender = colonyModifiers(pack, colony, attack.arrivesAt);
+    const defenders: GarrisonDefense = {
+        hostColonyId: colony.id,
+        participants: {
+            [colony.id]: {
+                army: garrison(pack, colony, attack.arrivesAt),
+                modifiers: colonyModifiers(pack, colony, attack.arrivesAt),
+            },
+        },
+    };
     const resources = { ...colony.resources };
     let result: Extract<AttackResult, { outcome: "fought" }>;
     if (participants) {
-        const { attackerLossesByOwner, ...fight } = resolveCombat(
+        const { attackerLossesByOwner, defenderLossesByOwner, ...fight } = resolveCombat(
             pack,
             {
                 leaderColonyId: attack.attackerColonyId,
@@ -69,8 +76,7 @@ export function attackLands(
                     participants.map((owner) => [owner.colonyId, owner])
                 ),
             },
-            defenders,
-            { defender }
+            defenders
         );
         const loads = Object.fromEntries(
             participants.map((owner) => [
@@ -87,15 +93,25 @@ export function attackLands(
                 { attackerLosses: attackerLossesByOwner[colonyId], loot: shares[colonyId] },
             ])
         );
-        result = { outcome: "fought", ...fight, loot, attackerResults };
+        result = {
+            outcome: "fought",
+            ...fight,
+            defenderLosses: defenderLossesByOwner[colony.id],
+            loot,
+            attackerResults,
+        };
     } else if (!("rallyId" in attack)) {
-        const fight = resolveCombat(pack, attack.army, defenders, {
+        const { defenderLossesByOwner, ...fight } = resolveCombat(pack, attack.army, defenders, {
             attacker: attack.modifiers,
-            defender,
         });
         const capacity = survivingLoad(pack, attack, fight.attackerLosses);
         const loot = fight.winner === "attacker" ? plunder(pack, colony, capacity, resources) : {};
-        result = { outcome: "fought", ...fight, loot };
+        result = {
+            outcome: "fought",
+            ...fight,
+            defenderLosses: defenderLossesByOwner[colony.id],
+            loot,
+        };
     } else {
         throw new Error(`missing rally replay for attack ${attack.rallyId}`);
     }

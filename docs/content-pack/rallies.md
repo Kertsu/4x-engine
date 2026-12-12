@@ -14,7 +14,7 @@ Rally commands and changes to an existing alliance's membership commit before ot
 
 ## Fight and return
 
-Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. Each participant returns straight home from the target with their own survivors and losses. At their own return, the colony admits wounded with its own hospital rules and files `march.fought`.
+Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. Building, research, role and perk modifiers are snapshotted at rally start for the leader and at join for each joiner, not at launch. Each participant returns straight home from the target with their own survivors and losses. At their own return, the colony admits wounded with its own hospital rules and files `march.fought`.
 
 - **Spawn:** A win depletes the spawn once and pays each participant the full encounter `reward` and `items`, subject to their own storage caps. A level's `rallyReward` (`{ "resources": { "alpha": 300 }, "items": { "item-a": 1 } }`) replaces both, not just the keys present.
 - **Colony:** A win [plunders the defender once](attacking-colonies.md#colony-rallies) and splits the loot by surviving load. Each participant credits only their share, subject to their own storage caps.

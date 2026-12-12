@@ -15,6 +15,7 @@ import {
     settleWith,
     startAttack,
     startColonyRally,
+    startUpgrade,
     type Army,
     type AttackResult,
     type Colony,
@@ -28,7 +29,24 @@ const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
 const pack = parseContentPack({
     resources: [...load("resources.json"), { id: "gems", premium: true }],
-    buildings: load("buildings.json"),
+    buildings: [
+        ...load("buildings.json"),
+        {
+            id: "fortification",
+            levels: [
+                { buildSeconds: 60, modifiers: [{ stat: "hp", percent: 100, when: "defending" }] },
+            ],
+        },
+        {
+            id: "garrison-hall",
+            levels: [
+                {
+                    buildSeconds: 60,
+                    modifiers: [{ stat: "hp", percent: 300, when: "garrisoning" }],
+                },
+            ],
+        },
+    ],
     units: load("units.json"),
     encounters: load("encounters.json"),
     items: load("items.json"),
@@ -144,6 +162,17 @@ function rallyOnColony(leaderCount = 1, joinerCount = 1, defenders = 0) {
 }
 
 describe("colony rally settlement", () => {
+    it("applies a building's garrisoning bonus when the host defends a rally", async () => {
+        rallyOnColony(1, 1, 2);
+        save(startUpgrade(pack, await read("target", 60), "garrison-hall", at(60)));
+
+        const landing = (await read("target", 120)).incoming[0];
+        expect(fought(landing.result)).toMatchObject({
+            winner: "defender",
+            defenderLosses: { "unit-a": 0 },
+        });
+    });
+
     it("lands once, rounds shares down for joiners, and uses each own return and snapshot", async () => {
         rallyOnColony();
 
@@ -386,6 +415,27 @@ describe("attacking a colony", () => {
             defenderLosses: { "unit-a": 1 },
         });
     });
+
+    it.each([
+        { buildingId: "fortification", startAt: 0, winner: "defender" },
+        { buildingId: "fortification", startAt: 1, winner: "draw" },
+        { buildingId: "garrison-hall", startAt: 0, winner: "defender" },
+        { buildingId: "garrison-hall", startAt: 1, winner: "draw" },
+    ])(
+        "counts $buildingId on defense only if finished by landing (start: $startAt)",
+        async ({ buildingId, startAt, winner }) => {
+            const army = { "unit-a": 3 };
+            colony("attacker", 0, army);
+            const defender = colony("defender", 6, army);
+            save(setFormation(pack, defender, 0, { army, defends: true }, t0));
+
+            await attack("attacker", "defender", army, 0);
+            save(startUpgrade(pack, await read("defender", startAt), buildingId, at(startAt)));
+
+            const landing = (await read("defender", 60)).incoming[0];
+            expect(fought(landing.result).winner).toBe(winner);
+        }
+    );
 
     it("gives the same results whichever colony is read first", async () => {
         await twoOnOne();
