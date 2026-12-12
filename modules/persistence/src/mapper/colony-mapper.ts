@@ -180,6 +180,8 @@ export function fromMarchRow(row: MarchRow): March {
             ...row.gather,
             recalledAt: row.gather.recalledAt ? new Date(row.gather.recalledAt) : null,
         },
+        ...(row.rallyId &&
+            row.rallyLaunchAt && { rally: { id: row.rallyId, launchAt: row.rallyLaunchAt } }),
         startedAt: row.startedAt,
         arrivesAt: row.arrivesAt,
         returnsAt: row.returnsAt,
@@ -189,11 +191,13 @@ export function fromMarchRow(row: MarchRow): March {
 }
 
 export function toMarchRow(colonyId: string, march: March): MarchRow {
-    const { target, gather, ...rest } = march;
+    const { target, gather, rally, ...rest } = march;
 
     return {
         ...rest,
         gather: gather && { ...gather, recalledAt: gather.recalledAt?.toISOString() ?? null },
+        rallyId: rally?.id ?? null,
+        rallyLaunchAt: rally?.launchAt ?? null,
         targetX: target.x,
         targetY: target.y,
         colonyId,

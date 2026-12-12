@@ -1,14 +1,14 @@
-import type { SpawnArrival } from "./spawn.js";
+import type { SpawnReplayArrival } from "./spawn.js";
 
 /**
- * Arrivals at spawns, shared by every colony. Written once when a march is sent, never updated,
- * and removed when the march is recalled before it arrives, or by pruning (see PruneService).
+ * Arrivals at spawns, shared by every colony. Written when a march is sent or a rally starts,
+ * and never updated. Solo arrivals can be removed before landing; rally arrivals stay for replay.
  */
 export type SpawnRepository = {
-    addArrival(arrival: SpawnArrival): Promise<void>;
+    addArrival(arrival: SpawnReplayArrival): Promise<void>;
     removeArrival(marchId: string): Promise<void>;
-    /** Deletes the spawn's arrivals before `before`; returns how many. */
+    /** Deletes the spawn's arrivals before `before` and their rallies and joins; returns arrivals removed. */
     removeBefore(spawnId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
-    arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnArrival[]>;
+    arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnReplayArrival[]>;
 };
