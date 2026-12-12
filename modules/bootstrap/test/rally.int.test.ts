@@ -48,6 +48,22 @@ beforeAll(async () => {
             rallyReward: { resources: { alpha: 7 }, items: { "crate-alpha": 2 } },
         });
         await writeFile(encountersPath, JSON.stringify(encounters));
+        const buildingsPath = join(directory, "buildings.json");
+        const buildings = JSON.parse(await readFile(buildingsPath, "utf8"));
+        buildings.push({
+            id: "armory",
+            levels: [
+                {
+                    buildSeconds: 60,
+                    modifiers: [
+                        { stat: "atk", percent: 600, when: "attacking" },
+                        { stat: "hp", percent: 400, when: "always" },
+                    ],
+                },
+                { buildSeconds: 60 },
+            ],
+        });
+        await writeFile(buildingsPath, JSON.stringify(buildings));
         pack = loadContentPack(directory);
         const databaseUrl = container.getConnectionUri();
         app = await createApp({
@@ -431,4 +447,38 @@ it("starts, shares and recalls spawn rallies through the colony API", async () =
             }),
         ]);
     }
+});
+
+it("replays a joiner's building modifiers from join, not launch", async () => {
+    const leader = await player();
+    const joiner = await player();
+    await allies(leader, joiner);
+    const upgrade = () =>
+        app.inject({
+            method: "POST",
+            url: `${joiner.url}/builds`,
+            headers: joiner.headers,
+            payload: { buildingId: "armory" },
+        });
+    expect((await upgrade()).statusCode).toBe(201);
+    advance(60);
+
+    const army = { "unit-a": 1 };
+    const started = await requestRally(leader, "", { spawnId: "spawn-2", army, waitSeconds });
+    expect(started.statusCode).toBe(201);
+    const { rallyId, launchAt, arrivesAt } = started.json().marches[0];
+    advance(1);
+    const joined = await requestRally(joiner, `/${rallyId}/join`, { army });
+    expect(joined.statusCode).toBe(201);
+    expect(joined.json().buildings.armory).toBe(1);
+
+    expect((await upgrade()).statusCode).toBe(201);
+    timestamp = Date.parse(launchAt) - 1000;
+    expect((await getColony(joiner)).buildings.armory).toBe(2);
+
+    timestamp = Date.parse(arrivesAt);
+    expect((await getColony(joiner)).marches[0].result).toMatchObject({
+        outcome: "fought",
+        winner: "attacker",
+    });
 });
