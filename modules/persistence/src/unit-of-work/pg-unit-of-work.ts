@@ -14,9 +14,11 @@ import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
 import { PgReinforcementRepository } from "../repository/pg-reinforcement-repository.js";
+import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
+import { RetryColonyLocks } from "./retry-colony-locks.js";
 
 /** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
 const WORK_LOCK = 4_000_000_001;
@@ -35,12 +37,20 @@ export class PgUnitOfWork implements UnitOfWork {
         return this.runLocked("pg_advisory_xact_lock", work);
     }
 
-    private runLocked<T>(lock: AdvisoryLock, work: Work<T>): Promise<T> {
-        return this.db.transaction(async (transaction) => {
-            await transaction.execute(sql`select ${sql.raw(lock)}(${WORK_LOCK})`);
+    private async runLocked<T>(lock: AdvisoryLock, work: Work<T>): Promise<T> {
+        for (;;) {
+            try {
+                return await this.db.transaction(async (transaction) => {
+                    await transaction.execute(sql`select ${sql.raw(lock)}(${WORK_LOCK})`);
 
-            return work(repositoriesOf(transaction));
-        });
+                    return work(repositoriesOf(transaction));
+                });
+            } catch (error) {
+                if (!(error instanceof RetryColonyLocks)) {
+                    throw error;
+                }
+            }
+        }
     }
 }
 
@@ -51,6 +61,7 @@ function repositoriesOf(executor: Executor): Repositories {
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
+        scouts: new PgScoutRepository(executor),
         transfers: new PgTransferRepository(executor),
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),

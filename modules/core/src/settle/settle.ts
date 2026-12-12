@@ -26,6 +26,8 @@ import {
     type RallyReplays,
 } from "../rally/rally.js";
 import type { ReinforcementDefence } from "../reinforcement/reinforcement.js";
+import { recordScoutResult, recordScoutVisit } from "../scout/scout-landing.js";
+import type { ScoutLanding } from "../scout/scout-repository.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import type { Transfer } from "../transfer/transfer.js";
@@ -49,6 +51,7 @@ export type SettleInputs = {
     reinforcementDefences?: ReadonlyMap<string, ReinforcementDefence[]>;
     /** Shipments sent or received by this colony; each side settles on its own timeline. */
     transfers?: Transfer[];
+    scoutLandings?: ScoutLanding[];
     /** Results of this colony's marches on other colonies, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
@@ -168,6 +171,13 @@ function dueCompletions(
         ...attackLandings(pack, colony, now, inputs),
         ...transferCompletions(pack, colony, now, inputs.transfers ?? []),
         ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
+        ...(inputs.scoutLandings ?? []).map(({ scout, result }) => ({
+            at: scout.arrivesAt,
+            apply: (current: Colony) =>
+                current.id === scout.senderColonyId
+                    ? recordScoutResult(pack, current, scout, result)
+                    : recordScoutVisit(current, scout),
+        })),
     ];
 
     return due.toSorted((left, right) => compareDates(left.at, right.at));
