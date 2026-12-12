@@ -24,3 +24,11 @@ Travel uses straight-line distance between colony centres divided by effective s
 | `INVALID_TRANSFER_RESOURCES` | 400    | The load is empty or an amount isn't a positive safe integer. |
 | `RESOURCE_NOT_TRANSFERABLE`  | 400    | A resource is premium or unknown.                             |
 | `INSUFFICIENT_RESOURCES`     | 409    | The sender can't pay the full load.                           |
+
+## Landing
+
+At `arrivesAt`, the receiver gains the post-tax cargo even if either colony left the alliance. Like other resource gains, it pays debt first, then fills storage. Overflow is lost silently. Neither dispatch nor reports reveal how much the receiver had room for.
+
+The sender gets a `transfer.sent` report and the receiver a `transfer.received` report, both dated `arrivesAt` with `{ transferId, fromColonyId, toColonyId, delivered }`. `delivered` is the post-tax cargo before storage caps or debt. Each positive delivered amount records a `resource.transferred` fact for the sender, at `arrivesAt`, for [events](events.md#facts) and [quests](quests.md).
+
+Nothing ticks. The core exposes separate landing operations so the caller can apply each side once as that colony settles through `arrivesAt`. Persistence and routes are not part of this slice.

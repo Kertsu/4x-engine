@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
     addSeconds,
+    emptyProgress,
     foundColony,
     isTransferInFlight,
+    landTransfer,
     parseContentPack,
+    questStatuses,
+    recordTransferSent,
     startTransfer,
     type Amounts,
     type Colony,
@@ -228,5 +232,144 @@ describe("dispatch", () => {
         expect(() => startTransfer(taxed, sender, order, { wood: 101 }, now)).toThrow(
             expect.objectContaining({ code: "INSUFFICIENT_RESOURCES", kind: "conflict" })
         );
+    });
+});
+
+describe("landing", () => {
+    const count = { on: "resource.transferred", points: 1 };
+    const scoringFiles = {
+        ...files,
+        events: [
+            {
+                id: "shipping",
+                durationSeconds: 60,
+                rules: [{ ...count, points: { per: "amount", points: 1 } }],
+            },
+        ],
+        quests: {
+            quests: [
+                {
+                    id: "shipments",
+                    reset: "none",
+                    steps: [
+                        { count, target: 2, reward: { resources: { wood: 1 } } },
+                        {
+                            count: { ...count, where: { resourceId: "wood" } },
+                            target: 1,
+                            reward: { resources: { wood: 1 } },
+                        },
+                    ],
+                },
+            ],
+        },
+    };
+
+    it("credits storage at arrival after members leave, reports post-tax cargo and scores the sender", () => {
+        const scoring = parseContentPack({
+            ...scoringFiles,
+            colony: { ...pack.colony, transferTaxPercent: 50 },
+        });
+        const { colony: debited, transfer } = startTransfer(
+            scoring,
+            sender,
+            order,
+            { wood: 20, food: 20 },
+            now
+        );
+        const startsAt = transfer.arrivesAt;
+        const progress = emptyProgress({
+            id: "window",
+            templateId: "shipping",
+            startsAt,
+            endsAt: addSeconds(startsAt, 60),
+            createdAt: now,
+        });
+        const departure = addSeconds(now, 10);
+        const receiverAtArrival: Colony = {
+            ...receiver,
+            resourcesAt: startsAt,
+            resources: { wood: 98, food: 92, gems: 100 },
+            debt: { wood: 3 },
+            events: [progress],
+            memberships: [
+                {
+                    colonyId: receiver.id,
+                    allianceId: "old",
+                    joinedAt: addSeconds(now, -1),
+                    leftAt: departure,
+                },
+            ],
+        };
+        const senderAtArrival: Colony = {
+            ...debited,
+            resourcesAt: startsAt,
+            events: [progress],
+            memberships: [
+                {
+                    colonyId: sender.id,
+                    allianceId: "old",
+                    joinedAt: addSeconds(now, -1),
+                    leftAt: departure,
+                },
+                { colonyId: sender.id, allianceId: "new", joinedAt: departure, leftAt: null },
+            ],
+        };
+
+        const landed = landTransfer(scoring, receiverAtArrival, transfer);
+        const reported = recordTransferSent(scoring, senderAtArrival, transfer);
+
+        expect(landed.resources).toEqual({ wood: 100, food: 100, gems: 100 });
+        expect(landed.debt).toEqual({});
+        expect(receiverAtArrival.resources.wood).toBe(98);
+        expect(reported.resources).toEqual({ wood: 80, food: 80, gems: 100 });
+        const report = {
+            id: transfer.id,
+            at: startsAt,
+            read: false,
+            payload: {
+                transferId: transfer.id,
+                fromColonyId: sender.id,
+                toColonyId: receiver.id,
+                delivered: { wood: 10, food: 10 },
+            },
+        };
+        expect(landed.reports).toEqual([{ ...report, type: "transfer.received" }]);
+        expect(reported.reports).toEqual([{ ...report, type: "transfer.sent" }]);
+        expect(landed.events[0].points).toBe(0);
+        expect(reported.events[0]).toMatchObject({
+            points: 20,
+            reachedAt: startsAt,
+            alliancePoints: { new: 20 },
+        });
+        expect(questStatuses(scoring, reported, startsAt)[0].steps).toMatchObject([
+            { points: 2, reached: true },
+            { points: 1, reached: true },
+        ]);
+    });
+
+    it("still reports a fully taxed shipment but awards no per-resource quest points", () => {
+        const taxed = parseContentPack({
+            ...scoringFiles,
+            colony: { ...pack.colony, transferTaxPercent: 100 },
+        });
+        const { colony, transfer } = startTransfer(taxed, sender, order, { wood: 10 }, now);
+        const landed = landTransfer(
+            taxed,
+            { ...receiver, resourcesAt: transfer.arrivesAt },
+            transfer
+        );
+        const reported = recordTransferSent(
+            taxed,
+            { ...colony, resourcesAt: transfer.arrivesAt },
+            transfer
+        );
+
+        expect(landed.resources).toEqual(receiver.resources);
+        expect(landed.reports[0].payload.delivered).toEqual({ wood: 0 });
+        expect(reported.reports[0].payload.delivered).toEqual({ wood: 0 });
+        expect(questStatuses(taxed, reported, transfer.arrivesAt)[0].steps).toMatchObject([
+            { points: 0 },
+            { points: 0 },
+        ]);
     });
 });
