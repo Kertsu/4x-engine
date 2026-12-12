@@ -73,7 +73,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
         resources: validateResources(pack, report),
         buildings: new Set(),
         units: new Set(),
-        classes: new Set(),
+        classes: new Set(pack.units.flatMap((unit) => (unit.class ? [unit.class] : []))),
         research: new Set(pack.research.map((research) => research.id)),
         items: new Set(),
     };
@@ -81,7 +81,6 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     known.buildings = validateBuildings(pack, known, report);
     validateBuildingRequirements(pack, known, report);
     known.units = validateUnits(pack, known, report);
-    known.classes = new Set(pack.units.flatMap((unit) => (unit.class ? [unit.class] : [])));
     validateClassDamage(pack, known, report);
     validateResearch(pack, known, report);
     known.items = validateItems(pack, known, report);
@@ -420,6 +419,8 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
                 const path = ["buildings", buildingIndex, "levels", levelIndex, field];
                 requireKnownResources(level[field], known, path, report, premium);
             }
+            const modifiersPath = ["buildings", buildingIndex, "levels", levelIndex, "modifiers"];
+            requireKnownClasses(level.modifiers, known, modifiersPath, report);
         });
     });
 
