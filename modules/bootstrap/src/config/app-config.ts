@@ -1,5 +1,7 @@
 import type { Clock } from "@4x-engine/core";
 
+import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
+
 export type AppConfig = {
     databaseUrl: string;
     contentPackDir: string;
@@ -12,6 +14,8 @@ export type AppConfig = {
     adminToken?: string;
     /** Enables the untrusted fake receipt provider for local development and tests. */
     receiptsFake?: boolean;
+    /** Enables Google Play verification and void polling for this Android package. */
+    googlePlay?: GooglePlayConfig;
     /** If set, the server prunes arrival rows itself this often. */
     pruneIntervalMs?: number;
     /** Kept this long past the point they are unneeded; default 24 h. */
