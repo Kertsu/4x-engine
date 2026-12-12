@@ -20,6 +20,7 @@ export const FACT_KINDS = {
     /** A store offer was bought for `price` of `currency` (a resource or item id). */
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
     "receipt.granted": { provider: "string", productId: "string", amounts: "amounts" },
+    "receipt.voided": { productId: "string" },
     /** A march won its fight at a spawn holding an encounter at `level`. */
     "spawn.defeated": { level: "number" },
     /** A march beat another colony's garrison. */

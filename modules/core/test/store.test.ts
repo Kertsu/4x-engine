@@ -176,8 +176,7 @@ describe("buying an offer", () => {
         const progress = {
             window,
             points: 0,
-            claimedTiers: [],
-            allianceClaimedTiers: [],
+            claims: [],
             alliancePoints: {},
             groupPoints: {},
             delivered: false,

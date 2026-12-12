@@ -2,10 +2,17 @@ import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import { unmetRequirements, type Requirement } from "../colony/requirements.js";
-import { creditRewards, type RewardCredit } from "../colony/reward.js";
+import {
+    clawBackRewards,
+    creditRewards,
+    type CountRewardCredit,
+    type RewardClawback,
+    type RewardCredit,
+} from "../colony/reward.js";
 import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
+import { addAmounts, type Amounts } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
 
@@ -36,6 +43,13 @@ export type EventContribution = {
     group?: ScopedEventPoints;
 };
 
+export type EventClaim = {
+    tier: number;
+    scope: TierScope;
+    allianceId: string | null;
+    credit: CountRewardCredit | null;
+};
+
 /**
  * A colony's standing in one window: its points, the tiers it has (claimed or been delivered),
  * and whether the delivery after the claim period has run.
@@ -45,8 +59,8 @@ export type EventProgress = {
     points: number;
     /** When `points` last rose (the moment of the last fact that scored), so ties rank by it. */
     reachedAt: Date | null;
-    /** Tier indexes, ascending. */
-    claimedTiers: number[];
+    /** Paid tiers and the credits they granted. Legacy claims have no credit snapshot. */
+    claims: EventClaim[];
     delivered: boolean;
     /**
      * What this colony's facts gave each alliance it was in when they landed, by alliance id, so
@@ -55,8 +69,6 @@ export type EventProgress = {
     alliancePoints: Record<string, number>;
     /** When this colony's facts last gave each alliance points, by alliance id. */
     allianceReachedAt: Record<string, Date>;
-    /** Alliance tier indexes this colony has (its own copy of each), ascending. */
-    allianceClaimedTiers: number[];
     /** What this colony's facts gave each group it was in when they landed, by group id. */
     groupPoints: Record<string, number>;
     /** When this colony's facts last gave each group points, by group id. */
@@ -82,11 +94,10 @@ export function emptyProgress(window: EventWindow): EventProgress {
         window,
         points: 0,
         reachedAt: null,
-        claimedTiers: [],
+        claims: [],
         delivered: false,
         alliancePoints: {},
         allianceReachedAt: {},
-        allianceClaimedTiers: [],
         groupPoints: {},
         groupReachedAt: {},
     };
@@ -207,6 +218,67 @@ export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact) {
     return { colony: { ...colony, events }, contributions };
 }
 
+/** Removes saved contributions. The caller supplies only unfinalised windows. */
+export function retractEventPoints(colony: Colony, contributions: EventContribution[]): Colony {
+    const byWindow = new Map(contributions.map((entry) => [entry.windowId, entry]));
+    const events = colony.events.map((progress) => {
+        const contribution = byWindow.get(progress.window.id);
+        return contribution
+            ? {
+                  ...progress,
+                  points: Math.max(0, progress.points - contribution.personalPoints),
+                  alliancePoints: subtractGiven(progress.alliancePoints, contribution.alliance),
+                  groupPoints: subtractGiven(progress.groupPoints, contribution.group),
+              }
+            : progress;
+    });
+    return { ...colony, events };
+}
+
+function subtractGiven(points: Amounts, contribution: ScopedEventPoints | undefined): Amounts {
+    if (!contribution) {
+        return points;
+    }
+    const { id, points: removed } = contribution;
+    return { ...points, [id]: Math.max(0, (points[id] ?? 0) - removed) };
+}
+
+export type EventTierScore = { windowId: string; points: number } & (
+    | { scope: "personal" }
+    | { scope: "alliance"; allianceId: string }
+);
+
+/** Recovers only tiers invalidated by the lowered scores, using the original targets and credits. */
+export function clawBackEventTiers(colony: Colony, scores: EventTierScore[]): RewardClawback {
+    const credits: CountRewardCredit[] = [];
+    const events = colony.events.map((progress) => {
+        const relevant = scores.filter((score) => score.windowId === progress.window.id);
+        if (relevant.length === 0) {
+            return progress;
+        }
+
+        const claims = progress.claims.filter(({ scope, allianceId, credit }) => {
+            if (
+                credit &&
+                relevant.some(
+                    (score) =>
+                        score.scope === scope &&
+                        (score.scope === "personal" || score.allianceId === allianceId) &&
+                        score.points < credit.target
+                )
+            ) {
+                credits.push(credit);
+                return false;
+            }
+            return true;
+        });
+        return { ...progress, claims };
+    });
+    return credits.length > 0
+        ? clawBackRewards({ ...colony, events }, credits)
+        : { colony, unrecoveredItems: {} };
+}
+
 function scoreScope(
     id: string | null,
     template: EventTemplate,
@@ -288,7 +360,7 @@ export function eventStatus(
         points: progress.points,
         eligible: unmet.length === 0,
         unmet,
-        tiers: tierStatuses(template.tiers, progress.points, progress.claimedTiers),
+        tiers: tierStatuses(template.tiers, progress.points, claimedIn(progress, "personal")),
         alliance: allianceStatus(colony, template, window, now, others),
     };
 }
@@ -306,7 +378,7 @@ function allianceStatus(
     }
 
     const points = alliancePointsIn(colony, window, allianceId, others);
-    const claimed = progressOf(colony, window).allianceClaimedTiers;
+    const claimed = claimedIn(progressOf(colony, window), "alliance");
 
     return { allianceId, points, tiers: tierStatuses(template.allianceTiers, points, claimed) };
 }
@@ -374,11 +446,13 @@ export function claimEventTier(
         throw EventErrors.ALREADY_CLAIMED();
     }
 
-    return creditTiers(pack, colony, progress, template, { [scope]: [tier] });
+    return creditTiers(pack, colony, progress, [
+        { scope, tier, allianceId, definition: tiers[tier] },
+    ]);
 }
 
 function claimedIn(progress: EventProgress, scope: TierScope): number[] {
-    return scope === "alliance" ? progress.allianceClaimedTiers : progress.claimedTiers;
+    return progress.claims.filter((claim) => claim.scope === scope).map((claim) => claim.tier);
 }
 
 /** Indexes of `tiers` reached at `points` and not in `claimed`. */
@@ -410,15 +484,25 @@ export function deliverEvent(
     const allianceId = allianceAt(colony.memberships, colony.id, at);
     const alliancePoints =
         allianceId === null ? 0 : alliancePointsIn(colony, progress.window, allianceId, others);
-    const due = dueTiers(template.tiers, progress.points, progress.claimedTiers);
+    const due = dueTiers(template.tiers, progress.points, claimedIn(progress, "personal"));
     const allianceDue =
         allianceId === null
             ? []
-            : dueTiers(template.allianceTiers, alliancePoints, progress.allianceClaimedTiers);
-    const credited = creditTiers(pack, colony, { ...progress, delivered: true }, template, {
-        personal: due,
-        alliance: allianceDue,
-    });
+            : dueTiers(template.allianceTiers, alliancePoints, claimedIn(progress, "alliance"));
+    const credited = creditTiers(pack, colony, { ...progress, delivered: true }, [
+        ...due.map((tier) => ({
+            scope: "personal" as const,
+            tier,
+            allianceId: null,
+            definition: template.tiers[tier],
+        })),
+        ...allianceDue.map((tier) => ({
+            scope: "alliance" as const,
+            tier,
+            allianceId,
+            definition: template.allianceTiers[tier],
+        })),
+    ]);
     if (due.length === 0 && allianceDue.length === 0) {
         return credited.colony;
     }
@@ -447,31 +531,36 @@ function progressOf(colony: Colony, window: EventWindow): EventProgress {
     return colony.events.find((entry) => entry.window.id === window.id) ?? emptyProgress(window);
 }
 
-const ascending = (left: number, right: number) => left - right;
+type TierAward = Omit<EventClaim, "credit"> & { definition: EventTier };
 
 function creditTiers(
     pack: ContentPack,
     colony: Colony,
     progress: EventProgress,
-    template: EventTemplate,
-    tiers: Partial<Record<TierScope, number[]>>
+    awards: TierAward[]
 ): TierCredit {
-    const personal = tiers.personal ?? [];
-    const alliance = tiers.alliance ?? [];
-    const updated: EventProgress = {
-        ...progress,
-        claimedTiers: [...progress.claimedTiers, ...personal].toSorted(ascending),
-        allianceClaimedTiers: [...progress.allianceClaimedTiers, ...alliance].toSorted(ascending),
-    };
+    const claims = [...progress.claims];
+    let credit: RewardCredit = { colony, resources: {}, debtPaid: {}, items: {} };
+    for (const { definition, ...claim } of awards) {
+        const { colony: paid, ...applied } = creditRewards(pack, credit.colony, [
+            definition.reward,
+        ]);
+        claims.push({ ...claim, credit: { ...applied, target: definition.points } });
+        credit = {
+            colony: paid,
+            resources: addAmounts(credit.resources, applied.resources),
+            debtPaid: addAmounts(credit.debtPaid, applied.debtPaid),
+            items: addAmounts(credit.items, applied.items),
+        };
+    }
+
+    const updated = { ...progress, claims };
     const known = colony.events.some((entry) => entry.window.id === progress.window.id);
     const events = known
         ? colony.events.map((entry) => (entry.window.id === progress.window.id ? updated : entry))
         : [...colony.events, updated];
 
-    return creditRewards(pack, { ...colony, events }, [
-        ...personal.map((index) => template.tiers[index].reward),
-        ...alliance.map((index) => template.allianceTiers[index].reward),
-    ]);
+    return { ...credit, colony: { ...credit.colony, events } };
 }
 
 /** What an operator asks for when scheduling a window; `endsAt` defaults to start + duration. */

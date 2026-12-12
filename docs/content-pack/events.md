@@ -13,7 +13,8 @@ During a settle the engine records generic facts at the moment they land (`occur
 | `unit.trained`       | `unitId` (string), `count` (number)                            | When a training job finishes, with the units it trained. Heals record nothing.                                                                                                       |
 | `research.completed` | `researchId` (string), `level` (number)                        | When research finishes; `level` is the level it reached.                                                                                                                             |
 | `purchase.made`      | `offerId` (string), `currency` (string), `price` (number)      | When a colony buys a [store](store.md) offer, at the moment of purchase; `currency` is the resource or item id it paid in.                                                           |
-| `receipt.granted`    | `provider` (string), `productId` (string), `amounts` (map)     | When a verified [receipt](receipts.md) grants its reward; `amounts` is the resource credit after storage caps.                                                                       |
+| `receipt.granted`    | `provider` (string), `productId` (string), `amounts` (map)     | When a verified [receipt](receipts.md) grants its reward; `amounts` is what reached the spendable balance.                                                                           |
+| `receipt.voided`     | `productId` (string)                                           | Once when [maintenance reconciles a refunded grant](receipts.md#refunds).                                                                                                            |
 | `spawn.defeated`     | `level` (number)                                               | When a march wins its fight at a spawn (its `arrivesAt`); `level` is the encounter level it set out against. A loss records nothing.                                                 |
 | `attack.won`         | none                                                           | When a march beats another colony's garrison, at its landing (`arrivesAt`). A loss, draw or `no-target` landing records nothing.                                                     |
 | `quest.claimed`      | `questId` (string), `step` (number), `activity` (number)       | When a player claims a [quest](quests.md) step. `step` is its zero-based index; automatic delivery records no claim.                                                                 |
@@ -137,6 +138,10 @@ A colony's points per window are counters (`event_progress`), added to when a se
 
 At `endsAt + claimSeconds`, the colony's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a colony with nothing left to deliver gets no report.
 
+Tier payments, manual or delivered, keep the point target and the exact reward credit (including debt paid). An alliance payment also keeps the alliance that qualified for it.
+
+A refund retracts the receipt's saved personal, alliance and group points in unfinalised windows, even after delivery. It recovers tiers that fall below their saved targets, including copies paid to former alliance members. A revoked tier can be earned again while claims are open. Old claims without a credit snapshot stay paid; the engine does not guess from today's pack. A point reduction retains the last recorded increase time for any remaining points.
+
 A colony loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in are rebuilt from their schedule.
 
 ## Alliance scope
@@ -152,6 +157,8 @@ Alliance points are counted when each member settles, so a total includes only w
 `GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks colonies (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to whoever reached its points first: a colony at its last fact that scored, an alliance or group at the latest such fact of its colonies (each progress row keeps it as `reachedAt`). Points saved before that time was kept rank after those with one, and a tie in time too goes to the lower id, the same for every reader. Standings without points are left out.
 
 While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what colonies have saved, so a member whose march landed but who hasn't settled since is missing from it.
+
+Set a nonzero `settleSeconds` for spending leaderboards (for example, `172800` for 48 hours) and poll regularly. This gives provider voids time to arrive before rankings and payouts freeze. Finalised windows are never adjusted for a refund. Only the receipt's recorded contributions can be removed; later `purchase.made` facts from spending a shared balance are not attributable to a receipt.
 
 From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
 

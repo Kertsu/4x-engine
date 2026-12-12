@@ -204,7 +204,7 @@ export class PgEventRepository implements EventRepository {
                 reachedAt: max(given.reachedAt),
             })
             .from(given)
-            .where(eq(given.windowId, windowId))
+            .where(and(eq(given.windowId, windowId), gt(given.points, 0)))
             .groupBy(given.allianceId);
         const group = await this.db
             .select({
@@ -213,10 +213,39 @@ export class PgEventRepository implements EventRepository {
                 reachedAt: max(givenToGroups.reachedAt),
             })
             .from(givenToGroups)
-            .where(eq(givenToGroups.windowId, windowId))
+            .where(and(eq(givenToGroups.windowId, windowId), gt(givenToGroups.points, 0)))
             .groupBy(givenToGroups.groupId);
 
         return { personal, alliance: summed(alliance), group: summed(group) };
+    }
+
+    async alliancePointsInWindow(
+        windowId: string,
+        allianceId: string,
+        exceptColonyId: string
+    ): Promise<number> {
+        const given = schema.eventAlliancePoints;
+        const [standing] = await this.db
+            .select({ points: sum(given.points) })
+            .from(given)
+            .where(
+                and(
+                    eq(given.windowId, windowId),
+                    eq(given.allianceId, allianceId),
+                    ne(given.colonyId, exceptColonyId)
+                )
+            );
+        return Number(standing.points);
+    }
+
+    async allianceTierClaimants(windowId: string, allianceId: string): Promise<string[]> {
+        const claims = schema.eventClaims;
+        const rows = await this.db
+            .select({ colonyId: claims.colonyId })
+            .from(claims)
+            .where(and(eq(claims.windowId, windowId), eq(claims.allianceId, allianceId)))
+            .groupBy(claims.colonyId);
+        return rows.map(({ colonyId }) => colonyId);
     }
 
     async findResult(windowId: string): Promise<EventResult | null> {

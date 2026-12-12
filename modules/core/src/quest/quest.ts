@@ -1,5 +1,6 @@
 import type { Colony } from "../colony/colony.js";
 import { unmetRequirements, type Requirement } from "../colony/requirements.js";
+import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../colony/reward.js";
 import type { ContentPack, QuestDef, QuestPack, QuestStep } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
@@ -9,6 +10,7 @@ export type QuestProgress = QuestPeriod & {
     /** Count points by step index. Reach steps use the colony's current state instead. */
     points: Record<number, number>;
     claimedSteps: number[];
+    stepCredits: Record<number, CountRewardCredit>;
     /** When the last step was claimed; earlier facts cannot use this progress to unlock a quest. */
     completedAt: Date | null;
 };
@@ -114,6 +116,44 @@ export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
     return { colony: current, contributions };
 }
 
+/** Reverses saved progress in current periods and recovers any steps it disqualifies. */
+export function retractQuestProgress(
+    colony: Colony,
+    contributions: QuestContribution[],
+    at: Date
+): RewardClawback {
+    const credits: CountRewardCredit[] = [];
+    const questProgress = colony.questProgress.map((progress) => {
+        if (
+            at < progress.periodStart ||
+            (progress.periodEnd !== null && at >= progress.periodEnd)
+        ) {
+            return progress;
+        }
+        const contribution = contributions.find((entry) => samePeriod(entry, progress));
+        if (!contribution) {
+            return progress;
+        }
+
+        const points = { ...progress.points };
+        const stepCredits = { ...progress.stepCredits };
+        for (const [index, removed] of Object.entries(contribution.points)) {
+            const step = Number(index);
+            points[step] = Math.max(0, (points[step] ?? 0) - removed);
+            const credit = stepCredits[step];
+            if (credit && points[step] < credit.target) {
+                credits.push(credit);
+                delete stepCredits[step];
+            }
+        }
+        const claimedSteps = progress.claimedSteps.filter(
+            (step) => !progress.stepCredits[step] || stepCredits[step] !== undefined
+        );
+        return { ...progress, points, stepCredits, claimedSteps };
+    });
+    return clawBackRewards({ ...colony, questProgress }, credits);
+}
+
 export function progressOf(
     quests: QuestPack,
     colony: Colony,
@@ -128,6 +168,7 @@ export function progressOf(
             ...key,
             points: {},
             claimedSteps: [],
+            stepCredits: {},
             completedAt: null,
         }
     );
