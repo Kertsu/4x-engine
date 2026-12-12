@@ -155,6 +155,7 @@ export * from "./rally/rally-repository.js";
 export * from "./reinforcement/reinforcement.js";
 export * from "./reinforcement/reinforcement-commands.js";
 export * from "./reinforcement/reinforcement-errors.js";
+export * from "./reinforcement/reinforcement-repository.js";
 
 export * from "./gather/node.js";
 export * from "./gather/node-repository.js";
