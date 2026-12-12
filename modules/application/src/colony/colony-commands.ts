@@ -14,6 +14,7 @@ export type ColonyCommand = (
 ) => Colony | Promise<Colony>;
 
 type CommandOutcome<Result> = { colony: Colony; result: Result };
+type CommandLocks = "shared" | "exclusive" | { lockAlso: readonly string[] };
 
 /**
  * Runs player commands on a colony: each one locks the colony, settles it, applies the change
@@ -39,7 +40,7 @@ export class ColonyCommandRunner {
         accountId: string,
         colonyId: string,
         command: ColonyCommand,
-        consistency: "shared" | "exclusive" = "shared"
+        locks: CommandLocks = "shared"
     ): Promise<ColonyView> {
         return this.runReturning(
             accountId,
@@ -48,7 +49,7 @@ export class ColonyCommandRunner {
                 const colony = await command(settled, now, repositories);
                 return { colony, result: toColonyView(this.pack, colony) };
             },
-            consistency
+            locks
         );
     }
 
@@ -61,11 +62,11 @@ export class ColonyCommandRunner {
             now: Date,
             repositories: Repositories
         ) => Promise<CommandOutcome<Result>>,
-        consistency: "shared" | "exclusive" = "shared"
+        locks: CommandLocks = "shared"
     ): Promise<Result> {
         const work: Work<Result> = async (repositories) => {
             const colony = requireOwnedColony(
-                await repositories.colonies.findByIdForUpdate(colonyId),
+                await this.lockAndLoad(repositories, colonyId, locks),
                 accountId
             );
             const now = this.clock.now();
@@ -77,8 +78,16 @@ export class ColonyCommandRunner {
 
             return result;
         };
-        return consistency === "exclusive"
-            ? this.unitOfWork.runAlone(work)
-            : this.unitOfWork.run(work);
+        return locks === "exclusive" ? this.unitOfWork.runAlone(work) : this.unitOfWork.run(work);
+    }
+
+    private async lockAndLoad(repositories: Repositories, colonyId: string, locks: CommandLocks) {
+        const { colonies } = repositories;
+        if (typeof locks === "string") {
+            return colonies.findByIdForUpdate(colonyId);
+        }
+
+        await colonies.lockByIds([colonyId, ...locks.lockAlso]);
+        return colonies.findById(colonyId);
     }
 }
