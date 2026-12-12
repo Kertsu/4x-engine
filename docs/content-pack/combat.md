@@ -19,3 +19,5 @@ For a rally, pass `{ leaderColonyId, participants }` instead of the attacker's a
 Each `(colonyId, unitId)` fights as its own stack, even if several colonies send the same unit. Speed, damage split and class multipliers use those separate stacks. A stack uses its owner's snapshotted `attacking` and `always` modifiers plus the leader's snapshotted `rallying` modifiers. Class filters still apply. Joiners' `rallying` modifiers never apply; the defender never receives a `rallying` bonus.
 
 The result has `attackerLossesByOwner: { colonyId: { unitId: count } }` instead of `attackerLosses`. The winner, rounds and defender's losses have the same shape as for an ordinary fight.
+
+Combat does not decide which losses are wounded. At each owner's return, `admitWoundedByOwner(pack, returningColonies, attackerLossesByOwner)` returns admissions by colony id (`{ colony, admitted }` for each returning owner). It uses each owner's own [hospital](wounded-and-hospitals.md) and skips owners not supplied, so returns at different times can be processed separately. Defender admission still uses the defender's losses when the attack lands.

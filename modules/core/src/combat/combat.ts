@@ -18,7 +18,9 @@ type CombatOutcome = {
 
 export type CombatResult = CombatOutcome & { attackerLosses: Army };
 
-export type RallyCombatResult = CombatOutcome & { attackerLossesByOwner: Record<string, Army> };
+export type LossesByOwner = Record<string, Army>;
+
+export type RallyCombatResult = CombatOutcome & { attackerLossesByOwner: LossesByOwner };
 
 export type RallyAttack = {
     leaderColonyId: string;

@@ -1,6 +1,6 @@
 import type { Colony } from "../colony/colony.js";
 import { currentBuildingLevels } from "../colony/economy.js";
-import type { Army } from "../combat/combat.js";
+import type { Army, LossesByOwner } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { total } from "../shared/amounts.js";
 import { PERCENT, percentOf } from "../shared/percent.js";
@@ -53,6 +53,19 @@ export function admitWounded(pack: ContentPack, colony: Colony, losses: Army): A
     }
 
     return { colony: { ...colony, wounded }, admitted };
+}
+
+/** Admits losses for the supplied owners only, using each colony's current hospital. */
+export function admitWoundedByOwner(
+    pack: ContentPack,
+    colonies: readonly Colony[],
+    lossesByOwner: Readonly<LossesByOwner>
+): Record<string, Admission> {
+    return Object.fromEntries(
+        colonies
+            .filter((colony) => Object.hasOwn(lossesByOwner, colony.id))
+            .map((colony) => [colony.id, admitWounded(pack, colony, lossesByOwner[colony.id])])
+    );
 }
 
 /** A report's `wounded` field, left out when none were wounded so reports without it stay as they were. */
