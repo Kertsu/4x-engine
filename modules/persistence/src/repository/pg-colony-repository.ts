@@ -102,6 +102,15 @@ export class PgColonyRepository implements ColonyRepository {
         );
     }
 
+    async findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null> {
+        const { colonies } = schema;
+        const [identity] = await this.db
+            .select({ id: colonies.id, accountId: colonies.accountId })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return identity ?? null;
+    }
+
     async lockByIds(ids: readonly string[]): Promise<void> {
         if (ids.length === 0) {
             return;

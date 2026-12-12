@@ -8,7 +8,7 @@ Either colony can recall the deployment. Travelling troops turn back and take as
 
 The deployment keeps the original army, send-time modifiers and arrival time; recall adds its own turnaround and return times. Stationing and returning are derived from these times. Nothing ticks.
 
-Sending and manual recall lock the sender and host in id order before settling either colony. The send checks the pair, march slots and host capacity under those locks.
+Sending and manual recall lock the sender and host in id order before settling either colony. The send checks the pair, march slots and host capacity under those locks. Membership changes take the same colony locks for every deployment they recall.
 
 ## Defending
 
