@@ -63,7 +63,12 @@ export function grantsFor(
     ]);
 }
 
-/** Grants from every source, with the perks active at `now`. */
-export function grantsAt(pack: ContentPack, colony: Colony, now: Date): Grants {
-    return grantsFor(pack, colony, perkGrants(pack, colony, now));
+/** Grants from every source, including the perks and any extra grants active at `now`. */
+export function grantsAt(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date,
+    extra: GrantSource[] = []
+): Grants {
+    return grantsFor(pack, colony, [...perkGrants(pack, colony, now), ...extra]);
 }

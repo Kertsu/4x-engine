@@ -7,6 +7,7 @@ import { mapValues } from "es-toolkit";
 export type ErrorKind =
     | "invalid"
     | "unauthorized"
+    | "forbidden"
     | "not_found"
     | "conflict"
     | "rate_limited"

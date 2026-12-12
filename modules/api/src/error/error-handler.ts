@@ -7,6 +7,7 @@ import { z } from "zod";
 const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
     invalid: StatusCodes.BAD_REQUEST,
     unauthorized: StatusCodes.UNAUTHORIZED,
+    forbidden: StatusCodes.FORBIDDEN,
     not_found: StatusCodes.NOT_FOUND,
     conflict: StatusCodes.CONFLICT,
     rate_limited: StatusCodes.TOO_MANY_REQUESTS,
