@@ -43,6 +43,7 @@ export const colonies = pgTable(
             .unique()
             .references(() => accounts.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
+        debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
         buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),

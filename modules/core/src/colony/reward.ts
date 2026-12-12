@@ -1,12 +1,13 @@
 import type { ContentPack, Reward } from "../content/content-pack.js";
 import type { Amounts } from "../shared/amounts.js";
 import type { Colony } from "./colony.js";
-import { addCapped } from "./economy.js";
+import { creditResources } from "./economy.js";
 import { addItems } from "./inventory.js";
 
-export type RewardCredit = { colony: Colony; resources: Amounts; items: Record<string, number> };
+export type CreditedReward = { resources: Amounts; debtPaid: Amounts; items: Amounts };
+export type RewardCredit = CreditedReward & { colony: Colony };
 
-/** Credits `rewards` to the colony: resources up to the storage caps, items in full. */
+/** Credits `rewards` to the colony: resources through the economy, items in full. */
 export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward[]): RewardCredit {
     const resources: Amounts = {};
     let items: Record<string, number> = {};
@@ -17,11 +18,12 @@ export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward
         items = addItems(items, reward.items);
     }
 
-    const capped = addCapped(pack, colony, resources);
+    const credit = creditResources(pack, colony, resources);
 
     return {
-        colony: { ...colony, resources: capped.resources, items: addItems(colony.items, items) },
-        resources: capped.added,
+        colony: { ...credit.colony, items: addItems(colony.items, items) },
+        resources: credit.added,
+        debtPaid: credit.debtPaid,
         items,
     };
 }
