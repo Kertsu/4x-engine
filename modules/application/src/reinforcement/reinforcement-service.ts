@@ -15,8 +15,8 @@ import type { ColonyView } from "../colony/colony-view.js";
 import { getColonyAttackTarget } from "../march/colony-attack-target.js";
 
 /**
- * Sends troops to allies and calls them back. Writes run exclusively, so two senders can't both
- * take a host's last garrison capacity.
+ * Sends troops to allies and calls them back. Both colony rows are locked so two senders can't
+ * both take a host's last garrison capacity.
  *
  * Every operation throws `NOT_FOUND` for a colony the account doesn't own.
  */
@@ -55,7 +55,7 @@ export class ReinforcementService {
                 await repositories.reinforcements.insert(sent.reinforcement);
                 return sent.colony;
             },
-            "exclusive"
+            { lockAlso: [hostId] }
         );
     }
 
@@ -83,7 +83,10 @@ export class ReinforcementService {
                 );
                 return settleColony(this.pack, repositories, { ...colony, reinforcements }, now);
             },
-            "exclusive"
+            {
+                lockAlso: ({ reinforcements }) =>
+                    reinforcements.participantIds(reinforcementId, colonyId),
+            }
         );
     }
 }

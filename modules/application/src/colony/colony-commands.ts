@@ -14,7 +14,12 @@ export type ColonyCommand = (
 ) => Colony | Promise<Colony>;
 
 type CommandOutcome<Result> = { colony: Colony; result: Result };
-type CommandLocks = "shared" | "exclusive" | { lockAlso: readonly string[] };
+
+/** Known row ids or a lookup of immutable participants before taking any row locks. */
+type AdditionalColonyIds =
+    | readonly string[]
+    | ((repositories: Repositories) => Promise<readonly string[]>);
+type CommandLocks = "shared" | "exclusive" | { lockAlso: AdditionalColonyIds };
 
 /**
  * Runs player commands on a colony: each one locks the colony, settles it, applies the change
@@ -87,7 +92,10 @@ export class ColonyCommandRunner {
             return colonies.findByIdForUpdate(colonyId);
         }
 
-        await colonies.lockByIds([colonyId, ...locks.lockAlso]);
+        const { lockAlso } = locks;
+        const additionalIds =
+            typeof lockAlso === "function" ? await lockAlso(repositories) : lockAlso;
+        await colonies.lockByIds([colonyId, ...additionalIds]);
         return colonies.findById(colonyId);
     }
 }
