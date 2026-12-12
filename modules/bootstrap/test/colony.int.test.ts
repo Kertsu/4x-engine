@@ -3213,8 +3213,8 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
     expect((await claim("missing", 0)).json().error).toBe("UNKNOWN_QUEST");
     expect((await claim("daily-drills", 99)).json().error).toBe("UNKNOWN_STEP");
     expect((await claim("daily-drills", -1)).statusCode).toBe(400);
-    expect((await claim("daily-drills", 0)).json().error).toBe("STEP_NOT_REACHED");
-    expect((await claim("supply-check", 0)).json().error).toBe("QUEST_LOCKED");
+    expect((await claim("daily-drills", 0)).json().error).toBe("QUEST_LOCKED");
+    expect((await claim("supply-check", 0)).json().error).toBe("STEP_NOT_REACHED");
 
     expect(
         (
@@ -3227,6 +3227,9 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
         ).statusCode
     ).toBe(201);
     clock.advance(600);
+    expect((await list())[0]).toMatchObject({ locked: true });
+    expect((await claim("supply-check", 0)).statusCode).toBe(200);
+    expect((await claim("daily-drills", 0)).json().error).toBe("STEP_NOT_REACHED");
     expect(
         (
             await app.inject({
@@ -3260,16 +3263,14 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
         items: { "crate-alpha": 1 },
         quest: { questId: "daily-drills" },
     });
-    const [, chest, inspection] = await list();
+    const [, chest] = await list();
     expect(chest.steps[0]).toMatchObject({ points: 10, reached: true, claimed: false });
-    expect(inspection.locked).toBe(true);
     expect((await claim("daily-chests", 0)).statusCode).toBe(200);
-    expect((await list())[2]).toMatchObject({ locked: false, steps: [{ reached: true }] });
-    expect((await claim("supply-check", 0)).statusCode).toBe(200);
 
     clock.advance((Date.parse(drills.resetsAt) - clock.now().getTime()) / 1000);
     expect(await list()).toMatchObject([
         {
+            locked: false,
             periodStart: drills.resetsAt,
             steps: [
                 { points: 0, claimed: false },
@@ -3277,7 +3278,7 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
             ],
         },
         { steps: [{ points: 0, claimed: false }] },
-        { locked: true, steps: [{ claimed: true }] },
+        { steps: [{ claimed: true }] },
     ]);
     const reports = await inbox({ id, headers });
     expect(reports.filter((report) => report.type === "quest.rewarded")).toMatchObject([
