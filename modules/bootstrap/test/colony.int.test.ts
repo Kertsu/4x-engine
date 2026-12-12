@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 
 class FakeClock {
     t = Date.parse("2026-01-01T00:00:00Z");
@@ -3495,10 +3496,15 @@ describe("receipts", () => {
     let receiptApp: FastifyInstance;
     let directory: string;
 
-    function appConfig(fake: string | undefined) {
+    function appConfig(
+        fake: string | undefined,
+        play?: { packageName?: string; serviceAccountKeyPath?: string }
+    ) {
         vi.stubEnv("DATABASE_URL", databaseUrl);
         vi.stubEnv("CONTENT_PACK", directory);
         vi.stubEnv("RECEIPTS_FAKE", fake);
+        vi.stubEnv("GOOGLE_PLAY_PACKAGE_NAME", play?.packageName);
+        vi.stubEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_KEY", play?.serviceAccountKeyPath);
         try {
             return {
                 ...appConfigFromEnvironment(),
@@ -3928,11 +3934,27 @@ describe("receipts", () => {
             accountId: other.accountId,
         };
         expect(appConfig("true").receiptsFake).toBe(false);
-        const disabled = await createApp(appConfig(undefined));
+        const disabled = await createApp(
+            appConfig(undefined, { serviceAccountKeyPath: "unused.json" })
+        );
         try {
             const rejected = await submit(disabled, colony, receipt);
             expect(rejected.statusCode).toBe(400);
             expect(rejected.json()).toMatchObject({ error: "UNKNOWN_RECEIPT_PROVIDER" });
+            const playRejected = await submit(
+                disabled,
+                colony,
+                { productId, purchaseToken: "play-token" },
+                "google-play"
+            );
+            expect(playRejected.statusCode).toBe(400);
+            expect(playRejected.json()).toEqual({
+                error: "UNKNOWN_RECEIPT_PROVIDER",
+                message: 'receipt provider "google-play" is not enabled',
+            });
+            const pass = await reconcile(disabled);
+            expect(pass.statusCode).toBe(200);
+            expect(pass.json()).toMatchObject({ refundedReceipts: 0 });
         } finally {
             await disabled.close();
         }
@@ -4037,6 +4059,87 @@ describe("receipts", () => {
         } finally {
             await fixedApp?.close();
             await rm(fixedDirectory, { recursive: true, force: true });
+        }
+    });
+
+    it("registers Google Play from env, grants once, and resumes paging after a failed poll", async () => {
+        let accountId = "";
+        let orderId = "";
+        let failPage = true;
+        const voidsPath = `${purchasesPath}/voidedpurchases`;
+        const play = await startGooglePlayStub(({ url }) => {
+            if (url.pathname === "/token") {
+                return { body: { access_token: "play-token", expires_in: 3600 } };
+            }
+            if (url.pathname === `${purchasesPath}/products/starter.pack/tokens/purchase-token`) {
+                return {
+                    body: { orderId, purchaseState: 0, obfuscatedExternalAccountId: accountId },
+                };
+            }
+            if (url.pathname !== voidsPath) {
+                return { status: 404, body: {} };
+            }
+            if (url.searchParams.has("token")) {
+                return failPage ? { status: 503, body: {} } : { body: {} };
+            }
+            return {
+                body: {
+                    voidedPurchases: [
+                        { orderId, voidedTimeMillis: String(receiptClock.now().getTime()) },
+                    ],
+                    tokenPagination: { nextPageToken: "page-2" },
+                },
+            };
+        });
+        let playApp: FastifyInstance | undefined;
+        try {
+            const config = appConfig(undefined, play.config);
+            const { endpoints, ...envConfig } = play.config;
+            expect(config.googlePlay).toEqual(envConfig);
+            playApp = await createApp({ ...config, googlePlay: { ...envConfig, endpoints } });
+            const colony = await buyer(playApp);
+            accountId = colony.accountId;
+            orderId = `GPA.${accountId}`;
+            const receipt = { productId, purchaseToken: "purchase-token" };
+            const first = await submit(playApp, colony, receipt, "google-play");
+            expect(first.statusCode).toBe(200);
+            expect(first.json()).toMatchObject({
+                transactionId: orderId,
+                status: "granted",
+                amounts: { gems: 2500 },
+            });
+            expect((await reconcile(playApp)).statusCode).toBe(500);
+            const replay = await submit(playApp, colony, receipt, "google-play");
+            expect(replay.statusCode).toBe(200);
+            expect(replay.json()).toEqual(first.json());
+
+            failPage = false;
+            const recovered = await reconcile(playApp);
+            expect(recovered.statusCode).toBe(200);
+            expect(recovered.json()).toMatchObject({ refundedReceipts: 1 });
+            const voided = await submit(playApp, colony, receipt, "google-play");
+            expect(voided.statusCode).toBe(200);
+            expect(voided.json()).toEqual({ ...first.json(), status: "voided" });
+            const state = await playApp.inject({
+                url: `/colonies/${colony.id}`,
+                headers: colony.headers,
+            });
+            expect(state.json()).toMatchObject({ resources: { gems: { amount: 0 } } });
+
+            const repeated = await reconcile(playApp);
+            expect(repeated.statusCode).toBe(200);
+            expect(repeated.json()).toMatchObject({ refundedReceipts: 0 });
+            const starts = play.requests.filter(
+                ({ url }) => url.pathname === voidsPath && !url.searchParams.has("token")
+            );
+            expect(starts.map(({ url }) => url.searchParams.get("startTime"))).toEqual([
+                null,
+                null,
+                String(receiptClock.now().getTime()),
+            ]);
+        } finally {
+            await playApp?.close();
+            await play.close();
         }
     });
 });
