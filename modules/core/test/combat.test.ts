@@ -322,6 +322,183 @@ describe("rally combat", () => {
     });
 });
 
+describe("garrison combat", () => {
+    it("splits damage across defenders of the same unit in deterministic owner order", () => {
+        const host = { army: { r0: 1 } };
+        const ally = { army: { r0: 2 } };
+        const fight = resolveCombat(
+            racers,
+            { r1: 2 },
+            {
+                hostColonyId: "host",
+                participants: { host, ally },
+            }
+        );
+
+        expect(fight).toEqual({
+            winner: "defender",
+            rounds: 1,
+            attackerLosses: { r1: 2 },
+            defenderLossesByOwner: { ally: { r0: 1 }, host: { r0: 0 } },
+        });
+        expect(Object.keys(fight.defenderLossesByOwner)).toEqual(["ally", "host"]);
+        expect(
+            resolveCombat(
+                racers,
+                { r1: 2 },
+                {
+                    hostColonyId: "host",
+                    participants: { ally, host },
+                }
+            )
+        ).toEqual(fight);
+    });
+
+    it("uses only the host's garrisoning bonuses, with class filters, in a rally fight", () => {
+        const garrisonPack = parseContentPack({
+            ...files(),
+            units: racers.units.map((unit) => ({
+                ...unit,
+                class: unit.id === "r1" ? "guard" : "other",
+            })),
+            roles: [
+                {
+                    id: "host-role",
+                    modifiers: [
+                        { stat: "speed", percent: 100, when: "garrisoning" },
+                        { stat: "atk", percent: -100, class: "other", when: "garrisoning" },
+                    ],
+                },
+                {
+                    id: "rally-role",
+                    modifiers: [
+                        { stat: "speed", percent: 100, when: "rallying" },
+                        { stat: "speed", percent: 200, when: "garrisoning" },
+                    ],
+                },
+            ],
+        });
+
+        const fight = resolveCombat(
+            garrisonPack,
+            {
+                leaderColonyId: "leader",
+                participants: {
+                    leader: { army: { r2: 1 }, modifiers: garrisonPack.roles[1].modifiers },
+                    joiner: { army: { r2: 2 } },
+                },
+            },
+            {
+                hostColonyId: "host",
+                participants: {
+                    host: { army: { r1: 1 }, modifiers: garrisonPack.roles[0].modifiers },
+                    ally: {
+                        army: { r1: 1 },
+                        modifiers: [{ stat: "atk", percent: -100, when: "garrisoning" }],
+                    },
+                },
+            }
+        );
+
+        expect(fight).toEqual({
+            winner: "attacker",
+            rounds: 1,
+            attackerLossesByOwner: { joiner: { r2: 1 }, leader: { r2: 0 } },
+            defenderLossesByOwner: { ally: { r1: 1 }, host: { r1: 1 } },
+        });
+    });
+
+    it.each([undefined, "always"] as const)("keeps owner bonuses local (when: %s)", (when) => {
+        const fight = resolveCombat(
+            racers,
+            { r2: 3 },
+            {
+                hostColonyId: "host",
+                participants: {
+                    host: {
+                        army: { r1: 1 },
+                        modifiers: [{ stat: "speed", percent: 100, when }],
+                    },
+                    ally: {
+                        army: { r1: 1 },
+                        modifiers: [
+                            { stat: "atk", percent: 100, when: "defending" },
+                            { stat: "speed", percent: 100, when: "attacking" },
+                            { stat: "speed", percent: 100, when: "rallying" },
+                        ],
+                    },
+                },
+            }
+        );
+
+        expect(fight).toEqual({
+            winner: "draw",
+            rounds: 1,
+            attackerLosses: { r2: 3 },
+            defenderLossesByOwner: { ally: { r1: 1 }, host: { r1: 1 } },
+        });
+    });
+
+    it("applies garrisoning in a host-only garrison but not to either plain army", () => {
+        const modifiers = [{ stat: "speed", percent: 100, when: "garrisoning" }] as const;
+        const attacker = { r1: 1 };
+        const defender = { r2: 1 };
+        const ordinaryFight = resolveCombat(racers, attacker, defender);
+
+        expect(resolveCombat(racers, attacker, defender, { attacker: [...modifiers] })).toEqual(
+            ordinaryFight
+        );
+        expect(resolveCombat(racers, attacker, defender, { defender: [...modifiers] })).toEqual(
+            ordinaryFight
+        );
+        expect(
+            resolveCombat(
+                racers,
+                attacker,
+                { hostColonyId: "host", participants: { host: { army: defender, modifiers } } },
+                { attacker: [...modifiers] }
+            )
+        ).toEqual({
+            winner: "defender",
+            rounds: 1,
+            attackerLosses: { r1: 1 },
+            defenderLossesByOwner: { host: { r2: 0 } },
+        });
+    });
+
+    it("shares the host's bonuses even when only allies field troops", () => {
+        const fight = resolveCombat(
+            racers,
+            { r1: 1 },
+            {
+                hostColonyId: "host",
+                participants: {
+                    host: {
+                        army: {},
+                        modifiers: [{ stat: "speed", percent: 100, when: "garrisoning" }],
+                    },
+                    ally: { army: { r2: 1 } },
+                },
+            }
+        );
+
+        expect(fight.winner).toBe("defender");
+        expect(fight.defenderLossesByOwner).toEqual({ ally: { r2: 0 }, host: {} });
+    });
+
+    it("rejects a garrison without its designated host", () => {
+        expect(
+            code(() =>
+                resolveCombat(
+                    racers,
+                    { r1: 1 },
+                    { hostColonyId: "host", participants: { ally: { army: { r2: 1 } } } }
+                )
+            )
+        ).toBe("GARRISON_HOST_MISSING");
+    });
+});
+
 describe("classDamage validation", () => {
     it("accepts known classes and rejects unknown ones or bad multipliers", () => {
         expect(parse({ "class-a": { "class-b": 2 } })).toBe("none");
