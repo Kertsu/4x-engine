@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    admitWoundedByOwner,
     attackOf,
     foundColony,
     hospitalFor,
@@ -74,6 +75,33 @@ describe("hospitals", () => {
         const pack = packWith(7, 60);
         expect(hospitalFor(pack, { hospital: 1 })).toEqual({ capacity: 7, woundedPercent: 60 });
         expect(hospitalFor(pack, { hospital: 0 })).toEqual({ capacity: 0, woundedPercent: 0 });
+    });
+
+    it("admits each owner's rally losses when they reach their own hospital", () => {
+        const pack = packWith(4, 50);
+        const leader = colony(pack, "leader", 4, {});
+        const joiner = { ...colony(pack, "joiner", 5, {}), wounded: { "unit-a": 2 } };
+        const { attackerLossesByOwner } = resolveCombat(
+            pack,
+            {
+                leaderColonyId: leader.id,
+                participants: {
+                    [leader.id]: { army: { "unit-a": 3 } },
+                    [joiner.id]: { army: { "unit-a": 6 } },
+                },
+            },
+            { "unit-a": 30 }
+        );
+
+        const leaderReturn = admitWoundedByOwner(pack, [leader], attackerLossesByOwner);
+        expect(leaderReturn).toEqual({
+            leader: { colony: { ...leader, wounded: { "unit-a": 1 } }, admitted: { "unit-a": 1 } },
+        });
+        const joinerReturn = admitWoundedByOwner(pack, [joiner], attackerLossesByOwner);
+        expect(joinerReturn).toEqual({
+            joiner: { colony: { ...joiner, wounded: { "unit-a": 4 } }, admitted: { "unit-a": 2 } },
+        });
+        expect(joiner.wounded).toEqual({ "unit-a": 2 });
     });
 
     it("brings a march's wounded home at returnsAt, up to capacity; the rest die", () => {
