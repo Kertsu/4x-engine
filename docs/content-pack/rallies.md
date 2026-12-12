@@ -10,7 +10,7 @@ Joining requires current membership in the rally's alliance. Joiners walk to the
 
 Before launch, a joiner can recall their troops, and the leader can cancel the whole rally. A joiner walks back the way they came, or from the leader if already there. The leader's troops are still home. After launch and before arrival, only the leader can recall the whole rally. The leader reverses the travelled leg; joiners walk straight home from the rally's position at recall. A recalled or cancelled rally never fights.
 
-Rally commands and changes to an existing alliance's membership commit before other requests can replay past their effective times. Concurrent joins cannot both claim the last space.
+Rally writes lock the alliance first, then the affected colonies in id order: the leader, the joiners, and the defender for a colony rally. Membership changes lock those same colonies when they can affect one of the alliance's outbound rallies. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
 ## Fight and return
 

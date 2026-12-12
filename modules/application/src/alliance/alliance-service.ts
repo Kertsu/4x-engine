@@ -6,6 +6,7 @@ import {
     createAlliance,
     kickMember,
     leaveAlliance,
+    recallReinforcement,
     requireCooldownOver,
     requireLeader,
     requireRequestTo,
@@ -21,7 +22,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony } from "../colony/colony-settlement.js";
-import { recallReinforcementsOf } from "../reinforcement/reinforcement-service.js";
+import { membershipRallyColonyIds } from "../rally/rally-locks.js";
 import {
     toAllianceView,
     toJoinRequestView,
@@ -79,12 +80,14 @@ export class AllianceService {
     createAlliance(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            await repositories.colonies.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
-            await this.requireCooldownOver(repositories, ownedId);
+            const now = this.clock.now();
+            await this.requireCooldownOver(repositories, ownedId, now);
 
-            const alliance = createAlliance({ id: randomUUID(), name }, ownedId, this.clock.now());
+            const alliance = createAlliance({ id: randomUUID(), name }, ownedId, now);
             await repositories.alliances.insert(alliance);
 
             return toAllianceView(alliance);
@@ -106,15 +109,17 @@ export class AllianceService {
     ): Promise<JoinRequestView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            if (!(await repositories.alliances.findById(allianceId))) {
+            if (!(await repositories.alliances.lockById(allianceId))) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
+            await repositories.colonies.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
-            await this.requireCooldownOver(repositories, ownedId);
+            const now = this.clock.now();
+            await this.requireCooldownOver(repositories, ownedId, now);
 
-            const request = { colonyId: ownedId, allianceId, requestedAt: this.clock.now() };
+            const request = { colonyId: ownedId, allianceId, requestedAt: now };
             await repositories.alliances.saveRequest(request);
 
             return toJoinRequestView(request);
@@ -125,6 +130,7 @@ export class AllianceService {
     cancelRequest(accountId: string, colonyId: string): Promise<MembershipView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            await repositories.colonies.lockByIds([ownedId]);
             if (!(await repositories.alliances.deleteRequest(ownedId))) {
                 throw AllianceErrors.UNKNOWN_REQUEST();
             }
@@ -160,9 +166,16 @@ export class AllianceService {
         colonyId: string,
         requesterColonyId: string
     ): Promise<AllianceView> {
-        return this.unitOfWork.runAlone(async (repositories) => {
+        return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const replayIds = await membershipRallyColonyIds(
+                repositories.rallies,
+                alliance.id,
+                [requesterColonyId],
+                this.clock.now()
+            );
+            await repositories.colonies.lockByIds([ownedId, requesterColonyId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterColonyId);
 
             const now = this.clock.now();
@@ -186,6 +199,7 @@ export class AllianceService {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            await repositories.colonies.lockByIds([ownedId, requesterColonyId]);
             const request = await repositories.alliances.findRequest(requesterColonyId);
             requireRequestTo(this.pack, alliance, ownedId, request);
 
@@ -200,22 +214,11 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE` for a colony in none.
      */
-    leaveAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        return this.unitOfWork.runAlone(async (repositories) => {
-            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const remaining = leaveAlliance(this.pack, alliance, ownedId);
-            const now = this.clock.now();
-            await recallReinforcementsOf(repositories, [ownedId], now);
-
-            if (remaining) {
-                await repositories.alliances.update(remaining, now);
-            } else {
-                await repositories.alliances.remove(alliance.id, now);
-            }
-
-            return { alliance: null, request: null };
-        });
+    async leaveAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
+        await this.removeMembers(accountId, colonyId, (alliance) =>
+            leaveAlliance(this.pack, alliance, colonyId)
+        );
+        return { alliance: null, request: null };
     }
 
     /**
@@ -223,13 +226,15 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
-    kickMember(accountId: string, colonyId: string, memberColonyId: string): Promise<AllianceView> {
-        return this.changeAlliance(
-            accountId,
-            colonyId,
-            (alliance, ownedId) => kickMember(this.pack, alliance, ownedId, memberColonyId),
-            "membership"
+    async kickMember(
+        accountId: string,
+        colonyId: string,
+        memberColonyId: string
+    ): Promise<AllianceView> {
+        const remaining = await this.removeMembers(accountId, colonyId, (alliance) =>
+            kickMember(this.pack, alliance, colonyId, memberColonyId)
         );
+        return toAllianceView(remaining);
     }
 
     /**
@@ -243,8 +248,12 @@ export class AllianceService {
         memberColonyId: string,
         rankId: string
     ): Promise<AllianceView> {
-        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
-            setMemberRank(this.pack, alliance, ownedId, memberColonyId, rankId)
+        return this.changeAlliance(
+            accountId,
+            colonyId,
+            (alliance, ownedId) =>
+                setMemberRank(this.pack, alliance, ownedId, memberColonyId, rankId),
+            [memberColonyId]
         );
     }
 
@@ -260,8 +269,12 @@ export class AllianceService {
         memberColonyId: string,
         titleId: string | null
     ): Promise<AllianceView> {
-        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
-            setMemberTitle(this.pack, alliance, ownedId, memberColonyId, titleId)
+        return this.changeAlliance(
+            accountId,
+            colonyId,
+            (alliance, ownedId) =>
+                setMemberTitle(this.pack, alliance, ownedId, memberColonyId, titleId),
+            [memberColonyId]
         );
     }
 
@@ -275,8 +288,11 @@ export class AllianceService {
         colonyId: string,
         memberColonyId: string
     ): Promise<AllianceView> {
-        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
-            transferLeadership(alliance, ownedId, memberColonyId)
+        return this.changeAlliance(
+            accountId,
+            colonyId,
+            (alliance, ownedId) => transferLeadership(alliance, ownedId, memberColonyId),
+            [memberColonyId]
         );
     }
 
@@ -301,19 +317,74 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
-    disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        return this.unitOfWork.runAlone(async (repositories) => {
-            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            requireLeader(alliance, ownedId);
-            const now = this.clock.now();
-
-            const memberIds = alliance.members.map((member) => member.colonyId);
-            await recallReinforcementsOf(repositories, memberIds, now);
-            await repositories.alliances.remove(alliance.id, now);
-
-            return { alliance: null, request: null };
+    async disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
+        await this.removeMembers(accountId, colonyId, (alliance) => {
+            requireLeader(alliance, colonyId);
+            return null;
         });
+        return { alliance: null, request: null };
+    }
+
+    private async removeMembers<Remaining extends Alliance | null>(
+        accountId: string,
+        colonyId: string,
+        change: (alliance: Alliance) => Remaining
+    ): Promise<Remaining> {
+        const retry = Symbol();
+        for (;;) {
+            const outcome = await this.unitOfWork.run(async (repositories) => {
+                const { colonies, reinforcements, alliances } = repositories;
+                const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+                const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+                const remaining = change(alliance);
+                const kept = new Set(remaining?.members.map((member) => member.colonyId));
+                const departed = alliance.members
+                    .map((member) => member.colonyId)
+                    .filter((id) => !kept.has(id));
+                const replayIds = await membershipRallyColonyIds(
+                    repositories.rallies,
+                    alliance.id,
+                    departed,
+                    this.clock.now()
+                );
+                const planned = await reinforcements.activeInvolving(departed);
+                await colonies.lockByIds([
+                    ownedId,
+                    ...departed,
+                    ...replayIds,
+                    ...(remaining && remaining.leaderColonyId !== alliance.leaderColonyId
+                        ? [remaining.leaderColonyId]
+                        : []),
+                    ...planned.flatMap(({ senderColonyId, hostColonyId }) => [
+                        senderColonyId,
+                        hostColonyId,
+                    ]),
+                ]);
+
+                const active = await reinforcements.activeInvolving(departed);
+                const plannedIds = new Set(planned.map(({ id }) => id));
+                if (
+                    active.length !== plannedIds.size ||
+                    active.some(({ id }) => !plannedIds.has(id))
+                ) {
+                    return retry;
+                }
+
+                const now = this.clock.now();
+                for (const row of active) {
+                    await reinforcements.recall(recallReinforcement(row, now));
+                }
+                if (remaining) {
+                    await alliances.update(remaining, now);
+                } else {
+                    await alliances.remove(alliance.id, now);
+                }
+                return remaining;
+            });
+            if (outcome !== retry) {
+                return outcome;
+            }
+        }
     }
 
     /** Applies `change` to the colony's locked alliance and saves it. */
@@ -321,31 +392,23 @@ export class AllianceService {
         accountId: string,
         colonyId: string,
         change: (alliance: Alliance, ownedId: string) => Alliance,
-        changes: "details" | "membership" = "details"
+        lockAlso: readonly string[] = []
     ): Promise<AllianceView> {
-        const work = async (repositories: Repositories) => {
+        return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            await repositories.colonies.lockByIds([ownedId, ...lockAlso]);
             const changed = change(alliance, ownedId);
             const now = this.clock.now();
-
-            const departed = alliance.members
-                .map((member) => member.colonyId)
-                .filter((id) => !changed.members.some((member) => member.colonyId === id));
-            await recallReinforcementsOf(repositories, departed, now);
             await repositories.alliances.update(changed, now);
 
             return toAllianceView(changed);
-        };
-
-        return changes === "membership"
-            ? this.unitOfWork.runAlone(work)
-            : this.unitOfWork.run(work);
+        });
     }
 
-    private async requireCooldownOver(repositories: Repositories, colonyId: string) {
+    private async requireCooldownOver(repositories: Repositories, colonyId: string, now: Date) {
         const history = await repositories.alliances.memberships([colonyId]);
-        requireCooldownOver(this.pack, history, colonyId, this.clock.now());
+        requireCooldownOver(this.pack, history, colonyId, now);
     }
 
     private async requestViews(
@@ -360,7 +423,7 @@ export class AllianceService {
         accountId: string,
         colonyId: string
     ): Promise<string> {
-        return requireOwnedColony(await repositories.colonies.findById(colonyId), accountId).id;
+        return requireOwnedColony(await repositories.colonies.findIdentity(colonyId), accountId).id;
     }
 
     /** The colony's alliance, locked. Throws `NOT_IN_ALLIANCE` if it has none. */
@@ -373,7 +436,7 @@ export class AllianceService {
             ? await repositories.alliances.findByIdForUpdate(allianceId)
             : null;
 
-        if (!alliance) {
+        if (!alliance?.members.some((member) => member.colonyId === colonyId)) {
             throw AllianceErrors.NOT_IN_ALLIANCE();
         }
 

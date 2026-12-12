@@ -14,6 +14,8 @@ export type AllianceRepository = {
     findById(id: string): Promise<Alliance | null>;
     /** Locks the alliance and its open role stints until the surrounding transaction ends. */
     findByIdForUpdate(id: string): Promise<Alliance | null>;
+    /** Locks the alliance row, if it exists, without loading members or locking role stints. */
+    lockById(id: string): Promise<boolean>;
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */

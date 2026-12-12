@@ -22,6 +22,8 @@ export type ColonyRepository = {
      * stores the result of each one a settle has landed.
      */
     findById(id: string): Promise<Colony | null>;
+    /** Immutable identity for authorizing work before planning its row locks. */
+    findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks existing rows in ascending id order until the transaction ends, without loading them. */

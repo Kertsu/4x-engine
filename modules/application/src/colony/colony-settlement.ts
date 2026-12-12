@@ -41,7 +41,10 @@ export function settleColony(
  * Throws `NOT_FOUND` for a colony that doesn't exist or that another account owns, so a player
  * can't tell the two apart.
  */
-export function requireOwnedColony(colony: Colony | null, accountId: string): Colony {
+export function requireOwnedColony<Owned extends Pick<Colony, "accountId">>(
+    colony: Owned | null,
+    accountId: string
+): Owned {
     if (!colony || colony.accountId !== accountId) {
         throw CommonErrors.NOT_FOUND("colony not found");
     }

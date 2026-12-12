@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindColonyLock, expectRowLockWaiters } from "./postgres-locks.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const troops = { "unit-a": 10 };
@@ -104,6 +104,8 @@ const recall = (actor: Player, id: string) =>
         url: `${actor.url}/reinforcements/${id}/recall`,
         headers: actor.headers,
     });
+const leave = (member: Player) =>
+    app.inject({ method: "POST", url: `${member.url}/alliance/leave`, headers: member.headers });
 const view = async (owner: Player) =>
     (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
 
@@ -407,4 +409,64 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
         returned: true,
         defences: [{ attackId: attack.id, at: new Date(landedAt), lost: army }],
     });
+});
+
+it("lets a member leave while another alliance's send is blocked", async () => {
+    const [leader, member, sender, host] = [
+        await player(),
+        await player(),
+        await player(),
+        await player(),
+    ];
+    await ally(leader, member);
+    await ally(sender, host);
+
+    let leaving: ReturnType<typeof leave> | undefined;
+    try {
+        const [sent] = await behindColonyLock(
+            database.db,
+            host.id,
+            () => [send(sender, host.id)],
+            async () => {
+                let status: number | undefined;
+                leaving = leave(member).then((response) => {
+                    status = response.statusCode;
+                    return response;
+                });
+                await expect.poll(() => status, { timeout: 3000 }).toBe(200);
+            }
+        );
+        expect(sent.statusCode).toBe(201);
+    } finally {
+        await leaving;
+    }
+});
+
+it("recalls a send that commits while its sender is trying to leave", async () => {
+    const [sender, host] = [await player(), await player()].toSorted((left, right) =>
+        left.id.localeCompare(right.id)
+    );
+    await ally(host, sender);
+
+    let leaving: ReturnType<typeof leave> | undefined;
+    try {
+        const [sent] = await behindColonyLock(
+            database.db,
+            host.id,
+            () => [send(sender, host.id)],
+            async () => {
+                leaving = leave(sender);
+                await expectRowLockWaiters(database.db, "colonies", 2);
+            }
+        );
+        expect(sent.statusCode).toBe(201);
+        expect((await leaving)?.statusCode).toBe(200);
+        const { id } = sent.json<{ reinforcing: Deployment[] }>().reinforcing[0];
+        await transactions.run(async ({ reinforcements }) => {
+            expect(await reinforcements.activeInvolving([sender.id, host.id])).toEqual([]);
+            expect((await reinforcements.findById(id))?.recall?.at).toEqual(now);
+        });
+    } finally {
+        await leaving;
+    }
 });
