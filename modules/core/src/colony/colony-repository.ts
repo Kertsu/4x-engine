@@ -24,6 +24,8 @@ export type ColonyRepository = {
     findById(id: string): Promise<Colony | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
+    /** Locks existing rows in ascending id order until the transaction ends, without loading them. */
+    lockByIds(ids: readonly string[]): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: string[]): Promise<Colony | null>;
     /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
