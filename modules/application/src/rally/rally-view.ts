@@ -1,24 +1,25 @@
-import type { Rally, RallyDeployment } from "@4x-engine/core";
+import type { RallyStatus, RallyTarget } from "@4x-engine/core";
 
-export type RallyView = ({ spawnId: string } | { targetColonyId: string }) & {
-    rallyId: string;
-    leaderColonyId: string;
-    phase: "gathering" | "marching";
+export type RallyStatusView = Omit<RallyStatus, "launchAt" | "arrivesAt"> & {
     launchAt: string;
     arrivesAt: string;
-    participantColonyIds: string[];
 };
 
-export function toRallyView(rally: Rally, participants: RallyDeployment[], now: Date): RallyView {
+export type RallyView = RallyStatusView & ({ spawnId: string } | { targetColonyId: string });
+
+export function toRallyStatusView(status: RallyStatus): RallyStatusView {
     return {
-        rallyId: rally.id,
-        leaderColonyId: rally.leader.colonyId,
-        ...("spawnId" in rally.target
-            ? { spawnId: rally.target.spawnId }
-            : { targetColonyId: rally.target.colonyId }),
-        phase: now < rally.launchAt ? "gathering" : "marching",
-        launchAt: rally.launchAt.toISOString(),
-        arrivesAt: rally.arrivesAt.toISOString(),
-        participantColonyIds: participants.map(({ colonyId }) => colonyId),
+        ...status,
+        launchAt: status.launchAt.toISOString(),
+        arrivesAt: status.arrivesAt.toISOString(),
+    };
+}
+
+export function toRallyView(target: RallyTarget, status: RallyStatus): RallyView {
+    return {
+        ...toRallyStatusView(status),
+        ...("spawnId" in target
+            ? { spawnId: target.spawnId }
+            : { targetColonyId: target.colonyId }),
     };
 }

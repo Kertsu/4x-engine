@@ -41,7 +41,7 @@ export function startSpawnRally(
     allianceId: string | null,
     now: Date
 ): { colony: Colony; rally: Rally; arrival: RallySpawnArrival } {
-    const alliance = requireRallyStart(pack, allianceId, request.waitSeconds);
+    requireRallyStart(pack, allianceId, request.waitSeconds);
     const { destination } = spawnDestination(pack, request);
     const target = {
         spawnId: destination.spawnId,
@@ -49,7 +49,7 @@ export function startSpawnRally(
         level: destination.level,
         position: destination.target,
     };
-    const started = startRally(pack, colony, target, { ...request, alliance, army, now });
+    const started = startRally(pack, colony, target, { ...request, allianceId, army, now });
 
     return {
         ...started,
@@ -75,12 +75,12 @@ export function startColonyRally(
     allianceId: string | null,
     now: Date
 ): { colony: Colony; rally: Rally; attack: RallyColonyAttack } {
-    const alliance = requireRallyStart(pack, allianceId, request.waitSeconds);
+    requireRallyStart(pack, allianceId, request.waitSeconds);
     const destination = attackDestination(pack, colony, request, now);
     const target = { colonyId: destination.targetColonyId, position: destination.target };
     const started = startRally(pack, endAttackShield(pack, colony), target, {
         ...request,
-        alliance,
+        allianceId,
         army,
         now,
     });
@@ -105,9 +105,9 @@ function startRally(
         id,
         waitSeconds,
         army,
-        alliance,
+        allianceId,
         now,
-    }: RallyStart & { army: Army; alliance: string; now: Date }
+    }: RallyStart & { army: Army; allianceId: string; now: Date }
 ): { colony: Colony; rally: Rally } {
     const origin = colonyCentre(pack, colony.position);
     const leg = travelSeconds(pack, origin, rallyTargetCentre(pack, target));
@@ -124,7 +124,7 @@ function startRally(
     const leader = deploymentOf(pack, sent, getMarch(sent, id), origin, now);
     const rally: Rally = {
         id,
-        allianceId: alliance,
+        allianceId,
         target,
         launchAt,
         arrivesAt,
@@ -135,14 +135,18 @@ function startRally(
     return { colony: sent, rally };
 }
 
-function requireRallyStart(pack: ContentPack, allianceId: string | null, waitSeconds: number) {
+/** Throws `NOT_IN_ALLIANCE` or `INVALID_RALLY_WAIT` before resolving a target. */
+export function requireRallyStart(
+    pack: ContentPack,
+    allianceId: string | null,
+    waitSeconds: number
+): asserts allianceId is string {
     if (!allianceId) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
     if (!pack.colony.rallyWaitSeconds?.includes(waitSeconds)) {
         throw RallyErrors.INVALID_RALLY_WAIT("choose a wait configured in rallyWaitSeconds");
     }
-    return allianceId;
 }
 
 /**

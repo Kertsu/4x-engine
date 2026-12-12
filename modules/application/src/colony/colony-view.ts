@@ -18,6 +18,7 @@ import {
 } from "@4x-engine/core";
 import { mapValues } from "es-toolkit";
 
+import { toRallyStatusView, type RallyStatusView } from "../rally/rally-view.js";
 import { toTimesView, type TimesView } from "../shared/time-view.js";
 
 /** Rates are rounded to this many decimals per hour, to hide per-second float noise. */
@@ -59,7 +60,9 @@ export type MarchView = {
     result: MarchResult | null;
 };
 
-export type IncomingAttackView = { marchId: string; attackerColonyId: string; arrivesAt: string };
+export type IncomingAttackView =
+    | { marchId: string; attackerColonyId: string; arrivesAt: string }
+    | RallyStatusView;
 
 /** The colony as a client sees it, settled to `now`. */
 export type ColonyView = {
@@ -161,7 +164,7 @@ export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
         incoming: colony.incoming
             .filter((attack) => !attack.result)
             .toSorted((left, right) => left.arrivesAt.getTime() - right.arrivesAt.getTime())
-            .map(toIncomingAttackView),
+            .flatMap(toIncomingAttackViews),
         formations: formationsAt(pack, colony, asOf),
         marchLimit: grants.marches,
         marchSize: grants.marchSize,
@@ -190,10 +193,15 @@ function toMarchView(march: March, asOf: Date): MarchView {
     };
 }
 
-function toIncomingAttackView(attack: IncomingAttack): IncomingAttackView {
-    return {
-        marchId: attack.marchId,
-        attackerColonyId: attack.attackerColonyId,
-        arrivesAt: attack.arrivesAt.toISOString(),
-    };
+function toIncomingAttackViews(attack: IncomingAttack): IncomingAttackView[] {
+    if ("rallyId" in attack) {
+        return attack.rallyStatus ? [toRallyStatusView(attack.rallyStatus)] : [];
+    }
+    return [
+        {
+            marchId: attack.marchId,
+            attackerColonyId: attack.attackerColonyId,
+            arrivesAt: attack.arrivesAt.toISOString(),
+        },
+    ];
 }

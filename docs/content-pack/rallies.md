@@ -19,4 +19,4 @@ Every participant fights with their own [stacks and snapshotted modifiers](comba
 - **Spawn:** A win depletes the spawn once and pays each participant the full encounter `reward` and `items`, subject to their own storage caps. A level's `rallyReward` (`{ "resources": { "alpha": 300 }, "items": { "item-a": 1 } }`) replaces both, not just the keys present.
 - **Colony:** A win [plunders the defender once](attacking-colonies.md#colony-rallies) and splits the loot by surviving load. Each participant credits only their share, subject to their own storage caps.
 
-See [the HTTP API](../getting-started.md#spawn-rallies) for alliance rally discovery and commands.
+See [the HTTP API](../getting-started.md#rallies) for alliance rally discovery and commands.

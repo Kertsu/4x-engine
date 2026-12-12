@@ -4,12 +4,10 @@ import {
     alliesAt,
     arrivalOf,
     attackOf,
-    MarchErrors,
     marchPhase,
     nodeArrivalOf,
     nodeArrivalsFor,
     recallMarch,
-    settleWith,
     startAttack,
     startGather,
     startMarch,
@@ -23,6 +21,7 @@ import {
 import type { ColonyCommandRunner } from "../colony/colony-commands.js";
 import { settleSourcesOf } from "../colony/colony-settlement.js";
 import type { ColonyView } from "../colony/colony-view.js";
+import { getColonyAttackTarget } from "./colony-attack-target.js";
 
 /** A march goes to a spawn, gathers at a node or attacks another colony. */
 export type MarchTarget = { spawnId: string } | { nodeId: string } | { colonyId: string };
@@ -146,39 +145,23 @@ export class MarchService {
         army: Army,
         now: Date
     ): Promise<Colony> {
-        const found = await repositories.colonies.findById(march.colonyId);
-        if (!found) {
-            throw MarchErrors.UNKNOWN_COLONY(`unknown colony "${march.colonyId}"`);
-        }
-
-        // Settled to now only to see whether it is shielded; not saved.
-        const target = await settleWith(
+        const allianceId = await repositories.alliances.allianceOf(colony.id);
+        const target = await getColonyAttackTarget(
             this.pack,
-            settleSourcesOf(repositories),
-            found,
-            now,
-            "returns"
+            repositories,
+            march.colonyId,
+            allianceId,
+            now
         );
-        const allied = await this.areAllied(repositories, colony.id, target.id);
-        const sent = startAttack(this.pack, colony, { id: march.id, target, allied }, army, now);
+        const sent = startAttack(this.pack, colony, { id: march.id, ...target }, army, now);
 
         // Recorded on the defender before it can land, so every later settle of it lands it.
-        await repositories.attacks.add(target.id, attackOf(this.pack, sent, latestMarch(sent)));
+        await repositories.attacks.add(
+            march.colonyId,
+            attackOf(this.pack, sent, latestMarch(sent))
+        );
 
         return sent;
-    }
-
-    private async areAllied(
-        repositories: Repositories,
-        colonyId: string,
-        otherColonyId: string
-    ): Promise<boolean> {
-        const allianceId = await repositories.alliances.allianceOf(colonyId);
-
-        return (
-            allianceId !== null &&
-            allianceId === (await repositories.alliances.allianceOf(otherColonyId))
-        );
     }
 
     /**
