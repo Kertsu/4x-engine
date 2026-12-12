@@ -508,3 +508,25 @@ it("replays a joiner's building modifiers from join, not launch", async () => {
         winner: "attacker",
     });
 });
+
+it("locks a gathering rally's defender when its leader leaves", async () => {
+    const leader = await player();
+    const joiner = await player();
+    const defender = await player();
+    await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { colonyId: defender.id, army, waitSeconds });
+    expect(started.statusCode).toBe(201);
+    const [{ arrivesAt }] = started.json().marches;
+
+    const [left] = await behindColonyLock(database.db, defender.id, () => [
+        app.inject({
+            method: "POST",
+            url: `${leader.url}/alliance/leave`,
+            headers: leader.headers,
+        }),
+    ]);
+    expect(left.statusCode).toBe(200);
+    timestamp = Date.parse(arrivesAt);
+    expect(await reports(defender)).toEqual([]);
+});

@@ -22,6 +22,7 @@ import type { ColonyCommandRunner } from "../colony/colony-commands.js";
 import { requireOwnedColony, settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
 import type { ColonyView } from "../colony/colony-view.js";
 import { getColonyAttackTarget } from "../march/colony-attack-target.js";
+import { rallyReplayColonyIds } from "./rally-locks.js";
 import { toRallyView, type RallyView } from "./rally-view.js";
 
 /**
@@ -195,14 +196,6 @@ export class RallyService {
             );
         });
     }
-}
-
-function rallyReplayColonyIds({ leader, joins, target }: Rally): string[] {
-    return [
-        leader.colonyId,
-        ...joins.map(({ colonyId }) => colonyId),
-        ...("colonyId" in target ? [target.colonyId] : []),
-    ];
 }
 
 async function getRally(repositories: Repositories, rallyId: string): Promise<Rally> {
