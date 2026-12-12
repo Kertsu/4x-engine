@@ -318,7 +318,8 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
     ]);
 
     const outbound = (await view(sender)).reinforcing;
-    expect(outbound).toMatchObject([{ id: deployment.id, status: "returning", units: {} }]);
+    expect(outbound).toMatchObject([{ id: deployment.id, status: "returning" }]);
+    expect(outbound[0].units).toEqual({});
     expect((await view(host)).garrison).toEqual([]);
     expect((await recall(sender, deployment.id)).statusCode).toBe(409);
 
