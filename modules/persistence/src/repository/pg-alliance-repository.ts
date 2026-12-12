@@ -58,16 +58,25 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async findByIdForUpdate(id: string): Promise<Alliance | null> {
-        const [row] = await this.db
-            .select()
-            .from(schema.alliances)
-            .where(eq(schema.alliances.id, id))
-            .for("update");
+        const [row] = await this.lockedRow(id);
         if (row) {
             await this.activeRoleStints(id).for("update");
         }
 
         return this.withMembers(row);
+    }
+
+    async lockById(id: string): Promise<boolean> {
+        const [row] = await this.lockedRow(id);
+        return row !== undefined;
+    }
+
+    private lockedRow(id: string) {
+        return this.db
+            .select()
+            .from(schema.alliances)
+            .where(eq(schema.alliances.id, id))
+            .for("update");
     }
 
     async allianceOf(colonyId: string): Promise<string | null> {
