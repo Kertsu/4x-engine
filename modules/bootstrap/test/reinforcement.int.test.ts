@@ -11,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
+import { behindColonyLock } from "./postgres-locks.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const troops = { "unit-a": 10 };
@@ -137,6 +138,19 @@ async function deploy(sender: Player, host: Player): Promise<Deployment> {
     expect(response.statusCode).toBe(201);
     return response.json<{ reinforcing: Deployment[] }>().reinforcing.at(-1)!;
 }
+
+it("locks colony sets in ascending order, ignoring missing and repeated ids", async () => {
+    const [lowerId, higherId] = [(await player()).id, (await player()).id].toSorted();
+    const lock = () => [
+        transactions.run(({ colonies }) =>
+            colonies.lockByIds([higherId, lowerId, higherId, randomUUID()])
+        ),
+    ];
+    await behindColonyLock(database.db, lowerId, lock, (colonies) =>
+        colonies.findByIdForUpdate(higherId)
+    );
+    await behindColonyLock(database.db, higherId, lock);
+});
 
 it("keeps a recalled row until the sender has saved its return and the margin has passed", async () => {
     const sender = await player();

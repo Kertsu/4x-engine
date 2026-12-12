@@ -102,6 +102,20 @@ export class PgColonyRepository implements ColonyRepository {
         );
     }
 
+    async lockByIds(ids: readonly string[]): Promise<void> {
+        if (ids.length === 0) {
+            return;
+        }
+
+        const { colonies } = schema;
+        await this.db
+            .select({ id: colonies.id })
+            .from(colonies)
+            .where(inArray(colonies.id, ids))
+            .orderBy(asc(colonies.id))
+            .for("update");
+    }
+
     async findByIdForUpdate(
         id: string,
         includeEventWindows: string[] = []
