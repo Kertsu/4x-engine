@@ -14,6 +14,8 @@ Enable transfer grants only once every server supports landing. Before downgradi
 
 The receiver must be another colony in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's role effects and is clamped to 0–100 %.
 
+Dispatch locks the sender and receiver in id order. It checks the sender's slots and publishes the shipment before either colony can save a settlement past its arrival.
+
 Travel uses straight-line distance between colony centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`. Shipments cannot be attacked or recalled.
 
 | Error                        | Status | When                                                          |

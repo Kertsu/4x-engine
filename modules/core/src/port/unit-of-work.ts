@@ -42,8 +42,8 @@ export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;
     /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
-     * ones wait for it. For pruning, and writes that must commit before a replay can cross their
-     * effective time (transfers, rally, reinforcement and membership changes). Keep it short.
+     * ones wait for it. For pruning, receipt refunds, and cross-colony writes that still rely on
+     * global exclusion (rallies and membership changes). Keep it short.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
 };

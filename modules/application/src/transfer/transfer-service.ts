@@ -48,8 +48,9 @@ export class TransferService {
     }
 
     /**
-     * Publishes the shipment before any settlement can cross its arrival time. Throws `NOT_FOUND`
-     * for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver, and what `startTransfer` throws.
+     * Locks both colonies so neither can save a settlement past an unpublished shipment's arrival.
+     * Throws `NOT_FOUND` for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver,
+     * and what `startTransfer` throws.
      */
     async send(
         accountId: string,
@@ -85,7 +86,7 @@ export class TransferService {
                 await repositories.transfers.insert(sent.transfer);
                 return { colony: sent.colony, result: sent.transfer };
             },
-            "exclusive"
+            { lockAlso: [toColonyId] }
         );
         return toTransferView(transfer);
     }

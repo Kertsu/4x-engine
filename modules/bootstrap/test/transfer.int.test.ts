@@ -17,6 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
+import { behindColonyLock } from "./postgres-locks.js";
 
 const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const pruneMarginMs = 5_000;
@@ -360,12 +361,17 @@ it("only spends one slot and one load for concurrent dispatches and reuses the s
     const receiver = await player();
     await ally(sender, receiver);
 
-    const responses = await Promise.all([
-        send(sender, receiver.id, { beta: 20 }),
-        send(sender, receiver.id, { beta: 20 }),
-    ]);
+    const responses = await behindColonyLock(
+        database.db,
+        receiver.id,
+        () => [send(sender, receiver.id, { beta: 20 }), send(sender, receiver.id, { beta: 20 })],
+        () => {
+            now = addSeconds(now, 1);
+        }
+    );
     const sent = responses.find(({ statusCode }) => statusCode === 201)!;
     const rejected = responses.find(({ statusCode }) => statusCode === 409)!;
+    expect(sent.json().sentAt).toBe(now.toISOString());
     expect(rejected.json().error).toBe("TOO_MANY_TRANSFERS");
     expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
     expect((await read(sender, "/transfers")).json()).toEqual({
