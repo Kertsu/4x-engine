@@ -239,6 +239,13 @@
       "when": 1797023613844,
       "tag": "20261211211333_add_quest_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797053804806,
+      "tag": "20261212053644_add_receipts",
+      "breakpoints": true
     }
   ]
 }

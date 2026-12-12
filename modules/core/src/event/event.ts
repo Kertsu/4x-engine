@@ -27,6 +27,15 @@ export type TierScope = "personal" | "alliance";
  */
 export type EventScope = TierScope | "group";
 
+type ScopedEventPoints = { id: string; points: number };
+
+export type EventContribution = {
+    windowId: string;
+    personalPoints: number;
+    alliance?: ScopedEventPoints;
+    group?: ScopedEventPoints;
+};
+
 /**
  * A colony's standing in one window: its points, the tiers it has (claimed or been delivered),
  * and whether the delivery after the claim period has run.
@@ -154,7 +163,8 @@ export function scoreFact(
  * `requires` the colony meets as it is now: settle calls this at the fact's moment, with every
  * earlier completion applied. A fact of a colony in an alliance (or group) also scores for it.
  */
-export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact): Colony {
+export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact) {
+    const contributions: EventContribution[] = [];
     const events = colony.events.map((progress) => {
         const { window } = progress;
         const template = templateOf(pack, window);
@@ -165,58 +175,64 @@ export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact): 
         }
 
         const points = scoreFact(template, fact);
-        const alliance = give(
+        const alliance = scoreScope(fact.allianceId, template, fact, "alliance");
+        const group = scoreScope(fact.groupId, template, fact, "group");
+        if (points === 0 && !alliance && !group) {
+            return progress;
+        }
+
+        contributions.push({ windowId: window.id, personalPoints: points, alliance, group });
+        const allianceGiven = give(
             { points: progress.alliancePoints, reachedAt: progress.allianceReachedAt },
-            fact.allianceId,
-            template,
-            fact,
-            "alliance"
+            alliance,
+            fact.occurredAt
         );
-        const group = give(
+        const groupGiven = give(
             { points: progress.groupPoints, reachedAt: progress.groupReachedAt },
-            fact.groupId,
-            template,
-            fact,
-            "group"
+            group,
+            fact.occurredAt
         );
 
         return {
             ...progress,
             points: progress.points + points,
             reachedAt: points > 0 ? fact.occurredAt : progress.reachedAt,
-            alliancePoints: alliance.points,
-            allianceReachedAt: alliance.reachedAt,
-            groupPoints: group.points,
-            groupReachedAt: group.reachedAt,
+            alliancePoints: allianceGiven.points,
+            allianceReachedAt: allianceGiven.reachedAt,
+            groupPoints: groupGiven.points,
+            groupReachedAt: groupGiven.reachedAt,
         };
     });
 
-    return { ...colony, events };
+    return { colony: { ...colony, events }, contributions };
+}
+
+function scoreScope(
+    id: string | null,
+    template: EventTemplate,
+    fact: Fact,
+    scope: Exclude<EventScope, "personal">
+): ScopedEventPoints | undefined {
+    if (id === null) {
+        return undefined;
+    }
+
+    const points = scoreFact(template, fact, scope);
+    return points > 0 ? { id, points } : undefined;
 }
 
 /** Points given to alliances (or groups) by id, and when each last rose. */
 type Given = { points: Record<string, number>; reachedAt: Record<string, Date> };
 
-/**
- * `given` plus what `fact` scores in `scope` for `id`, reached at the fact's moment when it
- * scores; unchanged when `id` is null.
- */
-function give(
-    given: Given,
-    id: string | null,
-    template: EventTemplate,
-    fact: Fact,
-    scope: EventScope
-): Given {
-    if (id === null) {
+function give(given: Given, contribution: ScopedEventPoints | undefined, at: Date): Given {
+    if (!contribution) {
         return given;
     }
 
-    const points = scoreFact(template, fact, scope);
-
+    const { id, points } = contribution;
     return {
         points: { ...given.points, [id]: (given.points[id] ?? 0) + points },
-        reachedAt: points > 0 ? { ...given.reachedAt, [id]: fact.occurredAt } : given.reachedAt,
+        reachedAt: { ...given.reachedAt, [id]: at },
     };
 }
 

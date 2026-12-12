@@ -15,13 +15,15 @@ import {
     recordFact,
     SECONDS_PER_DAY,
     settle,
+    type Receipt,
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app.js";
+import { appConfigFromEnvironment } from "../src/config/environment.js";
 
 class FakeClock {
     t = Date.parse("2026-01-01T00:00:00Z");
@@ -3037,6 +3039,70 @@ describe("groups and matches", () => {
     });
 });
 
+describe("receipt persistence", () => {
+    it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
+        const { accountId, token } = (
+            await app.inject({ method: "POST", url: "/accounts", payload: { name: "buyer" } })
+        ).json();
+        const { id: colonyId } = (
+            await app.inject({
+                method: "POST",
+                url: "/colonies",
+                headers: { authorization: `Bearer ${token}` },
+            })
+        ).json();
+        const receipt: Receipt = {
+            provider: "fake",
+            transactionId: `repository:${colonyId}`,
+            productId: "starter.pack",
+            status: "granted",
+            accountId,
+            colonyId,
+            grantedAt: clock.now(),
+            amounts: { alpha: 4.5 },
+            items: { "crate-alpha": 1 },
+            eventPoints: [
+                { windowId: "window", personalPoints: 2, group: { id: "group", points: 1 } },
+            ],
+            questProgress: [
+                {
+                    questId: "weekly",
+                    periodStart: new Date("2026-01-05T00:00:00Z"),
+                    points: { 0: 2, 2: 1 },
+                },
+            ],
+        };
+        const { db, close } = connect(databaseUrl);
+        const unitOfWork = new PgUnitOfWork(db);
+        try {
+            await expect(
+                unitOfWork.run(async ({ receipts }) => {
+                    expect(await receipts.insertIfNew(receipt)).toBe(true);
+                    throw new Error("rollback receipt");
+                })
+            ).rejects.toThrow("rollback receipt");
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toBeNull();
+
+            expect(await unitOfWork.run(({ receipts }) => receipts.insertIfNew(receipt))).toBe(
+                true
+            );
+            expect(
+                await unitOfWork.run(({ receipts }) =>
+                    receipts.insertIfNew({ ...receipt, amounts: { alpha: 900 } })
+                )
+            ).toBe(false);
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toEqual(receipt);
+            expect(
+                await unitOfWork.run(({ receipts }) =>
+                    receipts.insertIfNew({ ...receipt, provider: "another" })
+                )
+            ).toBe(true);
+        } finally {
+            await close();
+        }
+    });
+});
+
 describe("store", () => {
     type OfferJson = {
         id: string;
@@ -3356,4 +3422,309 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
         },
     ]);
     expect(await inbox({ id, headers })).toEqual(reports);
+});
+
+describe("receipts", () => {
+    const receiptClock = new FakeClock();
+    const productId = "starter.pack";
+    const reward = { resources: { alpha: 600, gems: 2500 }, items: { "crate-alpha": 2 } };
+    let receiptApp: FastifyInstance;
+    let directory: string;
+
+    function appConfig(fake: string | undefined) {
+        vi.stubEnv("DATABASE_URL", databaseUrl);
+        vi.stubEnv("CONTENT_PACK", directory);
+        vi.stubEnv("RECEIPTS_FAKE", fake);
+        try {
+            return {
+                ...appConfigFromEnvironment(),
+                authSecret: "receipts",
+                adminToken: "receipts-admin",
+                clock: receiptClock,
+                logger: false,
+            };
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    }
+
+    beforeAll(async () => {
+        directory = await largerMapPack();
+        const resources = JSON.parse(await readFile(joinPath(directory, "resources.json"), "utf8"));
+        await Promise.all([
+            writeFile(
+                joinPath(directory, "resources.json"),
+                JSON.stringify([...resources, { id: "gems", premium: true }])
+            ),
+            writeFile(
+                joinPath(directory, "products.json"),
+                JSON.stringify([{ id: productId, reward }])
+            ),
+            writeFile(
+                joinPath(directory, "events.json"),
+                JSON.stringify([
+                    {
+                        id: "receipt-event",
+                        durationSeconds: 120,
+                        rules: [
+                            {
+                                on: "receipt.granted",
+                                points: { per: "amounts.gems", each: 100, points: 2 },
+                            },
+                        ],
+                    },
+                ])
+            ),
+            writeFile(
+                joinPath(directory, "quests.json"),
+                JSON.stringify({
+                    quests: [
+                        {
+                            id: "receipt-quest",
+                            reset: "daily",
+                            steps: [
+                                {
+                                    count: { on: "receipt.granted", points: 3 },
+                                    target: 10,
+                                    reward: { items: { "crate-alpha": 1 } },
+                                },
+                            ],
+                        },
+                    ],
+                })
+            ),
+        ]);
+        receiptApp = await createApp(appConfig("1"));
+    });
+
+    afterAll(async () => {
+        await receiptApp?.close();
+        if (directory) {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
+
+    async function buyer(api = receiptApp) {
+        const account = await api.inject({
+            method: "POST",
+            url: "/accounts",
+            payload: { name: "buyer" },
+        });
+        expect(account.statusCode).toBe(201);
+        const { accountId, token } = account.json<{ accountId: string; token: string }>();
+        const headers = { authorization: `Bearer ${token}` };
+        const founded = await api.inject({ method: "POST", url: "/colonies", headers });
+        expect(founded.statusCode).toBe(201);
+        const { id } = founded.json<{ id: string }>();
+        return { id, accountId, headers };
+    }
+
+    function submit(
+        api: FastifyInstance,
+        colony: Pick<Awaited<ReturnType<typeof buyer>>, "id" | "headers">,
+        receipt: unknown,
+        provider = "fake"
+    ) {
+        return api.inject({
+            method: "POST",
+            url: `/colonies/${colony.id}/receipts`,
+            headers: colony.headers,
+            payload: { provider, receipt },
+        });
+    }
+
+    it("grants and scores a verified transaction once across concurrent retries", async () => {
+        const colony = await buyer();
+        const grantedAt = receiptClock.now().toISOString();
+        const event = await receiptApp.inject({
+            method: "POST",
+            url: "/admin/event-windows",
+            headers: { authorization: "Bearer receipts-admin" },
+            payload: { templateId: "receipt-event", startsAt: grantedAt },
+        });
+        expect(event.statusCode).toBe(201);
+        const { id: windowId } = event.json<{ id: string }>();
+        const receipt = {
+            transactionId: `simultaneous:${colony.id}`,
+            productId,
+            accountId: colony.accountId,
+        };
+
+        const responses = await Promise.all([
+            submit(receiptApp, colony, receipt),
+            submit(receiptApp, colony, receipt),
+        ]);
+        const original = {
+            provider: "fake",
+            transactionId: receipt.transactionId,
+            productId,
+            status: "granted",
+            grantedAt,
+            amounts: { alpha: 500, gems: 2500 },
+            items: { "crate-alpha": 2 },
+        };
+        for (const response of responses) {
+            expect(response.statusCode).toBe(200);
+            expect(response.json()).toEqual(original);
+        }
+
+        receiptClock.advance(1);
+        const replay = await submit(receiptApp, colony, receipt);
+        expect(replay.statusCode).toBe(200);
+        expect(replay.json()).toEqual(original);
+
+        const read = (path: string) =>
+            receiptApp.inject({ url: `/colonies/${colony.id}${path}`, headers: colony.headers });
+        expect((await read("")).json()).toMatchObject({
+            resources: { alpha: { amount: 1000 }, gems: { amount: 2500, cap: null } },
+            items: { "crate-alpha": 2 },
+        });
+        const events = (await read("/events")).json<{ events: EventJson[] }>().events;
+        expect(events.find((entry) => entry.eventId === windowId)?.points).toBe(50);
+        expect((await read("/quests")).json()).toMatchObject({
+            quests: [{ questId: "receipt-quest", steps: [{ points: 3 }] }],
+        });
+
+        const { db, close } = connect(databaseUrl);
+        try {
+            const saved = await new PgUnitOfWork(db).run(({ receipts }) => receipts.find(original));
+            expect(saved).toMatchObject({
+                ...original,
+                grantedAt: new Date(grantedAt),
+                accountId: colony.accountId,
+                colonyId: colony.id,
+                questProgress: [
+                    {
+                        questId: "receipt-quest",
+                        periodStart: new Date("2026-01-01T00:00:00Z"),
+                        points: { 0: 3 },
+                    },
+                ],
+            });
+            expect(saved?.eventPoints).toContainEqual({ windowId, personalPoints: 50 });
+        } finally {
+            await close();
+        }
+    });
+
+    it("rejects disabled providers, malformed receipts, and foreign bindings", async () => {
+        const colony = await buyer();
+        const other = await buyer();
+        const receipt = {
+            transactionId: `binding:${colony.id}`,
+            productId,
+            accountId: other.accountId,
+        };
+        expect(appConfig("true").receiptsFake).toBe(false);
+        const disabled = await createApp(appConfig(undefined));
+        try {
+            const rejected = await submit(disabled, colony, receipt);
+            expect(rejected.statusCode).toBe(400);
+            expect(rejected.json()).toMatchObject({ error: "UNKNOWN_RECEIPT_PROVIDER" });
+        } finally {
+            await disabled.close();
+        }
+
+        const cases = [
+            {
+                response: await submit(receiptApp, colony, undefined),
+                status: 400,
+                code: "BAD_REQUEST",
+            },
+            {
+                response: await submit(receiptApp, colony, receipt, "google-play"),
+                status: 400,
+                code: "UNKNOWN_RECEIPT_PROVIDER",
+            },
+            {
+                response: await submit(
+                    receiptApp,
+                    { ...colony, headers: { authorization: "" } },
+                    receipt
+                ),
+                status: 401,
+                code: "UNAUTHORIZED",
+            },
+            {
+                response: await submit(receiptApp, colony, { productId }),
+                status: 400,
+                code: "INVALID_RECEIPT",
+            },
+            {
+                response: await submit(receiptApp, colony, receipt),
+                status: 401,
+                code: "RECEIPT_ACCOUNT_MISMATCH",
+            },
+            {
+                response: await submit(
+                    receiptApp,
+                    { id: other.id, headers: colony.headers },
+                    { ...receipt, accountId: colony.accountId }
+                ),
+                status: 404,
+                code: "NOT_FOUND",
+            },
+        ];
+        for (const { response, status, code } of cases) {
+            expect(response.statusCode).toBe(status);
+            expect(response.json()).toMatchObject({ error: code });
+        }
+        expect((await submit(receiptApp, other, receipt)).statusCode).toBe(200);
+    });
+
+    it("does not grant or expose a receipt to a second account racing for the same transaction", async () => {
+        const first = await buyer();
+        const second = await buyer();
+        const receipt = { transactionId: `race:${first.id}`, productId };
+        const attempts = await Promise.all([
+            submit(receiptApp, first, receipt),
+            submit(receiptApp, second, receipt),
+        ]);
+        expect(
+            attempts.map((response) => response.statusCode).toSorted((left, right) => left - right)
+        ).toEqual([200, 401]);
+        const loser = attempts[0].statusCode === 401 ? first : second;
+        const replay = await submit(receiptApp, loser, receipt);
+        expect(replay.statusCode).toBe(401);
+        expect(replay.json()).toMatchObject({ error: "RECEIPT_ACCOUNT_MISMATCH" });
+        const state = await receiptApp.inject({
+            url: `/colonies/${loser.id}`,
+            headers: loser.headers,
+        });
+        expect(state.json()).toMatchObject({ resources: { gems: { amount: 0 } } });
+        expect(state.json().items).toEqual({});
+    });
+
+    it("accepts a previously unknown product after a pack fix and replays removed products", async () => {
+        const colony = await buyer();
+        const existing = { transactionId: `old:${colony.id}`, productId };
+        const original = await submit(receiptApp, colony, existing);
+        expect(original.statusCode).toBe(200);
+
+        const pending = { transactionId: `new:${colony.id}`, productId: "added.pack" };
+        const rejected = await submit(receiptApp, colony, pending);
+        expect(rejected.statusCode).toBe(400);
+        expect(rejected.json()).toMatchObject({ error: "UNKNOWN_PRODUCT" });
+
+        const fixedDirectory = await mkdtemp(joinPath(tmpdir(), "fixed-receipt-pack-"));
+        let fixedApp: FastifyInstance | undefined;
+        try {
+            await cp(directory, fixedDirectory, { recursive: true });
+            await writeFile(
+                joinPath(fixedDirectory, "products.json"),
+                JSON.stringify([{ id: pending.productId, reward: { resources: { gems: 15 } } }])
+            );
+            fixedApp = await createApp({ ...appConfig("1"), contentPackDir: fixedDirectory });
+
+            const replay = await submit(fixedApp, colony, existing);
+            expect(replay.statusCode).toBe(200);
+            expect(replay.json()).toEqual(original.json());
+            const granted = await submit(fixedApp, colony, pending);
+            expect(granted.statusCode).toBe(200);
+            expect(granted.json()).toMatchObject({ status: "granted", amounts: { gems: 15 } });
+        } finally {
+            await fixedApp?.close();
+            await rm(fixedDirectory, { recursive: true, force: true });
+        }
+    });
 });

@@ -28,6 +28,7 @@ import {
     MatchFormatSchema,
     ItemDefSchema,
     MapDefSchema,
+    ProductSchema,
     QUEUE_DEFAULTS,
     QuestPackSchema,
     ResearchDefSchema,
@@ -62,6 +63,7 @@ export const ContentPackSchema = z
         quests: QuestPackSchema,
         matches: z.array(MatchFormatSchema).default([]),
         store: z.array(StoreOfferSchema).default([]),
+        products: z.array(ProductSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -106,6 +108,7 @@ export type QuestDef = QuestPack["quests"][number];
 export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
+export type Product = z.infer<typeof ProductSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */
@@ -136,6 +139,8 @@ export type ContentPackFiles = {
     matches?: unknown;
     /** Optional: a pack without store.json has no store offers. */
     store?: unknown;
+    /** Optional: a pack without products.json has no receipt products. */
+    products?: unknown;
 };
 
 /**

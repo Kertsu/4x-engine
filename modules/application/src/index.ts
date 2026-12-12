@@ -11,6 +11,7 @@ import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
 import { QuestService } from "./quest/quest-service.js";
+import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { StoreService } from "./store/store-service.js";
@@ -34,6 +35,8 @@ export * from "./map/map-view.js";
 export * from "./march/march-service.js";
 export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
+export * from "./receipt/receipt-service.js";
+export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
@@ -55,6 +58,7 @@ export type Services = {
     quests: QuestService;
     groups: GroupService;
     store: StoreService;
+    receipts: ReceiptService;
     maintenance: PruneService;
 };
 
@@ -64,6 +68,7 @@ export function createServices({
     clock,
     unitOfWork,
     authenticator,
+    receiptProviders = new Map(),
 }: ServiceDependencies): Services {
     const commands = new ColonyCommandRunner(pack, clock, unitOfWork);
     const events = new EventService(pack, clock, unitOfWork);
@@ -82,6 +87,7 @@ export function createServices({
         quests: new QuestService(pack, clock, unitOfWork),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
+        receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
         maintenance: new PruneService(pack, clock, unitOfWork),
     };
 }

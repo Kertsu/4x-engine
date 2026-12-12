@@ -37,6 +37,7 @@ export function appConfigFromEnvironment(): AppConfig {
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
+        receiptsFake: process.env.RECEIPTS_FAKE === "1",
         pruneIntervalMs: durationEnv("PRUNE_INTERVAL_MINUTES", MS_PER_MINUTE),
         pruneMarginMs: durationEnv("PRUNE_MARGIN_HOURS", MS_PER_HOUR),
     };

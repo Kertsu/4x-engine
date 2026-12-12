@@ -1,5 +1,8 @@
+import type { FactRule } from "../content/content-pack.js";
+import type { Amounts } from "../shared/amounts.js";
+
 /** The type of one fact attribute; rules are checked against it at boot. */
-export type FactAttributeType = "string" | "number";
+export type FactAttributeType = "string" | "number" | "amounts";
 
 /**
  * Every fact kind the engine records, with its typed attributes. Fact rules may only name these
@@ -16,6 +19,7 @@ export const FACT_KINDS = {
     "research.completed": { researchId: "string", level: "number" },
     /** A store offer was bought for `price` of `currency` (a resource or item id). */
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
+    "receipt.granted": { provider: "string", productId: "string", amounts: "amounts" },
     /** A march won its fight at a spawn holding an encounter at `level`. */
     "spawn.defeated": { level: "number" },
     /** A march beat another colony's garrison. */
@@ -36,9 +40,40 @@ export type Fact = {
     occurredAt: Date;
     allianceId: string | null;
     groupId: string | null;
-    attributes: Record<string, string | number>;
+    attributes: Record<string, string | number | Amounts>;
 };
-import type { FactRule } from "../content/content-pack.js";
+
+export function attributesOf(kind: string): Record<string, FactAttributeType> | undefined {
+    const kinds: Record<string, Record<string, FactAttributeType>> = FACT_KINDS;
+    return Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
+}
+
+export function ruleAttribute(
+    attributes: Record<string, FactAttributeType> | undefined,
+    path: string
+): { name: string; type: "string" | "number"; resourceId?: string } | undefined {
+    const [name, resourceId, extra] = path.split(".");
+    const type = attributes && Object.hasOwn(attributes, name) ? attributes[name] : undefined;
+    if (type === "amounts") {
+        return resourceId && extra === undefined ? { name, type: "number", resourceId } : undefined;
+    }
+    return type && resourceId === undefined ? { name, type } : undefined;
+}
+
+function ruleValue(fact: Fact, path: string): string | number | undefined {
+    const attribute = ruleAttribute(attributesOf(fact.kind), path);
+    if (!attribute) {
+        return undefined;
+    }
+
+    const value = fact.attributes[attribute.name];
+    if (attribute.resourceId !== undefined) {
+        return typeof value === "object" && Object.hasOwn(value, attribute.resourceId)
+            ? value[attribute.resourceId]
+            : 0;
+    }
+    return typeof value === "object" ? undefined : value;
+}
 
 /** Unweighted points for a matching fact, or zero if the fact does not match. */
 export function pointsForFact(rule: FactRule, fact: Fact): number {
@@ -49,16 +84,18 @@ export function pointsForFact(rule: FactRule, fact: Fact): number {
         return rule.points;
     }
 
-    const counted = Number(fact.attributes[rule.points.per]);
-    return Math.floor(counted / rule.points.each) * rule.points.points;
+    const counted = ruleValue(fact, rule.points.per);
+    return typeof counted === "number"
+        ? Math.floor(counted / rule.points.each) * rule.points.points
+        : 0;
 }
 
 function matches(rule: FactRule, fact: Fact): boolean {
     return Object.entries(rule.where).every(([key, filter]) => {
-        const value = fact.attributes[key];
+        const value = ruleValue(fact, key);
 
         if (Array.isArray(filter)) {
-            return filter.includes(value);
+            return value !== undefined && filter.includes(value);
         }
         if (typeof filter === "object") {
             return (

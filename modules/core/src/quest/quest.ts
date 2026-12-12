@@ -13,6 +13,8 @@ export type QuestProgress = QuestPeriod & {
     completedAt: Date | null;
 };
 
+export type QuestContribution = Pick<QuestProgress, "questId" | "periodStart" | "points">;
+
 type QuestStepStatus = (
     | (Extract<QuestStep, { count: unknown }> & { points: number })
     | (Extract<QuestStep, { reach: unknown }> & { unmet: Requirement[] })
@@ -87,8 +89,9 @@ function questGate(colony: Colony, quest: QuestDef, at: Date) {
 }
 
 /** Scores each matching count step in the period containing the fact. */
-export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact): Colony {
+export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
     let current = colony;
+    const contributions: QuestContribution[] = [];
     for (const quest of quests.quests) {
         const scored = quest.steps.flatMap((step, index) => {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
@@ -100,12 +103,15 @@ export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact): 
 
         const progress = progressOf(quests, current, quest, fact.occurredAt);
         const points = { ...progress.points };
+        const added: QuestContribution["points"] = {};
         for (const score of scored) {
             points[score.index] = (points[score.index] ?? 0) + score.points;
+            added[score.index] = score.points;
         }
+        contributions.push({ questId: quest.id, periodStart: progress.periodStart, points: added });
         current = withQuestProgress(current, { ...progress, points });
     }
-    return current;
+    return { colony: current, contributions };
 }
 
 export function progressOf(
