@@ -44,6 +44,8 @@ export type MarchView = {
     level: number | null;
     targetColonyId: string | null;
     nodeId: string | null;
+    rallyId?: string;
+    launchAt?: string;
     target: Tile;
     army: Record<string, number>;
     phase: MarchPhase;
@@ -174,6 +176,10 @@ function toMarchView(march: March, asOf: Date): MarchView {
         level: march.level,
         targetColonyId: march.targetColonyId,
         nodeId: march.nodeId,
+        ...(march.rally && {
+            rallyId: march.rally.id,
+            launchAt: march.rally.launchAt.toISOString(),
+        }),
         target: march.target,
         army: march.army,
         phase: marchPhase(march, asOf),

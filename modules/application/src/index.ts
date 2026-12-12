@@ -12,6 +12,7 @@ import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
 import { QuestService } from "./quest/quest-service.js";
+import { RallyService } from "./rally/rally-service.js";
 import { ReceiptRefundService } from "./receipt/receipt-refund-service.js";
 import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReportService } from "./report/report-service.js";
@@ -38,6 +39,8 @@ export * from "./map/map-view.js";
 export * from "./march/march-service.js";
 export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
+export * from "./rally/rally-service.js";
+export * from "./rally/rally-view.js";
 export * from "./receipt/receipt-service.js";
 export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
@@ -51,6 +54,7 @@ export type Services = {
     accounts: AccountService;
     colonies: ColonyService;
     marches: MarchService;
+    rallies: RallyService;
     reports: ReportService;
     map: MapService;
     alliances: AllianceService;
@@ -80,6 +84,7 @@ export function createServices({
         accounts: new AccountService(clock, unitOfWork, authenticator),
         colonies: new ColonyService(pack, clock, unitOfWork, commands),
         marches: new MarchService(pack, commands),
+        rallies: new RallyService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork),

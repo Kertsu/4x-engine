@@ -1,5 +1,6 @@
 import {
     alliesAt,
+    levelOf,
     rallyReplaysFor,
     replayNode,
     replaySpawn,
@@ -36,6 +37,7 @@ export class MapService {
                     id: spawn.id,
                     encounterId: spawn.encounterId,
                     level: spawn.level,
+                    ...(levelOf(this.pack, spawn)?.rallyOnly && { rallyOnly: true }),
                     x: spawn.x,
                     y: spawn.y,
                     up: state.up,
