@@ -35,8 +35,19 @@ beforeAll(async () => {
         const settings = JSON.parse(await readFile(colonyPath, "utf8"));
         await writeFile(
             colonyPath,
-            JSON.stringify({ ...settings, rallyWaitSeconds: [waitSeconds] })
+            JSON.stringify({
+                ...settings,
+                rallyWaitSeconds: [waitSeconds],
+                grants: { marches: 1, rallySize: 6 },
+            })
         );
+        const encountersPath = join(directory, "encounters.json");
+        const encounters = JSON.parse(await readFile(encountersPath, "utf8"));
+        Object.assign(encounters[0].levels[1], {
+            rallyOnly: true,
+            rallyReward: { resources: { alpha: 7 }, items: { "crate-alpha": 2 } },
+        });
+        await writeFile(encountersPath, JSON.stringify(encounters));
         pack = loadContentPack(directory);
         const databaseUrl = container.getConnectionUri();
         app = await createApp({
@@ -178,4 +189,123 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
         expect(await rallies.findByIds([rallyId])).toEqual([]);
         expect(await spawns.arrivals(clock.now(), [spawnId])).toHaveLength(1);
     });
+});
+
+const requestRally = (owner: Player, path = "", payload?: object) =>
+    app.inject({
+        method: path || payload ? "POST" : "GET",
+        url: `${owner.url}/rallies${path}`,
+        headers: owner.headers,
+        payload,
+    });
+
+it("starts, shares and recalls spawn rallies through the colony API", async () => {
+    const leader = await player();
+    const joiner = await player();
+    const rival = await player();
+    const spawnId = "spawn-2";
+    const army = { "unit-a": 3 };
+    const payload = { spawnId, army, waitSeconds };
+    expect((await requestRally(leader, "", payload)).json().error).toBe("NOT_IN_ALLIANCE");
+    const allianceId = await allies(leader, joiner);
+    expect((await send(leader, spawnId)).json().error).toBe("RALLY_REQUIRED");
+
+    const started = await requestRally(leader, "", payload);
+    expect(started.statusCode).toBe(201);
+    const [march] = started.json().marches;
+    const { rallyId, launchAt, arrivesAt } = march;
+    expect(march.phase).toBe("gathering");
+    expect((await requestRally(rival)).json()).toEqual({ rallies: [] });
+    expect((await requestRally(rival, `/${rallyId}/join`, { army })).json().error).toBe(
+        "NOT_ALLIED"
+    );
+    expect(await mapSpawn(leader, spawnId)).toMatchObject({ rallyOnly: true, up: true });
+
+    await app.inject({
+        method: "POST",
+        url: `${rival.url}/alliance/request`,
+        headers: rival.headers,
+        payload: { allianceId },
+    });
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: `${leader.url}/alliance/approve`,
+                headers: leader.headers,
+                payload: { colonyId: rival.id },
+            })
+        ).statusCode
+    ).toBe(200);
+    advance(1);
+    const candidates = [joiner, rival];
+    const joins = await Promise.all(
+        candidates.map((candidate) => requestRally(candidate, `/${rallyId}/join`, { army }))
+    );
+    expect(
+        joins.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+    ).toEqual([201, 409]);
+    const accepted = joins.findIndex(({ statusCode }) => statusCode === 201);
+    const first = candidates[accepted];
+    const remaining = candidates[1 - accepted];
+    expect(joins[1 - accepted].json().error).toBe("RALLY_FULL");
+
+    advance(1);
+    expect((await requestRally(first, `/${rallyId}/recall`)).json().marches[0]).toMatchObject({
+        phase: "returning",
+        result: { outcome: "recalled" },
+    });
+    expect((await requestRally(first, `/${rallyId}/join`, { army })).json().error).toBe(
+        "ALREADY_JOINED"
+    );
+    const second = await requestRally(remaining, `/${rallyId}/join`, { army });
+    expect(second.statusCode).toBe(201);
+    const joinMarch = second.json().marches[0];
+    expect((await requestRally(remaining)).json()).toEqual({
+        rallies: [
+            {
+                rallyId,
+                leaderColonyId: leader.id,
+                spawnId,
+                launchAt,
+                arrivesAt,
+                phase: "gathering",
+                participantColonyIds: [leader.id, remaining.id],
+            },
+        ],
+    });
+
+    timestamp = Date.parse(launchAt) + 1000;
+    expect((await requestRally(remaining)).json().rallies[0].phase).toBe("marching");
+    expect((await requestRally(remaining, `/${rallyId}/recall`)).json().error).toBe(
+        "MARCH_NOT_RECALLABLE"
+    );
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: `${remaining.url}/alliance/leave`,
+                headers: remaining.headers,
+            })
+        ).statusCode
+    ).toBe(200);
+    expect((await requestRally(leader)).json().rallies[0].participantColonyIds).toEqual([
+        leader.id,
+        remaining.id,
+    ]);
+
+    timestamp = Math.max(Date.parse(march.returnsAt), Date.parse(joinMarch.returnsAt));
+    expect((await requestRally(leader)).json()).toEqual({ rallies: [] });
+    for (const participant of [leader, remaining]) {
+        expect(await reports(participant)).toEqual([
+            expect.objectContaining({
+                type: "march.fought",
+                payload: expect.objectContaining({
+                    rallyId,
+                    result: expect.objectContaining({ winner: "attacker" }),
+                    reward: { alpha: 7, items: { "crate-alpha": 2 } },
+                }),
+            }),
+        ]);
+    }
 });

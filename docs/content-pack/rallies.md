@@ -10,6 +10,10 @@ Joining requires current membership in the rally's alliance. Joiners walk to the
 
 Before launch, a joiner can recall their troops, and the leader can cancel the whole rally. A joiner walks back the way they came, or from the leader if already there. The leader's troops are still home. After launch and before arrival, only the leader can recall the whole rally. The leader reverses the travelled leg; joiners walk straight home from the rally's position at recall. A recalled or cancelled rally never consumes the spawn.
 
+Rally commands and changes to an existing alliance's membership commit before other requests can replay past their effective times. Concurrent joins cannot both claim the last space.
+
 ## Fight and return
 
 Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. A win depletes the spawn once. Each participant returns straight home from the spawn, bringing their own survivors and losses. At their own return, the colony admits wounded with its own hospital rules and files `march.fought`. A win pays each participant the full encounter `reward` and `items`, subject to their own storage caps. A level's `rallyReward` (`{ "resources": { "alpha": 300 }, "items": { "item-a": 1 } }`) replaces both, not just the keys present.
+
+See [the HTTP API](../getting-started.md#spawn-rallies) for alliance rally discovery and commands.
