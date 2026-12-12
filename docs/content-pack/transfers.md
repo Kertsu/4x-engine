@@ -7,3 +7,20 @@ Transfers are shipments of regular resources between allies. Packs opt in with [
 - Both grants add across colony settings, the sender's role, current building and research levels, and active perks or other extra grants.
 
 In `colony.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [role effects](roles.md) can change both.
+
+## Dispatch
+
+The receiver must be another colony in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's role effects and is clamped to 0–100 %.
+
+Travel uses straight-line distance between colony centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`. Shipments cannot be attacked or recalled.
+
+| Error                        | Status | When                                                          |
+| ---------------------------- | ------ | ------------------------------------------------------------- |
+| `TRANSFERS_NOT_ALLOWED`      | 403    | The sender has no transfer slots.                             |
+| `TOO_MANY_TRANSFERS`         | 409    | All outgoing slots are occupied.                              |
+| `TRANSFER_TOO_LARGE`         | 400    | The total sent exceeds `transferLoad`.                        |
+| `CANNOT_TRANSFER_TO_SELF`    | 400    | Both colonies are the same.                                   |
+| `NOT_SAME_ALLIANCE`          | 409    | The colonies aren't in the same alliance.                     |
+| `INVALID_TRANSFER_RESOURCES` | 400    | The load is empty or an amount isn't a positive safe integer. |
+| `RESOURCE_NOT_TRANSFERABLE`  | 400    | A resource is premium or unknown.                             |
+| `INSUFFICIENT_RESOURCES`     | 409    | The sender can't pay the full load.                           |

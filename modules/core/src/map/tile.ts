@@ -11,7 +11,12 @@ export function distance(from: Tile, to: Tile): number {
 
 /** One-way travel: straight-line distance × the pack's seconds per tile, rounded up, at least 1 s. */
 export function travelSeconds(pack: ContentPack, from: Tile, to: Tile): number {
-    return Math.max(MIN_TRAVEL_SECONDS, Math.ceil(distance(from, to) * pack.map.secondsPerTile));
+    return travelSecondsAtRate(from, to, pack.map.secondsPerTile);
+}
+
+/** One-way travel at a rate in seconds per tile, rounded up to whole seconds (at least 1). */
+export function travelSecondsAtRate(from: Tile, to: Tile, secondsPerTile: number): number {
+    return Math.max(MIN_TRAVEL_SECONDS, Math.ceil(distance(from, to) * secondsPerTile));
 }
 
 /** The centre of a colony anchored (top-left) at `position`; distances are measured from it. */
