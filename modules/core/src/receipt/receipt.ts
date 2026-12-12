@@ -8,6 +8,7 @@ export type ReceiptKey = { provider: string; transactionId: string };
 
 export type ReceiptGrant = {
     amounts: Amounts;
+    debtPaid: Amounts;
     items: Amounts;
     eventPoints: EventContribution[];
     questProgress: QuestContribution[];
@@ -15,11 +16,13 @@ export type ReceiptGrant = {
 
 export type Receipt = ReceiptKey &
     ReceiptGrant & {
-        status: "granted";
+        status: "granted" | "voided";
         productId: string;
         accountId: string;
         colonyId: string;
         grantedAt: Date;
+        voidedAt: Date | null;
+        unrecoveredItems: Amounts;
     };
 
 /** Throws `UNKNOWN_PRODUCT` for a provider product not configured in the pack. */

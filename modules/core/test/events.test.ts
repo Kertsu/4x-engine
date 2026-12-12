@@ -259,7 +259,13 @@ describe("events at settle", () => {
         // Still claimable until 4200: nothing delivered yet.
         expect(settle(pack, claimed.colony, at(4199)).events[0].delivered).toBe(false);
         const done = settle(pack, claimed.colony, at(4200));
-        expect(done.events[0]).toMatchObject({ delivered: true, claimedTiers: [0, 1] });
+        expect(done.events[0]).toMatchObject({
+            delivered: true,
+            claims: [
+                { scope: "personal", tier: 0, credit: { resources: { alpha: 50 } } },
+                { scope: "personal", tier: 1, credit: { items: { "speedup-1m": 2 } } },
+            ],
+        });
         expect(done.items["speedup-1m"]).toBe(2);
         expect(done.reports.at(-1)).toMatchObject({
             id: "event:w",
@@ -294,7 +300,9 @@ describe("claiming a tier", () => {
 
     it("can claim while ended, during claimSeconds", () => {
         expect(eventState(pack, w, at(3700))).toBe("ended");
-        expect(claimEventTier(pack, c, w, 0, at(3700)).colony.events[0].claimedTiers).toEqual([0]);
+        expect(claimEventTier(pack, c, w, 0, at(3700)).colony.events[0].claims).toMatchObject([
+            { scope: "personal", tier: 0 },
+        ]);
     });
 });
 
@@ -423,8 +431,7 @@ describe("alliance scope", () => {
         });
         expect(claimed.items).toEqual({ "crate-alpha": 1 });
         expect(claimed.colony.events[0]).toMatchObject({
-            claimedTiers: [],
-            allianceClaimedTiers: [1],
+            claims: [{ scope: "alliance", tier: 1, allianceId: "x" }],
         });
         expect(() =>
             claimEventTier(pack, claimed.colony, w, 1, at(200), {
@@ -433,8 +440,10 @@ describe("alliance scope", () => {
             })
         ).toThrow("ALREADY_CLAIMED");
         expect(claimEventTier(pack, claimed.colony, w, 0, at(200)).colony.events[0]).toMatchObject({
-            claimedTiers: [0],
-            allianceClaimedTiers: [1],
+            claims: [
+                { scope: "alliance", tier: 1 },
+                { scope: "personal", tier: 0 },
+            ],
         });
     });
 
@@ -454,7 +463,13 @@ describe("alliance scope", () => {
     it("delivers reached alliance tiers to a member with no points of its own", () => {
         const c = member("x");
         const done = settle(pack, c, at(4200), { alliancePoints: others(70) });
-        expect(done.events[0]).toMatchObject({ delivered: true, allianceClaimedTiers: [0, 1] });
+        expect(done.events[0]).toMatchObject({
+            delivered: true,
+            claims: [
+                { scope: "alliance", tier: 0 },
+                { scope: "alliance", tier: 1 },
+            ],
+        });
         expect(done.items["crate-alpha"]).toBe((c.items["crate-alpha"] ?? 0) + 1);
         expect(done.reports.at(-1)).toMatchObject({
             id: "event:w",

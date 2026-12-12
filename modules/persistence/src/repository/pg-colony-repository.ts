@@ -8,7 +8,6 @@ import {
     scheduleIdOf,
     type EventProgress,
     type QuestProgress,
-    type TierScope,
 } from "@4x-engine/core";
 import {
     and,
@@ -272,6 +271,7 @@ export class PgColonyRepository implements ColonyRepository {
                 periodEnd: questProgress.periodEnd,
                 points: questProgress.points,
                 claimedSteps: questProgress.claimedSteps,
+                stepCredits: questProgress.stepCredits,
                 completedAt: questProgress.completedAt,
             })
             .from(questProgress)
@@ -374,25 +374,26 @@ export class PgColonyRepository implements ColonyRepository {
                     inArray(schema.eventGroupPoints.windowId, windowIds)
                 )
             );
-        const tiersOf = (windowId: string, scope: TierScope) =>
-            claims
-                .filter((claim) => claim.windowId === windowId && claim.scope === scope)
-                .map((claim) => claim.tier);
-
         const givenIn = (windowId: string) => given.filter((entry) => entry.windowId === windowId);
         const givenToGroupsIn = (windowId: string) =>
             givenToGroups.filter((entry) => entry.windowId === windowId);
 
         return rows.map((row) => ({
             ...row,
-            claimedTiers: tiersOf(row.window.id, "personal"),
+            claims: claims
+                .filter((claim) => claim.windowId === row.window.id)
+                .map(({ tier, scope, allianceId, credit }) => ({
+                    tier,
+                    scope,
+                    allianceId,
+                    credit,
+                })),
             alliancePoints: Object.fromEntries(
                 givenIn(row.window.id).map((entry) => [entry.allianceId, entry.points])
             ),
             allianceReachedAt: reachedAtBy(
                 givenIn(row.window.id).map((entry) => [entry.allianceId, entry.reachedAt])
             ),
-            allianceClaimedTiers: tiersOf(row.window.id, "alliance"),
             groupPoints: Object.fromEntries(
                 givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.points])
             ),
@@ -410,13 +411,7 @@ export class PgColonyRepository implements ColonyRepository {
         for (const progress of colony.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
             const groupPoints = Object.entries(progress.groupPoints);
-            const claims = [
-                ...progress.claimedTiers.map((tier) => ({ scope: "personal" as const, tier })),
-                ...progress.allianceClaimedTiers.map((tier) => ({
-                    scope: "alliance" as const,
-                    tier,
-                })),
-            ];
+            const { claims } = progress;
             if (
                 progress.points === 0 &&
                 claims.length === 0 &&
@@ -529,6 +524,7 @@ export class PgColonyRepository implements ColonyRepository {
                     periodEnd: sql`excluded.period_end`,
                     points: sql`excluded.points`,
                     claimedSteps: sql`excluded.claimed_steps`,
+                    stepCredits: sql`excluded.step_credits`,
                     completedAt: sql`excluded.completed_at`,
                 },
             });

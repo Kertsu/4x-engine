@@ -71,6 +71,8 @@ export class ReceiptService {
                 colonyId,
                 productId: product.id,
                 grantedAt: now,
+                voidedAt: null,
+                unrecoveredItems: {},
             };
 
             if (!(await repositories.receipts.insertIfNew(record))) {

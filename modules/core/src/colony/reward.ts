@@ -1,11 +1,13 @@
 import type { ContentPack, Reward } from "../content/content-pack.js";
-import type { Amounts } from "../shared/amounts.js";
+import { addAmounts, type Amounts } from "../shared/amounts.js";
 import type { Colony } from "./colony.js";
 import { creditResources } from "./economy.js";
 import { addItems } from "./inventory.js";
 
 export type CreditedReward = { resources: Amounts; debtPaid: Amounts; items: Amounts };
 export type RewardCredit = CreditedReward & { colony: Colony };
+export type CountRewardCredit = CreditedReward & { target: number };
+export type RewardClawback = { colony: Colony; unrecoveredItems: Amounts };
 
 /** Credits `rewards` to the colony: resources through the economy, items in full. */
 export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward[]): RewardCredit {
@@ -26,4 +28,41 @@ export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward
         debtPaid: credit.debtPaid,
         items,
     };
+}
+
+/** Recovers what was actually granted, including debt repaid. Missing items create no debt. */
+export function clawBackReward(colony: Colony, credit: CreditedReward): RewardClawback {
+    const resources = { ...colony.resources };
+    const debt = { ...colony.debt };
+    for (const [resourceId, amount] of Object.entries(
+        addAmounts(credit.resources, credit.debtPaid)
+    )) {
+        if (amount > 0) {
+            const held = resources[resourceId] ?? 0;
+            const recovered = Math.min(held, amount);
+            if (recovered > 0) {
+                resources[resourceId] = held - recovered;
+            }
+            if (recovered < amount) {
+                debt[resourceId] = (debt[resourceId] ?? 0) + amount - recovered;
+            }
+        }
+    }
+
+    const items = { ...colony.items };
+    const unrecoveredItems: Amounts = {};
+    for (const [itemId, amount] of Object.entries(credit.items)) {
+        const held = items[itemId] ?? 0;
+        const recovered = Math.min(held, amount);
+        if (held === recovered) {
+            delete items[itemId];
+        } else {
+            items[itemId] = held - recovered;
+        }
+        if (recovered < amount) {
+            unrecoveredItems[itemId] = amount - recovered;
+        }
+    }
+
+    return { colony: { ...colony, resources, debt, items }, unrecoveredItems };
 }

@@ -62,6 +62,7 @@ export {
     templateOf,
     type AlliancePoints,
     type ClaimOptions,
+    type EventClaim,
     type EventContribution,
     type EventProgress,
     type EventScope,

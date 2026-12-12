@@ -137,6 +137,8 @@ A colony's points per window are counters (`event_progress`), added to when a se
 
 At `endsAt + claimSeconds`, the colony's next settle credits every reached tier it hasn't claimed, at once, and files one `event.rewarded` report (id `event:<windowId>`, dated then) with payload `{ eventId, templateId, points, tiers, reward: { resources, items } }`. This happens once; a colony with nothing left to deliver gets no report.
 
+Tier payments, manual or delivered, keep the point target and the exact reward credit (including debt paid). An alliance payment also keeps the alliance that qualified for it.
+
 A colony loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in are rebuilt from their schedule.
 
 ## Alliance scope

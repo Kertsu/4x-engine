@@ -15,7 +15,7 @@ Product ids are nonempty and unique. Rewards have the same shape as [store offer
 
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
-The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, colony, product, grant time, exact resource and item credits, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
+The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, colony, product, grant time, exact resource and item credits, debt paid, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
 
 ## Submitting a receipt
 
