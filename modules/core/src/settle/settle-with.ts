@@ -15,7 +15,8 @@ import {
     type Rally,
     type RallyReplays,
 } from "../rally/rally.js";
-import { addSeconds } from "../shared/time.js";
+import type { Reinforcement, ReinforcementDefence } from "../reinforcement/reinforcement.js";
+import { addMilliseconds, addSeconds } from "../shared/time.js";
 import { settle } from "./settle.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -61,6 +62,11 @@ export type AttackScope = "all" | "returns";
  * defender has saved a settle past the landing, its stored result is used instead (the defender
  * can no longer be replayed from before that point).
  *
+ * The fights the colony's own deployments took part in are read the same way: from what their host
+ * has saved, or by replaying the host, without saving, to the moment needed (see
+ * resolveDefences). A host's replay needs nothing from its allies: their deployments carry
+ * everything they fight with, fixed when sent or recalled.
+ *
  * The colony also gains the windows of every event schedule that facts up to `now` can score in,
  * and other colonies' points for its alliances since its last settle, whose claim periods may end
  * by `now`.
@@ -102,6 +108,16 @@ export async function settleWith(
         }
     }
 
+    const reinforcementDefences = new Map<string, ReinforcementDefence[]>();
+    for (const row of colony.reinforcements) {
+        if (row.senderColonyId === colony.id && !row.returned) {
+            const defences = await resolveDefences(pack, sources, row, now, scope);
+            if (defences) {
+                reinforcementDefences.set(row.id, defences);
+            }
+        }
+    }
+
     const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
 
     // Allies at the nodes, and attackers that may have become allies before landing.
@@ -121,6 +137,7 @@ export async function settleWith(
         spawnArrivals,
         rallies,
         attackResults,
+        reinforcementDefences,
         nodeArrivals,
         allied,
         schedules,
@@ -267,4 +284,40 @@ async function resolveAttack(
     // If the defender saved a settle past the landing while we read it, its row no longer lists
     // the attack, but the result it stored is now there.
     return landed ?? (await sources.attackResult(attackId)) ?? { outcome: "no-target" };
+}
+
+/**
+ * The defences of one of the colony's deployments that its state at `now` depends on, or null if
+ * none can have happened yet. With scope `all`, every one by `now`. With `returns`, only those
+ * that can change when it comes home by `now`: a fight that wipes it out sends it home one full
+ * leg later, so only fights before `now` less a leg matter.
+ *
+ * The host is replayed to a moment strictly before `now` in `returns` scope, since a leg takes
+ * time, and its replay only reads its own marches and other hosts the same way, so every nested
+ * replay goes back in time and ends, even when two colonies reinforce each other. Only the root
+ * read, in `all` scope, replays a host up to `now` itself.
+ */
+async function resolveDefences(
+    pack: ContentPack,
+    sources: SettleSources,
+    row: Reinforcement,
+    now: Date,
+    scope: AttackScope
+): Promise<ReinforcementDefence[] | null> {
+    const legMs = row.arrivesAt.getTime() - row.startedAt.getTime();
+    const needed = scope === "all" ? now : addMilliseconds(now, -legMs);
+    const upTo = row.recall && row.recall.at < needed ? row.recall.at : needed;
+    if (upTo < row.arrivesAt) {
+        return null;
+    }
+
+    const host = await sources.colony(row.hostColonyId);
+    if (!host) {
+        return null;
+    }
+    const known =
+        host.resourcesAt >= upTo ? host : await settleWith(pack, sources, host, upTo, "returns");
+    const hosted = known.reinforcements.find((candidate) => candidate.id === row.id) ?? row;
+
+    return hosted.defences.filter((defence) => defence.at <= upTo);
 }

@@ -42,7 +42,11 @@ import {
     toReportRow,
     type ColonyRow,
 } from "../mapper/colony-mapper.js";
-import { fromReinforcementRow, type ReinforcementRow } from "../mapper/reinforcement-mapper.js";
+import {
+    fromReinforcementRow,
+    toStoredDefences,
+    type ReinforcementRow,
+} from "../mapper/reinforcement-mapper.js";
 import * as schema from "../schema.js";
 import { reinforcementsForColony } from "./pg-reinforcement-repository.js";
 
@@ -87,7 +91,7 @@ export class PgColonyRepository implements ColonyRepository {
         const rows = await this.db
             .select({ colony: colonies, reinforcement: reinforcements })
             .from(colonies)
-            .leftJoin(reinforcements, reinforcementsForColony(colonies.id))
+            .leftJoin(reinforcements, reinforcementsForColony(colonies.id, colonies.resourcesAt))
             .where(eq(colonies.id, id))
             .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
 
@@ -115,7 +119,7 @@ export class PgColonyRepository implements ColonyRepository {
         const active = await this.db
             .select()
             .from(reinforcements)
-            .where(reinforcementsForColony(row.id))
+            .where(reinforcementsForColony(row.id, row.resourcesAt))
             .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
         return this.withChildren(row, active, includeEventWindows);
     }
@@ -153,7 +157,7 @@ export class PgColonyRepository implements ColonyRepository {
     async staleIds(before: Date): Promise<string[]> {
         const marches = schema.marches;
         const attacks = schema.colonyAttacks;
-        const { reinforcements } = schema;
+        const { colonies, reinforcements } = schema;
 
         const rows = await this.db
             .select({ id: marches.colonyId })
@@ -170,6 +174,18 @@ export class PgColonyRepository implements ColonyRepository {
                     .select({ id: reinforcements.senderColonyId })
                     .from(reinforcements)
                     .where(and(not(reinforcements.returned), lt(reinforcements.returnsAt, before)))
+            )
+            .union(
+                this.db
+                    .select({ id: reinforcements.hostColonyId })
+                    .from(reinforcements)
+                    .innerJoin(colonies, eq(colonies.id, reinforcements.hostColonyId))
+                    .where(
+                        and(
+                            lt(reinforcements.recalledAt, before),
+                            lt(colonies.resourcesAt, reinforcements.recalledAt)
+                        )
+                    )
             );
 
         return rows.map((row) => row.id);
@@ -597,7 +613,7 @@ export class PgColonyRepository implements ColonyRepository {
         replaceEventClaimsIn: ReadonlySet<string> = new Set()
     ) {
         await this.saveLandedAttacks(colony);
-        await this.saveReinforcementReturns(colony);
+        await this.saveReinforcements(colony);
         await this.saveMarches(colony);
         await this.saveReports(colony);
         await this.saveJobs(colony);
@@ -640,6 +656,41 @@ export class PgColonyRepository implements ColonyRepository {
                     )
                 );
         }
+    }
+
+    /**
+     * The host stores each deployment's fights, and a wipe-out as its end unless it was recalled
+     * earlier; the sender stores its returns. Only the host writes the end: a sender that wrote it
+     * first would make the host's own replay of that landing see the troops already gone.
+     */
+    private async saveReinforcements(colony: Colony): Promise<void> {
+        const { reinforcements } = schema;
+        for (const row of colony.reinforcements) {
+            if (row.hostColonyId !== colony.id || row.defences.length === 0) {
+                continue;
+            }
+            await this.db
+                .update(reinforcements)
+                .set({ defences: toStoredDefences(row.defences) })
+                .where(
+                    and(eq(reinforcements.id, row.id), eq(reinforcements.hostColonyId, colony.id))
+                );
+            if (row.recall) {
+                await this.db
+                    .update(reinforcements)
+                    .set({ recalledAt: row.recall.at, returnsAt: row.recall.returnsAt })
+                    .where(
+                        and(
+                            eq(reinforcements.id, row.id),
+                            or(
+                                isNull(reinforcements.recalledAt),
+                                gt(reinforcements.recalledAt, row.recall.at)
+                            )
+                        )
+                    );
+            }
+        }
+        await this.saveReinforcementReturns(colony);
     }
 
     private async saveReinforcementReturns(colony: Colony): Promise<void> {

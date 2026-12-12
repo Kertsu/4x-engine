@@ -1,13 +1,18 @@
-import type { Reinforcement } from "@4x-engine/core";
+import type { Reinforcement, ReinforcementDefence } from "@4x-engine/core";
 
-import type { reinforcements } from "../schema.js";
+import type { reinforcements, StoredDefence } from "../schema.js";
 
 export type ReinforcementRow = typeof reinforcements.$inferSelect;
 
 export function fromReinforcementRow(row: ReinforcementRow): Reinforcement {
-    const { recalledAt, returnsAt, ...deployment } = row;
+    const { recalledAt, returnsAt, defences, ...deployment } = row;
     return {
         ...deployment,
         recall: recalledAt && returnsAt ? { at: recalledAt, returnsAt } : null,
+        defences: defences.map(({ at, ...defence }) => ({ ...defence, at: new Date(at) })),
     };
+}
+
+export function toStoredDefences(defences: ReinforcementDefence[]): StoredDefence[] {
+    return defences.map(({ at, ...defence }) => ({ ...defence, at: at.toISOString() }));
 }
