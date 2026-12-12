@@ -23,7 +23,7 @@ import {
 const dir = new URL("../../../content/fixture/", import.meta.url);
 const load = (f: string) => JSON.parse(readFileSync(new URL(f, dir), "utf8"));
 const pack = parseContentPack({
-    resources: load("resources.json"),
+    resources: [...load("resources.json"), { id: "gems", premium: true }],
     buildings: load("buildings.json"),
     units: load("units.json"),
     encounters: load("encounters.json"),
@@ -175,6 +175,19 @@ describe("attacking a colony", () => {
         const b = await read("b", 60);
         expect(fought(b.incoming[0].result).loot).toEqual({ alpha: 106, beta: 50 });
         expect(b.resources.alpha).toBeCloseTo(200);
+    });
+
+    it("leaves premium balances untouched without reducing the regular loot share", async () => {
+        colony("a", 0, { "unit-a": 1 });
+        world.set("b", { ...colony("b", 6), resources: { alpha: 94, beta: 100, gems: 1000 } });
+
+        await attack("a", "b", { "unit-a": 1 }, 0);
+        const defender = await read("b", 60);
+        const attacker = await read("a", 120);
+
+        expect(fought(defender.incoming[0].result).loot).toEqual({ alpha: 50, beta: 50 });
+        expect(defender.resources).toEqual({ alpha: 50, beta: 50, gems: 1000 });
+        expect(attacker.reports.at(-1)?.payload.reward).toEqual({ alpha: 50, beta: 50 });
     });
 
     it("carries more with the role's load effect", async () => {

@@ -7,6 +7,21 @@ content/<game>/
   resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   research.json   items.json   roles.json   events.json   matches.json   store.json
 ```
 
+## Resources
+
+```json
+[
+    { "id": "food", "starting": 500, "baseStorage": 1000 },
+    { "id": "gems", "premium": true }
+]
+```
+
+`resources.json` lists resources and their starting amounts (`starting` defaults to 0). Regular resources (`premium` omitted or `false`) require `baseStorage`; each building's current level adds its `storage` to that cap.
+
+`premium: true` means uncapped, never plundered, and never produced by buildings. Boot rejects `baseStorage`, building `storage`, and building `productionPerHour` for a premium resource, even at zero. Research levels cannot grant `storage`. Premium resources otherwise work like regular resources: they can be spent, gathered, or awarded, and credits add the full amount.
+
+## Buildings and units
+
 ```jsonc
 // units.json (one entry); the file is optional
 {
