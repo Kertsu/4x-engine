@@ -57,12 +57,12 @@ export const GrantsSchema = z.strictObject({
 /** Every queue holds one job unless a pack says otherwise; other sources add to these. */
 export const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1, researchQueues: 1 };
 
-/** A percentage bonus to one combat stat; same shape as resolveCombat's modifiers. */
+/** A percentage bonus to one combat stat, optionally limited by unit class or combat context. */
 export const CombatModifierSchema = z.strictObject({
     stat: z.enum(["hp", "atk", "def", "speed"]),
     percent: z.number(),
     class: id.optional(),
-    when: z.enum(["always", "attacking", "defending"]).optional(),
+    when: z.enum(["always", "attacking", "defending", "rallying"]).optional(),
 });
 
 const RequirementSchema = z.union([
