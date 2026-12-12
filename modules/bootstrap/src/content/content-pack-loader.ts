@@ -30,5 +30,6 @@ export function loadContentPack(directory: string): ContentPack {
         quests: readOptionalJson("quests.json"),
         matches: readOptionalJson("matches.json"),
         store: readOptionalJson("store.json"),
+        products: readOptionalJson("products.json"),
     });
 }

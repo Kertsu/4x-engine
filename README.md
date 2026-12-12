@@ -35,3 +35,4 @@ Each file covers one topic, so read only the one you need.
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
 | Quests                                                 | [docs/content-pack/quests.md](docs/content-pack/quests.md)                                 |
 | Store and purchases                                    | [docs/content-pack/store.md](docs/content-pack/store.md)                                   |
+| Real-money receipts                                    | [docs/content-pack/receipts.md](docs/content-pack/receipts.md)                             |
