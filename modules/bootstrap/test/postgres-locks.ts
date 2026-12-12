@@ -6,7 +6,7 @@ export async function behindColonyLock<Result>(
     database: Connection["db"],
     heldId: string,
     start: () => Promise<Result>[],
-    whileBlocked?: (colonies: ColonyRepository) => Promise<unknown>
+    whileBlocked?: (colonies: ColonyRepository) => Promise<unknown> | void
 ): Promise<Result[]> {
     const transactions = new PgUnitOfWork(database);
     let requests: Promise<Result>[] = [];
