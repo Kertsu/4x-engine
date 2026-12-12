@@ -44,7 +44,7 @@ export function questStatus(
     at: Date
 ): QuestStatus {
     const progress = progressOf(quests, colony, quest, at);
-    const { locked, unmet } = questGate(quests, colony, quest, at);
+    const { locked, unmet } = questGate(colony, quest, at);
 
     return {
         questId: quest.id,
@@ -71,16 +71,19 @@ export function questStatus(
     };
 }
 
-function questGate(quests: QuestPack, colony: Colony, quest: QuestDef, at: Date) {
+function questGate(colony: Colony, quest: QuestDef, at: Date) {
     const unmet = unmetRequirements(colony, quest.requires);
-    const previous =
-        quest.after === undefined
-            ? undefined
-            : quests.quests.find((candidate) => candidate.id === quest.after);
-    const completedAt = previous ? progressOf(quests, colony, previous, at).completedAt : null;
-    const waiting = previous !== undefined && (completedAt === null || completedAt > at);
+    const waitingForPredecessor =
+        quest.after !== undefined &&
+        !colony.questProgress.some(
+            ({ questId, periodEnd, completedAt }) =>
+                questId === quest.after &&
+                periodEnd === null &&
+                completedAt !== null &&
+                completedAt <= at
+        );
 
-    return { locked: unmet.length > 0 || waiting, unmet };
+    return { locked: unmet.length > 0 || waitingForPredecessor, unmet };
 }
 
 /** Scores each matching count step in the period containing the fact. */
@@ -91,7 +94,7 @@ export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact): 
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
             return points > 0 ? [{ index, points }] : [];
         });
-        if (scored.length === 0 || questGate(quests, colony, quest, fact.occurredAt).locked) {
+        if (scored.length === 0 || questGate(colony, quest, fact.occurredAt).locked) {
             continue;
         }
 
