@@ -11,12 +11,14 @@ import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
+import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
     colonies: ColonyRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;
+    reinforcements: ReinforcementRepository;
     nodes: NodeRepository;
     attacks: AttackRepository;
     alliances: AllianceRepository;
@@ -39,7 +41,7 @@ export type UnitOfWork = {
     /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
      * ones wait for it. For pruning, and writes that must commit before a replay can cross their
-     * effective time (rally and membership changes). Keep it short.
+     * effective time (rally, reinforcement and membership changes). Keep it short.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
 };

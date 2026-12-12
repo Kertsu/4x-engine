@@ -13,6 +13,7 @@ import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
+import { PgReinforcementRepository } from "../repository/pg-reinforcement-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 
@@ -48,6 +49,7 @@ function repositoriesOf(executor: Executor): Repositories {
         colonies: new PgColonyRepository(executor),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
+        reinforcements: new PgReinforcementRepository(executor),
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
         alliances: new PgAllianceRepository(executor),

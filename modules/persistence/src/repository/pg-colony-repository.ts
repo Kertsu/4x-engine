@@ -42,7 +42,9 @@ import {
     toReportRow,
     type ColonyRow,
 } from "../mapper/colony-mapper.js";
+import { fromReinforcementRow, type ReinforcementRow } from "../mapper/reinforcement-mapper.js";
 import * as schema from "../schema.js";
+import { reinforcementsForColony } from "./pg-reinforcement-repository.js";
 
 /** Two colonies may not share a tile; see the colonies table. */
 const POSITION_CONSTRAINT = "colonies_position_key";
@@ -81,12 +83,18 @@ export class PgColonyRepository implements ColonyRepository {
     }
 
     async findById(id: string): Promise<Colony | null> {
-        const [row] = await this.db
-            .select()
-            .from(schema.colonies)
-            .where(eq(schema.colonies.id, id));
+        const { colonies, reinforcements } = schema;
+        const rows = await this.db
+            .select({ colony: colonies, reinforcement: reinforcements })
+            .from(colonies)
+            .leftJoin(reinforcements, reinforcementsForColony(colonies.id))
+            .where(eq(colonies.id, id))
+            .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
 
-        return this.withChildren(row);
+        return this.withChildren(
+            rows[0]?.colony,
+            rows.flatMap(({ reinforcement }) => reinforcement ?? [])
+        );
     }
 
     async findByIdForUpdate(
@@ -99,7 +107,17 @@ export class PgColonyRepository implements ColonyRepository {
             .where(eq(schema.colonies.id, id))
             .for("update");
 
-        return this.withChildren(row, includeEventWindows);
+        if (!row) {
+            return null;
+        }
+
+        const { reinforcements } = schema;
+        const active = await this.db
+            .select()
+            .from(reinforcements)
+            .where(reinforcementsForColony(row.id))
+            .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
+        return this.withChildren(row, active, includeEventWindows);
     }
 
     async update(
@@ -135,6 +153,7 @@ export class PgColonyRepository implements ColonyRepository {
     async staleIds(before: Date): Promise<string[]> {
         const marches = schema.marches;
         const attacks = schema.colonyAttacks;
+        const { reinforcements } = schema;
 
         const rows = await this.db
             .select({ id: marches.colonyId })
@@ -145,6 +164,12 @@ export class PgColonyRepository implements ColonyRepository {
                     .select({ id: attacks.defenderColonyId })
                     .from(attacks)
                     .where(and(isNull(attacks.result), lt(attacks.arrivesAt, before)))
+            )
+            .union(
+                this.db
+                    .select({ id: reinforcements.senderColonyId })
+                    .from(reinforcements)
+                    .where(and(not(reinforcements.returned), lt(reinforcements.returnsAt, before)))
             );
 
         return rows.map((row) => row.id);
@@ -211,6 +236,7 @@ export class PgColonyRepository implements ColonyRepository {
 
     private async withChildren(
         row: ColonyRow | undefined,
+        reinforcements: ReinforcementRow[],
         includeEventWindows: string[] = []
     ): Promise<Colony | null> {
         if (!row) {
@@ -256,6 +282,7 @@ export class PgColonyRepository implements ColonyRepository {
             ...fromColonyRow(row),
             ...fromJobRows(jobs),
             marches: marches.map(fromMarchRow),
+            reinforcements: reinforcements.map(fromReinforcementRow),
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
@@ -570,6 +597,7 @@ export class PgColonyRepository implements ColonyRepository {
         replaceEventClaimsIn: ReadonlySet<string> = new Set()
     ) {
         await this.saveLandedAttacks(colony);
+        await this.saveReinforcementReturns(colony);
         await this.saveMarches(colony);
         await this.saveReports(colony);
         await this.saveJobs(colony);
@@ -609,6 +637,24 @@ export class PgColonyRepository implements ColonyRepository {
                     and(
                         eq(schema.colonyAttacks.marchId, attack.marchId),
                         isNull(schema.colonyAttacks.result)
+                    )
+                );
+        }
+    }
+
+    private async saveReinforcementReturns(colony: Colony): Promise<void> {
+        const ids = colony.reinforcements
+            .filter((row) => row.senderColonyId === colony.id && row.returned)
+            .map((row) => row.id);
+        if (ids.length > 0) {
+            const { reinforcements } = schema;
+            await this.db
+                .update(reinforcements)
+                .set({ returned: true })
+                .where(
+                    and(
+                        eq(reinforcements.senderColonyId, colony.id),
+                        inArray(reinforcements.id, ids)
                     )
                 );
         }

@@ -35,7 +35,8 @@ export type ColonyRepository = {
     pendingSince(target: ArrivalTarget): Promise<Map<string, Date>>;
     /**
      * Colonies whose saved state still waits on something that happened before `before`: a march
-     * without a result that arrived then, or an attack on it that landed then with no result.
+     * without a result that arrived then, an attack that landed then with no result, or a
+     * reinforcement whose return is due but unsaved.
      */
     staleIds(before: Date): Promise<string[]>;
     /**

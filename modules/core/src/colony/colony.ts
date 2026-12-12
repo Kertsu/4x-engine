@@ -9,6 +9,7 @@ import { placeColony } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
 import type { QuestProgress } from "../quest/quest.js";
+import type { Reinforcement } from "../reinforcement/reinforcement.js";
 import type { Report } from "../report/report.js";
 import type { Amounts } from "../shared/amounts.js";
 
@@ -77,6 +78,7 @@ export type Colony = {
     formations: Formation[];
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: March[];
+    reinforcements: Reinforcement[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
     reports: Report[];
     /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
@@ -129,6 +131,7 @@ export function foundColony(
         purchases: {},
         formations: [],
         marches: [],
+        reinforcements: [],
         reports: [],
         incoming: [],
         events: [],

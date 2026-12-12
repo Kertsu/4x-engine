@@ -19,6 +19,12 @@ import {
 import { mapValues } from "es-toolkit";
 
 import { toRallyStatusView, type RallyStatusView } from "../rally/rally-view.js";
+import {
+    toGarrisonView,
+    toReinforcingView,
+    type OutboundReinforcementView,
+    type ReinforcementView,
+} from "../reinforcement/reinforcement-view.js";
 import { toTimesView, type TimesView } from "../shared/time-view.js";
 
 /** Rates are rounded to this many decimals per hour, to hide per-second float noise. */
@@ -103,6 +109,10 @@ export type ColonyView = {
     marchLimit: number;
     /** Most units in total one march may carry; null means no cap. */
     marchSize: number | null;
+    /** Allied troops travelling to or stationed at the colony, one entry per ally. */
+    garrison: ReinforcementView[];
+    /** The colony's troops sent to allies, until they are home. */
+    reinforcing: OutboundReinforcementView[];
 };
 
 export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
@@ -168,6 +178,8 @@ export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
         formations: formationsAt(pack, colony, asOf),
         marchLimit: grants.marches,
         marchSize: grants.marchSize,
+        garrison: toGarrisonView(colony, asOf),
+        reinforcing: toReinforcingView(colony, asOf),
     };
 }
 
