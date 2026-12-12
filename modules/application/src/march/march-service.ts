@@ -50,35 +50,22 @@ export class MarchService {
         target: MarchTarget,
         army: Army
     ): Promise<ColonyView> {
-        return this.commands.run(accountId, colonyId, (colony, now, repositories) => {
-            const marchId = randomUUID();
-
-            if ("spawnId" in target) {
-                return this.marchToSpawn(
-                    repositories,
-                    colony,
-                    { id: marchId, spawnId: target.spawnId },
-                    army,
-                    now
-                );
-            }
-            if ("nodeId" in target) {
-                return this.marchToNode(
-                    repositories,
-                    colony,
-                    { id: marchId, nodeId: target.nodeId },
-                    army,
-                    now
-                );
-            }
-            return this.attackColony(
-                repositories,
-                colony,
-                { id: marchId, colonyId: target.colonyId },
-                army,
-                now
+        const id = randomUUID();
+        if ("colonyId" in target) {
+            return this.commands.run(
+                accountId,
+                colonyId,
+                (colony, now, repositories) =>
+                    this.attackColony(repositories, colony, { id, ...target }, army, now),
+                { lockAlso: [target.colonyId] }
             );
-        });
+        }
+
+        return this.commands.run(accountId, colonyId, (colony, now, repositories) =>
+            "spawnId" in target
+                ? this.marchToSpawn(repositories, colony, { id, ...target }, army, now)
+                : this.marchToNode(repositories, colony, { id, ...target }, army, now)
+        );
     }
 
     /**

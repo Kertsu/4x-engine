@@ -8,6 +8,8 @@ Either colony can recall the deployment. Travelling troops turn back and take as
 
 The deployment keeps the original army, send-time modifiers and arrival time; recall adds its own turnaround and return times. Stationing and returning are derived from these times. Nothing ticks.
 
+Sending and manual recall lock the sender and host in id order before settling either colony. The send checks the pair, march slots and host capacity under those locks.
+
 ## Defending
 
 When an attack or [rally](rallies.md) lands on the host, every deployment stationed there (arrived by `arrivesAt` and not recalled by then) defends with the host's garrison, after the host's own changes due at that moment. Each `(colonyId, unitId)` is its own stack (see [Combat](combat.md)): an ally fights with its survivors and the `defending` and `always` modifiers fixed when it was sent, plus the host's `garrisoning` modifiers read at the landing. Travelling troops, troops recalled at or before the landing, and ally `garrisoning` modifiers take no part. Plunder is taken from the host only, as before.
