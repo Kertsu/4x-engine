@@ -7,9 +7,25 @@ import {
     type ColonyRepository,
     scheduleIdOf,
     type EventProgress,
+    type QuestProgress,
     type TierScope,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm";
+import {
+    and,
+    asc,
+    eq,
+    exists,
+    gt,
+    gte,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    min,
+    or,
+    sql,
+} from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
@@ -166,6 +182,26 @@ export class PgColonyRepository implements ColonyRepository {
             .from(schema.colonies);
     }
 
+    async pruneQuestProgress(before: Date): Promise<number> {
+        const { colonies, questProgress } = schema;
+        const settled = this.db
+            .select({ id: colonies.id })
+            .from(colonies)
+            .where(
+                and(
+                    eq(colonies.id, questProgress.colonyId),
+                    gte(colonies.resourcesAt, questProgress.periodEnd)
+                )
+            );
+
+        const removed = await this.db
+            .delete(questProgress)
+            .where(and(lte(questProgress.periodEnd, before), exists(settled)))
+            .returning({ colonyId: questProgress.colonyId });
+
+        return removed.length;
+    }
+
     private async withChildren(row: ColonyRow | undefined): Promise<Colony | null> {
         if (!row) {
             return null;
@@ -213,6 +249,7 @@ export class PgColonyRepository implements ColonyRepository {
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt),
+            questProgress: await this.loadQuestProgress(row),
             memberships,
             groups: await this.db
                 .select({
@@ -224,6 +261,29 @@ export class PgColonyRepository implements ColonyRepository {
                 .where(eq(schema.colonyGroups.colonyId, row.id))
                 .orderBy(asc(schema.colonyGroups.joinedAt)),
         };
+    }
+
+    private loadQuestProgress(colony: ColonyRow): Promise<QuestProgress[]> {
+        const { questProgress } = schema;
+        return this.db
+            .select({
+                questId: questProgress.questId,
+                periodStart: questProgress.periodStart,
+                periodEnd: questProgress.periodEnd,
+                points: questProgress.points,
+                claimedSteps: questProgress.claimedSteps,
+                completedAt: questProgress.completedAt,
+            })
+            .from(questProgress)
+            .where(
+                and(
+                    eq(questProgress.colonyId, colony.id),
+                    or(
+                        isNull(questProgress.periodEnd),
+                        gt(questProgress.periodEnd, colony.resourcesAt)
+                    )
+                )
+            );
     }
 
     /**
@@ -450,7 +510,28 @@ export class PgColonyRepository implements ColonyRepository {
         await this.saveReports(colony);
         await this.saveJobs(colony);
         await this.saveEvents(colony);
+        await this.saveQuestProgress(colony);
         await this.saveGroups(colony);
+    }
+
+    private async saveQuestProgress(colony: Colony): Promise<void> {
+        if (colony.questProgress.length === 0) {
+            return;
+        }
+
+        const { questProgress } = schema;
+        await this.db
+            .insert(questProgress)
+            .values(colony.questProgress.map((progress) => ({ ...progress, colonyId: colony.id })))
+            .onConflictDoUpdate({
+                target: [questProgress.colonyId, questProgress.questId, questProgress.periodStart],
+                set: {
+                    periodEnd: sql`excluded.period_end`,
+                    points: sql`excluded.points`,
+                    claimedSteps: sql`excluded.claimed_steps`,
+                    completedAt: sql`excluded.completed_at`,
+                },
+            });
     }
 
     /** Stores the result of each attack this colony's settle has landed; set once, never changed. */

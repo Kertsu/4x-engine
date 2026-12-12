@@ -1,4 +1,4 @@
-import { allianceAt, sameColony, type Allied } from "../alliance/alliance.js";
+import { sameColony, type Allied } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
@@ -7,18 +7,18 @@ import {
     claimEndsAt,
     deliverEvent,
     emptyProgress,
-    recordFact,
     templateOf,
     type AlliancePoints,
     type EventProgress,
 } from "../event/event.js";
-import type { Fact } from "../event/fact.js";
+import type { Fact, FactKind } from "../fact/fact.js";
+import { recordColonyFact } from "../fact/record-fact.js";
 import type { NodeArrival } from "../gather/node.js";
-import { groupAt } from "../group/group.js";
 import { activePerks } from "../item/perk.js";
 import type { SpawnArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import { arrivalOf } from "../march/march.js";
+import { dueQuestResets } from "../quest/quest-delivery.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
@@ -88,6 +88,13 @@ export function settle(
         settled = advanceProduction(pack, settled, now);
     }
 
+    const questProgress = settled.questProgress.filter(
+        ({ periodEnd }) => periodEnd === null || periodEnd > now
+    );
+    if (questProgress.length !== settled.questProgress.length) {
+        settled = { ...settled, questProgress };
+    }
+
     // Nothing in a settle reads perks, so expired ones can go; every save settles first.
     if (settled.perks.some((perk) => perk.endsAt <= now)) {
         settled = { ...settled, perks: activePerks(settled, now) };
@@ -104,6 +111,7 @@ function dueCompletions(
     inputs: SettleInputs
 ): Completion[] {
     const due: Completion[] = [
+        ...dueQuestResets(pack, colony.resourcesAt, now),
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
         ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
@@ -118,14 +126,8 @@ function dueCompletions(
  * research record a fact as they finish; heals bring back units the colony had already.
  */
 function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Completion[] {
-    const recorded = (current: Colony, at: Date, kind: string, attributes: Fact["attributes"]) =>
-        recordFact(pack, current, {
-            kind,
-            occurredAt: at,
-            allianceId: allianceAt(current.memberships, current.id, at),
-            groupId: groupAt(current.groups, at),
-            attributes,
-        });
+    const recorded = (current: Colony, at: Date, kind: FactKind, attributes: Fact["attributes"]) =>
+        recordColonyFact(pack, current, { kind, occurredAt: at, attributes });
 
     const due: Completion[] = [];
 

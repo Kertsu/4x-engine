@@ -1,9 +1,8 @@
-import { allianceAt } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import { deductItems, deductResources } from "../colony/inventory.js";
+import { creditRewards } from "../colony/reward.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
-import { creditRewards, recordFact } from "../event/event.js";
-import { groupAt } from "../group/group.js";
+import { recordColonyFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
 import { settle } from "../settle/settle.js";
 import { StoreErrors } from "./store-errors.js";
@@ -43,11 +42,9 @@ export function purchaseOffer(
     const count = (paid.purchases[offerId] ?? 0) + 1;
     const counted = { ...credited.colony, purchases: { ...paid.purchases, [offerId]: count } };
 
-    const scored = recordFact(pack, counted, {
+    const scored = recordColonyFact(pack, counted, {
         kind: "purchase.made",
         occurredAt: now,
-        allianceId: allianceAt(counted.memberships, counted.id, now),
-        groupId: groupAt(counted.groups, now),
         attributes: { offerId, currency: offer.currency, price: offer.price },
     });
 

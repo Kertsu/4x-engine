@@ -13,7 +13,7 @@ import {
 
 import { settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
 
-/** How many arrival rows a prune deleted, by table. */
+/** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Colonies settled and saved because they still waited on something past the margin. */
     settledColonies: number;
@@ -23,6 +23,7 @@ export type PruneCounts = {
     /** Alliance stints that ended before every node arrival left and every cooldown. */
     memberships: number;
     roleStints: number;
+    questProgress: number;
 };
 
 /**
@@ -60,6 +61,9 @@ export class PruneService {
         const colonyAttacks = await this.unitOfWork.runAlone((repositories) =>
             repositories.attacks.prune(horizon)
         );
+        const questProgress = await this.unitOfWork.runAlone((repositories) =>
+            repositories.colonies.pruneQuestProgress(horizon)
+        );
 
         return {
             settledColonies,
@@ -68,6 +72,7 @@ export class PruneService {
             colonyAttacks,
             memberships,
             roleStints,
+            questProgress,
         };
     }
 
