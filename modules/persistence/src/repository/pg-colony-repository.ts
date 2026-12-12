@@ -256,6 +256,7 @@ export class PgColonyRepository implements ColonyRepository {
             ...fromColonyRow(row),
             ...fromJobRows(jobs),
             marches: marches.map(fromMarchRow),
+            reinforcements: [],
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),

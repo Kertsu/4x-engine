@@ -228,15 +228,7 @@ export function dispatchMarch(
     army: Army,
     times: Pick<March, "startedAt" | "arrivesAt" | "returnsAt">
 ): Colony {
-    requireMarchable(pack, colony, army, times.startedAt);
-
-    const units = { ...colony.units };
-    for (const [unitId, count] of Object.entries(army)) {
-        if ((units[unitId] ?? 0) < count) {
-            throw MarchErrors.INSUFFICIENT_UNITS(`not enough ${unitId}`);
-        }
-        units[unitId] -= count;
-    }
+    const units = reserveMarchUnits(pack, colony, army, times.startedAt);
 
     const march: March = {
         ...destination,
@@ -252,9 +244,10 @@ export function dispatchMarch(
 
 /**
  * Throws `INVALID_COUNT` for an empty army, what requireValidArmy throws, `MARCH_LIMIT_REACHED`
- * when every march slot is out, and `MARCH_SIZE_EXCEEDED` past the `marchSize` grant.
+ * when every march slot is out, `MARCH_SIZE_EXCEEDED` past the `marchSize` grant, and
+ * `INSUFFICIENT_UNITS` when the army isn't at home.
  */
-function requireMarchable(pack: ContentPack, colony: Colony, army: Army, now: Date) {
+export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army, now: Date): Army {
     const counts = Object.values(army);
     if (counts.length === 0) {
         throw CombatErrors.INVALID_COUNT("a march needs at least one unit");
@@ -263,7 +256,10 @@ function requireMarchable(pack: ContentPack, colony: Colony, army: Army, now: Da
     requireValidArmy(pack, army);
 
     const grants = grantsAt(pack, colony, now);
-    const marchesOut = colony.marches.filter((march) => !march.returned).length;
+    const marchesOut =
+        colony.marches.filter((march) => !march.returned).length +
+        colony.reinforcements.filter((row) => row.senderColonyId === colony.id && !row.returned)
+            .length;
     if (marchesOut >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
@@ -272,6 +268,16 @@ function requireMarchable(pack: ContentPack, colony: Colony, army: Army, now: Da
     if (grants.marchSize !== null && size > grants.marchSize) {
         throw MarchErrors.MARCH_SIZE_EXCEEDED(`at most ${grants.marchSize} units in one march`);
     }
+
+    const units = { ...colony.units };
+    for (const [unitId, count] of Object.entries(army)) {
+        if ((units[unitId] ?? 0) < count) {
+            throw MarchErrors.INSUFFICIENT_UNITS(`not enough ${unitId}`);
+        }
+        units[unitId] -= count;
+    }
+
+    return units;
 }
 
 /** The colony's marches without the returned ones that a new march pushes past the limit. */

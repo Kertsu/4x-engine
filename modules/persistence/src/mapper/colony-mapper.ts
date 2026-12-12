@@ -11,6 +11,7 @@ export type AttackRow = typeof schema.colonyAttacks.$inferSelect;
 /** Parts of a colony stored in their own tables. */
 export type ColonyChildren =
     | "marches"
+    | "reinforcements"
     | "reports"
     | "buildQueue"
     | "trainingQueue"
