@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { recallReinforcement, settle, startReinforcement, type ContentPack } from "@4x-engine/core";
@@ -24,15 +27,30 @@ let transactions: PgUnitOfWork;
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
-    pack = loadContentPack(contentPackDir);
-    app = await createApp({
-        databaseUrl,
-        contentPackDir,
-        authSecret: "test",
-        clock,
-        maintenanceToken: "maintenance",
-        pruneMarginMs,
-    });
+    const directory = await mkdtemp(join(tmpdir(), "4x-reinforcements-"));
+    try {
+        await cp(contentPackDir, directory, { recursive: true });
+        const colonyPath = join(directory, "colony.json");
+        const settings = JSON.parse(await readFile(colonyPath, "utf8"));
+        await writeFile(
+            colonyPath,
+            JSON.stringify({
+                ...settings,
+                grants: { marches: 2, marchSize: 5, garrisonCapacity: 6 },
+            })
+        );
+        pack = loadContentPack(directory);
+        app = await createApp({
+            databaseUrl,
+            contentPackDir: directory,
+            authSecret: "test",
+            clock,
+            maintenanceToken: "maintenance",
+            pruneMarginMs,
+        });
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
     database = connect(databaseUrl);
     transactions = new PgUnitOfWork(database.db);
 }, 120_000);
@@ -69,6 +87,57 @@ const prune = () =>
         headers: { authorization: "Bearer maintenance" },
     });
 
+type Player = Awaited<ReturnType<typeof player>>;
+type Deployment = { id: string; arrivesAt: string; returnsAt: string | null };
+
+const send = (sender: Player, hostId: string, units = army) =>
+    app.inject({
+        method: "POST",
+        url: `${sender.url}/reinforcements`,
+        headers: sender.headers,
+        payload: { colonyId: hostId, army: units },
+    });
+const recall = (actor: Player, id: string) =>
+    app.inject({
+        method: "POST",
+        url: `${actor.url}/reinforcements/${id}/recall`,
+        headers: actor.headers,
+    });
+const view = async (owner: Player) =>
+    (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
+
+async function ally(leader: Player, ...members: Player[]) {
+    const created = await app.inject({
+        method: "POST",
+        url: `${leader.url}/alliance`,
+        headers: leader.headers,
+        payload: { name: "allies" },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id: allianceId } = created.json<{ id: string }>();
+    for (const member of members) {
+        await app.inject({
+            method: "POST",
+            url: `${member.url}/alliance/request`,
+            headers: member.headers,
+            payload: { allianceId },
+        });
+        const approved = await app.inject({
+            method: "POST",
+            url: `${leader.url}/alliance/approve`,
+            headers: leader.headers,
+            payload: { colonyId: member.id },
+        });
+        expect(approved.statusCode).toBe(200);
+    }
+}
+
+async function deploy(sender: Player, host: Player): Promise<Deployment> {
+    const response = await send(sender, host.id);
+    expect(response.statusCode).toBe(201);
+    return response.json<{ reinforcing: Deployment[] }>().reinforcing.at(-1)!;
+}
+
 it("keeps a recalled row until the sender has saved its return and the margin has passed", async () => {
     const sender = await player();
     const host = await player();
@@ -104,4 +173,103 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
     expect((await prune()).json()).toMatchObject({ settledColonies: 1, reinforcements: 1 });
     expect((await stored(sender.id)).units).toEqual(troops);
     expect(await transactions.run(({ reinforcements }) => reinforcements.findById(id))).toBeNull();
+});
+
+it("exposes both views and lets only the host or sender recall", async () => {
+    const sender = await player();
+    const host = await player();
+    const outsider = await player();
+    expect((await send(sender, host.id)).json().error).toBe("NOT_ALLIED");
+    expect((await send(sender, sender.id)).json().error).toBe("UNKNOWN_COLONY");
+    expect((await send(sender, randomUUID())).json().error).toBe("UNKNOWN_COLONY");
+    await ally(host, sender);
+
+    const { id, arrivesAt } = await deploy(sender, host);
+    const entry = { id, units: army, status: "travelling", arrivesAt };
+    expect(await view(host)).toMatchObject({ garrison: [{ ...entry, colonyId: sender.id }] });
+    expect(await view(sender)).toMatchObject({
+        units: { "unit-a": 7 },
+        reinforcing: [{ ...entry, colonyId: host.id, returnsAt: null }],
+    });
+    const duplicate = await send(sender, host.id);
+    expect(duplicate.statusCode).toBe(409);
+    expect(duplicate.json().error).toBe("ALREADY_REINFORCING");
+    expect((await recall(outsider, id)).statusCode).toBe(404);
+
+    now = new Date(arrivesAt);
+    expect((await view(host)).garrison[0].status).toBe("stationed");
+    const recalled = await recall(host, id);
+    expect(recalled.statusCode).toBe(200);
+    expect(recalled.json().garrison).toEqual([]);
+    expect((await recall(sender, id)).json().error).toBe("REINFORCEMENT_NOT_RECALLABLE");
+    const senderView = await view(sender);
+    const [{ returnsAt }] = senderView.reinforcing;
+    expect(senderView).toMatchObject({
+        units: { "unit-a": 7 },
+        reinforcing: [{ id, status: "returning" }],
+    });
+    now = new Date(returnsAt);
+    expect(await view(sender)).toMatchObject({ units: troops, reinforcing: [] });
+    expect(await view(sender)).toMatchObject({ units: troops, reinforcing: [] });
+    expect((await stored(sender.id)).units).toEqual({ "unit-a": 7 });
+
+    const next = await deploy(sender, host);
+    const immediate = await recall(sender, next.id);
+    expect(immediate.statusCode).toBe(200);
+    expect(immediate.json()).toMatchObject({ units: troops, reinforcing: [] });
+    expect((await stored(sender.id)).units).toEqual(troops);
+});
+
+it("serializes competing sends for the last garrison capacity", async () => {
+    const host = await player();
+    const first = await player();
+    const second = await player();
+    await ally(host, first, second);
+    const responses = await Promise.all([
+        send(first, host.id, { "unit-a": 4 }),
+        send(second, host.id, { "unit-a": 4 }),
+    ]);
+    expect(
+        responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+    ).toEqual([201, 409]);
+    expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
+        "GARRISON_FULL"
+    );
+    expect((await view(host)).garrison).toHaveLength(1);
+});
+
+it.each(["leave", "kick", "disband"] as const)("recalls both directions on %s", async (change) => {
+    const leader = await player();
+    const departing = await player();
+    const staying = await player();
+    await ally(leader, departing, staying);
+    const inbound = await deploy(departing, leader);
+    const outbound = await deploy(leader, departing);
+    const unaffected = await deploy(staying, leader);
+    now = change === "leave" ? new Date(now.getTime() + 1_000) : new Date(inbound.arrivesAt);
+    const actor = change === "leave" ? departing : leader;
+    const response = await app.inject({
+        method: "POST",
+        url: `${actor.url}/alliance/${change}`,
+        headers: actor.headers,
+        ...(change === "kick" ? { payload: { colonyId: departing.id } } : {}),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(await view(departing)).toMatchObject({
+        garrison: [],
+        reinforcing: [{ id: inbound.id, status: "returning" }],
+    });
+    const leaderView = await view(leader);
+    expect(leaderView.reinforcing).toMatchObject([{ id: outbound.id, status: "returning" }]);
+    if (change === "disband") {
+        expect(leaderView.garrison).toEqual([]);
+        expect((await view(staying)).reinforcing).toMatchObject([
+            { id: unaffected.id, status: "returning" },
+        ]);
+    } else {
+        expect(leaderView.garrison).toMatchObject([{ id: unaffected.id }]);
+    }
+    now = new Date(leaderView.reinforcing[0].returnsAt);
+    expect(await view(leader)).toMatchObject({ units: troops, reinforcing: [] });
+    expect(await view(departing)).toMatchObject({ units: troops, reinforcing: [] });
 });
