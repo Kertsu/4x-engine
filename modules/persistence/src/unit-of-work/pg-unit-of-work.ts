@@ -11,6 +11,7 @@ import { PgColonyRepository } from "../repository/pg-colony-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 
@@ -53,5 +54,6 @@ function repositoriesOf(executor: Executor): Repositories {
         events: new PgEventRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),
+        receipts: new PgReceiptRepository(executor),
     };
 }

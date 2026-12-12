@@ -9,6 +9,7 @@ import type { NodeRepository } from "../gather/node-repository.js";
 import type { MatchRepository } from "../group/match-repository.js";
 import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
@@ -22,6 +23,7 @@ export type Repositories = {
     events: EventRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;
+    receipts: ReceiptRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;

@@ -15,6 +15,7 @@ import {
     recordFact,
     SECONDS_PER_DAY,
     settle,
+    type Receipt,
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -3034,6 +3035,70 @@ describe("groups and matches", () => {
         });
         expect(read.statusCode).toBe(200);
         expect((await admin("POST", `/admin/seasons/${season.id}/close`)).statusCode).toBe(200);
+    });
+});
+
+describe("receipt persistence", () => {
+    it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
+        const { accountId, token } = (
+            await app.inject({ method: "POST", url: "/accounts", payload: { name: "buyer" } })
+        ).json();
+        const { id: colonyId } = (
+            await app.inject({
+                method: "POST",
+                url: "/colonies",
+                headers: { authorization: `Bearer ${token}` },
+            })
+        ).json();
+        const receipt: Receipt = {
+            provider: "fake",
+            transactionId: `repository:${colonyId}`,
+            productId: "starter.pack",
+            status: "granted",
+            accountId,
+            colonyId,
+            grantedAt: clock.now(),
+            amounts: { alpha: 4.5 },
+            items: { "crate-alpha": 1 },
+            eventPoints: [
+                { windowId: "window", personalPoints: 2, group: { id: "group", points: 1 } },
+            ],
+            questProgress: [
+                {
+                    questId: "weekly",
+                    periodStart: new Date("2026-01-05T00:00:00Z"),
+                    points: { 0: 2, 2: 1 },
+                },
+            ],
+        };
+        const { db, close } = connect(databaseUrl);
+        const unitOfWork = new PgUnitOfWork(db);
+        try {
+            await expect(
+                unitOfWork.run(async ({ receipts }) => {
+                    expect(await receipts.insertIfNew(receipt)).toBe(true);
+                    throw new Error("rollback receipt");
+                })
+            ).rejects.toThrow("rollback receipt");
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toBeNull();
+
+            expect(await unitOfWork.run(({ receipts }) => receipts.insertIfNew(receipt))).toBe(
+                true
+            );
+            expect(
+                await unitOfWork.run(({ receipts }) =>
+                    receipts.insertIfNew({ ...receipt, amounts: { alpha: 900 } })
+                )
+            ).toBe(false);
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toEqual(receipt);
+            expect(
+                await unitOfWork.run(({ receipts }) =>
+                    receipts.insertIfNew({ ...receipt, provider: "another" })
+                )
+            ).toBe(true);
+        } finally {
+            await close();
+        }
     });
 });
 

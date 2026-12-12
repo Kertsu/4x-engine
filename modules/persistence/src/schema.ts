@@ -2,9 +2,12 @@ import type {
     AllianceRewardClaims,
     BuildHelp,
     CombatModifier,
+    EventContribution,
     MarchResult,
+    QuestContribution,
     QuestProgress,
     RankedStanding,
+    Receipt,
     ScheduleSlot,
     TierScope,
 } from "@4x-engine/core";
@@ -63,6 +66,30 @@ export const colonies = pgTable(
     },
     // One colony per tile; two colonies founded at once on the same tile: one fails, retries.
     (t) => [unique("colonies_position_key").on(t.x, t.y)]
+);
+
+export const receipts = pgTable(
+    "receipts",
+    {
+        provider: text("provider").notNull(),
+        transactionId: text("transaction_id").notNull(),
+        status: text("status").$type<Receipt["status"]>().notNull(),
+        productId: text("product_id").notNull(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id),
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
+        amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
+        items: jsonb("items").$type<Receipt["items"]>().notNull(),
+        eventPoints: jsonb("event_points").$type<EventContribution[]>().notNull(),
+        questProgress: jsonb("quest_progress")
+            .$type<(Omit<QuestContribution, "periodStart"> & { periodStart: string })[]>()
+            .notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
 );
 
 /**
