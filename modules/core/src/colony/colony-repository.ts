@@ -36,12 +36,12 @@ export type ColonyRepository = {
     /**
      * Colonies whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement whose return is due but unsaved.
+     * reinforcement return or transfer landing that hasn't been saved.
      */
     staleIds(before: Date): Promise<string[]>;
     /**
-     * Colonies last settled before `before` that have a march out or a queue job started before
-     * it: work that may still land before `before` and score in a window ending then.
+     * Colonies with unsaved work that may score in a window ending at `before`: marches or jobs
+     * started before then, or outgoing transfers landing before then.
      */
     unsettledIds(before: Date): Promise<string[]>;
     /** Deletes expired quest periods at or before `before` whose colony has saved past the reset. */

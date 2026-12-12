@@ -28,6 +28,7 @@ import {
 import type { ReinforcementDefence } from "../reinforcement/reinforcement.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
+import type { Transfer } from "../transfer/transfer.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
 import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
@@ -36,6 +37,7 @@ import {
     reinforcementReturns,
     withResolvedDefences,
 } from "./reinforcement-returns.js";
+import { transferCompletions } from "./transfer-completions.js";
 
 /** What a settle needs from outside the colony; see settle. */
 export type SettleInputs = {
@@ -45,6 +47,8 @@ export type SettleInputs = {
     rallies?: RallyReplays;
     /** What this colony's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, ReinforcementDefence[]>;
+    /** Shipments sent or received by this colony; each side settles on its own timeline. */
+    transfers?: Transfer[];
     /** Results of this colony's marches on other colonies, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
@@ -162,6 +166,7 @@ function dueCompletions(
         ...reinforcementDefences(colony, colony.resourcesAt, now),
         ...reinforcementReturns(pack, colony, now),
         ...attackLandings(pack, colony, now, inputs),
+        ...transferCompletions(pack, colony, now, inputs.transfers ?? []),
         ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
     ];
 

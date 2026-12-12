@@ -31,4 +31,4 @@ At `arrivesAt`, the receiver gains the post-tax cargo even if either colony left
 
 The sender gets a `transfer.sent` report and the receiver a `transfer.received` report, both dated `arrivesAt` with `{ transferId, fromColonyId, toColonyId, delivered }`. `delivered` is the post-tax cargo before storage caps or debt. Each positive delivered amount records a `resource.transferred` fact for the sender, at `arrivesAt`, for [events](events.md#facts) and [quests](quests.md).
 
-Nothing ticks. The core exposes separate landing operations so the caller can apply each side once as that colony settles through `arrivesAt`. Persistence and routes are not part of this slice.
+Nothing ticks. Each colony applies its side independently as it settles through `arrivesAt`. At the same instant, transfers land after jobs, march returns and attacks, before event deliveries. Saving a colony commits its resources, reports and scores with its settlement time, so later settlements never apply those shipments again. Maintenance settles overdue sides and prunes shipments only after both sides have saved their landing and the pruning margin has passed.
