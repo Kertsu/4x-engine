@@ -11,6 +11,7 @@ import {
     resolveCombat,
     settle,
     startMarch,
+    startUpgrade,
     marchPhase,
     placeColony,
     recallMarch,
@@ -128,6 +129,53 @@ const marchWith = (p: typeof pack, c: Colony, army: Record<string, number>) =>
     startMarch(p, c, { id: `m${++nextId}`, spawnId: "spawn-1" }, army, t0);
 
 describe("marches", () => {
+    it("fights with only the building level active when the march was sent", () => {
+        const combatPack = parseContentPack({
+            ...files,
+            buildings: [
+                ...files.buildings,
+                {
+                    id: "armory",
+                    startingLevel: 1,
+                    levels: [
+                        {
+                            buildSeconds: 0,
+                            modifiers: [
+                                { stat: "atk", percent: 200, class: "class-a", when: "attacking" },
+                            ],
+                        },
+                        {
+                            buildSeconds: 30,
+                            modifiers: [{ stat: "atk", percent: 200, when: "defending" }],
+                        },
+                    ],
+                },
+            ],
+        });
+        const army = { "unit-a": 2 };
+        const colony = {
+            ...foundColony(combatPack, { id: "c1", accountId: "a1" }, t0),
+            position: home0,
+            units: army,
+        };
+        const upgrading = startUpgrade(combatPack, colony, "armory", t0);
+
+        const sentBefore = marchWith(combatPack, upgrading, army);
+        const landed = settle(combatPack, sentBefore, at(60));
+        expect(landed.buildings.armory).toBe(2);
+        expect(foughtResult(landed.marches[0].result).winner).toBe("attacker");
+
+        const sentAfter = startMarch(
+            combatPack,
+            upgrading,
+            { id: "after-upgrade", spawnId: "spawn-1" },
+            army,
+            at(30)
+        );
+        const foughtAfter = settle(combatPack, sentAfter, at(90));
+        expect(foughtResult(foughtAfter.marches[0].result).winner).toBe("draw");
+    });
+
     it("takes units out, fights on arrival and brings survivors and the reward home", () => {
         const sent = march(withUnits({ "unit-a": 7 }), 1, { "unit-a": 5 }, t0);
         expect(sent.units["unit-a"]).toBe(2);

@@ -16,7 +16,7 @@ On a win, plunder uses the combined carrying capacity of all surviving attackers
 
 ## What is snapshotted and what is read at the fight
 
-The attacker's side is fixed when the march is sent: its army, its modifiers (research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at the moment of landing: the garrison (ticked formations, units at home), its research levels, role and perks active then, and its resources and `protected` amounts. Combat modifiers apply by their `when`, so a defender's `defending` and `always` modifiers count and its `attacking` ones don't. A research finishing or a perk used after the attack was sent still counts if it happens before the landing; anything after the landing doesn't.
+The attacker's side is fixed when the march is sent: its army, its modifiers (buildings, research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at landing: the garrison (ticked formations, units at home), its building and research levels, role and active perks, and its resources and `protected` amounts. The host uses its `defending`, `always` and `garrisoning` modifiers, even when it defends alone. Builds and research that finish by landing count on defense, even if they were still under way at dispatch.
 
 ## Reports
 
