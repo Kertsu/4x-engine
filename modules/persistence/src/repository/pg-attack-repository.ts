@@ -1,5 +1,5 @@
-import type { AttackRepository, IncomingAttack, MarchResult } from "@4x-engine/core";
-import { and, eq, isNotNull, isNull, lt, min, notExists } from "drizzle-orm";
+import type { AttackRepository, AttackResult, IncomingAttack } from "@4x-engine/core";
+import { and, eq, inArray, isNotNull, isNull, lt, min, notExists } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -13,9 +13,13 @@ export class PgAttackRepository implements AttackRepository {
             defenderColonyId,
             attackerColonyId: attack.attackerColonyId,
             arrivesAt: attack.arrivesAt,
-            army: attack.army,
-            modifiers: attack.modifiers,
-            loadPercent: attack.loadPercent,
+            ...("rallyId" in attack
+                ? { rallyId: attack.rallyId }
+                : {
+                      army: attack.army,
+                      modifiers: attack.modifiers,
+                      loadPercent: attack.loadPercent,
+                  }),
         });
     }
 
@@ -24,11 +28,16 @@ export class PgAttackRepository implements AttackRepository {
     }
 
     async prune(before: Date): Promise<number> {
-        const attacks = schema.colonyAttacks;
+        const { colonyAttacks: attacks, marches, rallyJoins, rallies } = schema;
         const attackerMarchWithoutResult = this.db
-            .select({ id: schema.marches.id })
-            .from(schema.marches)
-            .where(and(eq(schema.marches.id, attacks.marchId), isNull(schema.marches.result)));
+            .select({ id: marches.id })
+            .from(marches)
+            .where(and(eq(marches.id, attacks.marchId), isNull(marches.result)));
+        const joinWithoutResult = this.db
+            .select({ id: marches.id })
+            .from(rallyJoins)
+            .innerJoin(marches, eq(marches.id, rallyJoins.marchId))
+            .where(and(eq(rallyJoins.rallyId, attacks.rallyId), isNull(marches.result)));
 
         const removed = await this.db
             .delete(attacks)
@@ -36,19 +45,25 @@ export class PgAttackRepository implements AttackRepository {
                 and(
                     isNotNull(attacks.result),
                     lt(attacks.arrivesAt, before),
-                    notExists(attackerMarchWithoutResult)
+                    notExists(attackerMarchWithoutResult),
+                    notExists(joinWithoutResult)
                 )
             )
-            .returning({ marchId: attacks.marchId });
+            .returning({ rallyId: attacks.rallyId });
+
+        const rallyIds = removed.flatMap(({ rallyId }) => rallyId ?? []);
+        if (rallyIds.length > 0) {
+            await this.db.delete(rallies).where(inArray(rallies.id, rallyIds));
+        }
 
         return removed.length;
     }
 
-    async result(marchId: string): Promise<MarchResult | null> {
+    async result(attackId: string): Promise<AttackResult | null> {
         const [row] = await this.db
             .select({ result: schema.colonyAttacks.result })
             .from(schema.colonyAttacks)
-            .where(eq(schema.colonyAttacks.marchId, marchId));
+            .where(eq(schema.colonyAttacks.marchId, attackId));
 
         return row?.result ?? null;
     }

@@ -19,7 +19,12 @@ import type { SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import { arrivalOf, type March } from "../march/march.js";
 import { dueQuestResets } from "../quest/quest-delivery.js";
-import { rallyTurnaround, type RallyReplays } from "../rally/rally.js";
+import {
+    getRallyReplay,
+    rallyStatusAt,
+    rallyTurnaround,
+    type RallyReplays,
+} from "../rally/rally.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
@@ -30,8 +35,8 @@ import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./mar
 export type SettleInputs = {
     /** Other colonies' arrivals at the spawns this colony's marches target, up to `now`. */
     spawnArrivals?: SpawnReplayArrival[];
-    /** Deployments and membership history for the shared spawn timeline and this colony's rallies. */
-    spawnRallies?: RallyReplays;
+    /** Deployments and membership history for the spawn timeline and incoming or outgoing rallies. */
+    rallies?: RallyReplays;
     /** Results of this colony's marches on other colonies, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
@@ -51,7 +56,7 @@ export type SettleInputs = {
  * `spawnArrivals` are other colonies' arrivals at the spawns this colony's marches target, up to
  * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
  * results; the colony's own ordinary marches are always included. Rally arrivals must be
- * supplied with their deployments and membership history in `spawnRallies`.
+ * supplied with their deployments and membership history in `rallies`.
  *
  * `attackResults` holds the results of this colony's marches on other colonies, by march id: they
  * depend on the target's state, so the caller works them out (see settleWith). A march on a
@@ -104,7 +109,25 @@ export function settle(
         settled = { ...settled, perks: activePerks(settled, now) };
     }
 
-    return settled;
+    const { rallies } = inputs;
+    if (!rallies || !settled.incoming.some((attack) => "rallyId" in attack && !attack.result)) {
+        return settled;
+    }
+    return {
+        ...settled,
+        incoming: settled.incoming.map((attack) =>
+            "rallyId" in attack && !attack.result
+                ? {
+                      ...attack,
+                      rallyStatus: rallyStatusAt(
+                          getRallyReplay(rallies, attack.rallyId),
+                          rallies.memberships,
+                          now
+                      ),
+                  }
+                : attack
+        ),
+    };
 }
 
 /** Every change due by `now`, in time order. */
@@ -118,7 +141,7 @@ function dueCompletions(
         ...dueQuestResets(pack, colony.resourcesAt, now),
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
-        ...attackLandings(pack, colony, now, inputs.allied ?? sameColony),
+        ...attackLandings(pack, colony, now, inputs),
         ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
     ];
 
@@ -220,7 +243,7 @@ function marchCompletions(
 ): Completion[] {
     const {
         spawnArrivals = [],
-        spawnRallies,
+        rallies,
         attackResults = new Map(),
         nodeArrivals,
         allied = sameColony,
@@ -239,9 +262,13 @@ function marchCompletions(
 
     for (const march of colony.marches) {
         if (march.rally && !march.result) {
-            if (spawnRallies) {
+            if (rallies) {
                 due.push(
-                    ...rallyCompletions(pack, march.rally.id, march, now, spawnRows, spawnRallies)
+                    ...rallyCompletions(pack, march, now, {
+                        spawnRows,
+                        rallies,
+                        attackResult: attackResults.get(march.id),
+                    })
                 );
             }
             continue;
@@ -259,8 +286,7 @@ function marchCompletions(
             if (march.spawnId !== null) {
                 due.push({
                     at: march.arrivesAt,
-                    apply: (current) =>
-                        marchArrives(pack, current, march.id, spawnRows, spawnRallies),
+                    apply: (current) => marchArrives(pack, current, march.id, spawnRows, rallies),
                 });
             } else if (attackResults.has(march.id)) {
                 const result = attackResults.get(march.id)!;
@@ -284,18 +310,14 @@ function marchCompletions(
 
 function rallyCompletions(
     pack: ContentPack,
-    rallyId: string,
     march: March,
     now: Date,
-    spawnRows: SpawnReplayArrival[],
-    rallies: RallyReplays
+    inputs: { spawnRows: SpawnReplayArrival[]; rallies: RallyReplays; attackResult?: MarchResult }
 ): Completion[] {
-    const rally = rallies.byId.get(rallyId);
-    if (!rally) {
-        throw new Error(`missing rally ${rallyId} for march ${march.id}`);
-    }
+    const { spawnRows, rallies, attackResult } = inputs;
+    const rally = getRallyReplay(rallies, march.rally!.id);
     const turn = rallyTurnaround(pack, rally, rallies.memberships, march.id, now);
-    if (!turn && march.arrivesAt > now) {
+    if (!turn && (march.arrivesAt > now || (march.targetColonyId !== null && !attackResult))) {
         return [];
     }
 
@@ -313,7 +335,10 @@ function rallyCompletions(
               }
             : {
                   at: march.arrivesAt,
-                  apply: (current) => marchArrives(pack, current, march.id, spawnRows, rallies),
+                  apply: (current) =>
+                      attackResult
+                          ? attackLanded(pack, current, march.id, attackResult)
+                          : marchArrives(pack, current, march.id, spawnRows, rallies),
               },
     ];
     const returnsAt = turn?.returnsAt ?? march.returnsAt;
@@ -332,14 +357,14 @@ function attackLandings(
     pack: ContentPack,
     colony: Colony,
     now: Date,
-    allied: Allied
+    { allied = sameColony, rallies }: SettleInputs
 ): Completion[] {
     return colony.incoming
         .filter((attack) => !attack.result && attack.arrivesAt <= now)
         .toSorted(compareArrivals)
         .map((attack) => ({
             at: attack.arrivesAt,
-            apply: (current) => attackLands(pack, current, attack.marchId, allied),
+            apply: (current) => attackLands(pack, current, attack.marchId, allied, rallies),
         }));
 }
 

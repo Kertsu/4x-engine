@@ -6,13 +6,21 @@ A march can target another colony instead of a spawn: `POST /colonies/:id/marche
 
 At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
 
+## Colony rallies
+
+A [rally](rallies.md) can target a colony. Starting uses the same ally and shield checks as a solo attack. Starting or joining a colony rally ends the sender's shield perks. The target cannot join its own attack. At arrival the leader and target are checked again for alliance and the target for a shield; an invalid landing is `no-target` for all participants.
+
+The defender sees one incoming rally from start, with a live gathering roster and a fixed launch roster; a cancellation or recall removes it from view. Army sizes are hidden. A rally that lands files one `colony.attacked` report with the participant colony ids. A cancelled rally files no defender report.
+
+On a win, plunder uses the combined carrying capacity of all surviving attackers, using each owner's snapshotted role load bonus. For each resource, divide the amount taken by the owners' shares of capacity and round down, giving the remainder to the leader. Each participant gets their own result and loot in `march.fought` when they return, and their own storage and hospital caps apply.
+
 ## What is snapshotted and what is read at the fight
 
 The attacker's side is fixed when the march is sent: its army, its modifiers (research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at the moment of landing: the garrison (ticked formations, units at home), its research levels, role and perks active then, and its resources and `protected` amounts. Combat modifiers apply by their `when`, so a defender's `defending` and `always` modifiers count and its `attacking` ones don't. A research finishing or a perk used after the attack was sent still counts if it happens before the landing; anything after the landing doesn't.
 
 ## Reports
 
-The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. The attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. The fight result is the same on both sides, with the loot also in `result.loot`.
+The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. A rally adds `rallyId` and `participantColonyIds`. Each attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. For solo attacks the fight result is the same on both sides, with the loot also in `result.loot`.
 
 ## Lazy, deterministic resolution
 
@@ -26,4 +34,4 @@ The attacker's march result is the defender's state at the landing, so settling 
 
 A colony whose `shield` grant is above 0 can't be attacked: sending to it fails with `TARGET_SHIELDED` (409). A shield normally comes from a perk (`"grants": { "shield": 1 }`), so it lasts the perk's `seconds`, but any grant source works. Marches already on their way are judged when they land: if the defender is shielded at `arrivesAt`, even by a shield used after the march was sent, the attack gets `{ "outcome": "no-target" }`, nothing is fought or taken, every unit comes home, and the defender still gets a `colony.attacked` report with that result and `lost: {}`. A shield that has ended by the landing doesn't count. Sending an attack ends the sender's own shield perks at once, so a shield can't cover a colony that is attacking; shields from other sources (a building, research or role) stay.
 
-A recall before arrival deletes the attack row in the same transaction, exactly as it does a spawn arrival: the attack never lands. A send writes its attack row more than a second before it can land (travel is at least 1 s), so a save of the defender can't pass the landing without seeing it. Attack rows are pruned once both sides have saved past them (see [Pruning arrival rows](pruning.md)).
+A solo recall before arrival deletes the attack row in the same transaction. A rally recall is replayed from the rally row instead. Attack rows are pruned once all sides have saved past them (see [Pruning arrival rows](pruning.md)).

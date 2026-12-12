@@ -102,7 +102,7 @@ export class PgRallyRepository implements RallyRepository {
         const joinsByRally = new Map<string, RallyDeployment[]>();
         for (const { rallyId, deployment, ...join } of joins) {
             const group = joinsByRally.get(rallyId) ?? [];
-            group.push({ ...deployment, ...join });
+            group.push({ ...deployment, ...join, loadPercent: deployment.loadPercent ?? 0 });
             joinsByRally.set(rallyId, group);
         }
 
@@ -111,6 +111,7 @@ export class PgRallyRepository implements RallyRepository {
             id,
             leader: {
                 ...leader,
+                loadPercent: leader.loadPercent ?? 0,
                 colonyId: leaderColonyId,
                 marchId: id,
                 startedAt,
@@ -122,6 +123,6 @@ export class PgRallyRepository implements RallyRepository {
     }
 }
 
-function snapshotOf({ army, origin, modifiers }: RallyDeployment) {
-    return { army, origin, modifiers };
+function snapshotOf({ army, origin, modifiers, loadPercent }: RallyDeployment) {
+    return { army, origin, modifiers, loadPercent };
 }
