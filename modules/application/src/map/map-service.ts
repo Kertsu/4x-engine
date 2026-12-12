@@ -1,5 +1,6 @@
 import {
     alliesAt,
+    rallyReplaysFor,
     replayNode,
     replaySpawn,
     type Clock,
@@ -23,11 +24,13 @@ export class MapService {
             const now = this.clock.now();
             const spawnArrivals = await repositories.spawns.arrivals(now);
             const nodeArrivals = await repositories.nodes.arrivals(now);
-            const allied = await alliesAt(settleSourcesOf(repositories), nodeArrivals);
+            const sources = settleSourcesOf(repositories);
+            const allied = await alliesAt(sources, nodeArrivals);
+            const rallies = await rallyReplaysFor(sources, spawnArrivals);
             const { width, height, colonySize, spawns, nodes } = this.pack.map;
 
             const spawnViews = spawns.map((spawn): SpawnView => {
-                const state = replaySpawn(this.pack, spawn.id, spawnArrivals, now);
+                const state = replaySpawn(this.pack, spawn.id, spawnArrivals, now, rallies);
 
                 return {
                     id: spawn.id,

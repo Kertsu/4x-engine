@@ -150,6 +150,7 @@ export * from "./march/march-commands.js";
 export * from "./rally/rally.js";
 export * from "./rally/rally-commands.js";
 export * from "./rally/rally-errors.js";
+export * from "./rally/rally-repository.js";
 
 export * from "./gather/node.js";
 export * from "./gather/node-repository.js";
