@@ -9,9 +9,12 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { GatherErrors, type NodeArrival } from "../gather/node.js";
 import { isShieldPerk } from "../item/perk.js";
+import { levelOf } from "../map/spawn.js";
 import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
+import { RallyErrors } from "../rally/rally-errors.js";
 import { roleEffectPercent, roleLoadPercent } from "../role/role.js";
 import { settle } from "../settle/settle.js";
+import { total } from "../shared/amounts.js";
 import { CommonErrors } from "../shared/domain-error.js";
 import { addMilliseconds, MS_PER_SECOND } from "../shared/time.js";
 import {
@@ -33,7 +36,8 @@ const LEGS_PER_ROUND_TRIP = 2;
  * `marchSize` grant, if any source sets it. Units leave the colony now; the fight
  * is resolved on arrival.
  *
- * Throws `UNKNOWN_SPAWN` for a spawn the map doesn't have, and what launch throws.
+ * Throws `UNKNOWN_SPAWN` for a spawn the map doesn't have, `RALLY_REQUIRED` for a
+ * rally-only encounter, and what dispatchMarch throws.
  */
 export function startMarch(
     pack: ContentPack,
@@ -42,12 +46,21 @@ export function startMarch(
     army: Army,
     now: Date
 ): Colony {
+    const { spawn, destination } = spawnDestination(pack, march);
+    if (levelOf(pack, spawn)?.rallyOnly) {
+        throw RallyErrors.RALLY_REQUIRED();
+    }
+    return launch(pack, colony, destination, army, now);
+}
+
+/** Finds the spawn and describes the march to it. Throws `UNKNOWN_SPAWN` if absent. */
+export function spawnDestination(pack: ContentPack, march: { id: string; spawnId: string }) {
     const spawn = pack.map.spawns.find((candidate) => candidate.id === march.spawnId);
     if (!spawn) {
         throw MarchErrors.UNKNOWN_SPAWN(`unknown spawn "${march.spawnId}"`);
     }
 
-    const destination: MarchDestination = {
+    const destination = {
         id: march.id,
         spawnId: march.spawnId,
         encounterId: spawn.encounterId,
@@ -56,9 +69,9 @@ export function startMarch(
         nodeId: null,
         gather: null,
         target: { x: spawn.x, y: spawn.y },
-    };
+    } satisfies MarchDestination;
 
-    return launch(pack, colony, destination, army, now);
+    return { spawn, destination };
 }
 
 /**
@@ -173,10 +186,29 @@ function launch(
     aim: Tile = destination.target
 ): Colony {
     const settled = settle(pack, colony, now);
+    const legMs = travelSeconds(pack, colonyCentre(pack, settled.position), aim) * MS_PER_SECOND;
+    return dispatchMarch(pack, settled, destination, army, {
+        startedAt: now,
+        arrivesAt: addMilliseconds(now, legMs),
+        returnsAt: addMilliseconds(now, LEGS_PER_ROUND_TRIP * legMs),
+    });
+}
 
-    requireMarchable(pack, settled, army, now);
+/**
+ * Reserves the troops and slot on an already settled colony and snapshots its modifiers.
+ * Throws `INVALID_COUNT`, `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED`,
+ * `INSUFFICIENT_UNITS`, or what requireValidArmy throws.
+ */
+export function dispatchMarch(
+    pack: ContentPack,
+    colony: Colony,
+    destination: MarchDestination,
+    army: Army,
+    times: Pick<March, "startedAt" | "arrivesAt" | "returnsAt">
+): Colony {
+    requireMarchable(pack, colony, army, times.startedAt);
 
-    const units = { ...settled.units };
+    const units = { ...colony.units };
     for (const [unitId, count] of Object.entries(army)) {
         if ((units[unitId] ?? 0) < count) {
             throw MarchErrors.INSUFFICIENT_UNITS(`not enough ${unitId}`);
@@ -184,19 +216,16 @@ function launch(
         units[unitId] -= count;
     }
 
-    const legMs = travelSeconds(pack, colonyCentre(pack, settled.position), aim) * MS_PER_SECOND;
     const march: March = {
         ...destination,
+        ...times,
         army: { ...army },
-        modifiers: colonyModifiers(pack, settled, now),
-        startedAt: now,
-        arrivesAt: addMilliseconds(now, legMs),
-        returnsAt: addMilliseconds(now, LEGS_PER_ROUND_TRIP * legMs),
+        modifiers: colonyModifiers(pack, colony, times.startedAt),
         result: null,
         returned: false,
     };
 
-    return { ...settled, units, marches: [...keptMarches(settled.marches), march] };
+    return { ...colony, units, marches: [...keptMarches(colony.marches), march] };
 }
 
 /**
@@ -217,7 +246,7 @@ function requireMarchable(pack: ContentPack, colony: Colony, army: Army, now: Da
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
 
-    const size = counts.reduce((sum, count) => sum + count, 0);
+    const size = total(army);
     if (grants.marchSize !== null && size > grants.marchSize) {
         throw MarchErrors.MARCH_SIZE_EXCEEDED(`at most ${grants.marchSize} units in one march`);
     }
@@ -262,6 +291,10 @@ export function recallMarch(
     const march = settled.marches.find((candidate) => candidate.id === marchId);
     if (!march) {
         throw CommonErrors.NOT_FOUND("march not found");
+    }
+
+    if (march.rally) {
+        throw MarchErrors.MARCH_NOT_RECALLABLE("use the rally recall command");
     }
 
     if (isGathering(march, now)) {

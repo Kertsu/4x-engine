@@ -26,6 +26,7 @@ Each file covers one topic, so read only the one you need.
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | Combat                                                 | [docs/content-pack/combat.md](docs/content-pack/combat.md)                                 |
 | Map, encounters and marches                            | [docs/content-pack/map-encounters-marches.md](docs/content-pack/map-encounters-marches.md) |
+| Rallies                                                | [docs/content-pack/rallies.md](docs/content-pack/rallies.md)                               |
 | Attacking colonies                                     | [docs/content-pack/attacking-colonies.md](docs/content-pack/attacking-colonies.md)         |
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |

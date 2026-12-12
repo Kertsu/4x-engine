@@ -14,6 +14,8 @@ Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance liv
 
 ## Rally combat
 
+See [Rallies](rallies.md) for the spawn march lifecycle.
+
 For a rally, pass `{ leaderColonyId, participants }` instead of the attacker's army. `participants` is keyed by colony id, with `{ army, modifiers? }` for each owner. The leader must be present (`RALLY_LEADER_MISSING`); it may be the only participant. Pass the defender's modifiers in the fourth argument as usual.
 
 Each `(colonyId, unitId)` fights as its own stack, even if several colonies send the same unit. Speed, damage split and class multipliers use those separate stacks. A stack uses its owner's snapshotted `attacking` and `always` modifiers plus the leader's snapshotted `rallying` modifiers. Class filters still apply. Joiners' `rallying` modifiers never apply; the defender never receives a `rallying` bonus.
