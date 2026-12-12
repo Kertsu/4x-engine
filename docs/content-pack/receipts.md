@@ -23,9 +23,28 @@ Send `POST /colonies/:id/receipts` with `{ provider, receipt }` and the player's
 
 The server saves the colony and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant rejects a later submission with `RECEIPT_VOIDED`. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
 
+## Google Play
+
+Configure the [Google Play provider](../getting-started.md#setup). Sell consumable one-time products with multi-quantity purchases disabled. The engine grants one reward per Play `orderId` and rejects purchases without an order ID.
+
+1. When launching Play Billing, pass the signed-in player's exact engine `accountId` to `setObfuscatedAccountId`. The server checks the `obfuscatedExternalAccountId` on the purchase; an absent or different account is rejected.
+2. When Play reports `PURCHASED`, submit the product ID and purchase token with the player's bearer token:
+
+    ```json
+    {
+        "provider": "google-play",
+        "receipt": { "productId": "starter.pack", "purchaseToken": "<Play purchase token>" }
+    }
+    ```
+
+3. Call Play Billing's `consumeAsync` with the token only after an HTTP 200 from the engine. The server only reads Play purchases; it never consumes or acknowledges them.
+4. On launch, use `queryPurchasesAsync` for one-time products and resend purchased, unconsumed tokens before consuming them. Wait for purchases still in Play's `PENDING` state to become `PURCHASED`.
+
 ## Refunds
 
 Maintenance polls each enabled provider's `listVoided(since)` before finalising event windows. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A failed poll or refund does not advance that provider's cursor. Voids are idempotent, including when several passes run at once. There are no webhooks.
+
+Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 
 Reconciliation marks the receipt `voided` and recovers its saved credits, not the product's current reward. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
 
@@ -42,4 +61,4 @@ With `RECEIPTS_FAKE=1`, a local client can send:
 }
 ```
 
-Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. The fake provider trusts this payload and is for development and tests only. A test can pass a `FakeReceiptProvider` instance to `createApp`, call `provider.void(transactionId, voidedAt)`, and run maintenance. Its staged voids are in memory; the ledger and cursor persist. No real store adapter is included yet.
+Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. The fake provider trusts this payload and is for development and tests only. A test can pass a `FakeReceiptProvider` instance to `createApp`, call `provider.void(transactionId, voidedAt)`, and run maintenance. Its staged voids are in memory; the ledger and cursor persist.

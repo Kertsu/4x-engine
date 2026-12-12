@@ -30,6 +30,9 @@ function durationEnv(name: string, msPerUnit: number): number | undefined {
 
 /** The server's configuration from its environment variables (see docs/getting-started.md). */
 export function appConfigFromEnvironment(): AppConfig {
+    const packageName = process.env.GOOGLE_PLAY_PACKAGE_NAME;
+    const serviceAccountKeyPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY;
+
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
         contentPackDir: requireEnv("CONTENT_PACK"),
@@ -38,6 +41,10 @@ export function appConfigFromEnvironment(): AppConfig {
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
         receiptsFake: process.env.RECEIPTS_FAKE === "1",
+        googlePlay:
+            packageName && serviceAccountKeyPath
+                ? { packageName, serviceAccountKeyPath }
+                : undefined,
         pruneIntervalMs: durationEnv("PRUNE_INTERVAL_MINUTES", MS_PER_MINUTE),
         pruneMarginMs: durationEnv("PRUNE_MARGIN_HOURS", MS_PER_HOUR),
     };
