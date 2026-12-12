@@ -31,6 +31,8 @@ Optional `quests.json` defines per-colony quests. Without it there are no quests
 - Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of building or research level requirements instead.
 - Each step grants a `reward` with resources and/or items. `activity` is a nonnegative integer and defaults to 0.
 
+A count step can use `resource.transferred` to score the sender when a [transfer](transfers.md) lands, optionally filtering by `resourceId` or counting by the post-tax `amount`.
+
 ## Progress and claims
 
 Steps have zero-based indexes and independent goals. Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. A reach goal checks the colony's current building and research levels when read or claimed, including levels reached before the quest unlocked.
