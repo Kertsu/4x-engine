@@ -3,26 +3,40 @@ import type {
     Reinforcement,
     ReinforcementRepository,
 } from "@4x-engine/core";
-import { and, eq, inArray, isNull, lt, not, or } from "drizzle-orm";
+import { and, eq, exists, gt, gte, inArray, isNull, lt, not, or } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { fromReinforcementRow } from "../mapper/reinforcement-mapper.js";
-import { type colonies, reinforcements } from "../schema.js";
+import { fromReinforcementRow, toStoredDefences } from "../mapper/reinforcement-mapper.js";
+import { colonies, reinforcements } from "../schema.js";
 
-export function reinforcementsForColony(colonyId: string | typeof colonies.id) {
+/**
+ * The rows a colony's settle needs: its own until it has saved their return, and those it hosts
+ * until it has saved past their end (a recall or a wipe-out), since it may still replay landings
+ * before that.
+ */
+export function reinforcementsForColony(
+    colonyId: string | typeof colonies.id,
+    resourcesAt: Date | typeof colonies.resourcesAt
+) {
     return or(
         and(eq(reinforcements.senderColonyId, colonyId), not(reinforcements.returned)),
-        and(eq(reinforcements.hostColonyId, colonyId), isNull(reinforcements.recalledAt))
+        and(
+            eq(reinforcements.hostColonyId, colonyId),
+            or(isNull(reinforcements.recalledAt), gt(reinforcements.recalledAt, resourcesAt))
+        )
     );
 }
 
 export class PgReinforcementRepository implements ReinforcementRepository {
     constructor(private readonly db: Executor) {}
 
-    async insert({ recall, ...row }: Reinforcement): Promise<void> {
-        await this.db
-            .insert(reinforcements)
-            .values({ ...row, recalledAt: recall?.at, returnsAt: recall?.returnsAt });
+    async insert({ recall, defences, ...row }: Reinforcement): Promise<void> {
+        await this.db.insert(reinforcements).values({
+            ...row,
+            recalledAt: recall?.at,
+            returnsAt: recall?.returnsAt,
+            defences: toStoredDefences(defences),
+        });
     }
 
     async findById(id: string): Promise<Reinforcement | null> {
@@ -57,10 +71,26 @@ export class PgReinforcementRepository implements ReinforcementRepository {
             .where(and(eq(reinforcements.id, id), isNull(reinforcements.recalledAt)));
     }
 
+    /** Rows home before `before` whose sender saved the return and whose host saved past it. */
     async prune(before: Date): Promise<number> {
+        const hostSaved = this.db
+            .select({ id: colonies.id })
+            .from(colonies)
+            .where(
+                and(
+                    eq(colonies.id, reinforcements.hostColonyId),
+                    gte(colonies.resourcesAt, reinforcements.recalledAt)
+                )
+            );
         const removed = await this.db
             .delete(reinforcements)
-            .where(and(reinforcements.returned, lt(reinforcements.returnsAt, before)))
+            .where(
+                and(
+                    reinforcements.returned,
+                    lt(reinforcements.returnsAt, before),
+                    exists(hostSaved)
+                )
+            )
             .returning({ id: reinforcements.id });
         return removed.length;
     }

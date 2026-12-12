@@ -18,7 +18,7 @@ A colony rally and its joins are removed with its single attack row. That row st
 
 ## Reinforcements
 
-A [reinforcement](reinforcements.md) stays while travelling or stationed, however old it is. After recall it goes only once the sender has saved its return and `returnsAt` is older than the margin. If needed, the pass settles and saves the sender first, just as it would for an unresolved march.
+A [reinforcement](reinforcements.md) stays while travelling or stationed, however old it is, and carries its fights at the host. After recall or a wipe-out it goes only once the sender has saved its return, the host has saved past its end (a replay of the host before then still needs it), and `returnsAt` is older than the margin. If needed, the pass settles and saves the sender and the host first, just as it would for an unresolved march.
 
 ## Quest periods
 

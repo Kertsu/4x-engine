@@ -159,7 +159,8 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
     const [row] = (await stored(host.id)).reinforcements;
     const recalled = recallReinforcement(row, row.arrivesAt);
     await transactions.runAlone(({ reinforcements }) => reinforcements.recall(recalled));
-    expect((await stored(host.id)).reinforcements).toEqual([]);
+    // The host keeps loading it until it saves past the recall: it may replay landings before.
+    expect((await stored(host.id)).reinforcements).toEqual([recalled]);
     expect((await stored(sender.id)).reinforcements).toEqual([recalled]);
 
     now = recalled.recall.returnsAt;
@@ -172,6 +173,7 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
     expect(await transactions.runAlone(({ reinforcements }) => reinforcements.prune(now))).toBe(0);
     expect((await prune()).json()).toMatchObject({ settledColonies: 1, reinforcements: 1 });
     expect((await stored(sender.id)).units).toEqual(troops);
+    expect((await stored(host.id)).reinforcements).toEqual([]);
     expect(await transactions.run(({ reinforcements }) => reinforcements.findById(id))).toBeNull();
 });
 
@@ -272,4 +274,66 @@ it.each(["leave", "kick", "disband"] as const)("recalls both directions on %s", 
     now = new Date(leaderView.reinforcing[0].returnsAt);
     expect(await view(leader)).toMatchObject({ units: troops, reinforcing: [] });
     expect(await view(departing)).toMatchObject({ units: troops, reinforcing: [] });
+});
+
+it("defends with allies, reports per ally, and walks a wiped-out deployment home", async () => {
+    const sender = await player();
+    const host = await player();
+    const raider = await player();
+    await ally(host, sender);
+    const deployment = await deploy(sender, host);
+
+    now = new Date(deployment.arrivesAt);
+    const sent = await app.inject({
+        method: "POST",
+        url: `${raider.url}/marches`,
+        headers: raider.headers,
+        payload: { colonyId: host.id, army: { "unit-a": 5 } },
+    });
+    expect(sent.statusCode).toBe(201);
+    const attack = sent.json<{ marches: { id: string; arrivesAt: string }[] }>().marches.at(-1)!;
+
+    // The sender reads the fight by replaying the host, which hasn't saved it yet.
+    now = new Date(attack.arrivesAt);
+    const landedAt = now.getTime();
+    const reports = async (owner: Player) =>
+        (
+            await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
+        ).json<{ reports: { type: string; payload: Record<string, unknown> }[] }>().reports;
+    expect(await reports(sender)).toMatchObject([
+        {
+            type: "garrison.fought",
+            payload: {
+                reinforcementId: deployment.id,
+                hostColonyId: host.id,
+                attackId: attack.id,
+                attackerColonyId: raider.id,
+                winner: "attacker",
+                lost: army,
+            },
+        },
+    ]);
+    expect(await reports(host)).toMatchObject([
+        { type: "colony.attacked", payload: { allyLosses: { [sender.id]: army } } },
+    ]);
+
+    const outbound = (await view(sender)).reinforcing;
+    expect(outbound).toMatchObject([{ id: deployment.id, status: "returning", units: {} }]);
+    expect((await view(host)).garrison).toEqual([]);
+    expect((await recall(sender, deployment.id)).statusCode).toBe(409);
+
+    now = new Date(outbound[0].returnsAt);
+    expect((await view(sender)).units).toEqual({ "unit-a": 7 });
+    expect((await view(sender)).reinforcing).toEqual([]);
+    expect(await reports(sender)).toHaveLength(1);
+    // A wiped-out deployment no longer blocks a new one to the same host.
+    expect((await send(sender, host.id)).statusCode).toBe(201);
+    const deployed = await transactions.run(({ reinforcements }) =>
+        reinforcements.findById(deployment.id)
+    );
+    expect(deployed).toMatchObject({
+        recall: { at: new Date(landedAt) },
+        returned: true,
+        defences: [{ attackId: attack.id, at: new Date(landedAt), lost: army }],
+    });
 });

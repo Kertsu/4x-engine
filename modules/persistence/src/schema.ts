@@ -12,6 +12,7 @@ import type {
     RallyTarget,
     RankedStanding,
     Receipt,
+    ReinforcementDefence,
     ScheduleSlot,
     TierScope,
 } from "@4x-engine/core";
@@ -280,6 +281,9 @@ export const colonyAttacks = pgTable(
     ]
 );
 
+/** A reinforcement's fight at its host, as JSON stores it. */
+export type StoredDefence = Omit<ReinforcementDefence, "at"> & { at: string };
+
 export const reinforcements = pgTable(
     "reinforcements",
     {
@@ -297,11 +301,11 @@ export const reinforcements = pgTable(
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }),
         returned: boolean("returned").notNull().default(false),
+        /** Written by the host's saves; dates as ISO strings. */
+        defences: jsonb("defences").$type<StoredDefence[]>().notNull().default([]),
     },
     (t) => [
-        uniqueIndex("reinforcements_active_pair_idx")
-            .on(t.hostColonyId, t.senderColonyId)
-            .where(sql`${t.recalledAt} is null`),
+        index("reinforcements_host_idx").on(t.hostColonyId),
         index("reinforcements_sender_idx").on(t.senderColonyId),
         index("reinforcements_returns_at_idx")
             .on(t.returnsAt)
