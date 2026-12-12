@@ -12,6 +12,8 @@ export function sumGrants(sources: GrantSource[]): Grants {
         marchSize: null,
         rallySize: null,
         garrisonCapacity: null,
+        transfers: 0,
+        transferLoad: null,
         buildQueues: 0,
         trainingQueues: 0,
         researchQueues: 0,
@@ -20,6 +22,7 @@ export function sumGrants(sources: GrantSource[]): Grants {
 
     for (const source of sources) {
         total.marches += source.marches ?? 0;
+        total.transfers += source.transfers ?? 0;
         total.buildQueues += source.buildQueues ?? 0;
         total.trainingQueues += source.trainingQueues ?? 0;
         total.researchQueues += source.researchQueues ?? 0;
@@ -32,6 +35,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
         }
         if (source.garrisonCapacity !== undefined) {
             total.garrisonCapacity = (total.garrisonCapacity ?? 0) + source.garrisonCapacity;
+        }
+        if (source.transferLoad !== undefined) {
+            total.transferLoad = (total.transferLoad ?? 0) + source.transferLoad;
         }
     }
 

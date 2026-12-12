@@ -46,6 +46,8 @@ export const GrantsSchema = z.strictObject({
     marchSize: z.number().int().nonnegative().optional(),
     rallySize: z.number().int().nonnegative().optional(),
     garrisonCapacity: z.number().int().nonnegative().optional(),
+    transfers: z.number().int().nonnegative().optional(),
+    transferLoad: z.number().int().nonnegative().optional(),
     /** Build jobs that may run at once. */
     buildQueues: z.number().int().nonnegative().optional(),
     /** Training jobs that may run at once in each training building. */
@@ -177,6 +179,8 @@ export const ColonySettingsSchema = z.object({
     /** Base capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
     rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
+    transferTaxPercent: z.number().min(0).max(PERCENT).default(0),
+    transferSpeed: z.number().positive().optional(),
     /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
     heal: z
         .object({
@@ -285,6 +289,8 @@ export const RoleEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("load"), percent: z.number().min(-PERCENT) }),
     /** Speeds up how fast the colony's marches gather at a node. */
     z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
+    z.strictObject({ type: z.literal("transferTax"), percent: z.number() }),
+    z.strictObject({ type: z.literal("transferSpeed"), percent: z.number().min(-PERCENT) }),
 ]);
 
 /**
