@@ -27,7 +27,7 @@ Optional `quests.json` defines per-colony quests. Without it there are no quests
 ```
 
 - The pack-wide `reset` defaults to the example. `offsetSeconds` is an integer from 0 to 86,399 after UTC midnight. `weekStartsOn` is a lowercase weekday name. Each quest chooses `daily`, `weekly`, or `none` (permanent).
-- A quest can specify `requires` (building and research levels) and `after` (another quest id). Quest ids are unique and chains cannot cycle.
+- A quest can specify `requires` (building and research levels) and `after` (the id of a quest with `reset: "none"`). Daily and weekly quests can unlock after a permanent quest. Quest ids are unique and chains cannot cycle.
 - Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of building or research level requirements instead.
 - Each step grants a `reward` with resources and/or items. `activity` is a nonnegative integer and defaults to 0.
 
@@ -35,7 +35,7 @@ Optional `quests.json` defines per-colony quests. Without it there are no quests
 
 Steps have zero-based indexes and independent goals. Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. A reach goal checks the colony's current building and research levels when read or claimed, including levels reached before the quest unlocked.
 
-An unlocked quest's reached steps can be claimed once each, in any order. A chain checks whether all steps of its immediate predecessor have been manually claimed in the predecessor's **current** period. If that predecessor resets, the gate closes again; the successor keeps any progress in its own current period. The final claim's fact can score in the newly unlocked quest.
+An unlocked quest's reached steps can be claimed once each, in any order. An `after` gate opens permanently once all steps of the immediate predecessor have been manually claimed. The final claim's fact can score in the newly unlocked quest.
 
 Daily and weekly periods include their start but not their end. On the next settle, the engine catches up on crossed resets in order. At each reset it credits any reached, unclaimed count steps and any unclaimed reach steps met while unlocked just before the boundary. Work finishing exactly at a reset belongs to the new period. An idle colony can still meet reach goals in each elapsed period. A `none` quest never resets or auto-delivers.
 

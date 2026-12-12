@@ -229,8 +229,13 @@ function validateQuests({ quests }: QuestPack, known: KnownIds, report: ReportIs
     quests.forEach((quest, index) => {
         const path = ["quests", "quests", index];
         trackId(seenIds, quest.id, "quest", path, report);
-        if (quest.after !== undefined && !indexById.has(quest.after)) {
-            report([...path, "after"], `unknown quest "${quest.after}"`);
+        if (quest.after !== undefined) {
+            const predecessorIndex = indexById.get(quest.after);
+            if (predecessorIndex === undefined) {
+                report([...path, "after"], `unknown quest "${quest.after}"`);
+            } else if (quests[predecessorIndex].reset !== "none") {
+                report([...path, "after"], `quest "${quest.after}" must have reset: "none"`);
+            }
         }
         validateRequirements(quest.requires, known, [...path, "requires"], report);
         quest.steps.forEach((step, stepIndex) => {
