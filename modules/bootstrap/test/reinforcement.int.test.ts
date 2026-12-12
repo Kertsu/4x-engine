@@ -152,6 +152,26 @@ it("locks colony sets in ascending order, ignoring missing and repeated ids", as
     await behindColonyLock(database.db, higherId, lock);
 });
 
+it("locks the defender before a higher-id attacker", async () => {
+    const [defender, attacker] = [await player(), await player()].toSorted((left, right) =>
+        left.id.localeCompare(right.id)
+    );
+    const [response] = await behindColonyLock(
+        database.db,
+        defender.id,
+        () => [
+            app.inject({
+                method: "POST",
+                url: `${attacker.url}/marches`,
+                headers: attacker.headers,
+                payload: { colonyId: defender.id, army },
+            }),
+        ],
+        (colonies) => colonies.findByIdForUpdate(attacker.id)
+    );
+    expect(response.statusCode).toBe(201);
+});
+
 it("keeps a recalled row until the sender has saved its return and the margin has passed", async () => {
     const sender = await player();
     const host = await player();
