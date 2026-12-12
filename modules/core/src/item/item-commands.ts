@@ -1,7 +1,7 @@
 import { mapValues } from "es-toolkit";
 
 import type { Colony } from "../colony/colony.js";
-import { addCapped } from "../colony/economy.js";
+import { creditResources } from "../colony/economy.js";
 import { deductItems } from "../colony/inventory.js";
 import { speedUpQueuedJob } from "../colony/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
@@ -69,7 +69,7 @@ export function useItem(
     }
 
     const amounts = mapValues(effect.amounts, (amount) => amount * count);
-    return { ...spent, resources: addCapped(pack, spent, amounts).resources };
+    return creditResources(pack, spent, amounts).colony;
 }
 
 /** Throws `UNKNOWN_ITEM` for an item the pack doesn't have. */

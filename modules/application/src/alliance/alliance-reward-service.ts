@@ -1,5 +1,5 @@
 import {
-    addCapped,
+    creditResources,
     addItems,
     allianceRewardCutoff,
     claimAllianceRewards,
@@ -71,14 +71,14 @@ export class AllianceRewardService {
             }
 
             const settled = await settleColony(this.pack, repositories, colony, now);
-            const { resources, added } = addCapped(this.pack, settled, reward.resources);
+            const credit = creditResources(this.pack, settled, reward.resources);
             const items = addItems(settled.items, reward.items);
-            await repositories.colonies.update({ ...settled, resources, items });
+            await repositories.colonies.update({ ...credit.colony, items });
             for (const { stintId, claims } of reward.changes) {
                 await repositories.alliances.saveRewardClaims(stintId, claims);
             }
 
-            return { resources: added, items: reward.items };
+            return { resources: credit.added, items: reward.items };
         });
     }
 }

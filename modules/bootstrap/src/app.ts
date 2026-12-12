@@ -14,7 +14,10 @@ export type { AppConfig } from "./config/app-config.js";
 export { loadContentPack } from "./content/content-pack-loader.js";
 
 /** Composition root: validates the pack, migrates the database and wires every layer. */
-export async function createApp(config: AppConfig): Promise<FastifyInstance> {
+export async function createApp(
+    config: AppConfig,
+    fakeReceipts = new FakeReceiptProvider()
+): Promise<FastifyInstance> {
     const pack = loadContentPack(config.contentPackDir);
     const { db, close } = connect(config.databaseUrl);
     await runMigrations(db);
@@ -24,9 +27,7 @@ export async function createApp(config: AppConfig): Promise<FastifyInstance> {
         clock: config.clock ?? systemClock,
         unitOfWork: new PgUnitOfWork(db),
         authenticator: new DevAuthenticator(config.authSecret),
-        receiptProviders: config.receiptsFake
-            ? new Map([["fake", new FakeReceiptProvider()]])
-            : undefined,
+        receiptProviders: config.receiptsFake ? new Map([["fake", fakeReceipts]]) : undefined,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
@@ -38,13 +39,7 @@ export async function createApp(config: AppConfig): Promise<FastifyInstance> {
     });
 
     if (config.pruneIntervalMs) {
-        schedulePruning(
-            app,
-            services.maintenance,
-            services.events,
-            config.pruneIntervalMs,
-            pruneMarginMs
-        );
+        schedulePruning(app, services.maintenance, config.pruneIntervalMs, pruneMarginMs);
     }
     app.addHook("onClose", close);
 

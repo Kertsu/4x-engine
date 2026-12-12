@@ -1,12 +1,15 @@
 import type { ContentPack, Reward } from "../content/content-pack.js";
-import type { Amounts } from "../shared/amounts.js";
+import { addAmounts, type Amounts } from "../shared/amounts.js";
 import type { Colony } from "./colony.js";
-import { addCapped } from "./economy.js";
+import { creditResources } from "./economy.js";
 import { addItems } from "./inventory.js";
 
-export type RewardCredit = { colony: Colony; resources: Amounts; items: Record<string, number> };
+export type CreditedReward = { resources: Amounts; debtPaid: Amounts; items: Amounts };
+export type RewardCredit = CreditedReward & { colony: Colony };
+export type CountRewardCredit = CreditedReward & { target: number };
+export type RewardClawback = { colony: Colony; unrecoveredItems: Amounts };
 
-/** Credits `rewards` to the colony: resources up to the storage caps, items in full. */
+/** Credits `rewards` to the colony: resources through the economy, items in full. */
 export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward[]): RewardCredit {
     const resources: Amounts = {};
     let items: Record<string, number> = {};
@@ -17,11 +20,59 @@ export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward
         items = addItems(items, reward.items);
     }
 
-    const capped = addCapped(pack, colony, resources);
+    const credit = creditResources(pack, colony, resources);
 
     return {
-        colony: { ...colony, resources: capped.resources, items: addItems(colony.items, items) },
-        resources: capped.added,
+        colony: { ...credit.colony, items: addItems(colony.items, items) },
+        resources: credit.added,
+        debtPaid: credit.debtPaid,
         items,
     };
+}
+
+/** Recovers what was actually granted, including debt repaid. Missing items create no debt. */
+export function clawBackRewards(colony: Colony, credits: CreditedReward[]): RewardClawback {
+    if (credits.length === 0) {
+        return { colony, unrecoveredItems: {} };
+    }
+
+    const resources = { ...colony.resources };
+    const debt = { ...colony.debt };
+    const resourcesToRecover = credits.reduce<Amounts>(
+        (total, credit) => addAmounts(addAmounts(total, credit.resources), credit.debtPaid),
+        {}
+    );
+    for (const [resourceId, amount] of Object.entries(resourcesToRecover)) {
+        if (amount > 0) {
+            const held = resources[resourceId] ?? 0;
+            const recovered = Math.min(held, amount);
+            if (recovered > 0) {
+                resources[resourceId] = held - recovered;
+            }
+            if (recovered < amount) {
+                debt[resourceId] = (debt[resourceId] ?? 0) + amount - recovered;
+            }
+        }
+    }
+
+    const items = { ...colony.items };
+    const unrecoveredItems: Amounts = {};
+    const itemsToRecover = credits.reduce<Amounts>(
+        (total, credit) => addAmounts(total, credit.items),
+        {}
+    );
+    for (const [itemId, amount] of Object.entries(itemsToRecover)) {
+        const held = items[itemId] ?? 0;
+        const recovered = Math.min(held, amount);
+        if (held === recovered) {
+            delete items[itemId];
+        } else {
+            items[itemId] = held - recovered;
+        }
+        if (recovered < amount) {
+            unrecoveredItems[itemId] = amount - recovered;
+        }
+    }
+
+    return { colony: { ...colony, resources, debt, items }, unrecoveredItems };
 }
