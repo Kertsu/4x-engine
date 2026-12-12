@@ -130,10 +130,19 @@ See [Reinforcements](content-pack/reinforcements.md). `GET /colonies/:id` lists 
 | `POST` | `/colonies/:id/reinforcements`                         | `{ colonyId, army }` sends troops to an ally and returns the colony (201). 400 `UNKNOWN_COLONY` (also for the colony itself); 409 `NOT_ALLIED`, `ALREADY_REINFORCING`, `GARRISON_FULL`, in addition to ordinary troop and march limits. |
 | `POST` | `/colonies/:id/reinforcements/:reinforcementId/recall` | The sender or the host turns the deployment home; returns the caller's colony (200). 404 `NOT_FOUND` for one the colony neither sent nor still hosts; 409 `REINFORCEMENT_NOT_RECALLABLE` once recalled or wiped out.                    |
 
+### Transfers
+
+| Method | Route                     | Request and result                                                                                                                                                                           |
+| ------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/colonies/:id/transfers` | `{ toColonyId, resources }` sends resources to an allied colony and returns `{ id, fromColonyId, toColonyId, sent, delivered, sentAt, arrivesAt }` (201).                                    |
+| `GET`  | `/colonies/:id/transfers` | `{ transfers, next }`: up to 20 incoming and outgoing shipments in flight, newest dispatch first (ties by descending id). Pass `?after=<next>` for the next page; `next` is null at the end. |
+
+Both routes are owner-only (404 `NOT_FOUND` otherwise). Listing does not require a current alliance or transfer grant. Dispatch follows the [transfer rules and errors](content-pack/transfers.md#dispatch); an unknown receiver also returns 409 `NOT_SAME_ALLIANCE`. `delivered` is after dispatch tax and before any overflow; timestamps are ISO 8601.
+
 Send `Authorization: Bearer <token>` on every colony route and on `/map` and `/events`. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.
 
 `POST /colonies/:id/receipts` returns the original credits and `status: "voided"` on a verified replay after a refund. A purchase voided before any grant returns 409 `RECEIPT_VOIDED`.
 
-`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements`). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
+`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, landed transfers, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements` and `transfers`). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
