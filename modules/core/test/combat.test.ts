@@ -185,6 +185,143 @@ describe("resolveCombat", () => {
 
 const parse = (classDamage: unknown) => code(() => parseContentPack({ ...files(), classDamage }));
 
+describe("rally combat", () => {
+    it("splits damage across owners of the same unit without merging their stacks", () => {
+        const fight = resolveCombat(
+            racers,
+            {
+                leaderColonyId: "leader",
+                participants: {
+                    leader: { army: { r0: 1 } },
+                    joiner: { army: { r0: 2 } },
+                },
+            },
+            { r1: 2 }
+        );
+
+        expect(fight).toEqual({
+            winner: "attacker",
+            rounds: 1,
+            attackerLossesByOwner: { leader: { r0: 0 }, joiner: { r0: 1 } },
+            defenderLosses: { r1: 2 },
+        });
+    });
+
+    it("shares only the leader's rallying modifiers with attacking stacks", () => {
+        const fight = resolveCombat(
+            racers,
+            {
+                leaderColonyId: "leader",
+                participants: {
+                    leader: {
+                        army: { r1: 1 },
+                        modifiers: [{ stat: "speed", percent: 100, when: "rallying" }],
+                    },
+                    joiner: {
+                        army: { r1: 1 },
+                        modifiers: [{ stat: "atk", percent: -100, when: "rallying" }],
+                    },
+                },
+            },
+            { r2: 3 },
+            { defender: [{ stat: "atk", percent: 100, when: "rallying" }] }
+        );
+
+        expect(fight).toEqual({
+            winner: "attacker",
+            rounds: 2,
+            attackerLossesByOwner: { leader: { r1: 0 }, joiner: { r1: 0 } },
+            defenderLosses: { r2: 3 },
+        });
+    });
+
+    it("uses a pack's rallying modifiers even in a solo rally, but not in a normal fight", () => {
+        const rallyPack = parseContentPack({
+            ...files(),
+            units: racers.units,
+            roles: [
+                {
+                    id: "leader-role",
+                    modifiers: [{ stat: "speed", percent: 100, when: "rallying" }],
+                },
+            ],
+        });
+        const modifiers = rallyPack.roles[0].modifiers;
+
+        expect(resolveCombat(rallyPack, { r1: 1 }, { r2: 1 }, { attacker: modifiers }).winner).toBe(
+            "draw"
+        );
+        expect(resolveCombat(rallyPack, { r1: 1 }, { r2: 1 }, { defender: modifiers }).winner).toBe(
+            "draw"
+        );
+        expect(
+            resolveCombat(
+                rallyPack,
+                {
+                    leaderColonyId: "leader",
+                    participants: { leader: { army: { r1: 1 }, modifiers } },
+                },
+                { r2: 1 }
+            ).winner
+        ).toBe("attacker");
+    });
+
+    it("keeps attacking and always modifiers on their owner's stack", () => {
+        const fight = resolveCombat(
+            racers,
+            {
+                leaderColonyId: "leader",
+                participants: {
+                    leader: {
+                        army: { r1: 1 },
+                        modifiers: [{ stat: "speed", percent: 100, when: "always" }],
+                    },
+                    joiner: {
+                        army: { r1: 1 },
+                        modifiers: [
+                            { stat: "atk", percent: 100, when: "attacking" },
+                            { stat: "speed", percent: 100, when: "defending" },
+                        ],
+                    },
+                },
+            },
+            { r2: 3 }
+        );
+
+        expect(fight).toEqual({
+            winner: "draw",
+            rounds: 1,
+            attackerLossesByOwner: { leader: { r1: 1 }, joiner: { r1: 1 } },
+            defenderLosses: { r2: 3 },
+        });
+    });
+
+    it("uses class damage on each owner's stack", () => {
+        const rally = {
+            leaderColonyId: "leader",
+            participants: {
+                leader: { army: { "unit-a": 1 } },
+                joiner: { army: { "unit-a": 1 } },
+            },
+        };
+
+        expect(resolveCombat(pack, rally, { "unit-c": 1 }).rounds).toBe(1);
+        expect(resolveCombat(noTable, rally, { "unit-c": 1 }).rounds).toBe(2);
+    });
+
+    it("rejects a rally without its designated leader", () => {
+        expect(
+            code(() =>
+                resolveCombat(
+                    racers,
+                    { leaderColonyId: "leader", participants: { joiner: { army: { r1: 1 } } } },
+                    { r2: 1 }
+                )
+            )
+        ).toBe("RALLY_LEADER_MISSING");
+    });
+});
+
 describe("classDamage validation", () => {
     it("accepts known classes and rejects unknown ones or bad multipliers", () => {
         expect(parse({ "class-a": { "class-b": 2 } })).toBe("none");
