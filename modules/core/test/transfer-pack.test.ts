@@ -1,0 +1,86 @@
+import { expect, it } from "vitest";
+
+import { foundColony, grantsFor, parseContentPack } from "../src/index.js";
+
+const files = { resources: [{ id: "wood", baseStorage: 100 }], buildings: [] };
+const grants = { transfers: 1, transferLoad: 10 };
+const sources = {
+    colony: { colony: { grants } },
+    role: { roles: [{ id: "carrier", grants }] },
+    building: {
+        buildings: [{ id: "depot", levels: [{ buildSeconds: 0 }, { buildSeconds: 1, grants }] }],
+    },
+    research: { research: [{ id: "shipping", levels: [{ researchSeconds: 1, grants }] }] },
+    perk: { items: [{ id: "permit", effect: { type: "perk", seconds: 10, grants } }] },
+};
+
+it("leaves transfers off and uncapped by default", () => {
+    const pack = parseContentPack(files);
+    const colony = foundColony(pack, { id: "sender", accountId: "sender" }, new Date(0));
+
+    expect(grantsFor(pack, colony)).toMatchObject({ transfers: 0, transferLoad: null });
+    expect(pack.colony.transferTaxPercent).toBe(0);
+    expect(
+        parseContentPack({ ...files, colony: { grants: { transfers: 0 } } }).colony.transferSpeed
+    ).toBeUndefined();
+});
+
+it.each(Object.entries(sources))(
+    "requires speed when %s grants transfers",
+    (_source, grantFiles) => {
+        expect(() => parseContentPack({ ...files, ...grantFiles })).toThrow("colony.transferSpeed");
+        const colony = { ...("colony" in grantFiles ? grantFiles.colony : {}), transferSpeed: 2.5 };
+        expect(parseContentPack({ ...files, ...grantFiles, colony }).colony.transferSpeed).toBe(
+            2.5
+        );
+    }
+);
+
+it("sums transfer grants across active sources, preserving an explicit zero cap", () => {
+    const pack = parseContentPack({
+        ...files,
+        ...sources.role,
+        ...sources.building,
+        ...sources.research,
+        colony: { grants: { transferLoad: 0 }, transferSpeed: 1 },
+    });
+    const colony = foundColony(pack, { id: "sender", accountId: "sender" }, new Date(0));
+
+    expect(grantsFor(pack, colony)).toMatchObject({ transfers: 0, transferLoad: 0 });
+    expect(
+        grantsFor(
+            pack,
+            { ...colony, role: "carrier", buildings: { depot: 2 }, research: { shipping: 1 } },
+            [grants]
+        )
+    ).toMatchObject({ transfers: 4, transferLoad: 40 });
+});
+
+it.each([
+    { transferSpeed: 0 },
+    { transferSpeed: -1 },
+    { transferTaxPercent: -1 },
+    { transferTaxPercent: 101 },
+    { grants: { transfers: 0.5 } },
+    { grants: { transferLoad: -1 } },
+])("rejects invalid transfer settings %j", (colony) => {
+    expect(() => parseContentPack({ ...files, colony })).toThrow(
+        expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
+    );
+});
+
+it("accepts negative tax effects and speed effects down to -100 percent", () => {
+    const effects = [
+        { type: "transferTax", percent: -150 },
+        { type: "transferSpeed", percent: -100 },
+    ];
+    expect(
+        parseContentPack({ ...files, roles: [{ id: "carrier", effects }] }).roles[0].effects
+    ).toEqual(effects);
+    expect(() =>
+        parseContentPack({
+            ...files,
+            roles: [{ id: "carrier", effects: [{ type: "transferSpeed", percent: -101 }] }],
+        })
+    ).toThrow(expect.objectContaining({ code: "INVALID_CONTENT_PACK" }));
+});

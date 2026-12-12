@@ -6,6 +6,7 @@ import type {
     AllianceReward,
     EventTemplate,
     FactRule,
+    GrantSource,
     MatchFormat,
     Product,
     QuestPack,
@@ -85,6 +86,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateResearch(pack, known, report);
     known.items = validateItems(pack, known, report);
     validateRoles(pack, known, report);
+    validateTransferSpeed(pack, report);
     validateItemCosts(pack, known, report);
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
@@ -94,6 +96,33 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
+}
+
+function enablesTransfers(grants: GrantSource): boolean {
+    return (grants.transfers ?? 0) > 0;
+}
+
+function validateTransferSpeed(pack: UncheckedPack, report: ReportIssue) {
+    if (pack.colony.transferSpeed !== undefined) {
+        return;
+    }
+
+    if (
+        enablesTransfers(pack.colony.grants) ||
+        pack.roles.some((role) => enablesTransfers(role.grants)) ||
+        pack.buildings.some((building) =>
+            building.levels.some((level) => enablesTransfers(level.grants))
+        ) ||
+        pack.research.some((research) =>
+            research.levels.some((level) => enablesTransfers(level.grants))
+        ) ||
+        pack.items.some(({ effect }) => effect.type === "perk" && enablesTransfers(effect.grants))
+    ) {
+        report(
+            ["colony", "transferSpeed"],
+            "a positive speed is required when a source grants transfers"
+        );
+    }
 }
 
 /**
