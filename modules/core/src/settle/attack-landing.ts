@@ -6,12 +6,23 @@ import type { Colony } from "../colony/colony.js";
 import { protectedFor } from "../colony/economy.js";
 import { grantsAt } from "../colony/grants.js";
 import { colonyModifiers } from "../colony/modifiers.js";
-import { resolveCombat, type Army, type GarrisonDefense } from "../combat/combat.js";
+import {
+    resolveCombat,
+    type Army,
+    type GarrisonDefense,
+    type LossesByOwner,
+} from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { getRallyReplay, rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
+import {
+    reinforcementStatusAt,
+    reinforcementSurvivors,
+    withDefence,
+    type Reinforcement,
+} from "../reinforcement/reinforcement.js";
 import { fileReport } from "../report/report.js";
 import { total, type Amounts } from "../shared/amounts.js";
 
@@ -20,7 +31,9 @@ import { total, type Amounts } from "../shared/amounts.js";
  * defender's modifiers at that moment and the attacker's snapshotted ones. Some garrison losses
  * may be wounded (see admitWounded); the rest are permanent. If the attacker wins, its survivors
  * take non-premium resources above the protected amounts, up to their carrying capacity, the
- * same share of each. Files a `colony.attacked` report dated arrivesAt. An attack under a shield, or
+ * same share of each. Every allied deployment stationed at the host then defends too, as its own
+ * owner with its survivors and send-time modifiers; each one records its losses (see withDefence).
+ * Files a `colony.attacked` report dated arrivesAt. An attack under a shield, or
  * from a colony `allied` with the defender at that moment, finds `no-target` instead.
  */
 export function attackLands(
@@ -56,6 +69,7 @@ export function attackLands(
         );
     }
 
+    const allies = stationedAllies(colony, attack.arrivesAt);
     const defenders: GarrisonDefense = {
         hostColonyId: colony.id,
         participants: {
@@ -63,8 +77,15 @@ export function attackLands(
                 army: garrison(pack, colony, attack.arrivesAt),
                 modifiers: colonyModifiers(pack, colony, attack.arrivesAt),
             },
+            ...Object.fromEntries(
+                allies.map((row) => [
+                    row.senderColonyId,
+                    { army: reinforcementSurvivors(row), modifiers: row.modifiers },
+                ])
+            ),
         },
     };
+    let allyLosses: LossesByOwner = {};
     const resources = { ...colony.resources };
     let result: Extract<AttackResult, { outcome: "fought" }>;
     if (participants) {
@@ -93,6 +114,7 @@ export function attackLands(
                 { attackerLosses: attackerLossesByOwner[colonyId], loot: shares[colonyId] },
             ])
         );
+        allyLosses = defenderLossesByOwner;
         result = {
             outcome: "fought",
             ...fight,
@@ -106,6 +128,7 @@ export function attackLands(
         });
         const capacity = survivingLoad(pack, attack, fight.attackerLosses);
         const loot = fight.winner === "attacker" ? plunder(pack, colony, capacity, resources) : {};
+        allyLosses = defenderLossesByOwner;
         result = {
             outcome: "fought",
             ...fight,
@@ -122,13 +145,39 @@ export function attackLands(
     }
 
     const { colony: wounded, admitted } = admitWounded(pack, colony, result.defenderLosses);
+    const defended = new Map(
+        allies.map((row) => [
+            row.id,
+            withDefence(row, {
+                attackId: attack.marchId,
+                attackerColonyId: attack.attackerColonyId,
+                at: attack.arrivesAt,
+                winner: result.winner,
+                lost: allyLosses[row.senderColonyId],
+            }),
+        ])
+    );
+    const reinforcements = wounded.reinforcements.map((row) => defended.get(row.id) ?? row);
 
     return recordLanding(
-        { ...wounded, units, resources },
+        { ...wounded, units, resources, reinforcements },
         attack,
         result,
         participants?.map(({ colonyId }) => colonyId),
-        admitted
+        admitted,
+        Object.fromEntries(
+            allies.map((row) => [row.senderColonyId, allyLosses[row.senderColonyId]])
+        )
+    );
+}
+
+/** Allied deployments stationed at the colony when an attack lands, with survivors to fight. */
+function stationedAllies(colony: Colony, at: Date): Reinforcement[] {
+    return colony.reinforcements.filter(
+        (row) =>
+            row.hostColonyId === colony.id &&
+            reinforcementStatusAt(row, at) === "stationed" &&
+            Object.keys(reinforcementSurvivors(row)).length > 0
     );
 }
 
@@ -205,7 +254,8 @@ function recordLanding(
     attack: IncomingAttack,
     result: AttackResult,
     participantColonyIds?: string[],
-    wounded: Army = {}
+    wounded: Army = {},
+    allyLosses: LossesByOwner = {}
 ): Colony {
     const reports = fileReport(colony.reports, {
         id: attack.marchId,
@@ -218,6 +268,7 @@ function recordLanding(
             lost: result.outcome === "fought" ? (result.loot ?? {}) : {},
             ...("rallyId" in attack && { rallyId: attack.rallyId, participantColonyIds }),
             ...woundedField(wounded),
+            ...(Object.keys(allyLosses).length > 0 && { allyLosses }),
         },
     });
 

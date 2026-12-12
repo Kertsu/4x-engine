@@ -1,12 +1,16 @@
 import {
     isGarrisoning,
     reinforcementStatusAt,
+    reinforcementSurvivors,
     type Colony,
     type Reinforcement,
     type ReinforcementStatus,
 } from "@4x-engine/core";
 
-/** One ally's deployment; `colonyId` is the other colony (the sender or the host). */
+/**
+ * One ally's deployment; `colonyId` is the other colony (the sender or the host), and `units` the
+ * survivors of its fights at the host.
+ */
 export type ReinforcementView = {
     id: string;
     colonyId: string;
@@ -41,7 +45,7 @@ function toReinforcementView(row: Reinforcement, colonyId: string, asOf: Date): 
     return {
         id: row.id,
         colonyId,
-        units: row.army,
+        units: reinforcementSurvivors(row),
         status: reinforcementStatusAt(row, asOf)!,
         arrivesAt: row.arrivesAt.toISOString(),
     };

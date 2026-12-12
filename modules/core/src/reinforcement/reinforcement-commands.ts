@@ -58,6 +58,7 @@ export function startReinforcement(
         arrivesAt: addSeconds(now, leg),
         recall: null,
         returned: false,
+        defences: [],
     };
 
     return {
