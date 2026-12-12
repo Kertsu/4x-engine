@@ -22,6 +22,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { membershipRallyColonyIds } from "../rally/rally-locks.js";
 import {
     toAllianceView,
     toJoinRequestView,
@@ -168,7 +169,13 @@ export class AllianceService {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            await repositories.colonies.lockByIds([ownedId, requesterColonyId]);
+            const replayIds = await membershipRallyColonyIds(
+                repositories.rallies,
+                alliance.id,
+                [requesterColonyId],
+                this.clock.now()
+            );
+            await repositories.colonies.lockByIds([ownedId, requesterColonyId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterColonyId);
 
             const now = this.clock.now();
@@ -334,10 +341,17 @@ export class AllianceService {
                 const departed = alliance.members
                     .map((member) => member.colonyId)
                     .filter((id) => !kept.has(id));
+                const replayIds = await membershipRallyColonyIds(
+                    repositories.rallies,
+                    alliance.id,
+                    departed,
+                    this.clock.now()
+                );
                 const planned = await reinforcements.activeInvolving(departed);
                 await colonies.lockByIds([
                     ownedId,
                     ...departed,
+                    ...replayIds,
                     ...(remaining && remaining.leaderColonyId !== alliance.leaderColonyId
                         ? [remaining.leaderColonyId]
                         : []),
