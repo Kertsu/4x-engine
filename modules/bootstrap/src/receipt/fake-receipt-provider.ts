@@ -1,4 +1,9 @@
-import { ReceiptErrors, type ReceiptProvider, type VerifiedReceipt } from "@4x-engine/core";
+import {
+    ReceiptErrors,
+    type ReceiptProvider,
+    type VerifiedReceipt,
+    type VoidedReceipt,
+} from "@4x-engine/core";
 import { z } from "zod";
 
 const FakeReceiptSchema = z.strictObject({
@@ -9,6 +14,20 @@ const FakeReceiptSchema = z.strictObject({
 
 /** Dev adapter for settled purchases described directly in JSON. */
 export class FakeReceiptProvider implements ReceiptProvider {
+    private readonly voids = new Map<string, VoidedReceipt>();
+
+    void(transactionId: string, voidedAt: Date): void {
+        if (!this.voids.has(transactionId)) {
+            this.voids.set(transactionId, { transactionId, voidedAt });
+        }
+    }
+
+    async listVoided(since: Date | null): Promise<VoidedReceipt[]> {
+        return [...this.voids.values()].filter(
+            (entry) => since === null || entry.voidedAt >= since
+        );
+    }
+
     /** Throws `INVALID_RECEIPT` for malformed fake data. An omitted binding uses the sender. */
     async verify(receipt: unknown, accountId: string): Promise<VerifiedReceipt> {
         const result = FakeReceiptSchema.safeParse(receipt);

@@ -5,6 +5,7 @@ import {
     type Colony,
     type ColonyPosition,
     type ColonyRepository,
+    type ColonySaveOptions,
     scheduleIdOf,
     type EventProgress,
     type QuestProgress,
@@ -22,6 +23,7 @@ import {
     lt,
     lte,
     min,
+    not,
     or,
     sql,
 } from "drizzle-orm";
@@ -87,17 +89,23 @@ export class PgColonyRepository implements ColonyRepository {
         return this.withChildren(row);
     }
 
-    async findByIdForUpdate(id: string): Promise<Colony | null> {
+    async findByIdForUpdate(
+        id: string,
+        includeEventWindows: string[] = []
+    ): Promise<Colony | null> {
         const [row] = await this.db
             .select()
             .from(schema.colonies)
             .where(eq(schema.colonies.id, id))
             .for("update");
 
-        return this.withChildren(row);
+        return this.withChildren(row, includeEventWindows);
     }
 
-    async update(colony: Colony): Promise<void> {
+    async update(
+        colony: Colony,
+        { replaceEventClaimsIn = [] }: ColonySaveOptions = {}
+    ): Promise<void> {
         const updated = await this.db
             .update(schema.colonies)
             .set({ ...toColonyRow(colony), version: colony.version + 1 })
@@ -110,7 +118,7 @@ export class PgColonyRepository implements ColonyRepository {
             throw CommonErrors.CONFLICT("colony was modified concurrently");
         }
 
-        await this.saveChildren(colony);
+        await this.saveChildren(colony, new Set(replaceEventClaimsIn));
     }
 
     async pendingSince(target: ArrivalTarget): Promise<Map<string, Date>> {
@@ -201,7 +209,10 @@ export class PgColonyRepository implements ColonyRepository {
         return removed.length;
     }
 
-    private async withChildren(row: ColonyRow | undefined): Promise<Colony | null> {
+    private async withChildren(
+        row: ColonyRow | undefined,
+        includeEventWindows: string[] = []
+    ): Promise<Colony | null> {
         if (!row) {
             return null;
         }
@@ -247,7 +258,7 @@ export class PgColonyRepository implements ColonyRepository {
             marches: marches.map(fromMarchRow),
             reports: reports.map(fromReportRow),
             incoming: pendingAttacks.map(fromAttackRow),
-            events: await this.loadEvents(row.id, row.resourcesAt),
+            events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
             memberships,
             groups: await this.db
@@ -291,8 +302,16 @@ export class PgColonyRepository implements ColonyRepository {
      * from then on may score), and those it has points in that are not delivered yet. Scheduled
      * windows are not stored: their progress rows hold them, and settle adds the rest.
      */
-    private async loadEvents(colonyId: string, resourcesAt: Date): Promise<EventProgress[]> {
+    private async loadEvents(
+        colonyId: string,
+        resourcesAt: Date,
+        includeEventWindows: string[]
+    ): Promise<EventProgress[]> {
         const { eventWindows: windows, eventProgress: progress } = schema;
+        const explicitlyIncluded =
+            includeEventWindows.length > 0
+                ? inArray(progress.windowId, includeEventWindows)
+                : undefined;
         const oneOff = await this.db
             .select({
                 window: windows,
@@ -308,7 +327,13 @@ export class PgColonyRepository implements ColonyRepository {
                     eq(progress.colonyId, colonyId)
                 )
             )
-            .where(or(gt(windows.endsAt, resourcesAt), eq(progress.delivered, false)))
+            .where(
+                or(
+                    gt(windows.endsAt, resourcesAt),
+                    eq(progress.delivered, false),
+                    explicitlyIncluded
+                )
+            )
             .orderBy(asc(windows.startsAt), asc(windows.id));
         const scheduled = await this.db
             .select()
@@ -316,7 +341,7 @@ export class PgColonyRepository implements ColonyRepository {
             .where(
                 and(
                     eq(progress.colonyId, colonyId),
-                    eq(progress.delivered, false),
+                    or(eq(progress.delivered, false), explicitlyIncluded),
                     isNotNull(progress.windowTemplateId)
                 )
             )
@@ -404,10 +429,9 @@ export class PgColonyRepository implements ColonyRepository {
     }
 
     /**
-     * Upserts progress where the colony scored or claimed, in either scope; claims are only ever
-     * added.
+     * Saves progress where the colony scored or claimed, even if a refund removed all points.
      */
-    private async saveEvents(colony: Colony) {
+    private async saveEvents(colony: Colony, replaceEventClaimsIn: ReadonlySet<string>) {
         for (const progress of colony.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
             const groupPoints = Object.entries(progress.groupPoints);
@@ -418,6 +442,21 @@ export class PgColonyRepository implements ColonyRepository {
                 alliancePoints.length === 0 &&
                 groupPoints.length === 0
             ) {
+                if (replaceEventClaimsIn.has(progress.window.id)) {
+                    await this.db
+                        .update(schema.eventProgress)
+                        .set({
+                            points: 0,
+                            reachedAt: progress.reachedAt,
+                            delivered: progress.delivered,
+                        })
+                        .where(
+                            and(
+                                eq(schema.eventProgress.colonyId, colony.id),
+                                eq(schema.eventProgress.windowId, progress.window.id)
+                            )
+                        );
+                }
                 continue;
             }
 
@@ -446,13 +485,6 @@ export class PgColonyRepository implements ColonyRepository {
                         delivered: progress.delivered,
                     },
                 });
-
-            if (claims.length > 0) {
-                await this.db
-                    .insert(schema.eventClaims)
-                    .values(claims.map((claim) => ({ colonyId: colony.id, windowId, ...claim })))
-                    .onConflictDoNothing();
-            }
 
             for (const [allianceId, points] of alliancePoints) {
                 const reachedAt = progress.allianceReachedAt[allianceId] ?? null;
@@ -484,6 +516,40 @@ export class PgColonyRepository implements ColonyRepository {
                     });
             }
         }
+        await this.saveEventClaims(colony, replaceEventClaimsIn);
+    }
+
+    private async saveEventClaims(
+        colony: Colony,
+        replaceEventClaimsIn: ReadonlySet<string>
+    ): Promise<void> {
+        const { eventClaims } = schema;
+        if (replaceEventClaimsIn.size > 0) {
+            const removed = or(
+                ...colony.events
+                    .filter(({ window }) => replaceEventClaimsIn.has(window.id))
+                    .map(({ window, claims }) => {
+                        const retained = or(
+                            ...claims.map(({ scope, tier }) =>
+                                and(eq(eventClaims.scope, scope), eq(eventClaims.tier, tier))
+                            )
+                        );
+                        return and(eq(eventClaims.windowId, window.id), retained && not(retained));
+                    })
+            );
+            if (removed) {
+                await this.db
+                    .delete(eventClaims)
+                    .where(and(eq(eventClaims.colonyId, colony.id), removed));
+            }
+        }
+
+        const currentClaims = colony.events.flatMap(({ window, claims }) =>
+            claims.map((claim) => ({ colonyId: colony.id, windowId: window.id, ...claim }))
+        );
+        if (currentClaims.length > 0) {
+            await this.db.insert(eventClaims).values(currentClaims).onConflictDoNothing();
+        }
     }
 
     /** Saves the colony's group stints: new ones are added, and an ended one gets its `leftAt`. */
@@ -499,12 +565,15 @@ export class PgColonyRepository implements ColonyRepository {
         }
     }
 
-    private async saveChildren(colony: Colony) {
+    private async saveChildren(
+        colony: Colony,
+        replaceEventClaimsIn: ReadonlySet<string> = new Set()
+    ) {
         await this.saveLandedAttacks(colony);
         await this.saveMarches(colony);
         await this.saveReports(colony);
         await this.saveJobs(colony);
-        await this.saveEvents(colony);
+        await this.saveEvents(colony, replaceEventClaimsIn);
         await this.saveQuestProgress(colony);
         await this.saveGroups(colony);
     }

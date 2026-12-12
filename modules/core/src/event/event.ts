@@ -2,11 +2,17 @@ import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
 import type { Colony } from "../colony/colony.js";
 import { unmetRequirements, type Requirement } from "../colony/requirements.js";
-import { creditRewards, type CountRewardCredit, type RewardCredit } from "../colony/reward.js";
+import {
+    clawBackRewards,
+    creditRewards,
+    type CountRewardCredit,
+    type RewardClawback,
+    type RewardCredit,
+} from "../colony/reward.js";
 import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
-import { addAmounts } from "../shared/amounts.js";
+import { addAmounts, type Amounts } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
 
@@ -210,6 +216,67 @@ export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact) {
     });
 
     return { colony: { ...colony, events }, contributions };
+}
+
+/** Removes saved contributions. The caller supplies only unfinalised windows. */
+export function retractEventPoints(colony: Colony, contributions: EventContribution[]): Colony {
+    const byWindow = new Map(contributions.map((entry) => [entry.windowId, entry]));
+    const events = colony.events.map((progress) => {
+        const contribution = byWindow.get(progress.window.id);
+        return contribution
+            ? {
+                  ...progress,
+                  points: Math.max(0, progress.points - contribution.personalPoints),
+                  alliancePoints: subtractGiven(progress.alliancePoints, contribution.alliance),
+                  groupPoints: subtractGiven(progress.groupPoints, contribution.group),
+              }
+            : progress;
+    });
+    return { ...colony, events };
+}
+
+function subtractGiven(points: Amounts, contribution: ScopedEventPoints | undefined): Amounts {
+    if (!contribution) {
+        return points;
+    }
+    const { id, points: removed } = contribution;
+    return { ...points, [id]: Math.max(0, (points[id] ?? 0) - removed) };
+}
+
+export type EventTierScore = { windowId: string; points: number } & (
+    | { scope: "personal" }
+    | { scope: "alliance"; allianceId: string }
+);
+
+/** Recovers only tiers invalidated by the lowered scores, using the original targets and credits. */
+export function clawBackEventTiers(colony: Colony, scores: EventTierScore[]): RewardClawback {
+    const credits: CountRewardCredit[] = [];
+    const events = colony.events.map((progress) => {
+        const relevant = scores.filter((score) => score.windowId === progress.window.id);
+        if (relevant.length === 0) {
+            return progress;
+        }
+
+        const claims = progress.claims.filter(({ scope, allianceId, credit }) => {
+            if (
+                credit &&
+                relevant.some(
+                    (score) =>
+                        score.scope === scope &&
+                        (score.scope === "personal" || score.allianceId === allianceId) &&
+                        score.points < credit.target
+                )
+            ) {
+                credits.push(credit);
+                return false;
+            }
+            return true;
+        });
+        return { ...progress, claims };
+    });
+    return credits.length > 0
+        ? clawBackRewards({ ...colony, events }, credits)
+        : { colony, unrecoveredItems: {} };
 }
 
 function scoreScope(

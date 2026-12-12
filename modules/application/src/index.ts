@@ -7,10 +7,12 @@ import { ColonyCommandRunner } from "./colony/colony-commands.js";
 import { ColonyService } from "./colony/colony-service.js";
 import { EventService } from "./event/event-service.js";
 import { GroupService } from "./group/group-service.js";
+import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
 import { QuestService } from "./quest/quest-service.js";
+import { ReceiptRefundService } from "./receipt/receipt-refund-service.js";
 import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReportService } from "./report/report-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
@@ -29,6 +31,7 @@ export * from "./colony/colony-view.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./group/group-service.js";
+export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
 export * from "./map/map-service.js";
 export * from "./map/map-view.js";
@@ -59,7 +62,7 @@ export type Services = {
     groups: GroupService;
     store: StoreService;
     receipts: ReceiptService;
-    maintenance: PruneService;
+    maintenance: MaintenanceService;
 };
 
 /** Builds every service from the same dependencies. */
@@ -88,6 +91,10 @@ export function createServices({
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
-        maintenance: new PruneService(pack, clock, unitOfWork),
+        maintenance: new MaintenanceService(
+            new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
+            events,
+            new PruneService(pack, clock, unitOfWork)
+        ),
     };
 }

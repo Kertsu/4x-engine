@@ -6,6 +6,11 @@ export type ArrivalTarget = "spawn" | "node";
 
 export type ColonyPosition = Tile & { id: string };
 
+export type ColonySaveOptions = {
+    /** Windows read in full for retraction; only these may lose saved tier claims. */
+    replaceEventClaimsIn?: string[];
+};
+
 export type ColonyRepository = {
     /**
      * Fails with COLONY_LIMIT_REACHED if the account already has a colony, and with CONFLICT if
@@ -17,10 +22,10 @@ export type ColonyRepository = {
      * stores the result of each one a settle has landed.
      */
     findById(id: string): Promise<Colony | null>;
-    /** Like findById, but locks the row until the surrounding transaction ends. */
-    findByIdForUpdate(id: string): Promise<Colony | null>;
+    /** Locks the row and also loads the requested event windows, even if already delivered. */
+    findByIdForUpdate(id: string, includeEventWindows?: string[]): Promise<Colony | null>;
     /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
-    update(colony: Colony): Promise<void>;
+    update(colony: Colony, options?: ColonySaveOptions): Promise<void>;
     /** Every colony's id and tile. */
     positions(): Promise<ColonyPosition[]>;
     /**

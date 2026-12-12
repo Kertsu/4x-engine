@@ -31,12 +31,18 @@ export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward
 }
 
 /** Recovers what was actually granted, including debt repaid. Missing items create no debt. */
-export function clawBackReward(colony: Colony, credit: CreditedReward): RewardClawback {
+export function clawBackRewards(colony: Colony, credits: CreditedReward[]): RewardClawback {
+    if (credits.length === 0) {
+        return { colony, unrecoveredItems: {} };
+    }
+
     const resources = { ...colony.resources };
     const debt = { ...colony.debt };
-    for (const [resourceId, amount] of Object.entries(
-        addAmounts(credit.resources, credit.debtPaid)
-    )) {
+    const resourcesToRecover = credits.reduce<Amounts>(
+        (total, credit) => addAmounts(addAmounts(total, credit.resources), credit.debtPaid),
+        {}
+    );
+    for (const [resourceId, amount] of Object.entries(resourcesToRecover)) {
         if (amount > 0) {
             const held = resources[resourceId] ?? 0;
             const recovered = Math.min(held, amount);
@@ -51,7 +57,11 @@ export function clawBackReward(colony: Colony, credit: CreditedReward): RewardCl
 
     const items = { ...colony.items };
     const unrecoveredItems: Amounts = {};
-    for (const [itemId, amount] of Object.entries(credit.items)) {
+    const itemsToRecover = credits.reduce<Amounts>(
+        (total, credit) => addAmounts(total, credit.items),
+        {}
+    );
+    for (const [itemId, amount] of Object.entries(itemsToRecover)) {
         const held = items[itemId] ?? 0;
         const recovered = Math.min(held, amount);
         if (held === recovered) {
