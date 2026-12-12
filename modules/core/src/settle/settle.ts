@@ -25,12 +25,17 @@ import {
     rallyTurnaround,
     type RallyReplays,
 } from "../rally/rally.js";
+import type { ReinforcementDefence } from "../reinforcement/reinforcement.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
 import type { Completion } from "./completion.js";
 import { attackLanded, marchArrives, marchReturns, nodeCompletions } from "./march-completions.js";
-import { reinforcementReturns } from "./reinforcement-returns.js";
+import {
+    reinforcementDefences,
+    reinforcementReturns,
+    withResolvedDefences,
+} from "./reinforcement-returns.js";
 
 /** What a settle needs from outside the colony; see settle. */
 export type SettleInputs = {
@@ -38,6 +43,8 @@ export type SettleInputs = {
     spawnArrivals?: SpawnReplayArrival[];
     /** Deployments and membership history for the spawn timeline and incoming or outgoing rallies. */
     rallies?: RallyReplays;
+    /** What this colony's deployments fought at their hosts, by deployment id; see settleWith. */
+    reinforcementDefences?: ReadonlyMap<string, ReinforcementDefence[]>;
     /** Results of this colony's marches on other colonies, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
@@ -63,6 +70,11 @@ export type SettleInputs = {
  * depend on the target's state, so the caller works them out (see settleWith). A march on a
  * colony without one stays unresolved; one whose return is due must have one.
  *
+ * `reinforcementDefences` are the fights the colony's own deployments took part in at their
+ * hosts, by deployment id: like attack results, they depend on the host's state, so the caller
+ * works them out (see settleWith). Each is reported at its landing; losses come home with the
+ * deployment, and a fight that leaves no survivor sends it home empty (see withDefence).
+ *
  * `nodeArrivals` are every arrival, up to `now`, at the nodes this colony's marches gather from.
  * Without them, marches that have reached a node are left as they are, so re-settling a colony
  * that was settled with them never undoes their progress.
@@ -82,7 +94,12 @@ export function settle(
     const alliancePoints = inputs.alliancePoints ?? [];
     let settled = withAllianceWindows(
         pack,
-        withScheduledWindows(pack, colony, inputs.schedules ?? [], now),
+        withScheduledWindows(
+            pack,
+            withResolvedDefences(colony, inputs.reinforcementDefences ?? new Map()),
+            inputs.schedules ?? [],
+            now
+        ),
         alliancePoints
     );
 
@@ -142,7 +159,8 @@ function dueCompletions(
         ...dueQuestResets(pack, colony.resourcesAt, now),
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
-        ...reinforcementReturns(colony, now),
+        ...reinforcementDefences(colony, colony.resourcesAt, now),
+        ...reinforcementReturns(pack, colony, now),
         ...attackLandings(pack, colony, now, inputs),
         ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
     ];

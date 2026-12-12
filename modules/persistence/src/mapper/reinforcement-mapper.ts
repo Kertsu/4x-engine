@@ -9,5 +9,6 @@ export function fromReinforcementRow(row: ReinforcementRow): Reinforcement {
     return {
         ...deployment,
         recall: recalledAt && returnsAt ? { at: recalledAt, returnsAt } : null,
+        defences: [],
     };
 }

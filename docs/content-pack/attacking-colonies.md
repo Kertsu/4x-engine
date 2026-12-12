@@ -4,7 +4,7 @@ A march can target another colony instead of a spawn: `POST /colonies/:id/marche
 
 ## When it lands
 
-At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
+At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment, with any allied troops stationed there (see [Reinforcements](reinforcements.md#defending)). Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
 
 ## Colony rallies
 
@@ -20,7 +20,7 @@ The attacker's side is fixed when the march is sent: its army, its modifiers (bu
 
 ## Reports
 
-The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. A rally adds `rallyId` and `participantColonyIds`. Each attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. For solo attacks the fight result is the same on both sides, with the loot also in `result.loot`.
+The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. Allied losses are listed in `allyLosses` when allies defended. A rally adds `rallyId` and `participantColonyIds`. Each attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. For solo attacks the fight result is the same on both sides, with the loot also in `result.loot`.
 
 ## Lazy, deterministic resolution
 
