@@ -3102,6 +3102,74 @@ describe("store", () => {
         });
         expect(foreign.statusCode).toBe(404);
     });
+
+    it("credits premium rewards without a cap and accepts them as payment", async () => {
+        const directory = await mkdtemp(joinPath(tmpdir(), "premium-pack-"));
+        let premiumApp: FastifyInstance | undefined;
+        try {
+            await writeFile(
+                joinPath(directory, "resources.json"),
+                JSON.stringify([
+                    { id: "gems", premium: true },
+                    { id: "supply", starting: 5, baseStorage: 10 },
+                ])
+            );
+            await writeFile(joinPath(directory, "buildings.json"), "[]");
+            await writeFile(
+                joinPath(directory, "store.json"),
+                JSON.stringify([
+                    {
+                        id: "earn",
+                        currency: "supply",
+                        price: 1,
+                        reward: { resources: { gems: 1000000 } },
+                    },
+                    {
+                        id: "spend",
+                        currency: "gems",
+                        price: 100,
+                        reward: { resources: { supply: 20 } },
+                    },
+                ])
+            );
+            const api = await createApp({
+                databaseUrl,
+                contentPackDir: directory,
+                authSecret: "test",
+                clock,
+            });
+            premiumApp = api;
+            const headers = await signUp(api);
+            const founded = await api.inject({ method: "POST", url: "/colonies", headers });
+            expect(founded.statusCode).toBe(201);
+            const { id }: { id: string } = founded.json();
+            const buy = (offerId: string) =>
+                api.inject({
+                    method: "POST",
+                    url: `/colonies/${id}/store/${offerId}/purchase`,
+                    headers,
+                });
+
+            const earned = await buy("earn");
+            expect(earned.statusCode).toBe(200);
+            expect(earned.json().resources.gems).toEqual({
+                amount: 1000000,
+                cap: null,
+                perHour: 0,
+            });
+            expect((await buy("spend")).statusCode).toBe(200);
+
+            const saved = await api.inject({ method: "GET", url: `/colonies/${id}`, headers });
+            expect(saved.statusCode).toBe(200);
+            expect(saved.json().resources).toEqual({
+                gems: { amount: 999900, cap: null, perHour: 0 },
+                supply: { amount: 10, cap: 10, perHour: 0 },
+            });
+        } finally {
+            await premiumApp?.close();
+            await rm(directory, { recursive: true, force: true });
+        }
+    });
 });
 
 it("persists quest progress and claims, pruning old periods only after a saved settle", async () => {

@@ -4,7 +4,7 @@ A march can target another colony instead of a spawn: `POST /colonies/:id/marche
 
 ## When it lands
 
-At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of every resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
+At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
 
 ## What is snapshotted and what is read at the fight
 

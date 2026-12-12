@@ -30,7 +30,10 @@ export function currentBuildingLevels(
 /** Storage caps implied by the current building levels. */
 export function capsFor(pack: ContentPack, buildings: Record<string, number>): Amounts {
     const caps: Amounts = Object.fromEntries(
-        pack.resources.map((resource) => [resource.id, resource.baseStorage])
+        pack.resources.map((resource) => [
+            resource.id,
+            resource.premium ? Infinity : resource.baseStorage,
+        ])
     );
 
     for (const level of currentBuildingLevels(pack, buildings)) {

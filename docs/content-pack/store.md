@@ -22,7 +22,7 @@ A pack's optional `store.json` lists the offers a colony can buy. Purchases are 
 ]
 ```
 
-- `currency`: what the offer costs, a resource or an item id. A premium currency is a resource like any other (give it a large `baseStorage` and a `starting` of 0); a credit store is offers whose currency is an item that events and encounters reward.
+- `currency`: what the offer costs, a resource or an item id. Define premium currencies with [`premium: true`](README.md#resources); a credit store is offers whose currency is an item that events and encounters reward.
 - `price`: how much of `currency` one purchase costs, a positive integer.
 - `reward`: `{ resources?, items? }`, the same shape as event tier rewards.
 - `limit` (optional): how many times one colony may buy the offer. Without it there is no limit.
@@ -32,7 +32,7 @@ Boot fails for a duplicate offer id, a currency that is no resource or item (or 
 
 ## Buying
 
-Buying an offer settles the colony, then checks, in order, that the offer exists (`UNKNOWN_OFFER`), is on sale now (`OFFER_UNAVAILABLE`), is under its `limit` for this colony (`PURCHASE_LIMIT_REACHED`) and that the colony can pay (`INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS`). Nothing changes when a check fails. Then it deducts `price` of `currency`, credits `reward` (resources up to the storage caps, like event rewards; items in full), adds 1 to the colony's count for the offer, and files a `store.purchased` report with id `purchase:<offerId>:<count>` and payload `{ offerId, currency, price, reward }`, where `reward` is what was actually credited.
+Buying an offer settles the colony, then checks, in order, that the offer exists (`UNKNOWN_OFFER`), is on sale now (`OFFER_UNAVAILABLE`), is under its `limit` for this colony (`PURCHASE_LIMIT_REACHED`) and that the colony can pay (`INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS`). Nothing changes when a check fails. Then it deducts `price` of `currency`, credits `reward` (regular resources up to their storage caps; premium resources and items in full), adds 1 to the colony's count for the offer, and files a `store.purchased` report with id `purchase:<offerId>:<count>` and payload `{ offerId, currency, price, reward }`, where `reward` is what was actually credited.
 
 The colony keeps `purchases`, `{ offerId: count }`, so a limit holds for good, even after reports are pruned. One purchase buys one offer; there is no count.
 
