@@ -21,6 +21,7 @@ import {
     isGathering,
     KEPT_RETURNED_MARCHES,
     MarchErrors,
+    marchSlotsUsed,
     type March,
     type MarchDestination,
     type RecallMode,
@@ -254,11 +255,7 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
     requireValidArmy(pack, army);
 
     const grants = grantsAt(pack, colony, now);
-    const marchesOut =
-        colony.marches.filter((march) => !march.returned).length +
-        colony.reinforcements.filter((row) => row.senderColonyId === colony.id && !row.returned)
-            .length;
-    if (marchesOut >= grants.marches) {
+    if (marchSlotsUsed(colony) >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
 

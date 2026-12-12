@@ -17,12 +17,7 @@ import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { getRallyReplay, rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
-import {
-    reinforcementStatusAt,
-    reinforcementSurvivors,
-    withDefence,
-    type Reinforcement,
-} from "../reinforcement/reinforcement.js";
+import { stationedGarrisons, withDefence } from "../reinforcement/reinforcement.js";
 import { fileReport } from "../report/report.js";
 import { total, type Amounts } from "../shared/amounts.js";
 
@@ -69,7 +64,7 @@ export function attackLands(
         );
     }
 
-    const allies = stationedAllies(colony, attack.arrivesAt);
+    const allies = stationedGarrisons(colony, attack.arrivesAt);
     const defenders: GarrisonDefense = {
         hostColonyId: colony.id,
         participants: {
@@ -78,9 +73,9 @@ export function attackLands(
                 modifiers: colonyModifiers(pack, colony, attack.arrivesAt),
             },
             ...Object.fromEntries(
-                allies.map((row) => [
+                allies.map(({ row, army }) => [
                     row.senderColonyId,
-                    { army: reinforcementSurvivors(row), modifiers: row.modifiers },
+                    { army, modifiers: row.modifiers },
                 ])
             ),
         },
@@ -146,7 +141,7 @@ export function attackLands(
 
     const { colony: wounded, admitted } = admitWounded(pack, colony, result.defenderLosses);
     const defended = new Map(
-        allies.map((row) => [
+        allies.map(({ row }) => [
             row.id,
             withDefence(row, {
                 attackId: attack.marchId,
@@ -166,18 +161,8 @@ export function attackLands(
         participants?.map(({ colonyId }) => colonyId),
         admitted,
         Object.fromEntries(
-            allies.map((row) => [row.senderColonyId, allyLosses[row.senderColonyId]])
+            allies.map(({ row }) => [row.senderColonyId, allyLosses[row.senderColonyId]])
         )
-    );
-}
-
-/** Allied deployments stationed at the colony when an attack lands, with survivors to fight. */
-function stationedAllies(colony: Colony, at: Date): Reinforcement[] {
-    return colony.reinforcements.filter(
-        (row) =>
-            row.hostColonyId === colony.id &&
-            reinforcementStatusAt(row, at) === "stationed" &&
-            Object.keys(reinforcementSurvivors(row)).length > 0
     );
 }
 
