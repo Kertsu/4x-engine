@@ -9,6 +9,7 @@ import {
     recallRally,
     replaySpawn,
     settle,
+    startColonyRally,
     startMarch,
     startSpawnRally,
     type Membership,
@@ -52,6 +53,64 @@ const colony = (id: string, y: number) => ({
     position: { x: 10, y },
     units: { "unit-a": 30 },
 });
+
+describe("colony rally dispatch", () => {
+    it("reserves each march and schedules one centre-to-centre attack at start", () => {
+        const target = colony("target", 10);
+        const started = startColonyRally(
+            pack,
+            leader(),
+            { id: "rally", target, waitSeconds: 60 },
+            army,
+            allianceId,
+            at(0)
+        );
+        expect(started.attack).toMatchObject({ rallyId: "rally", arrivesAt: at(120) });
+        expect(started.colony.marches[0]).toMatchObject({
+            targetColonyId: target.id,
+            target: target.position,
+            returnsAt: at(180),
+        });
+        const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
+        expect(joined.colony.marches[0]).toMatchObject({
+            targetColonyId: target.id,
+            arrivesAt: at(120),
+            returnsAt: at(200),
+        });
+    });
+
+    it("rejects allied and shielded targets and ends the sending colonies' shields", () => {
+        const target = colony("target", 10);
+        const perks = [{ itemId: "shield-1h", startedAt: at(0), endsAt: at(3600) }];
+        const request = { id: "rally", target, waitSeconds: 60 };
+        const sending = { ...leader(), perks };
+        expect(() =>
+            startColonyRally(pack, sending, { ...request, allied: true }, army, allianceId, at(1))
+        ).toThrow(expect.objectContaining({ code: "ALLIED_TARGET" }));
+        expect(() =>
+            startColonyRally(
+                pack,
+                sending,
+                { ...request, target: { ...target, perks } },
+                army,
+                allianceId,
+                at(1)
+            )
+        ).toThrow(expect.objectContaining({ code: "TARGET_SHIELDED" }));
+        const started = startColonyRally(pack, sending, request, army, allianceId, at(1));
+        expect(started.colony.perks).toEqual([]);
+        const joined = joinRally(
+            pack,
+            { ...joiner(), perks },
+            started.rally,
+            "join",
+            army,
+            allianceId,
+            at(5)
+        );
+        expect(joined.colony.perks).toEqual([]);
+    });
+});
 const leader = () => colony("leader", 4);
 const joiner = () => colony("joiner", 2);
 const stints: Membership[] = ["leader", "joiner"].map((colonyId) => ({
@@ -74,7 +133,7 @@ describe("spawn rallies", () => {
         expect(started.arrival.arrivesAt).toEqual(at(120));
         const joined = joinRally(pack, joiner(), started.rally, "join", army, allianceId, at(5));
         const rally = { ...started.rally, joins: [joined.join] };
-        const inputs = { spawnArrivals: [started.arrival], spawnRallies: replays(rally) };
+        const inputs = { spawnArrivals: [started.arrival], rallies: replays(rally) };
 
         expect(settle(pack, started.colony, at(179), inputs).reports).toEqual([]);
         const leaderHome = settle(pack, started.colony, at(180), inputs);
@@ -91,9 +150,9 @@ describe("spawn rallies", () => {
             payload: { rallyId: "rally", reward: { alpha: 7, items: { "crate-alpha": 2 } } },
         });
         expect(settle(pack, joinerHome, at(201), inputs).reports).toEqual(joinerHome.reports);
-        expect(
-            replaySpawn(pack, "spawn-1", [started.arrival], at(120), inputs.spawnRallies).up
-        ).toBe(false);
+        expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), inputs.rallies).up).toBe(
+            false
+        );
     });
 
     it("checks alliance, wait, slot, capacity, once-only and travel at dispatch", () => {
@@ -135,7 +194,7 @@ describe("spawn rallies", () => {
             { ...stints[0], leftAt: at(100) },
             { ...stints[1], leftAt: at(50) },
         ];
-        const inputs = { spawnArrivals: [started.arrival], spawnRallies: replays(rally, history) };
+        const inputs = { spawnArrivals: [started.arrival], rallies: replays(rally, history) };
         expect(settle(pack, joined.colony, at(79), inputs).units).toEqual({ "unit-a": 20 });
         expect(settle(pack, joined.colony, at(80), inputs).reports[0]).toMatchObject({
             type: "march.recalled",
@@ -145,7 +204,7 @@ describe("spawn rallies", () => {
 
         const cancelled = replays(rally, [{ ...stints[0], leftAt: at(50) }, stints[1]]);
         expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), cancelled).up).toBe(true);
-        expect(settle(pack, started.colony, at(60), { spawnRallies: cancelled }).units).toEqual({
+        expect(settle(pack, started.colony, at(60), { rallies: cancelled }).units).toEqual({
             "unit-a": 30,
         });
     });
@@ -156,18 +215,18 @@ describe("spawn rallies", () => {
         const rally = { ...started.rally, joins: [joined.join] };
         const recalled = recallRally(rally, "joiner", stints, at(10));
         expect(
-            settle(pack, joined.colony, at(15), { spawnRallies: replays(recalled) }).reports[0]
+            settle(pack, joined.colony, at(15), { rallies: replays(recalled) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(15) });
         const cancelled = recallRally(rally, "leader", stints, at(30));
         expect(
-            settle(pack, joined.colony, at(50), { spawnRallies: replays(cancelled) }).reports[0]
+            settle(pack, joined.colony, at(50), { rallies: replays(cancelled) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(50) });
         expect(() => recallRally(rally, "joiner", stints, at(70))).toThrow(
             expect.objectContaining({ code: "MARCH_NOT_RECALLABLE" })
         );
         const turned = recallRally(rally, "leader", stints, at(90));
         expect(
-            settle(pack, joined.colony, at(140), { spawnRallies: replays(turned) }).reports[0]
+            settle(pack, joined.colony, at(140), { rallies: replays(turned) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(140) });
         expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), replays(turned)).up).toBe(
             true

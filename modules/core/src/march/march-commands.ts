@@ -1,5 +1,5 @@
 import { sameColony, type Allied } from "../alliance/alliance.js";
-import type { IncomingAttack } from "../attack/incoming-attack.js";
+import type { SoloColonyAttack } from "../attack/incoming-attack.js";
 import { replaceMarch, type Colony } from "../colony/colony.js";
 import { grantsAt } from "../colony/grants.js";
 import { colonyModifiers } from "../colony/modifiers.js";
@@ -89,11 +89,28 @@ export function startAttack(
     army: Army,
     now: Date
 ): Colony {
+    const destination = attackDestination(pack, colony, march, now);
+
+    return launch(
+        pack,
+        endAttackShield(pack, colony),
+        destination,
+        army,
+        now,
+        colonyCentre(pack, destination.target)
+    );
+}
+
+/** Describes a colony attack. Throws `UNKNOWN_COLONY`, `ALLIED_TARGET` or `TARGET_SHIELDED`. */
+export function attackDestination(
+    pack: ContentPack,
+    colony: Colony,
+    march: { id: string; target: Colony; allied?: boolean },
+    now: Date
+) {
     const { target } = march;
 
-    if (target.id === colony.id) {
-        throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
-    }
+    requireOtherColony(colony.id, target.id);
     if (march.allied) {
         throw MarchErrors.ALLIED_TARGET("a colony can't attack an ally");
     }
@@ -101,11 +118,7 @@ export function startAttack(
         throw MarchErrors.TARGET_SHIELDED();
     }
 
-    const unshielded = {
-        ...colony,
-        perks: colony.perks.filter((perk) => !isShieldPerk(pack, perk)),
-    };
-    const destination: MarchDestination = {
+    return {
         id: march.id,
         spawnId: null,
         encounterId: null,
@@ -114,13 +127,22 @@ export function startAttack(
         nodeId: null,
         gather: null,
         target: target.position,
-    };
+    } satisfies MarchDestination;
+}
 
-    return launch(pack, unshielded, destination, army, now, colonyCentre(pack, target.position));
+/** Throws `UNKNOWN_COLONY` when the attacker is also the target. */
+export function requireOtherColony(attackerId: string, targetId: string): void {
+    if (attackerId === targetId) {
+        throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
+    }
+}
+
+export function endAttackShield(pack: ContentPack, colony: Colony): Colony {
+    return { ...colony, perks: colony.perks.filter((perk) => !isShieldPerk(pack, perk)) };
 }
 
 /** What the defender records when `march` (just sent by `attacker`) is on its way. */
-export function attackOf(pack: ContentPack, attacker: Colony, march: March): IncomingAttack {
+export function attackOf(pack: ContentPack, attacker: Colony, march: March): SoloColonyAttack {
     return {
         marchId: march.id,
         attackerColonyId: attacker.id,

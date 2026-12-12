@@ -14,7 +14,7 @@ Every unit in a fight needs `stats` (`UNIT_CANNOT_FIGHT` otherwise). Balance liv
 
 ## Rally combat
 
-See [Rallies](rallies.md) for the spawn march lifecycle.
+See [Rallies](rallies.md) for the shared spawn and colony march lifecycle.
 
 For a rally, pass `{ leaderColonyId, participants }` instead of the attacker's army. `participants` is keyed by colony id, with `{ army, modifiers? }` for each owner. The leader must be present (`RALLY_LEADER_MISSING`); it may be the only participant. Pass the defender's modifiers in the fourth argument as usual.
 

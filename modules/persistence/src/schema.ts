@@ -1,5 +1,6 @@
 import type {
     AllianceRewardClaims,
+    AttackResult,
     BuildHelp,
     CombatModifier,
     EventContribution,
@@ -159,7 +160,9 @@ export const marches = pgTable(
     ]
 );
 
-type DeploymentSnapshot = Pick<RallyDeployment, "origin" | "army" | "modifiers">;
+type DeploymentSnapshot = Pick<RallyDeployment, "origin" | "army" | "modifiers"> & {
+    loadPercent?: number;
+};
 
 export const rallies = pgTable(
     "rallies",
@@ -261,12 +264,20 @@ export const colonyAttacks = pgTable(
             .references(() => colonies.id),
         attackerColonyId: uuid("attacker_colony_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
-        army: jsonb("army").$type<Record<string, number>>().notNull(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
-        loadPercent: doublePrecision("load_percent").notNull(),
-        result: jsonb("result").$type<MarchResult>(),
+        army: jsonb("army").$type<Record<string, number>>(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>(),
+        loadPercent: doublePrecision("load_percent"),
+        rallyId: uuid("rally_id").references(() => rallies.id),
+        result: jsonb("result").$type<AttackResult>(),
     },
-    (t) => [index("colony_attacks_defender_colony_id_idx").on(t.defenderColonyId)]
+    (t) => [
+        index("colony_attacks_defender_colony_id_idx").on(t.defenderColonyId),
+        check(
+            "colony_attacks_deployment",
+            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
+                or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
+        ),
+    ]
 );
 
 /** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */

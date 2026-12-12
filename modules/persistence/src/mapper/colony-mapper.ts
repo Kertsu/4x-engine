@@ -213,13 +213,13 @@ export function toReportRow(colonyId: string, report: Report): ReportRow {
 }
 
 export function fromAttackRow(row: AttackRow): IncomingAttack {
-    return {
+    const attack = {
         marchId: row.marchId,
         attackerColonyId: row.attackerColonyId,
         arrivesAt: row.arrivesAt,
-        army: row.army,
-        modifiers: row.modifiers,
-        loadPercent: row.loadPercent,
         result: row.result,
     };
+    return row.rallyId === null
+        ? { ...attack, army: row.army!, modifiers: row.modifiers!, loadPercent: row.loadPercent! }
+        : { ...attack, rallyId: row.rallyId };
 }

@@ -4,8 +4,10 @@ import {
     CommonErrors,
     joinRally,
     rallyMemberships,
-    rallyParticipantsAt,
+    rallyStatusAt,
     recallRally,
+    requireRallyStart,
+    startColonyRally,
     startSpawnRally,
     type Army,
     type Clock,
@@ -18,6 +20,7 @@ import {
 import type { ColonyCommandRunner } from "../colony/colony-commands.js";
 import { requireOwnedColony, settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
 import type { ColonyView } from "../colony/colony-view.js";
+import { getColonyAttackTarget } from "../march/colony-attack-target.js";
 import { toRallyView, type RallyView } from "./rally-view.js";
 
 /**
@@ -43,18 +46,18 @@ export class RallyService {
 
             return {
                 rallies: rallies.flatMap((rally) => {
-                    const participants = rallyParticipantsAt(rally, memberships, now);
-                    return participants.length > 0 ? [toRallyView(rally, participants, now)] : [];
+                    const status = rallyStatusAt(rally, memberships, now);
+                    return status ? [toRallyView(rally.target, status)] : [];
                 }),
             };
         });
     }
 
-    /** Starts a spawn rally and records its arrival. Throws what `startSpawnRally` throws. */
+    /** Starts a rally and records its landing. Throws what the spawn or colony rally start throws. */
     start(
         accountId: string,
         colonyId: string,
-        target: { spawnId: string; waitSeconds: number },
+        target: ({ spawnId: string } | { colonyId: string }) & { waitSeconds: number },
         army: Army
     ): Promise<ColonyView> {
         return this.commands.run(
@@ -62,10 +65,32 @@ export class RallyService {
             colonyId,
             async (colony, now, repositories) => {
                 const allianceId = await repositories.alliances.allianceOf(colonyId);
+                const id = randomUUID();
+                if ("colonyId" in target) {
+                    requireRallyStart(this.pack, allianceId, target.waitSeconds);
+                    const defender = await getColonyAttackTarget(
+                        this.pack,
+                        repositories,
+                        target.colonyId,
+                        allianceId,
+                        now
+                    );
+                    const started = startColonyRally(
+                        this.pack,
+                        colony,
+                        { id, waitSeconds: target.waitSeconds, ...defender },
+                        army,
+                        allianceId,
+                        now
+                    );
+                    await repositories.rallies.insert(started.rally);
+                    await repositories.attacks.add(target.colonyId, started.attack);
+                    return started.colony;
+                }
                 const started = startSpawnRally(
                     this.pack,
                     colony,
-                    { ...target, id: randomUUID() },
+                    { ...target, id },
                     army,
                     allianceId,
                     now

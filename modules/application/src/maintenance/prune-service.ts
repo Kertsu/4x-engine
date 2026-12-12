@@ -57,8 +57,7 @@ export class PruneService {
             )
         );
 
-        // An attack is needed until the defender has stored its result and the attacker's march
-        // has saved one too: only then can neither side ask for it again.
+        // An attack stays until its defender and every attacker have saved their results.
         const colonyAttacks = await this.unitOfWork.runAlone((repositories) =>
             repositories.attacks.prune(horizon)
         );

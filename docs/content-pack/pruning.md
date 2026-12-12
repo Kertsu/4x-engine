@@ -14,6 +14,8 @@ A row can go only when two things hold. No march without a saved result still re
 
 A spawn rally and its join rows are removed with its one spawn arrival, including cancelled rallies. Every participant's unresolved march holds the spawn cut at or before that arrival, even when the leader has already saved their own result. A cancelled or dropped march still waiting on its return is safe once its own result and return time are saved. Retained rallies can still ask who was a member at launch, so the oldest retained `launchAt` also limits the alliance history cut.
 
+A colony rally and its joins are removed with its single attack row. That row stays past the arrival margin until the defender and every deployment (leader and joins) have saved a result, or no longer keep their march. Cancellation is saved as a recalled result on the attack row at its scheduled arrival without a defender report. As with spawn rallies, a recalled or dropped deployment no longer needs the shared rows after saving its turn and return time.
+
 ## Quest periods
 
 The same pass prunes expired [quest progress](quests.md) once the period end is beyond the margin and the colony has saved a settle at or past that reset. A colony that hasn't saved its settlement still needs that period's progress and claims to deliver the right rewards. Permanent quests are never pruned.
