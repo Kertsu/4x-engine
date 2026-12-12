@@ -56,33 +56,19 @@ export class RallyService {
     }
 
     /** Starts a rally and records its landing. Throws what the spawn or colony rally start throws. */
-    async start(
+    start(
         accountId: string,
         colonyId: string,
         target: ({ spawnId: string } | { colonyId: string }) & { waitSeconds: number },
         army: Army
     ): Promise<ColonyView> {
-        const retry = Symbol();
-        for (;;) {
-            const outcome = await this.unitOfWork.run(async (repositories) => {
-                const { alliances, colonies } = repositories;
-                const initial = await alliances.allianceOf(colonyId);
-                const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
-                await colonies.lockByIds(
-                    "colonyId" in target ? [colonyId, target.colonyId] : [colonyId]
-                );
-                if ((await alliances.allianceOf(colonyId)) !== allianceId) {
-                    return retry;
-                }
-
-                return this.commands.runLocked(repositories, accountId, colonyId, (colony, now) =>
-                    this.dispatch(repositories, colony, allianceId, target, army, now)
-                );
-            });
-            if (outcome !== retry) {
-                return outcome;
-            }
-        }
+        return this.commands.runWithCurrentAlliance(
+            accountId,
+            colonyId,
+            (colony, now, repositories, allianceId) =>
+                this.dispatch(repositories, colony, allianceId, target, army, now),
+            { lockAlso: "colonyId" in target ? [target.colonyId] : [] }
+        );
     }
 
     private async dispatch(
