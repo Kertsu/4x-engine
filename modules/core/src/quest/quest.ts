@@ -1,5 +1,6 @@
 import type { Colony } from "../colony/colony.js";
 import { unmetRequirements, type Requirement } from "../colony/requirements.js";
+import type { CountRewardCredit } from "../colony/reward.js";
 import type { ContentPack, QuestDef, QuestPack, QuestStep } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
@@ -9,6 +10,7 @@ export type QuestProgress = QuestPeriod & {
     /** Count points by step index. Reach steps use the colony's current state instead. */
     points: Record<number, number>;
     claimedSteps: number[];
+    stepCredits: Record<number, CountRewardCredit>;
     /** When the last step was claimed; earlier facts cannot use this progress to unlock a quest. */
     completedAt: Date | null;
 };
@@ -128,6 +130,7 @@ export function progressOf(
             ...key,
             points: {},
             claimedSteps: [],
+            stepCredits: {},
             completedAt: null,
         }
     );

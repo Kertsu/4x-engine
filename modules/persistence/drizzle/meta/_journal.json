@@ -253,6 +253,13 @@
       "when": 1797054863109,
       "tag": "20261212055423_add_colony_debt",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797055350101,
+      "tag": "20261212060230_add_reversible_receipts",
+      "breakpoints": true
     }
   ]
 }

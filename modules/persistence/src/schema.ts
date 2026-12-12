@@ -3,6 +3,7 @@ import type {
     BuildHelp,
     CombatModifier,
     EventContribution,
+    EventClaim,
     MarchResult,
     QuestContribution,
     QuestProgress,
@@ -32,6 +33,7 @@ export const accounts = pgTable("accounts", {
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    refundCount: integer("refund_count").notNull().default(0),
 });
 
 export const colonies = pgTable(
@@ -84,6 +86,12 @@ export const receipts = pgTable(
             .references(() => colonies.id),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
         amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
+        debtPaid: jsonb("debt_paid").$type<Receipt["debtPaid"]>().notNull().default({}),
+        voidedAt: timestamp("voided_at", { withTimezone: true, mode: "date" }),
+        unrecoveredItems: jsonb("unrecovered_items")
+            .$type<Receipt["unrecoveredItems"]>()
+            .notNull()
+            .default({}),
         items: jsonb("items").$type<Receipt["items"]>().notNull(),
         eventPoints: jsonb("event_points").$type<EventContribution[]>().notNull(),
         questProgress: jsonb("quest_progress")
@@ -92,6 +100,21 @@ export const receipts = pgTable(
     },
     (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
 );
+
+export const unmatchedReceiptVoids = pgTable(
+    "unmatched_receipt_voids",
+    {
+        provider: text("provider").notNull(),
+        transactionId: text("transaction_id").notNull(),
+        voidedAt: timestamp("voided_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
+);
+
+export const receiptVoidCursors = pgTable("receipt_void_cursors", {
+    provider: text("provider").primaryKey(),
+    through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),
+});
 
 /**
  * Marches out now plus the last few returned ones; written as a set with their colony. A march
@@ -443,8 +466,15 @@ export const eventClaims = pgTable(
         windowId: text("window_id").notNull(),
         scope: text("scope").$type<TierScope>().notNull().default("personal"),
         tier: integer("tier").notNull(),
+        allianceId: uuid("alliance_id"),
+        credit: jsonb("credit").$type<NonNullable<EventClaim["credit"]>>(),
     },
-    (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] })]
+    (t) => [
+        primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] }),
+        index("event_claims_window_alliance_idx")
+            .on(t.windowId, t.allianceId)
+            .where(sql`${t.allianceId} is not null`),
+    ]
 );
 
 export const questProgress = pgTable(
@@ -458,6 +488,10 @@ export const questProgress = pgTable(
         periodEnd: timestamp("period_end", { withTimezone: true, mode: "date" }),
         points: jsonb("points").$type<QuestProgress["points"]>().notNull(),
         claimedSteps: jsonb("claimed_steps").$type<QuestProgress["claimedSteps"]>().notNull(),
+        stepCredits: jsonb("step_credits")
+            .$type<QuestProgress["stepCredits"]>()
+            .notNull()
+            .default({}),
         completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }),
     },
     (table) => [

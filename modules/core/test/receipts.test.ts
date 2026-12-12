@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    clawBackReceipt,
     emptyProgress,
     foundColony,
     getProduct,
@@ -104,6 +105,7 @@ describe("granting a verified product", () => {
 
         expect(colony.debt).toEqual({ premium: 100 });
         expect(grant.amounts).toEqual({ alpha: 40, premium: 0 });
+        expect(grant.debtPaid).toEqual({ alpha: 10, premium: 500 });
         expect(colony.items).toEqual({ crate: 2 });
     });
 
@@ -139,6 +141,7 @@ describe("granting a verified product", () => {
             periodEnd: new Date("2026-01-03T00:00:00Z"),
             points: { 0: 3, 1: 1 },
             claimedSteps: [],
+            stepCredits: {},
             completedAt: null,
         };
         const previousQuest = {
@@ -189,6 +192,7 @@ describe("granting a verified product", () => {
         };
         expect(grant).toEqual({
             amounts: { alpha: 20, premium: 500 },
+            debtPaid: {},
             items: { crate: 2 },
             eventPoints: [
                 { windowId: "active", ...scores },
@@ -197,4 +201,26 @@ describe("granting a verified product", () => {
             questProgress: [{ questId: "daily", periodStart: now, points: { 0: 10, 1: 1 } }],
         });
     });
+});
+
+it("recovers the saved grant including debt paid, without a pack or negative balances", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const pack = parseContentPack(files);
+    const settled = {
+        ...foundColony(pack, { id: "colony", accountId: "account" }, now),
+        resources: { alpha: 30, premium: 0 },
+        debt: { premium: 20 },
+        items: { crate: 1 },
+    };
+
+    const recovered = clawBackReceipt(settled, {
+        amounts: { alpha: 20, premium: 60 },
+        debtPaid: { premium: 40, retired: 5 },
+        items: { crate: 3 },
+    });
+
+    expect(recovered.colony.resources).toEqual({ alpha: 10, premium: 0 });
+    expect(recovered.colony.debt).toEqual({ premium: 120, retired: 5 });
+    expect(recovered.colony.items).toEqual({});
+    expect(recovered.unrecoveredItems).toEqual({ crate: 2 });
 });

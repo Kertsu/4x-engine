@@ -3059,8 +3059,11 @@ describe("receipt persistence", () => {
             accountId,
             colonyId,
             grantedAt: clock.now(),
+            voidedAt: null,
             amounts: { alpha: 4.5 },
+            debtPaid: { alpha: 2 },
             items: { "crate-alpha": 1 },
+            unrecoveredItems: {},
             eventPoints: [
                 { windowId: "window", personalPoints: 2, group: { id: "group", points: 1 } },
             ],
@@ -3097,6 +3100,64 @@ describe("receipt persistence", () => {
                     receipts.insertIfNew({ ...receipt, provider: "another" })
                 )
             ).toBe(true);
+
+            const refund = { voidedAt: clock.now(), unrecoveredItems: { "crate-alpha": 1 } };
+            await expect(
+                unitOfWork.run(async ({ receipts, accounts }) => {
+                    expect(await receipts.markVoided(receipt, refund)).toBe(true);
+                    await accounts.recordRefund(accountId);
+                    throw new Error("rollback refund");
+                })
+            ).rejects.toThrow("rollback refund");
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toEqual(receipt);
+            expect(
+                await unitOfWork.run(({ accounts }) => accounts.findById(accountId))
+            ).toMatchObject({
+                refundCount: 0,
+            });
+
+            await unitOfWork.run(async ({ receipts, accounts }) => {
+                expect(await receipts.markVoided(receipt, refund)).toBe(true);
+                expect(await receipts.markVoided(receipt, refund)).toBe(false);
+                await accounts.recordRefund(accountId);
+            });
+            expect(await unitOfWork.run(({ receipts }) => receipts.find(receipt))).toEqual({
+                ...receipt,
+                ...refund,
+                status: "voided",
+            });
+            expect(
+                await unitOfWork.run(({ accounts }) => accounts.findById(accountId))
+            ).toMatchObject({
+                refundCount: 1,
+            });
+        } finally {
+            await close();
+        }
+    });
+
+    it("keeps refunds that precede grants and advances each provider cursor monotonically", async () => {
+        const { db, close } = connect(databaseUrl);
+        const unitOfWork = new PgUnitOfWork(db);
+        const key = { provider: "cursor-test", transactionId: "no-grant" };
+        const first = new Date("2026-01-01T00:00:00Z");
+        const second = new Date("2026-01-02T00:00:00Z");
+        try {
+            await unitOfWork.run(async ({ receipts }) => {
+                expect(await receipts.voidCursor(key.provider)).toBeNull();
+                await receipts.recordUnmatchedVoid(key, first);
+                await receipts.recordUnmatchedVoid(key, first);
+                await receipts.advanceVoidCursor(key.provider, second);
+                await receipts.advanceVoidCursor(key.provider, first);
+            });
+            await unitOfWork.run(async ({ receipts }) => {
+                expect(await receipts.hasUnmatchedVoid(key)).toBe(true);
+                expect(await receipts.hasUnmatchedVoid({ ...key, provider: "different" })).toBe(
+                    false
+                );
+                expect(await receipts.voidCursor(key.provider)).toEqual(second);
+                expect(await receipts.voidCursor("different")).toBeNull();
+            });
         } finally {
             await close();
         }

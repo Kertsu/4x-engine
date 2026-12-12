@@ -68,6 +68,12 @@ it("scores the same filtered training facts as events and pays each reached step
     const claimed = claimQuestStep(pack, settled, "train", 0, endsAt);
     expect(claimed.items).toEqual({ "crate-alpha": 1 });
     expect(claimed.colony.items).toEqual(claimed.items);
+    expect(claimed.colony.questProgress[0].stepCredits[0]).toEqual({
+        target: 1,
+        resources: {},
+        debtPaid: {},
+        items: { "crate-alpha": 1 },
+    });
     expect(() => claimQuestStep(pack, claimed.colony, "train", 0, endsAt)).toThrow(
         expect.objectContaining({ code: "ALREADY_CLAIMED" })
     );

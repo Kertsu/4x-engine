@@ -41,13 +41,18 @@ export function claimQuestStep(
 
     const progress = progressOf(pack.quests, colony, quest, now);
     const claimedSteps = [...progress.claimedSteps, stepIndex];
-    const claimed = withQuestProgress(colony, {
+    const { colony: paid, ...credit } = creditRewards(pack, colony, [step.reward]);
+    const claimed = withQuestProgress(paid, {
         ...progress,
         claimedSteps,
-        completedAt: claimedSteps.length === quest.steps.length ? now : null,
+        stepCredits:
+            "count" in step
+                ? { ...progress.stepCredits, [stepIndex]: { ...credit, target: step.target } }
+                : progress.stepCredits,
+        completedAt:
+            progress.completedAt ?? (claimedSteps.length === quest.steps.length ? now : null),
     });
-    const credit = creditRewards(pack, claimed, [step.reward]);
-    const scored = recordColonyFact(pack, credit.colony, {
+    const scored = recordColonyFact(pack, claimed, {
         kind: "quest.claimed",
         occurredAt: now,
         attributes: { questId, step: stepIndex, activity: step.activity },

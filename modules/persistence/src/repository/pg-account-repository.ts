@@ -1,5 +1,5 @@
 import type { Account, AccountRepository } from "@4x-engine/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -7,7 +7,7 @@ import * as schema from "../schema.js";
 export class PgAccountRepository implements AccountRepository {
     constructor(private readonly db: Executor) {}
 
-    async create(account: Account): Promise<void> {
+    async create(account: Omit<Account, "refundCount">): Promise<void> {
         await this.db.insert(schema.accounts).values(account);
     }
 
@@ -18,5 +18,12 @@ export class PgAccountRepository implements AccountRepository {
             .where(eq(schema.accounts.id, id));
 
         return row ?? null;
+    }
+
+    async recordRefund(id: string): Promise<void> {
+        await this.db
+            .update(schema.accounts)
+            .set({ refundCount: sql`${schema.accounts.refundCount} + 1` })
+            .where(eq(schema.accounts.id, id));
     }
 }
