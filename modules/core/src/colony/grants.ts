@@ -5,11 +5,12 @@ import { roleOf, type HasRole } from "../role/role.js";
 import type { Colony } from "./colony.js";
 import { currentBuildingLevels } from "./economy.js";
 
-/** Sums grant sources. `marchSize` stays null (no cap) unless some source sets it. */
+/** Sums grant sources. A size cap stays null unless some source sets it. */
 export function sumGrants(sources: GrantSource[]): Grants {
     const total: Grants = {
         marches: 0,
         marchSize: null,
+        rallySize: null,
         buildQueues: 0,
         trainingQueues: 0,
         researchQueues: 0,
@@ -24,6 +25,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
         total.shield += source.shield ?? 0;
         if (source.marchSize !== undefined) {
             total.marchSize = (total.marchSize ?? 0) + source.marchSize;
+        }
+        if (source.rallySize !== undefined) {
+            total.rallySize = (total.rallySize ?? 0) + source.rallySize;
         }
     }
 

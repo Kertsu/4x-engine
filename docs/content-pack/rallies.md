@@ -1,0 +1,15 @@
+# Rallies
+
+A rally shares one fight at a spawn. The leader must be in an alliance and chooses one of the positive waits in `colony.json` (for example, `"rallyWaitSeconds": [30, 60, 120]`). Omit the list to disable starting rallies. No joiners are required. An encounter level can set `"rallyOnly": true` to reject ordinary marches with `RALLY_REQUIRED`.
+
+The leader and each joiner use one of their own march slots and obey their own `marchSize`. `rallySize` is a separate grant: the leader's total at start caps the whole rally, including their own units. An unset grant means no cap. Only one join per colony per rally, even after recall, and a leader cannot join their own rally. Recalled troops no longer occupy rally capacity, but their own march slot stays busy until they return.
+
+## Gathering and launch
+
+Joining requires current membership in the rally's alliance. Joiners walk to the leader's colony and must reach it by `launchAt`. At `launchAt`, the rally travels from the leader's centre to the spawn at the usual map speed. The single spawn arrival is written at start; nothing is written at launch. Replays use the stored membership history at launch: the leader leaving cancels the rally, a non-member joiner turns back, and changes after launch do not affect the roster. While gathering, the roster shows all non-recalled joins, including those still travelling.
+
+Before launch, a joiner can recall their troops, and the leader can cancel the whole rally. A joiner walks back the way they came, or from the leader if already there. The leader's troops are still home. After launch and before arrival, only the leader can recall the whole rally. The leader reverses the travelled leg; joiners walk straight home from the rally's position at recall. A recalled or cancelled rally never consumes the spawn.
+
+## Fight and return
+
+Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. A win depletes the spawn once. Each participant returns straight home from the spawn, bringing their own survivors and losses. At their own return, the colony admits wounded with its own hospital rules and files `march.fought`. A win pays each participant the full encounter `reward` and `items`, subject to their own storage caps. A level's `rallyReward` (`{ "resources": { "alpha": 300 }, "items": { "item-a": 1 } }`) replaces both, not just the keys present.
