@@ -11,6 +11,7 @@ import type { March } from "../march/march.js";
 import type { QuestProgress } from "../quest/quest.js";
 import type { Reinforcement } from "../reinforcement/reinforcement.js";
 import type { Report } from "../report/report.js";
+import type { ScoutResult } from "../scout/scout-landing.js";
 import type { Amounts } from "../shared/amounts.js";
 
 /** A job that runs from `startedAt` and finishes at `endsAt`. */
@@ -81,6 +82,8 @@ export type Colony = {
     reinforcements: Reinforcement[];
     /** The inbox, oldest first, at most KEPT_REPORTS. */
     reports: Report[];
+    /** Newly resolved intel to commit atomically with this colony's settlement checkpoint. */
+    scoutResults?: ReadonlyMap<string, ScoutResult>;
     /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
     incoming: IncomingAttack[];
     /**

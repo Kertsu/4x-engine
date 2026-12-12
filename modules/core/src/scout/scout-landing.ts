@@ -26,15 +26,28 @@ export function landScout(
     pack: ContentPack,
     target: Colony,
     scout: Scout,
-    { allied, senderScoutDetail, targetExtraGrants }: ScoutLandingInputs
+    inputs: ScoutLandingInputs
 ): { colony: Colony; result: ScoutResult } | null {
     if (scout.recalledAt) {
         return null;
     }
 
-    const { id, senderColonyId, targetColonyId, arrivesAt } = scout;
+    return {
+        colony: recordScoutVisit(target, scout),
+        result: scoutResultAtArrival(pack, target, scout, inputs),
+    };
+}
+
+/** Captures an unrecalled scout's result without changing either colony. */
+export function scoutResultAtArrival(
+    pack: ContentPack,
+    target: Colony,
+    scout: Pick<Scout, "senderColonyId" | "targetColonyId" | "arrivesAt">,
+    { allied, senderScoutDetail, targetExtraGrants }: ScoutLandingInputs
+): ScoutResult {
+    const { senderColonyId, targetColonyId, arrivesAt } = scout;
     const { shield, antiScout } = grantsAt(pack, target, arrivesAt, targetExtraGrants);
-    const result: ScoutResult = allied(senderColonyId, targetColonyId, arrivesAt)
+    return allied(senderColonyId, targetColonyId, arrivesAt)
         ? { outcome: "blocked", reason: "allied" }
         : shield > 0
           ? { outcome: "blocked", reason: "shielded" }
@@ -42,14 +55,17 @@ export function landScout(
                 outcome: "scouted",
                 intel: scoutIntel(pack, target, arrivesAt, senderScoutDetail, antiScout),
             };
+}
 
+/** Notifies the target identically for a successful or blocked arrival. */
+export function recordScoutVisit(target: Colony, { id, senderColonyId, arrivesAt }: Scout): Colony {
     const reports = fileReport(target.reports, {
         id,
         type: "colony.scouted",
         at: arrivesAt,
         payload: { scoutId: id, senderColonyId },
     });
-    return { colony: { ...target, reports }, result };
+    return { ...target, reports };
 }
 
 /** Applies the matching result once to its sender at `arrivesAt`, independently of the target. */

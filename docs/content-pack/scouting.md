@@ -29,6 +29,6 @@ The garrison is the same force that would defend an attack: units in defending f
 
 The sender gets a `scout.report` with intel and effective `level`, or `scout.blocked` with a reason. The target gets `colony.scouted` with the sender's colony id in either case, never the intel. All reports are dated `arrivesAt`, not `returnsAt`. Only a successful scout records the `colony.scouted` fact for the sender's events and quests.
 
-## Core settlement contract
+## Settlement
 
-Core dispatch and recall operate on locked, settled inputs supplied by the caller. On replay, resolve the target against its state at `arrivesAt`, using the sender's detail grant and alliance history at that time. Store or reuse the filtered result separately from applying the sender's report and fact at the same timestamp. Reports and scoring do not change the fields the scout observes, so same-time scouting need not replay other scouts' reports to capture intel. Apply each side once on its own timeline. Persistence and routes are separate; do not enable scouting until the server supports them.
+Scouts capture intel after other timers due at `arrivesAt`, including attack landings, transfers and event reward delivery. Scouts landing together do not affect one another. The first side to save past arrival stores the filtered result; each side files its own report once. Enable scouts only after every server supports scouting settlement. Before rolling back to a server without it, disable new dispatches and drain outstanding scouts and their arrivals.

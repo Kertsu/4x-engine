@@ -154,6 +154,7 @@ describe("hospitals", () => {
             colony: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
             transferArrivals: async () => [],
+            scouts: { arrivals: async () => [], result: async () => null },
             rallies: async () => [],
             attackResult: async () => null,
             memberships: async () => [],

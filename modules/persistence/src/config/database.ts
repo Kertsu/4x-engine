@@ -9,7 +9,7 @@ import * as schema from "../schema.js";
 export type Db = NodePgDatabase<typeof schema>;
 
 /** A connection or an open transaction; repositories work on either. */
-export type Executor = Pick<Db, "select" | "insert" | "update" | "delete">;
+export type Executor = Pick<Db, "select" | "insert" | "update" | "delete" | "execute">;
 
 export type Connection = { db: Db; close: () => Promise<void> };
 

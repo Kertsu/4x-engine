@@ -27,3 +27,7 @@ The same pass prunes expired [quest progress](quests.md) once the period end is 
 ## Transfers
 
 The pass settles any colony still waiting on its side of a [transfer](transfers.md) older than the margin. It removes the shipment only when both colonies have saved through its arrival.
+
+## Scouting
+
+The pass settles any unsaved [scout](scouting.md) arrivals older than the margin. These arrivals also limit the alliance history cut. A scout goes once its return is older than the margin and both colonies have saved through the landing. A recalled scout has no landing to save and goes after the return margin alone.

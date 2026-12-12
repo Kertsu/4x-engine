@@ -68,6 +68,7 @@ const src: SettleSources = {
     colony: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
     transferArrivals: async () => [],
+    scouts: { arrivals: async () => [], result: async () => null },
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
