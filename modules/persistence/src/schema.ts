@@ -3,6 +3,7 @@ import type {
     BuildHelp,
     CombatModifier,
     MarchResult,
+    QuestProgress,
     RankedStanding,
     ScheduleSlot,
     TierScope,
@@ -416,6 +417,27 @@ export const eventClaims = pgTable(
         tier: integer("tier").notNull(),
     },
     (t) => [primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] })]
+);
+
+export const questProgress = pgTable(
+    "quest_progress",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        questId: text("quest_id").notNull(),
+        periodStart: timestamp("period_start", { withTimezone: true, mode: "date" }).notNull(),
+        periodEnd: timestamp("period_end", { withTimezone: true, mode: "date" }),
+        points: jsonb("points").$type<QuestProgress["points"]>().notNull(),
+        claimedSteps: jsonb("claimed_steps").$type<QuestProgress["claimedSteps"]>().notNull(),
+        completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        primaryKey({ columns: [table.colonyId, table.questId, table.periodStart] }),
+        index("quest_progress_period_end_idx")
+            .on(table.periodEnd)
+            .where(sql`${table.periodEnd} is not null`),
+    ]
 );
 
 /**

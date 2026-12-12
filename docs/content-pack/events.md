@@ -15,6 +15,7 @@ During a settle the engine records generic facts at the moment they land (`occur
 | `purchase.made`      | `offerId` (string), `currency` (string), `price` (number)      | When a colony buys a [store](store.md) offer, at the moment of purchase; `currency` is the resource or item id it paid in.                                                           |
 | `spawn.defeated`     | `level` (number)                                               | When a march wins its fight at a spawn (its `arrivesAt`); `level` is the encounter level it set out against. A loss records nothing.                                                 |
 | `attack.won`         | none                                                           | When a march beats another colony's garrison, at its landing (`arrivesAt`). A loss, draw or `no-target` landing records nothing.                                                     |
+| `quest.claimed`      | `questId` (string), `step` (number), `activity` (number)       | When a player claims a [quest](quests.md) step. `step` is its zero-based index; automatic delivery records no claim.                                                                 |
 
 A fact counts when it lands, not when the march was sent or the job started, so a march sent (or a build started) before a window that finishes inside it scores there. A finished build or research counts toward `requires` for its own fact.
 

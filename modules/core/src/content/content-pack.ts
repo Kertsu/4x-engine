@@ -8,10 +8,12 @@ import type {
     AllianceTitleSchema,
     BuildingLevelSchema,
     EncounterLevelSchema,
+    FactRuleSchema,
     GrantsSchema,
     ItemEffectSchema,
     NodeDefSchema,
     ResearchLevelSchema,
+    RewardSchema,
     RoleEffectSchema,
     SpawnDefSchema,
 } from "./content-schemas.js";
@@ -27,6 +29,7 @@ import {
     ItemDefSchema,
     MapDefSchema,
     QUEUE_DEFAULTS,
+    QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
     RoleDefSchema,
@@ -56,6 +59,7 @@ export const ContentPackSchema = z
         }),
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
+        quests: QuestPackSchema,
         matches: z.array(MatchFormatSchema).default([]),
         store: z.array(StoreOfferSchema).default([]),
     })
@@ -92,9 +96,14 @@ export type SpawnDef = z.infer<typeof SpawnDefSchema>;
 export type NodeDef = z.infer<typeof NodeDefSchema>;
 export type MapDef = z.infer<typeof MapDefSchema>;
 export type EventTemplate = z.infer<typeof EventTemplateSchema>;
+export type FactRule = z.infer<typeof FactRuleSchema>;
 export type EventRule = EventTemplate["rules"][number];
 export type EventTier = EventTemplate["tiers"][number];
+export type Reward = z.infer<typeof RewardSchema>;
 export type RankReward = EventTemplate["rankRewards"]["personal"][number];
+export type QuestPack = z.infer<typeof QuestPackSchema>;
+export type QuestDef = QuestPack["quests"][number];
+export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
@@ -121,6 +130,8 @@ export type ContentPackFiles = {
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */
     events?: unknown;
+    /** Optional: a pack without quests.json has no quests. */
+    quests?: unknown;
     /** Optional: a pack without matches.json has no match formats. */
     matches?: unknown;
     /** Optional: a pack without store.json has no store offers. */

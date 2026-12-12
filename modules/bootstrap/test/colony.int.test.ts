@@ -8,6 +8,14 @@ import type {
     AllianceRewardsView,
     AllianceView,
 } from "@4x-engine/application";
+import {
+    claimQuestStep,
+    parseContentPack,
+    questStatuses,
+    recordFact,
+    SECONDS_PER_DAY,
+    settle,
+} from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -3094,4 +3102,189 @@ describe("store", () => {
         });
         expect(foreign.statusCode).toBe(404);
     });
+});
+
+it("persists quest progress and claims, pruning old periods only after a saved settle", async () => {
+    const headers = await signUp();
+    const { id }: { id: string } = (
+        await app.inject({ method: "POST", url: "/colonies", headers })
+    ).json();
+    const count = { on: "attack.won", points: 1 };
+    const reward = { resources: { beta: 5 } };
+    const step = { count, target: 1, reward };
+    const pack = parseContentPack({
+        resources: [
+            { id: "alpha", baseStorage: 1000 },
+            { id: "beta", baseStorage: 1000 },
+        ],
+        buildings: [],
+        quests: {
+            quests: [
+                { id: "daily", reset: "daily", steps: [step, step] },
+                { id: "permanent", reset: "none", steps: [step] },
+                { id: "next", reset: "none", after: "permanent", steps: [step] },
+            ],
+        },
+    });
+    const now = clock.now();
+    const { db, close } = connect(databaseUrl);
+    const unitOfWork = new PgUnitOfWork(db);
+    try {
+        await unitOfWork.run(async ({ colonies }) => {
+            const colony = (await colonies.findByIdForUpdate(id))!;
+            await colonies.update(
+                recordFact(pack, colony, {
+                    kind: "attack.won",
+                    occurredAt: now,
+                    allianceId: null,
+                    groupId: null,
+                    attributes: {},
+                })
+            );
+        });
+
+        const boundary = await unitOfWork.run(async ({ colonies }) => {
+            const saved = (await colonies.findByIdForUpdate(id))!;
+            expect(questStatuses(pack, saved, now)[0].steps).toMatchObject([
+                { points: 1, reached: true },
+                { points: 1, reached: true },
+            ]);
+            const daily = claimQuestStep(pack, saved, "daily", 0, now).colony;
+            const permanent = claimQuestStep(pack, daily, "permanent", 0, now).colony;
+            await colonies.update(permanent);
+            return questStatuses(pack, permanent, now)[0].resetsAt!;
+        });
+
+        clock.advance((boundary.getTime() - now.getTime()) / 1000 + 2 * SECONDS_PER_DAY);
+        expect((await prune()).json().questProgress).toBe(0);
+
+        await unitOfWork.run(async ({ colonies }) => {
+            const saved = (await colonies.findByIdForUpdate(id))!;
+            const settled = settle(pack, saved, clock.now());
+            expect(settled.reports).toMatchObject([
+                {
+                    type: "quest.rewarded",
+                    at: boundary,
+                    payload: { questId: "daily", steps: [1], reward },
+                },
+            ]);
+            await colonies.update(settled);
+        });
+
+        expect((await prune()).json().questProgress).toBe(1);
+        const saved = await unitOfWork.run(({ colonies }) => colonies.findById(id));
+        expect(questStatuses(pack, saved!, clock.now())).toMatchObject([
+            {
+                steps: [
+                    { points: 0, claimed: false },
+                    { points: 0, claimed: false },
+                ],
+            },
+            { steps: [{ points: 1, claimed: true }] },
+            { locked: false },
+        ]);
+    } finally {
+        await close();
+    }
+});
+
+it("lists and claims quests, opens an activity chest, and auto-delivers at reset", async () => {
+    const headers = await signUp();
+    const { id }: { id: string } = (
+        await app.inject({ method: "POST", url: "/colonies", headers })
+    ).json();
+    const path = `/colonies/${id}/quests`;
+    const list = async () => {
+        const response = await app.inject({ method: "GET", url: path, headers });
+        expect(response.statusCode).toBe(200);
+        return response.json().quests;
+    };
+    const claim = (questId: string, step: number, owner = headers) =>
+        app.inject({
+            method: "POST",
+            url: `${path}/${questId}/claim`,
+            headers: owner,
+            payload: { step },
+        });
+    const other = await signUp();
+    expect((await app.inject({ method: "GET", url: path })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: path, headers: other })).statusCode).toBe(404);
+    expect((await claim("daily-drills", 0, other)).statusCode).toBe(404);
+    expect((await claim("missing", 0)).json().error).toBe("UNKNOWN_QUEST");
+    expect((await claim("daily-drills", 99)).json().error).toBe("UNKNOWN_STEP");
+    expect((await claim("daily-drills", -1)).statusCode).toBe(400);
+    expect((await claim("daily-drills", 0)).json().error).toBe("STEP_NOT_REACHED");
+    expect((await claim("supply-check", 0)).json().error).toBe("QUEST_LOCKED");
+
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: `/colonies/${id}/builds`,
+                headers,
+                payload: { buildingId: "storehouse" },
+            })
+        ).statusCode
+    ).toBe(201);
+    clock.advance(600);
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: `/colonies/${id}/training`,
+                headers,
+                payload: { unitId: "unit-a", count: 5 },
+            })
+        ).statusCode
+    ).toBe(201);
+    clock.advance(150);
+
+    const [drills] = await list();
+    expect(drills).toMatchObject({
+        questId: "daily-drills",
+        reset: "daily",
+        locked: false,
+        steps: [
+            { points: 5, reached: true, claimed: false },
+            { points: 5, reached: true, claimed: false },
+        ],
+    });
+    const attempts = await Promise.all([claim("daily-drills", 0), claim("daily-drills", 0)]);
+    expect(
+        attempts.map((response) => response.statusCode).toSorted((left, right) => left - right)
+    ).toEqual([200, 409]);
+    expect(attempts.find((response) => response.statusCode === 409)?.json().error).toBe(
+        "ALREADY_CLAIMED"
+    );
+    expect(attempts.find((response) => response.statusCode === 200)?.json()).toMatchObject({
+        items: { "crate-alpha": 1 },
+        quest: { questId: "daily-drills" },
+    });
+    const [, chest, inspection] = await list();
+    expect(chest.steps[0]).toMatchObject({ points: 10, reached: true, claimed: false });
+    expect(inspection.locked).toBe(true);
+    expect((await claim("daily-chests", 0)).statusCode).toBe(200);
+    expect((await list())[2]).toMatchObject({ locked: false, steps: [{ reached: true }] });
+    expect((await claim("supply-check", 0)).statusCode).toBe(200);
+
+    clock.advance((Date.parse(drills.resetsAt) - clock.now().getTime()) / 1000);
+    expect(await list()).toMatchObject([
+        {
+            periodStart: drills.resetsAt,
+            steps: [
+                { points: 0, claimed: false },
+                { points: 0, claimed: false },
+            ],
+        },
+        { steps: [{ points: 0, claimed: false }] },
+        { locked: true, steps: [{ claimed: true }] },
+    ]);
+    const reports = await inbox({ id, headers });
+    expect(reports.filter((report) => report.type === "quest.rewarded")).toMatchObject([
+        {
+            at: drills.resetsAt,
+            payload: { questId: "daily-drills", steps: [1], reward: { resources: { beta: 20 } } },
+        },
+    ]);
+    expect(await inbox({ id, headers })).toEqual(reports);
 });

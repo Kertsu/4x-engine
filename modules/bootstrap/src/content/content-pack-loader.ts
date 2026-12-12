@@ -27,6 +27,7 @@ export function loadContentPack(directory: string): ContentPack {
         roles: readOptionalJson("roles.json"),
         map: readOptionalJson("map.json"),
         events: readOptionalJson("events.json"),
+        quests: readOptionalJson("quests.json"),
         matches: readOptionalJson("matches.json"),
         store: readOptionalJson("store.json"),
     });

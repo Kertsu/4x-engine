@@ -232,6 +232,13 @@
       "when": 1797021630848,
       "tag": "20261211204030_add_event_reached_at",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797023613844,
+      "tag": "20261211211333_add_quest_progress",
+      "breakpoints": true
     }
   ]
 }
