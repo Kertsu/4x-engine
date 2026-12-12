@@ -9,7 +9,9 @@ import {
     parseContentPack,
     questStatuses,
     recordTransferSent,
+    settle,
     startTransfer,
+    startUpgrade,
     type Amounts,
     type Colony,
 } from "../src/index.js";
@@ -236,6 +238,29 @@ describe("dispatch", () => {
 });
 
 describe("landing", () => {
+    it("uses the storage at arrival and never replays a transfer at the saved checkpoint", () => {
+        const storage = parseContentPack({
+            ...files,
+            colony: pack.colony,
+            buildings: [
+                { id: "storehouse", levels: [{ buildSeconds: 2, storage: { wood: 100 } }] },
+            ],
+        });
+        const building = startUpgrade(storage, receiver, "storehouse", now);
+        const sent = startTransfer(storage, sender, order, { wood: 10 }, now).transfer;
+        const first = { ...sent, arrivesAt: addSeconds(now, 1) };
+        const second = { ...sent, id: "second", arrivesAt: addSeconds(now, 2) };
+        const inputs = { transfers: [second, first] };
+
+        const landed = settle(storage, building, first.arrivesAt, inputs);
+        expect(landed.resources.wood).toBe(100);
+        expect(landed.reports.map(({ id }) => id)).toEqual([first.id]);
+
+        const finished = settle(storage, landed, second.arrivesAt, inputs);
+        expect(finished.resources.wood).toBe(110);
+        expect(finished.reports.map(({ id }) => id)).toEqual([first.id, second.id]);
+    });
+
     const count = { on: "resource.transferred", points: 1 };
     const scoringFiles = {
         ...files,

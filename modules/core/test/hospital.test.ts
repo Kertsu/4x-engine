@@ -153,6 +153,7 @@ describe("hospitals", () => {
         const src = {
             colony: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
+            transferArrivals: async () => [],
             rallies: async () => [],
             attackResult: async () => null,
             memberships: async () => [],

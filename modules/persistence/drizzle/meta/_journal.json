@@ -288,6 +288,13 @@
       "when": 1797089515053,
       "tag": "20261212153155_add_reinforcement_defences",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797097699210,
+      "tag": "20261212174819_add_transfers",
+      "breakpoints": true
     }
   ]
 }

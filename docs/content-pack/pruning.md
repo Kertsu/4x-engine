@@ -23,3 +23,7 @@ A [reinforcement](reinforcements.md) stays while travelling or stationed, howeve
 ## Quest periods
 
 The same pass prunes expired [quest progress](quests.md) once the period end is beyond the margin and the colony has saved a settle at or past that reset. A colony that hasn't saved its settlement still needs that period's progress and claims to deliver the right rewards. Permanent quests are never pruned.
+
+## Transfers
+
+The pass settles any colony still waiting on its side of a [transfer](transfers.md) older than the margin. It removes the shipment only when both colonies have saved through its arrival.

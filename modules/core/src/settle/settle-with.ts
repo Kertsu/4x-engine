@@ -17,6 +17,7 @@ import {
 } from "../rally/rally.js";
 import type { Reinforcement, ReinforcementDefence } from "../reinforcement/reinforcement.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
+import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
 
 /** Where settleWith reads other colonies' state. The application backs it with repositories. */
@@ -30,6 +31,8 @@ export type SettleSources = {
     nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
+    /** Shipments involving the colony with arrival in (`after`, `upTo`], without reading its counterpart. */
+    transferArrivals(colonyId: string, after: Date, upTo: Date): Promise<Transfer[]>;
     /** Every alliance stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Every recurring event schedule, so facts can score in their windows. */
@@ -132,12 +135,17 @@ export async function settleWith(
 
     const schedules = await sources.eventSchedules();
     const alliancePoints = await alliancePointsFor(pack, sources, colony);
+    const transfers =
+        colony.resourcesAt < now
+            ? await sources.transferArrivals(colony.id, colony.resourcesAt, now)
+            : [];
 
     return settle(pack, colony, now, {
         spawnArrivals,
         rallies,
         attackResults,
         reinforcementDefences,
+        transfers,
         nodeArrivals,
         allied,
         schedules,
