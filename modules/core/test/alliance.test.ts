@@ -148,6 +148,7 @@ describe("alliances", () => {
             horizon: at(1000),
             earliestNodeArrival: null,
             earliestPendingAttack: null,
+            earliestRallyLaunch: null,
         };
 
         it("keeps every stint that ended within the cooldown", () => {
@@ -164,8 +165,9 @@ describe("alliances", () => {
                     ...limits,
                     earliestNodeArrival: at(800),
                     earliestPendingAttack: at(900),
+                    earliestRallyLaunch: at(700),
                 })
-            ).toEqual(at(800));
+            ).toEqual(at(700));
         });
     });
 });

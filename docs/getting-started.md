@@ -106,6 +106,19 @@ Each colony `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetColonyId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a colony), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
 
+### Spawn rallies
+
+See [Rallies](content-pack/rallies.md) for pack options and timing. A rally march also has `rallyId` and `launchAt`; it is `gathering` before launch. `/map` marks rally-only spawns with `rallyOnly: true`; ordinary marches to them return 409 `RALLY_REQUIRED`.
+
+| Method | Route                                   | Request and result                                                                                                                                                                                                                           |
+| ------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/colonies/:id/rallies`                 | `{ rallies }`: gathering and marching rallies in the caller's current alliance (empty without one), as `{ rallyId, leaderColonyId, spawnId, phase, launchAt, arrivesAt, participantColonyIds }`. No armies are shown.                        |
+| `POST` | `/colonies/:id/rallies`                 | `{ spawnId, waitSeconds, army }` starts a rally and returns the colony (201). 400 `INVALID_RALLY_WAIT` or a march validation error; 409 `NOT_IN_ALLIANCE`, `RALLY_FULL` or a march dispatch conflict.                                        |
+| `POST` | `/colonies/:id/rallies/:rallyId/join`   | `{ army }` sends a join and returns the colony (201). 409 `NOT_ALLIED`, `ALREADY_JOINED`, `OWN_RALLY`, `RALLY_NOT_GATHERING`, `RALLY_TOO_FAR` or `RALLY_FULL`, in addition to ordinary troop and march limits.                               |
+| `POST` | `/colonies/:id/rallies/:rallyId/recall` | Sends the caller's join home before launch, or the whole rally if called by the leader before arrival. Returns the colony (200); 409 `MARCH_NOT_RECALLABLE` if too late or not allowed. Use this instead of the ordinary march recall route. |
+
+Rally routes return 404 `NOT_FOUND` for a missing or foreign colony or an unknown rally id.
+
 Send `Authorization: Bearer <token>` on every colony route and on `/map` and `/events`. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.

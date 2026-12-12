@@ -5,9 +5,10 @@ import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
 import type { EventSchedule } from "../event/event-schedule.js";
 import { maxClaimSeconds, type AlliancePoints } from "../event/event.js";
 import type { NodeArrival } from "../gather/node.js";
-import type { SpawnArrival } from "../map/spawn.js";
+import type { SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
+import type { Rally, RallyReplays } from "../rally/rally.js";
 import { addSeconds } from "../shared/time.js";
 import { settle } from "./settle.js";
 
@@ -15,7 +16,9 @@ import { settle } from "./settle.js";
 export type SettleSources = {
     colony(id: string): Promise<Colony | null>;
     /** Arrivals at the given spawns at or before `upTo`. */
-    spawnArrivals(upTo: Date, spawnIds: string[]): Promise<SpawnArrival[]>;
+    spawnArrivals(upTo: Date, spawnIds: string[]): Promise<SpawnReplayArrival[]>;
+    /** The rallies and their join rows for arrivals or still-outbound deployments. */
+    rallies(ids: string[]): Promise<Rally[]>;
     /** Arrivals at the given nodes at or before `upTo`. */
     nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
     /** A landed attack's result, once its defender has saved it; null before that. */
@@ -74,6 +77,8 @@ export async function settleWith(
 
     const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
     const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
+    const rallyIds = unresolvedTargets(colony, (march) => march.rally?.id ?? null);
+    const spawnRallies = await rallyReplaysFor(sources, spawnArrivals, rallyIds);
     const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
 
     // Allies at the nodes, and attackers that may have become allies before landing.
@@ -91,12 +96,46 @@ export async function settleWith(
 
     return settle(pack, colony, now, {
         spawnArrivals,
+        spawnRallies,
         attackResults,
         nodeArrivals,
         allied,
         schedules,
         alliancePoints,
     });
+}
+
+/** Loads the history for rallies in the spawn timeline and any that have not reached it yet. */
+export async function rallyReplaysFor(
+    sources: Pick<SettleSources, "rallies" | "memberships">,
+    arrivals: SpawnReplayArrival[],
+    pendingRallyIds: string[] = []
+): Promise<RallyReplays> {
+    const ids = new Set(pendingRallyIds);
+    for (const arrival of arrivals) {
+        if ("rallyId" in arrival) {
+            ids.add(arrival.rallyId);
+        }
+    }
+    const rallies = ids.size > 0 ? await sources.rallies([...ids]) : [];
+    return {
+        byId: new Map(rallies.map((rally) => [rally.id, rally])),
+        memberships: await rallyMemberships(sources, rallies),
+    };
+}
+
+/** History for every colony in these rally rosters. */
+export function rallyMemberships(
+    sources: Pick<SettleSources, "memberships">,
+    rallies: Rally[]
+): Promise<Membership[]> {
+    const colonies = new Set(
+        rallies.flatMap(({ leader, joins }) => [
+            leader.colonyId,
+            ...joins.map(({ colonyId }) => colonyId),
+        ])
+    );
+    return colonies.size > 0 ? sources.memberships([...colonies]) : Promise.resolve([]);
 }
 
 /**

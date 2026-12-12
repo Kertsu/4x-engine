@@ -6,9 +6,10 @@ import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordColonyFact } from "../fact/record-fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
-import { levelOf, replaySpawn, type SpawnArrival } from "../map/spawn.js";
+import { levelOf, replaySpawn, type SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import { nodeArrivalOf, type March } from "../march/march.js";
+import type { RallyReplays } from "../rally/rally.js";
 import { fileReport } from "../report/report.js";
 import { isEmpty, type Amounts } from "../shared/amounts.js";
 import { addMilliseconds } from "../shared/time.js";
@@ -23,12 +24,17 @@ export function marchArrives(
     pack: ContentPack,
     colony: Colony,
     marchId: string,
-    spawnArrivals: SpawnArrival[]
+    spawnArrivals: SpawnReplayArrival[],
+    rallies?: RallyReplays
 ): Colony {
     const march = getMarch(colony, marchId);
-    const result = replaySpawn(pack, march.spawnId!, spawnArrivals, march.arrivesAt).results.get(
-        march.id
-    )!;
+    const result = replaySpawn(
+        pack,
+        march.spawnId!,
+        spawnArrivals,
+        march.arrivesAt,
+        rallies
+    ).results.get(march.id)!;
     const arrived = replaceMarch(colony, { ...march, result });
 
     if (!isWin(result) || march.level === null) {
@@ -90,8 +96,13 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     const { colony: home, admitted } = admitWounded(pack, colony, losses);
 
     const encounterLevel = isWin(result) ? encounterLevelOf(pack, march) : undefined;
-    const credit = creditResources(pack, home, encounterLevel?.reward ?? broughtHome(result));
-    const wonItems = encounterLevel?.items ?? {};
+    const rallyReward = march.rally ? encounterLevel?.rallyReward : undefined;
+    const credit = creditResources(
+        pack,
+        home,
+        rallyReward?.resources ?? encounterLevel?.reward ?? broughtHome(result)
+    );
+    const wonItems = rallyReward?.items ?? encounterLevel?.items ?? {};
     const items = addItems(colony.items, wonItems);
     const reward = isEmpty(wonItems) ? credit.added : { ...credit.added, items: wonItems };
 
@@ -101,6 +112,7 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
         at: march.returnsAt,
         payload: {
             marchId: march.id,
+            ...(march.rally && { rallyId: march.rally.id }),
             spawnId: march.spawnId,
             encounterId: march.encounterId,
             level: march.level,

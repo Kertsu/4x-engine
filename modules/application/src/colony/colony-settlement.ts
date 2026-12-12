@@ -12,6 +12,7 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
         colony: (id) => repositories.colonies.findById(id),
         spawnArrivals: (upTo, spawnIds) => repositories.spawns.arrivals(upTo, spawnIds),
+        rallies: (ids) => repositories.rallies.findByIds(ids),
         nodeArrivals: (upTo, nodeIds) => repositories.nodes.arrivals(upTo, nodeIds),
         attackResult: (marchId) => repositories.attacks.result(marchId),
         memberships: (colonyIds) => repositories.alliances.memberships(colonyIds),

@@ -44,6 +44,7 @@ export const GrantsSchema = z.strictObject({
      * once any source does, the cap is the sum of the sources that set it.
      */
     marchSize: z.number().int().nonnegative().optional(),
+    rallySize: z.number().int().nonnegative().optional(),
     /** Build jobs that may run at once. */
     buildQueues: z.number().int().nonnegative().optional(),
     /** Training jobs that may run at once in each training building. */
@@ -173,6 +174,7 @@ export const AllianceTitleSchema = z.object({
 export const ColonySettingsSchema = z.object({
     /** Base capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
+    rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
     /** Healing a wounded unit costs these percents of its trainCost and trainSeconds. */
     heal: z
         .object({
@@ -294,6 +296,17 @@ export const RoleDefSchema = z.object({
     effects: z.array(RoleEffectSchema).default([]),
 });
 
+/** A tier's or other one-off reward: resources and items, at least one of them. */
+export const RewardSchema = z
+    .strictObject({
+        resources: z.record(id, z.number().int().positive()).default({}),
+        items: z.record(id, z.number().int().positive()).default({}),
+    })
+    .refine(
+        ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
+        "a reward must grant resources or items"
+    );
+
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
     /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */
@@ -304,6 +317,8 @@ export const EncounterLevelSchema = z.object({
     reward: amounts.default({}),
     /** Items the attacker brings home after a win, `{ itemId: count }`. */
     items: z.record(id, z.number().int().positive()).default({}),
+    rallyOnly: z.boolean().optional(),
+    rallyReward: RewardSchema.optional(),
 });
 
 /**
@@ -364,17 +379,6 @@ export const DEFAULT_MAP = {
     spawns: [],
     nodes: [],
 };
-
-/** A tier's or other one-off reward: resources and items, at least one of them. */
-export const RewardSchema = z
-    .strictObject({
-        resources: z.record(id, z.number().int().positive()).default({}),
-        items: z.record(id, z.number().int().positive()).default({}),
-    })
-    .refine(
-        ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
-        "a reward must grant resources or items"
-    );
 
 /**
  * An offer in the store: `price` of `currency` (a resource or an item the colony holds) buys

@@ -4,6 +4,7 @@ export type SpawnView = {
     id: string;
     encounterId: string;
     level: number;
+    rallyOnly?: true;
     x: number;
     y: number;
     up: boolean;

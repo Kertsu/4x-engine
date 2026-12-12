@@ -43,6 +43,7 @@ let history: Membership[] = [];
 const src: SettleSources = {
     colony: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
+    rallies: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
     eventSchedules: async () => [],

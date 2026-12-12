@@ -1,18 +1,28 @@
 import { resolveCombat, type Army, type CombatModifier } from "../combat/combat.js";
 import type { ContentPack, EncounterLevel, SpawnDef } from "../content/content-pack.js";
 import type { MarchResult } from "../march/march-result.js";
+import { rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
 import { dueArrivals } from "../shared/arrival-order.js";
 import { addSeconds } from "../shared/time.js";
 
-/** A march due at a spawn. Spawn state is a pure function of every arrival at it. */
-export type SpawnArrival = {
+type ArrivalAtSpawn = {
     spawnId: string;
     marchId: string;
     arrivesAt: Date;
+};
+
+/** A solo march due at a spawn. Spawn state is a pure function of every arrival at it. */
+export type SpawnArrival = ArrivalAtSpawn & {
     army: Army;
     /** The attacker's modifiers, snapshotted when the march was sent so every replay agrees. */
     modifiers: CombatModifier[];
 };
+
+export type RallySpawnArrival = ArrivalAtSpawn & {
+    rallyId: string;
+};
+
+export type SpawnReplayArrival = SpawnArrival | RallySpawnArrival;
 
 export type SpawnState = {
     /** Result of every arrival up to `now`, by march id. */
@@ -44,8 +54,9 @@ export function levelOf(pack: ContentPack, spawn: SpawnDef): EncounterLevel | un
 export function replaySpawn(
     pack: ContentPack,
     spawnId: string,
-    arrivals: SpawnArrival[],
-    now: Date
+    arrivals: SpawnReplayArrival[],
+    now: Date,
+    rallies?: RallyReplays
 ): SpawnState {
     const spawn = pack.map.spawns.find((candidate) => candidate.id === spawnId);
     const level = spawn && levelOf(pack, spawn);
@@ -61,17 +72,18 @@ export function replaySpawn(
             restartAt = arrival.arrivesAt;
         }
 
-        if (!spawn || !level || (respawnsAt && arrival.arrivesAt < respawnsAt)) {
-            results.set(arrival.marchId, { outcome: "no-target" });
-            continue;
+        const defenders = respawnsAt && arrival.arrivesAt < respawnsAt ? undefined : level?.army;
+        const outcomes = resolveArrival(pack, arrival, defenders, rallies);
+
+        for (const [marchId, result] of outcomes) {
+            results.set(marchId, result);
         }
-
-        const fight = resolveCombat(pack, arrival.army, level.army, {
-            attacker: arrival.modifiers,
-        });
-        results.set(arrival.marchId, { outcome: "fought", ...fight });
-
-        if (fight.winner === "attacker") {
+        if (
+            spawn &&
+            outcomes.some(
+                ([, result]) => result.outcome === "fought" && result.winner === "attacker"
+            )
+        ) {
             respawnsAt = addSeconds(arrival.arrivesAt, spawn.respawnSeconds);
         }
     }
@@ -79,6 +91,55 @@ export function replaySpawn(
     const up = !!spawn && (!respawnsAt || now >= respawnsAt);
 
     return { results, up, respawnsAt: up ? null : respawnsAt, restartAt };
+}
+
+function resolveArrival(
+    pack: ContentPack,
+    arrival: SpawnReplayArrival,
+    defenders: Army | undefined,
+    rallies: RallyReplays | undefined
+): [string, MarchResult][] {
+    if (!("rallyId" in arrival)) {
+        return [
+            [
+                arrival.marchId,
+                defenders
+                    ? {
+                          outcome: "fought",
+                          ...resolveCombat(pack, arrival.army, defenders, {
+                              attacker: arrival.modifiers,
+                          }),
+                      }
+                    : { outcome: "no-target" },
+            ],
+        ];
+    }
+
+    const rally = rallies?.byId.get(arrival.rallyId);
+    if (!rally || !rallies) {
+        throw new Error(`missing rally ${arrival.rallyId} for spawn replay`);
+    }
+    const participants = rallyParticipantsAt(rally, rallies.memberships, arrival.arrivesAt);
+    if (participants.length === 0 || !defenders) {
+        return participants.map(({ marchId }) => [marchId, { outcome: "no-target" }]);
+    }
+
+    const { attackerLossesByOwner, ...fight } = resolveCombat(
+        pack,
+        {
+            leaderColonyId: rally.leader.colonyId,
+            participants: Object.fromEntries(participants.map((owner) => [owner.colonyId, owner])),
+        },
+        defenders
+    );
+    return participants.map(({ marchId, colonyId }) => [
+        marchId,
+        {
+            outcome: "fought",
+            ...fight,
+            attackerLosses: attackerLossesByOwner[colonyId],
+        },
+    ]);
 }
 
 /**
@@ -91,8 +152,9 @@ export function replaySpawn(
 export function spawnPruneBefore(
     pack: ContentPack,
     spawnId: string,
-    arrivals: SpawnArrival[],
-    limit: Date
+    arrivals: SpawnReplayArrival[],
+    limit: Date,
+    rallies?: RallyReplays
 ): Date | null {
-    return replaySpawn(pack, spawnId, arrivals, limit).restartAt;
+    return replaySpawn(pack, spawnId, arrivals, limit, rallies).restartAt;
 }
