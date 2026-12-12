@@ -69,6 +69,26 @@ describe("content pack", () => {
             )
         ).toBe("INVALID_CONTENT_PACK");
     });
+
+    it.each([
+        { stat: "atk", percent: 10, class: "unknown" },
+        { stat: "atk", percent: 10, when: "training" },
+        { stat: "atk", percent: "10" },
+    ])("rejects an invalid building modifier: %j", (modifier) => {
+        expect(
+            code(() =>
+                parseContentPack({
+                    resources: [{ id: "alpha", baseStorage: 1 }],
+                    buildings: [
+                        {
+                            id: "hall",
+                            levels: [{ buildSeconds: 1, modifiers: [modifier] }],
+                        },
+                    ],
+                })
+            )
+        ).toBe("INVALID_CONTENT_PACK");
+    });
 });
 
 describe("colony rules", () => {

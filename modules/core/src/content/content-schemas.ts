@@ -122,6 +122,7 @@ export const BuildingLevelSchema = z.object({
         .optional(),
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
+    modifiers: z.array(CombatModifierSchema).default([]),
     buildHelpBonusSeconds,
 });
 
