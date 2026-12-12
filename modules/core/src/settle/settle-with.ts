@@ -1,4 +1,5 @@
 import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
+import { attackResultFor, type AttackResult } from "../attack/incoming-attack.js";
 import type { Colony } from "../colony/colony.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
@@ -8,7 +9,12 @@ import type { NodeArrival } from "../gather/node.js";
 import type { SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
-import type { Rally, RallyReplays } from "../rally/rally.js";
+import {
+    getRallyReplay,
+    rallyParticipantsAt,
+    type Rally,
+    type RallyReplays,
+} from "../rally/rally.js";
 import { addSeconds } from "../shared/time.js";
 import { settle } from "./settle.js";
 
@@ -22,7 +28,7 @@ export type SettleSources = {
     /** Arrivals at the given nodes at or before `upTo`. */
     nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
     /** A landed attack's result, once its defender has saved it; null before that. */
-    attackResult(marchId: string): Promise<MarchResult | null>;
+    attackResult(attackId: string): Promise<AttackResult | null>;
     /** Every alliance stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Every recurring event schedule, so facts can score in their windows. */
@@ -66,19 +72,36 @@ export async function settleWith(
     now: Date,
     scope: AttackScope = "all"
 ): Promise<Colony> {
+    const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
+    const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
+    const rallyIds = [
+        ...unresolvedTargets(colony, (march) => march.rally?.id ?? null),
+        ...colony.incoming.flatMap((attack) =>
+            !attack.result && "rallyId" in attack ? [attack.rallyId] : []
+        ),
+    ];
+    const rallies = await rallyReplaysFor(sources, spawnArrivals, rallyIds);
+
     const attackResults = new Map<string, MarchResult>();
     for (const march of colony.marches) {
         const dueAt = scope === "all" ? march.arrivesAt : march.returnsAt;
 
         if (march.targetColonyId !== null && !march.result && dueAt <= now) {
-            attackResults.set(march.id, await resolveAttack(pack, sources, march));
+            if (
+                march.rally &&
+                !rallyParticipantsAt(
+                    getRallyReplay(rallies, march.rally.id),
+                    rallies.memberships,
+                    march.arrivesAt
+                ).some((owner) => owner.marchId === march.id)
+            ) {
+                continue;
+            }
+            const result = await resolveAttack(pack, sources, march);
+            attackResults.set(march.id, attackResultFor(result, colony.id));
         }
     }
 
-    const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
-    const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
-    const rallyIds = unresolvedTargets(colony, (march) => march.rally?.id ?? null);
-    const spawnRallies = await rallyReplaysFor(sources, spawnArrivals, rallyIds);
     const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
 
     // Allies at the nodes, and attackers that may have become allies before landing.
@@ -96,7 +119,7 @@ export async function settleWith(
 
     return settle(pack, colony, now, {
         spawnArrivals,
-        spawnRallies,
+        rallies,
         attackResults,
         nodeArrivals,
         allied,
@@ -105,7 +128,7 @@ export async function settleWith(
     });
 }
 
-/** Loads the history for rallies in the spawn timeline and any that have not reached it yet. */
+/** Loads the history for rallies in the spawn timeline and any other rallies being settled. */
 export async function rallyReplaysFor(
     sources: Pick<SettleSources, "rallies" | "memberships">,
     arrivals: SpawnReplayArrival[],
@@ -227,8 +250,9 @@ async function resolveAttack(
     pack: ContentPack,
     sources: SettleSources,
     march: March
-): Promise<MarchResult> {
-    const stored = await sources.attackResult(march.id);
+): Promise<AttackResult> {
+    const attackId = march.rally?.id ?? march.id;
+    const stored = await sources.attackResult(attackId);
     if (stored) {
         return stored;
     }
@@ -236,11 +260,11 @@ async function resolveAttack(
     const defender = await sources.colony(march.targetColonyId!);
     const landed = defender
         ? (await settleWith(pack, sources, defender, march.arrivesAt, "returns")).incoming.find(
-              (attack) => attack.marchId === march.id
+              (attack) => attack.marchId === attackId
           )?.result
         : undefined;
 
     // If the defender saved a settle past the landing while we read it, its row no longer lists
     // the attack, but the result it stored is now there.
-    return landed ?? (await sources.attackResult(march.id)) ?? { outcome: "no-target" };
+    return landed ?? (await sources.attackResult(attackId)) ?? { outcome: "no-target" };
 }

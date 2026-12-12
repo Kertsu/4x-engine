@@ -1,7 +1,7 @@
 import { allianceAt, type Membership } from "../alliance/alliance.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { travelSeconds, type Tile } from "../map/tile.js";
+import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
 
 export type RallyDeployment = {
@@ -10,12 +10,20 @@ export type RallyDeployment = {
     origin: Tile;
     army: Army;
     modifiers: CombatModifier[];
+    loadPercent: number;
     startedAt: Date;
     reachesLeaderAt: Date;
     recalledAt: Date | null;
 };
 
-export type RallyTarget = { spawnId: string; encounterId: string; level: number; position: Tile };
+export type RallyTarget = { position: Tile } & (
+    | { spawnId: string; encounterId: string; level: number }
+    | { colonyId: string }
+);
+
+export function rallyTargetCentre(pack: ContentPack, target: RallyTarget): Tile {
+    return "colonyId" in target ? colonyCentre(pack, target.position) : target.position;
+}
 
 /** The leader's recall is the whole rally's recall; each join can also turn back independently. */
 export type Rally = {
@@ -33,6 +41,46 @@ export type RallyReplays = {
     byId: ReadonlyMap<string, Rally>;
     memberships: Membership[];
 };
+
+export type RallyStatus = {
+    rallyId: string;
+    leaderColonyId: string;
+    phase: "gathering" | "marching";
+    launchAt: Date;
+    arrivesAt: Date;
+    participantColonyIds: string[];
+};
+
+/** The public roster while gathering or marching, with no troop details. */
+export function rallyStatusAt(
+    rally: Rally,
+    memberships: Membership[],
+    at: Date
+): RallyStatus | undefined {
+    if (rally.arrivesAt <= at) {
+        return undefined;
+    }
+    const participants = rallyParticipantsAt(rally, memberships, at);
+    if (participants.length === 0) {
+        return undefined;
+    }
+    return {
+        rallyId: rally.id,
+        leaderColonyId: rally.leader.colonyId,
+        phase: at < rally.launchAt ? "gathering" : "marching",
+        launchAt: rally.launchAt,
+        arrivesAt: rally.arrivesAt,
+        participantColonyIds: participants.map(({ colonyId }) => colonyId),
+    };
+}
+
+export function getRallyReplay(replays: RallyReplays, id: string): Rally {
+    const rally = replays.byId.get(id);
+    if (!rally) {
+        throw new Error(`missing rally ${id} for replay`);
+    }
+    return rally;
+}
 
 /** The live gathering roster, or the fixed launch roster, unless recalled or cancelled by `at`. */
 export function rallyParticipantsAt(
@@ -94,9 +142,10 @@ export function rallyTurnaround(
 
     const elapsed = at.getTime() - launchAt.getTime();
     const progress = elapsed / (rally.arrivesAt.getTime() - launchAt.getTime());
+    const destination = rallyTargetCentre(pack, rally.target);
     const turn = {
-        x: leader.origin.x + (rally.target.position.x - leader.origin.x) * progress,
-        y: leader.origin.y + (rally.target.position.y - leader.origin.y) * progress,
+        x: leader.origin.x + (destination.x - leader.origin.x) * progress,
+        y: leader.origin.y + (destination.y - leader.origin.y) * progress,
     };
     const returnsAt =
         deployment === leader

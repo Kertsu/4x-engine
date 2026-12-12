@@ -7,15 +7,19 @@ import {
     chooseRole,
     DomainError,
     foundColony,
+    joinRally,
     parseContentPack,
     recallMarch,
+    recallRally,
     setFormation,
     settleWith,
     startAttack,
+    startColonyRally,
     type Army,
+    type AttackResult,
     type Colony,
-    type MarchResult,
     type Membership,
+    type Rally,
     type SettleSources,
     useItem,
 } from "../src/index.js";
@@ -30,6 +34,7 @@ const pack = parseContentPack({
     items: load("items.json"),
     roles: load("roles.json"),
     map: load("map.json"),
+    colony: { rallyWaitSeconds: [60] },
 });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
@@ -37,13 +42,14 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
 /** Colonies by id, and the results defenders have saved, as the repositories hold them. */
 let world: Map<string, Colony>;
-let stored: Map<string, MarchResult>;
+let stored: Map<string, AttackResult>;
+let rallies: Map<string, Rally>;
 /** Every alliance stint, as the membership table holds it. */
 let history: Membership[] = [];
 const src: SettleSources = {
     colony: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
-    rallies: async () => [],
+    rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
     eventSchedules: async () => [],
@@ -74,18 +80,150 @@ async function attack(from: string, to: string, army: Army, s: number, id = `${f
     return sent.marches.at(-1)!;
 }
 
-const fought = (r: MarchResult | null | undefined) => {
-    if (r?.outcome !== "fought") {
-        throw new Error(`expected a fight, got ${JSON.stringify(r)}`);
+function isFought<Result extends AttackResult>(
+    result: Result | null | undefined
+): result is Extract<Result, { outcome: "fought" }> {
+    return result?.outcome === "fought";
+}
+
+function fought<Result extends AttackResult>(result: Result | null | undefined) {
+    if (!isFought(result)) {
+        throw new Error(`expected a fight, got ${JSON.stringify(result)}`);
     }
-    return r;
-};
+    return result;
+}
 const sum = (a: Record<string, number>) => Object.values(a).reduce((x, y) => x + y, 0);
 
 beforeEach(() => {
     world = new Map();
     stored = new Map();
+    rallies = new Map();
     history = [];
+});
+
+function rallyOnColony(leaderCount = 1, joinerCount = 1, defenders = 0) {
+    const leader = colony("leader", 0, { "unit-a": leaderCount });
+    const farther = chooseRole(pack, colony("joiner", -2, { "unit-a": joinerCount }), "role-a", t0);
+    const target = {
+        ...colony("target", 6, { "unit-a": defenders }),
+        resources: { alpha: 0, beta: 101, gems: 1000 },
+    };
+    const defending =
+        defenders > 0
+            ? setFormation(pack, target, 0, { army: target.units, defends: true }, t0)
+            : target;
+    history = [leader, farther].map(({ id }) => ({
+        colonyId: id,
+        allianceId: "alliance",
+        joinedAt: at(-1),
+        leftAt: null,
+    }));
+    const started = startColonyRally(
+        pack,
+        leader,
+        { id: "rally", target, waitSeconds: 60 },
+        leader.units,
+        "alliance",
+        at(0)
+    );
+    const joined = joinRally(
+        pack,
+        farther,
+        started.rally,
+        "join",
+        farther.units,
+        "alliance",
+        at(5)
+    );
+    const rally = { ...started.rally, joins: [joined.join] };
+    rallies.set(rally.id, rally);
+    save(started.colony);
+    save({ ...joined.colony, role: null });
+    save({ ...defending, incoming: [started.attack] });
+    return rally;
+}
+
+describe("colony rally settlement", () => {
+    it("lands once, rounds shares down for joiners, and uses each own return and snapshot", async () => {
+        rallyOnColony();
+
+        const joinerFirst = await read("joiner", 200);
+        const defender = await read("target", 120);
+        expect(defender.resources).toEqual({ alpha: 0, beta: 0, gems: 1000 });
+        expect(defender.reports).toMatchObject([
+            {
+                type: "colony.attacked",
+                at: at(120),
+                payload: {
+                    participantColonyIds: ["leader", "joiner"],
+                    lost: { alpha: 12, beta: 101 },
+                },
+            },
+        ]);
+        save(defender);
+
+        expect((await read("joiner", 199)).reports).toEqual([]);
+        expect((await read("joiner", 200)).reports).toEqual(joinerFirst.reports);
+        expect(joinerFirst.reports).toMatchObject([
+            { type: "march.fought", at: at(200), payload: { reward: { alpha: 8, beta: 72 } } },
+        ]);
+        expect((await read("leader", 180)).reports).toMatchObject([
+            { type: "march.fought", at: at(180), payload: { reward: { alpha: 4, beta: 29 } } },
+        ]);
+        expect((await read("target", 200)).reports).toEqual(defender.reports);
+    });
+
+    it("returns distinct losses and admits wounds only at the colony that owns them", async () => {
+        rallyOnColony(4, 2, 5);
+        const leader = get("leader");
+        save({ ...leader, buildings: { ...leader.buildings, hospital: 1 } });
+        const defender = get("target");
+        save({ ...defender, buildings: { ...defender.buildings, hospital: 1 } });
+
+        expect((await read("leader", 179)).wounded).toEqual({});
+        const leaderHome = await read("leader", 180);
+        expect(leaderHome.wounded).toEqual({ "unit-a": 1 });
+        expect(leaderHome.marches[0].result).toMatchObject({
+            attackerLosses: { "unit-a": 2 },
+            defenderLosses: { "unit-a": 5 },
+        });
+        const joinerHome = await read("joiner", 200);
+        expect(joinerHome.wounded).toEqual({});
+        expect(joinerHome.marches[0].result).toMatchObject({ attackerLosses: { "unit-a": 1 } });
+        expect((await read("target", 120)).wounded).toEqual({ "unit-a": 2 });
+    });
+
+    it.each(["alliance", "shield"])("rechecks the defender's %s at landing", async (protection) => {
+        rallyOnColony();
+        if (protection === "alliance") {
+            history.push({
+                colonyId: "target",
+                allianceId: "alliance",
+                joinedAt: at(100),
+                leftAt: null,
+            });
+        } else {
+            await shield("target", 100);
+        }
+
+        expect((await read("target", 120)).reports).toMatchObject([
+            { type: "colony.attacked", payload: { result: { outcome: "no-target" } } },
+        ]);
+        for (const id of ["leader", "joiner"]) {
+            expect((await read(id, 200)).marches[0].result).toEqual({ outcome: "no-target" });
+        }
+    });
+
+    it("never lands or files a defender report after the leader cancels", async () => {
+        const rally = rallyOnColony();
+        rallies.set(rally.id, recallRally(rally, "leader", history, at(25)));
+
+        expect((await read("target", 120)).reports).toEqual([]);
+        expect((await read("joiner", 45)).marches[0]).toMatchObject({
+            returned: true,
+            result: { outcome: "recalled" },
+        });
+    });
 });
 
 /** a and c attack b's two-unit garrison, both landing at 60. */

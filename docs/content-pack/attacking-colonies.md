@@ -6,6 +6,14 @@ A march can target another colony instead of a spawn: `POST /colonies/:id/marche
 
 At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment. Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
 
+## Colony rallies
+
+A [rally](rallies.md) can target a colony. Starting uses the same ally and shield checks as a solo attack. Starting or joining a colony rally ends the sender's shield perks. The target cannot join its own attack. At arrival the leader and target are checked again for alliance and the target for a shield; an invalid landing is `no-target` for all participants.
+
+The defender sees one incoming rally from start, with a live gathering roster and a fixed launch roster; a cancellation or recall removes it from view. Army sizes are hidden. A rally that lands files one `colony.attacked` report with the participant colony ids. A cancelled rally files no defender report.
+
+On a win, plunder uses the combined carrying capacity of all surviving attackers, using each owner's snapshotted role load bonus. For each resource, divide the amount taken by the owners' shares of capacity and round down, giving the remainder to the leader. Each participant gets their own result and loot in `march.fought` when they return, and their own storage and hospital caps apply.
+
 ## What is snapshotted and what is read at the fight
 
 The attacker's side is fixed when the march is sent: its army, its modifiers (research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at the moment of landing: the garrison (ticked formations, units at home), its research levels, role and perks active then, and its resources and `protected` amounts. Combat modifiers apply by their `when`, so a defender's `defending` and `always` modifiers count and its `attacking` ones don't. A research finishing or a perk used after the attack was sent still counts if it happens before the landing; anything after the landing doesn't.

@@ -267,6 +267,13 @@
       "when": 1797075301304,
       "tag": "20261212113501_add_spawn_rallies",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797076583842,
+      "tag": "20261212115623_add_colony_rallies",
+      "breakpoints": true
     }
   ]
 }

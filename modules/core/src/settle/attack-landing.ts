@@ -1,17 +1,17 @@
 import { mapValues } from "es-toolkit";
 
 import type { Allied } from "../alliance/alliance.js";
-import type { IncomingAttack } from "../attack/incoming-attack.js";
+import type { AttackResult, IncomingAttack } from "../attack/incoming-attack.js";
 import type { Colony } from "../colony/colony.js";
 import { protectedFor } from "../colony/economy.js";
 import { grantsAt } from "../colony/grants.js";
 import { colonyModifiers } from "../colony/modifiers.js";
-import { resolveCombat, type Army, type CombatResult } from "../combat/combat.js";
+import { resolveCombat, type Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
 import { carryCapacity } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
-import type { MarchResult } from "../march/march-result.js";
+import { getRallyReplay, rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
 import { fileReport } from "../report/report.js";
 import { total, type Amounts } from "../shared/amounts.js";
 
@@ -27,50 +27,137 @@ export function attackLands(
     pack: ContentPack,
     colony: Colony,
     marchId: string,
-    allied: Allied
+    allied: Allied,
+    rallies: RallyReplays | undefined
 ): Colony {
     const attack = colony.incoming.find((incoming) => incoming.marchId === marchId)!;
+    if ("rallyId" in attack && !rallies) {
+        throw new Error(`missing rally replay for attack ${attack.rallyId}`);
+    }
+    const participants =
+        "rallyId" in attack && rallies
+            ? rallyParticipantsAt(
+                  getRallyReplay(rallies, attack.rallyId),
+                  rallies.memberships,
+                  attack.arrivesAt
+              )
+            : undefined;
+    if (participants?.length === 0) {
+        return withResult(colony, attack, { outcome: "recalled" });
+    }
 
     const isAllied = allied(attack.attackerColonyId, colony.id, attack.arrivesAt);
     if (isAllied || grantsAt(pack, colony, attack.arrivesAt).shield > 0) {
-        return recordLanding(colony, attack, { outcome: "no-target" }, {});
+        return recordLanding(
+            colony,
+            attack,
+            { outcome: "no-target" },
+            participants?.map(({ colonyId }) => colonyId)
+        );
     }
 
-    const fight = resolveCombat(pack, attack.army, garrison(pack, colony, attack.arrivesAt), {
-        attacker: attack.modifiers,
-        defender: colonyModifiers(pack, colony, attack.arrivesAt),
-    });
+    const defenders = garrison(pack, colony, attack.arrivesAt);
+    const defender = colonyModifiers(pack, colony, attack.arrivesAt);
+    const resources = { ...colony.resources };
+    let result: Extract<AttackResult, { outcome: "fought" }>;
+    if (participants) {
+        const { attackerLossesByOwner, ...fight } = resolveCombat(
+            pack,
+            {
+                leaderColonyId: attack.attackerColonyId,
+                participants: Object.fromEntries(
+                    participants.map((owner) => [owner.colonyId, owner])
+                ),
+            },
+            defenders,
+            { defender }
+        );
+        const loads = Object.fromEntries(
+            participants.map((owner) => [
+                owner.colonyId,
+                survivingLoad(pack, owner, attackerLossesByOwner[owner.colonyId]),
+            ])
+        );
+        const capacity = total(loads);
+        const loot = fight.winner === "attacker" ? plunder(pack, colony, capacity, resources) : {};
+        const shares = splitLoot(loot, loads, capacity, attack.attackerColonyId);
+        const attackerResults = Object.fromEntries(
+            participants.map(({ colonyId }) => [
+                colonyId,
+                { attackerLosses: attackerLossesByOwner[colonyId], loot: shares[colonyId] },
+            ])
+        );
+        result = { outcome: "fought", ...fight, loot, attackerResults };
+    } else if (!("rallyId" in attack)) {
+        const fight = resolveCombat(pack, attack.army, defenders, {
+            attacker: attack.modifiers,
+            defender,
+        });
+        const capacity = survivingLoad(pack, attack, fight.attackerLosses);
+        const loot = fight.winner === "attacker" ? plunder(pack, colony, capacity, resources) : {};
+        result = { outcome: "fought", ...fight, loot };
+    } else {
+        throw new Error(`missing rally replay for attack ${attack.rallyId}`);
+    }
 
     const units = { ...colony.units };
-    for (const [unitId, count] of Object.entries(fight.defenderLosses)) {
+    for (const [unitId, count] of Object.entries(result.defenderLosses)) {
         units[unitId] -= count;
     }
 
-    const resources = { ...colony.resources };
-    const loot = fight.winner === "attacker" ? plunder(pack, colony, attack, fight, resources) : {};
+    const { colony: wounded, admitted } = admitWounded(pack, colony, result.defenderLosses);
 
-    const { colony: wounded, admitted } = admitWounded(pack, colony, fight.defenderLosses);
-    const result: MarchResult = { outcome: "fought", ...fight, loot };
+    return recordLanding(
+        { ...wounded, units, resources },
+        attack,
+        result,
+        participants?.map(({ colonyId }) => colonyId),
+        admitted
+    );
+}
 
-    return recordLanding({ ...wounded, units, resources }, attack, result, loot, admitted);
+function survivingLoad(
+    pack: ContentPack,
+    owner: { army: Army; loadPercent: number },
+    losses: Army
+): number {
+    const survivors = mapValues(owner.army, (count, unitId) => count - (losses[unitId] ?? 0));
+    return carryCapacity(pack, survivors, owner.loadPercent);
+}
+
+function splitLoot(
+    loot: Amounts,
+    loads: Amounts,
+    capacity: number,
+    leaderId: string
+): Record<string, Amounts> {
+    const leaderLoot = { ...loot };
+    const shares: Record<string, Amounts> = { [leaderId]: leaderLoot };
+    for (const [colonyId, load] of Object.entries(loads)) {
+        if (colonyId === leaderId) {
+            continue;
+        }
+        const share: Amounts = {};
+        for (const [resourceId, amount] of Object.entries(loot)) {
+            const taken = Math.floor((amount * load) / capacity);
+            if (taken > 0) {
+                share[resourceId] = taken;
+                leaderLoot[resourceId] -= taken;
+                if (leaderLoot[resourceId] === 0) {
+                    delete leaderLoot[resourceId];
+                }
+            }
+        }
+        shares[colonyId] = share;
+    }
+    return shares;
 }
 
 /**
  * Takes the attacker's loot out of `resources`: the same share of each non-premium resource above
  * the protected amounts, up to what the attacker's survivors can carry. Returns what was taken.
  */
-function plunder(
-    pack: ContentPack,
-    colony: Colony,
-    attack: IncomingAttack,
-    fight: CombatResult,
-    resources: Amounts
-): Amounts {
-    const survivors: Army = mapValues(
-        attack.army,
-        (count, unitId) => count - (fight.attackerLosses[unitId] ?? 0)
-    );
-    const capacity = carryCapacity(pack, survivors, attack.loadPercent);
+function plunder(pack: ContentPack, colony: Colony, capacity: number, resources: Amounts): Amounts {
     const safe = protectedFor(pack, colony.buildings);
     const premiumIds = new Set(
         pack.resources.flatMap((resource) => (resource.premium ? [resource.id] : []))
@@ -100,8 +187,8 @@ function plunder(
 function recordLanding(
     colony: Colony,
     attack: IncomingAttack,
-    result: MarchResult,
-    lost: Amounts,
+    result: AttackResult,
+    participantColonyIds?: string[],
     wounded: Army = {}
 ): Colony {
     const reports = fileReport(colony.reports, {
@@ -112,14 +199,18 @@ function recordLanding(
             marchId: attack.marchId,
             attackerColonyId: attack.attackerColonyId,
             result,
-            lost,
+            lost: result.outcome === "fought" ? (result.loot ?? {}) : {},
+            ...("rallyId" in attack && { rallyId: attack.rallyId, participantColonyIds }),
             ...woundedField(wounded),
         },
     });
 
+    return withResult({ ...colony, reports }, attack, result);
+}
+
+function withResult(colony: Colony, attack: IncomingAttack, result: AttackResult): Colony {
     return {
         ...colony,
-        reports,
         incoming: colony.incoming.map((incoming) =>
             incoming === attack ? { ...attack, result } : incoming
         ),
