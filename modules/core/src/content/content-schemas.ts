@@ -63,7 +63,7 @@ export const CombatModifierSchema = z.strictObject({
     stat: z.enum(["hp", "atk", "def", "speed"]),
     percent: z.number(),
     class: id.optional(),
-    when: z.enum(["always", "attacking", "defending", "rallying"]).optional(),
+    when: z.enum(["always", "attacking", "defending", "rallying", "garrisoning"]).optional(),
 });
 
 const RequirementSchema = z.union([

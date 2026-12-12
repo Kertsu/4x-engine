@@ -5,4 +5,5 @@ export const CombatErrors = defineErrors({
     INVALID_COUNT: "invalid",
     INVALID_MODIFIER: "invalid",
     RALLY_LEADER_MISSING: "invalid",
+    GARRISON_HOST_MISSING: "invalid",
 });
