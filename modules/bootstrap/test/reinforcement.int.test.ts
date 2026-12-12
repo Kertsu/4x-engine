@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
-import { behindColonyLock, expectColonyLockWaiters } from "./postgres-locks.js";
+import { behindColonyLock, expectRowLockWaiters } from "./postgres-locks.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const troops = { "unit-a": 10 };
@@ -456,7 +456,7 @@ it("recalls a send that commits while its sender is trying to leave", async () =
             () => [send(sender, host.id)],
             async () => {
                 leaving = leave(sender);
-                await expectColonyLockWaiters(database.db, 2);
+                await expectRowLockWaiters(database.db, "colonies", 2);
             }
         );
         expect(sent.statusCode).toBe(201);
