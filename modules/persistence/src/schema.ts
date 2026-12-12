@@ -280,6 +280,39 @@ export const colonyAttacks = pgTable(
     ]
 );
 
+export const reinforcements = pgTable(
+    "reinforcements",
+    {
+        id: uuid("id").primaryKey(),
+        senderColonyId: uuid("sender_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        hostColonyId: uuid("host_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        army: jsonb("army").$type<Record<string, number>>().notNull(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+        returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }),
+        returned: boolean("returned").notNull().default(false),
+    },
+    (t) => [
+        uniqueIndex("reinforcements_active_pair_idx")
+            .on(t.hostColonyId, t.senderColonyId)
+            .where(sql`${t.recalledAt} is null`),
+        index("reinforcements_sender_idx").on(t.senderColonyId),
+        index("reinforcements_returns_at_idx")
+            .on(t.returnsAt)
+            .where(sql`${t.returnsAt} is not null`),
+        check(
+            "reinforcements_recall_times",
+            sql`(${t.recalledAt} is null) = (${t.returnsAt} is null)`
+        ),
+    ]
+);
+
 /** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */
 export const reports = pgTable(
     "reports",
