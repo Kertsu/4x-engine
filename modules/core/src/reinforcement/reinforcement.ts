@@ -1,3 +1,4 @@
+import type { Colony } from "../colony/colony.js";
 import type { Army, CombatModifier, CombatWinner } from "../combat/combat.js";
 import { addAmounts, isEmpty } from "../shared/amounts.js";
 import { addMilliseconds } from "../shared/time.js";
@@ -54,6 +55,19 @@ export function reinforcementLost(row: Reinforcement): Army {
 export function reinforcementSurvivors(row: Reinforcement): Army {
     const survivors = addAmounts(row.army, reinforcementLost(row), -1);
     return Object.fromEntries(Object.entries(survivors).filter(([, count]) => count > 0));
+}
+
+export function stationedGarrisons(
+    colony: Pick<Colony, "id" | "reinforcements">,
+    at: Date
+): { row: Reinforcement; army: Army }[] {
+    return colony.reinforcements.flatMap((row) => {
+        if (row.hostColonyId !== colony.id || reinforcementStatusAt(row, at) !== "stationed") {
+            return [];
+        }
+        const army = reinforcementSurvivors(row);
+        return isEmpty(army) ? [] : [{ row, army }];
+    });
 }
 
 /**

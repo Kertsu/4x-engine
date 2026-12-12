@@ -1,3 +1,4 @@
+import type { Colony } from "../colony/colony.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { NodeArrival } from "../gather/node.js";
 import type { SpawnArrival } from "../map/spawn.js";
@@ -70,6 +71,14 @@ export type MarchDestination = Pick<
 export type MarchPhase = "outbound" | "gathering" | "returning" | "done";
 
 export type RecallMode = "walk" | "instant";
+
+export function marchSlotsUsed(colony: Pick<Colony, "id" | "marches" | "reinforcements">): number {
+    return (
+        colony.marches.filter((march) => !march.returned).length +
+        colony.reinforcements.filter((row) => row.senderColonyId === colony.id && !row.returned)
+            .length
+    );
+}
 
 export function marchPhase(march: March, now: Date): MarchPhase {
     if (march.rally && !march.result && now < march.rally.launchAt) {
