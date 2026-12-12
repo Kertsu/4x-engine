@@ -62,6 +62,7 @@ export {
     templateOf,
     type AlliancePoints,
     type ClaimOptions,
+    type EventContribution,
     type EventProgress,
     type EventScope,
     type EventState,
@@ -76,7 +77,12 @@ export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";
 export * from "./event/event-repository.js";
 
-export { questStatuses, type QuestProgress, type QuestStatus } from "./quest/quest.js";
+export {
+    questStatuses,
+    type QuestContribution,
+    type QuestProgress,
+    type QuestStatus,
+} from "./quest/quest.js";
 export * from "./quest/quest-commands.js";
 export * from "./quest/quest-errors.js";
 
@@ -114,6 +120,12 @@ export * from "./item/item-commands.js";
 export * from "./store/store.js";
 export * from "./store/store-errors.js";
 export * from "./store/store-commands.js";
+
+export * from "./receipt/receipt.js";
+export * from "./receipt/receipt-commands.js";
+export * from "./receipt/receipt-errors.js";
+export * from "./receipt/receipt-provider.js";
+export * from "./receipt/receipt-repository.js";
 
 export * from "./combat/army.js";
 export * from "./combat/combat.js";
