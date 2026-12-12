@@ -3,6 +3,7 @@ import {
     alliesAt,
     membershipPruneBefore,
     nodePruneBefore,
+    rallyReplaysFor,
     spawnPruneBefore,
     type ArrivalTarget,
     type Clock,
@@ -20,7 +21,7 @@ export type PruneCounts = {
     spawnArrivals: number;
     nodeArrivals: number;
     colonyAttacks: number;
-    /** Alliance stints that ended before every node arrival left and every cooldown. */
+    /** Alliance stints older than every retained replay and cooldown. */
     memberships: number;
     roleStints: number;
     questProgress: number;
@@ -112,7 +113,8 @@ export class PruneService {
             removedCount += await this.unitOfWork.runAlone(async (repositories) => {
                 const limit = await this.pruneLimit(repositories, "spawn", spawn.id, horizon);
                 const arrivals = await repositories.spawns.arrivals(limit, [spawn.id]);
-                const cut = spawnPruneBefore(this.pack, spawn.id, arrivals, limit);
+                const rallies = await rallyReplaysFor(settleSourcesOf(repositories), arrivals);
+                const cut = spawnPruneBefore(this.pack, spawn.id, arrivals, limit, rallies);
 
                 return cut ? repositories.spawns.removeBefore(spawn.id, cut) : 0;
             });
@@ -145,6 +147,7 @@ export class PruneService {
                 horizon,
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
+                earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
             });
 
             return repositories.alliances.pruneMemberships(before);

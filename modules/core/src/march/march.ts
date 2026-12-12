@@ -45,6 +45,7 @@ export type March = {
     modifiers: CombatModifier[];
     /** A node march's snapshot for its arrival row (see NodeArrival); null for other marches. */
     gather: GatherSnapshot | null;
+    rally?: { id: string; launchAt: Date };
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
@@ -55,7 +56,15 @@ export type March = {
 /** Where a march goes: everything about it that is fixed before it is sent. */
 export type MarchDestination = Pick<
     March,
-    "id" | "spawnId" | "encounterId" | "level" | "targetColonyId" | "nodeId" | "gather" | "target"
+    | "id"
+    | "spawnId"
+    | "encounterId"
+    | "level"
+    | "targetColonyId"
+    | "nodeId"
+    | "gather"
+    | "target"
+    | "rally"
 >;
 
 export type MarchPhase = "outbound" | "gathering" | "returning" | "done";
@@ -63,6 +72,9 @@ export type MarchPhase = "outbound" | "gathering" | "returning" | "done";
 export type RecallMode = "walk" | "instant";
 
 export function marchPhase(march: March, now: Date): MarchPhase {
+    if (march.rally && !march.result && now < march.rally.launchAt) {
+        return "gathering";
+    }
     if (now < march.arrivesAt) {
         return "outbound";
     }

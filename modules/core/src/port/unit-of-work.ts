@@ -9,12 +9,14 @@ import type { NodeRepository } from "../gather/node-repository.js";
 import type { MatchRepository } from "../group/match-repository.js";
 import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
     colonies: ColonyRepository;
     spawns: SpawnRepository;
+    rallies: RallyRepository;
     nodes: NodeRepository;
     attacks: AttackRepository;
     alliances: AllianceRepository;
@@ -36,8 +38,8 @@ export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;
     /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
-     * ones wait for it. For housekeeping that deletes rows a running read might still be about to
-     * use (see PruneService); keep it short.
+     * ones wait for it. For pruning, and writes that must commit before a replay can cross their
+     * effective time (rally and membership changes). Keep it short.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
 };

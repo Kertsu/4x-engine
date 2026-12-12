@@ -131,20 +131,26 @@ export function requireCooldownOver(
 
 /**
  * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
- * was allied at the node arrivals left and at attacks whose result isn't stored yet, and a
+ * was allied at the node arrivals left, at rally launches and at attacks without a result. A
  * cooldown only reads stints that ended within it (from `now` minus `allianceCooldownSeconds`).
  * The cut is the earliest of those and `horizon`.
  */
 export function membershipPruneBefore(
     pack: ContentPack,
     now: Date,
-    limits: { horizon: Date; earliestNodeArrival: Date | null; earliestPendingAttack: Date | null }
+    limits: {
+        horizon: Date;
+        earliestNodeArrival: Date | null;
+        earliestPendingAttack: Date | null;
+        earliestRallyLaunch: Date | null;
+    }
 ): Date {
     const cooldownStart = addSeconds(now, -(pack.colony.allianceCooldownSeconds ?? 0));
     const stillAsked = [
         limits.horizon,
         limits.earliestNodeArrival,
         limits.earliestPendingAttack,
+        limits.earliestRallyLaunch,
         cooldownStart,
     ];
 

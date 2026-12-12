@@ -647,6 +647,12 @@ function validateEncounters(pack: UncheckedPack, known: KnownIds, report: Report
                     );
                 }
             }
+            validateReward(
+                level.rallyReward,
+                known,
+                ["levels", levelIndex, "rallyReward"],
+                reportEncounter
+            );
         });
     });
 }

@@ -1,4 +1,4 @@
-import type { Clock, Colony, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
+import type { Clock, Colony, ContentPack, Repositories, UnitOfWork, Work } from "@4x-engine/core";
 
 import { requireOwnedColony, settleColony } from "./colony-settlement.js";
 import { toColonyView, type ColonyView } from "./colony-view.js";
@@ -33,8 +33,13 @@ export class ColonyCommandRunner {
      *
      * Throws `NOT_FOUND` for a colony the account doesn't own, and whatever `command` throws.
      */
-    run(accountId: string, colonyId: string, command: ColonyCommand): Promise<ColonyView> {
-        return this.unitOfWork.run(async (repositories) => {
+    run(
+        accountId: string,
+        colonyId: string,
+        command: ColonyCommand,
+        consistency: "shared" | "exclusive" = "shared"
+    ): Promise<ColonyView> {
+        const work: Work<ColonyView> = async (repositories) => {
             const colony = requireOwnedColony(
                 await repositories.colonies.findByIdForUpdate(colonyId),
                 accountId
@@ -47,6 +52,9 @@ export class ColonyCommandRunner {
             await repositories.colonies.update(changed);
 
             return toColonyView(this.pack, changed);
-        });
+        };
+        return consistency === "exclusive"
+            ? this.unitOfWork.runAlone(work)
+            : this.unitOfWork.run(work);
     }
 }

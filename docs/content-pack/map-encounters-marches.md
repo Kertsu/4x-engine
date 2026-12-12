@@ -43,7 +43,7 @@
 }
 ```
 
-An encounter is a hostile army to fight (PvE); each game names and themes its own. `levels[i]` is level i + 1, so the pack sets the max level (15 in one game, 30 in another). Each level's `army` units must exist and have `stats`; `reward` resources and `items` must exist.
+An encounter is a hostile army to fight (PvE); each game names and themes its own. `levels[i]` is level i + 1, so the pack sets the max level (15 in one game, 30 in another). Each level's `army` units must exist and have `stats`; `reward` resources and `items` must exist. A level with `rallyOnly: true` refuses an ordinary march (`RALLY_REQUIRED`). See [Rallies](rallies.md) for starting and joining one, and for `rallyReward`.
 
 The map is a grid of integer tiles, `0 ≤ x < width`, `0 ≤ y < height`. There is no terrain, pathfinding or fog. A **spawn** places one encounter at one level on one tile; its `encounterId` and `level` must exist, its tile must be on the map, and no two spawns share a tile. The spawn list is fixed by the pack. A **node** places `amount` of one `resource` on one tile for marches to gather (see [Gathering](gathering.md)); its resource must exist, its tile must be on the map, and it can't share a tile with a spawn or another node. Nodes are fixed by the pack too.
 
@@ -71,8 +71,12 @@ Settling stays lazy, and `GET /colonies/:id` stays read-only. A report a read wo
 
 ## Recall
 
+This is the ordinary march rule. [Rallies](rallies.md#gathering-and-launch) retain the shared arrival row on recall and use the recall times of the leader and joins.
+
 `recallMarch(pack, colony, marchId, now, mode)` brings a march home early. In `walk` mode an outbound march turns around at once and takes as long to come back as it has travelled: `returnsAt = now + (now - startedAt)`. It never arrives: `arrivesAt` becomes the turn-around time, its result is `{ "outcome": "recalled" }`, and every unit comes home with no reward. In `instant` mode the march is home now (`returnsAt = now`), whether outbound (it becomes `recalled` too) or already returning (it keeps its result and reward). Only `walk` is exposed by the API; `instant` is the hook for a future teleport. Recalling a march that is already home, or a march in `walk` mode once it has arrived, fails with `MARCH_NOT_RECALLABLE` (409); an unknown march is `NOT_FOUND`. A recall deletes the march's arrival row in the same transaction. Arrival rows are otherwise append-only, but this one is safe to remove: the march hadn't arrived, so its arrival is still in the future, no reader can have seen an outcome that depends on it, and later replays simply never see it.
 
 ## Shared spawns, lazily
 
 Spawn state is never stored and nothing ticks. When a march is sent, the server writes an arrival row `(spawnId, marchId, arrivesAt, army, modifiers)`, and that row never changes. `modifiers` are the attacker's research modifiers at the moment the march was sent, so research that finishes later never changes the fight, and no reader needs another colony's state to replay it. A spawn's state at any moment comes from replaying its arrivals up to that moment, ordered by `arrivesAt` then march id: an arrival while the spawn is up fights its full army, and a win depletes it. Combat is pure and every arrival is recorded before it happens, so every reader replays the same list and gets the same results, whichever colony is read first. If colony B's player opens the app before colony A's, but A's march arrived first, A still wins and B still finds nothing. A newly sent march always arrives in the future, so it can only change outcomes that haven't happened yet. No locks are needed. Rows no replay can need again are pruned (see [Pruning arrival rows](pruning.md)).
+
+A rally writes one arrival at start in the same timeline, keyed by the leader's march id. It reads the roster at launch instead of carrying one army in the arrival row. A cancelled rally does not fight; its participants' reports include `rallyId`.

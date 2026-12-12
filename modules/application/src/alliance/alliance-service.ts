@@ -159,7 +159,7 @@ export class AllianceService {
         colonyId: string,
         requesterColonyId: string
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.unitOfWork.runAlone(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const request = await repositories.alliances.findRequest(requesterColonyId);
@@ -200,7 +200,7 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE` for a colony in none.
      */
     leaveAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.unitOfWork.runAlone(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const remaining = leaveAlliance(this.pack, alliance, ownedId);
@@ -222,8 +222,11 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
     kickMember(accountId: string, colonyId: string, memberColonyId: string): Promise<AllianceView> {
-        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
-            kickMember(this.pack, alliance, ownedId, memberColonyId)
+        return this.changeAlliance(
+            accountId,
+            colonyId,
+            (alliance, ownedId) => kickMember(this.pack, alliance, ownedId, memberColonyId),
+            "membership"
         );
     }
 
@@ -297,7 +300,7 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
     disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.unitOfWork.runAlone(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             requireLeader(alliance, ownedId);
@@ -312,9 +315,10 @@ export class AllianceService {
     private changeAlliance(
         accountId: string,
         colonyId: string,
-        change: (alliance: Alliance, ownedId: string) => Alliance
+        change: (alliance: Alliance, ownedId: string) => Alliance,
+        changes: "details" | "membership" = "details"
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        const work = async (repositories: Repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const changed = change(alliance, ownedId);
@@ -322,7 +326,11 @@ export class AllianceService {
             await repositories.alliances.update(changed, this.clock.now());
 
             return toAllianceView(changed);
-        });
+        };
+
+        return changes === "membership"
+            ? this.unitOfWork.runAlone(work)
+            : this.unitOfWork.run(work);
     }
 
     private async requireCooldownOver(repositories: Repositories, colonyId: string) {

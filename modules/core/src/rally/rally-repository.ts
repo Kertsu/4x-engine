@@ -1,0 +1,12 @@
+import type { Rally, RallyDeployment } from "./rally.js";
+
+/** Shared rally snapshots. Recalls only date an existing deployment; they never erase a join. */
+export type RallyRepository = {
+    insert(rally: Omit<Rally, "joins">): Promise<void>;
+    addJoin(rallyId: string, join: RallyDeployment): Promise<void>;
+    recall(rallyId: string, colonyId: string, at: Date): Promise<void>;
+    findByIds(ids: string[]): Promise<Rally[]>;
+    /** Potentially active rallies in one alliance, before applying recalls and launch history. */
+    outbound(allianceId: string, now: Date): Promise<Rally[]>;
+    earliestLaunch(): Promise<Date | null>;
+};

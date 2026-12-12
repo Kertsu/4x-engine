@@ -75,10 +75,11 @@ export type ResearchLevel = z.infer<typeof ResearchLevelSchema>;
 export type ResearchDef = z.infer<typeof ResearchDefSchema>;
 /** One source of grants (colony settings, a building or research level, later perks or items). */
 export type GrantSource = z.infer<typeof GrantsSchema>;
-/** Summed grants. `marchSize` is null when no source sets it: no cap. */
+/** Summed grants. An unset size cap stays null. */
 export type Grants = {
     marches: number;
     marchSize: number | null;
+    rallySize: number | null;
     buildQueues: number;
     trainingQueues: number;
     researchQueues: number;

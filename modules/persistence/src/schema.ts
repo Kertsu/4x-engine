@@ -7,6 +7,8 @@ import type {
     MarchResult,
     QuestContribution,
     QuestProgress,
+    RallyDeployment,
+    RallyTarget,
     RankedStanding,
     Receipt,
     ScheduleSlot,
@@ -16,6 +18,7 @@ import { sql } from "drizzle-orm";
 import {
     bigint,
     boolean,
+    check,
     doublePrecision,
     index,
     integer,
@@ -142,19 +145,62 @@ export const marches = pgTable(
             speedPercent: number;
             recalledAt: string | null;
         }>(),
+        rallyId: uuid("rally_id"),
+        rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
         result: jsonb("result").$type<MarchResult>(),
         returned: boolean("returned").notNull(),
     },
-    (t) => [index("marches_colony_id_idx").on(t.colonyId)]
+    (t) => [
+        index("marches_colony_id_idx").on(t.colonyId),
+        check("marches_rally_fields", sql`(${t.rallyId} is null) = (${t.rallyLaunchAt} is null)`),
+    ]
+);
+
+type DeploymentSnapshot = Pick<RallyDeployment, "origin" | "army" | "modifiers">;
+
+export const rallies = pgTable(
+    "rallies",
+    {
+        id: uuid("id").primaryKey(),
+        allianceId: uuid("alliance_id").notNull(),
+        target: jsonb("target").$type<RallyTarget>().notNull(),
+        leaderColonyId: uuid("leader_colony_id").notNull(),
+        leader: jsonb("leader").$type<DeploymentSnapshot>().notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        launchAt: timestamp("launch_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+        capacity: bigint("capacity", { mode: "number" }),
+    },
+    (t) => [index("rallies_alliance_id_arrives_at_idx").on(t.allianceId, t.arrivesAt)]
+);
+
+export const rallyJoins = pgTable(
+    "rally_joins",
+    {
+        rallyId: uuid("rally_id")
+            .notNull()
+            .references(() => rallies.id, { onDelete: "cascade" }),
+        colonyId: uuid("colony_id").notNull(),
+        marchId: uuid("march_id").primaryKey(),
+        deployment: jsonb("deployment").$type<DeploymentSnapshot>().notNull(),
+        startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+        reachesLeaderAt: timestamp("reaches_leader_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+        recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [unique("rally_joins_rally_id_colony_id_key").on(t.rallyId, t.colonyId)]
 );
 
 /**
  * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
  * arrival order, so rows are written once when a march is sent and never updated. A row is
- * deleted when its march is recalled before arriving, or by pruning once no replay needs it.
+ * deleted on ordinary recall or by pruning. Rally arrivals reference their shared deployment.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
@@ -162,12 +208,19 @@ export const spawnArrivals = pgTable(
         spawnId: text("spawn_id").notNull(),
         marchId: uuid("march_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
-        army: jsonb("army").$type<Record<string, number>>().notNull(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull().default([]),
+        rallyId: uuid("rally_id")
+            .unique()
+            .references(() => rallies.id),
+        army: jsonb("army").$type<Record<string, number>>(),
+        modifiers: jsonb("modifiers").$type<CombatModifier[]>(),
     },
     (t) => [
         primaryKey({ columns: [t.marchId] }),
         index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
+        check(
+            "spawn_arrivals_deployment",
+            sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null) or (${t.rallyId} is not null and ${t.marchId} = ${t.rallyId} and ${t.army} is null and ${t.modifiers} is null)`
+        ),
     ]
 );
 
