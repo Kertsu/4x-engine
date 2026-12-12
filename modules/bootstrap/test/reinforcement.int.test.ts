@@ -234,7 +234,7 @@ it("exposes both views and lets only the host or sender recall", async () => {
 
     now = new Date(arrivesAt);
     expect((await view(host)).garrison[0].status).toBe("stationed");
-    const recalled = await recall(host, id);
+    const [recalled] = await behindColonyLock(database.db, sender.id, () => [recall(host, id)]);
     expect(recalled.statusCode).toBe(200);
     expect(recalled.json().garrison).toEqual([]);
     expect((await recall(sender, id)).json().error).toBe("REINFORCEMENT_NOT_RECALLABLE");
@@ -256,14 +256,34 @@ it("exposes both views and lets only the host or sender recall", async () => {
     expect((await stored(sender.id)).units).toEqual(troops);
 });
 
+it("serializes simultaneous sends from the same colony to the same host", async () => {
+    const host = await player();
+    const sender = await player();
+    await ally(host, sender);
+    const responses = await behindColonyLock(database.db, host.id, () => [
+        send(sender, host.id),
+        send(sender, host.id),
+    ]);
+    expect(
+        responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+    ).toEqual([201, 409]);
+    expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
+        "ALREADY_REINFORCING"
+    );
+    expect((await view(host)).garrison).toHaveLength(1);
+    expect((await stored(sender.id)).units).toEqual({ "unit-a": 7 });
+});
+
 it("serializes competing sends for the last garrison capacity", async () => {
     const host = await player();
+    const existing = await player();
     const first = await player();
     const second = await player();
-    await ally(host, first, second);
-    const responses = await Promise.all([
-        send(first, host.id, { "unit-a": 4 }),
-        send(second, host.id, { "unit-a": 4 }),
+    await ally(host, existing, first, second);
+    await deploy(existing, host);
+    const responses = await behindColonyLock(database.db, host.id, () => [
+        send(first, host.id),
+        send(second, host.id),
     ]);
     expect(
         responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
@@ -271,7 +291,23 @@ it("serializes competing sends for the last garrison capacity", async () => {
     expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
         "GARRISON_FULL"
     );
-    expect((await view(host)).garrison).toHaveLength(1);
+    expect((await view(host)).garrison).toHaveLength(2);
+});
+
+it("allows simultaneous sends in opposite directions without deadlock", async () => {
+    const [lower, higher] = [await player(), await player()].toSorted((left, right) =>
+        left.id.localeCompare(right.id)
+    );
+    await ally(lower, higher);
+    const responses = await behindColonyLock(
+        database.db,
+        lower.id,
+        () => [send(lower, higher.id), send(higher, lower.id)],
+        (colonies) => colonies.findByIdForUpdate(higher.id)
+    );
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+    expect((await view(lower)).garrison).toMatchObject([{ colonyId: higher.id }]);
+    expect((await view(higher)).garrison).toMatchObject([{ colonyId: lower.id }]);
 });
 
 it.each(["leave", "kick", "disband"] as const)("recalls both directions on %s", async (change) => {
