@@ -49,6 +49,8 @@ The map is a grid of integer tiles, `0 ≤ x < width`, `0 ≤ y < height`. There
 
 ## Colony placement
 
+Each colony's map marker includes its current [public profile](profiles.md), without changing the marker's anchor.
+
 A colony covers `colonySize` × `colonySize` tiles (default 2 × 2); a spawn covers one tile. The map is cut into blocks of that size, aligned to multiples of `colonySize`, and each colony fills one block, so colonies never partly overlap. If `width` or `height` isn't a multiple of `colonySize`, the leftover strip at the right or bottom edge holds no colony (spawns may still go there). A colony gets its block when it is founded. A hash (FNV-1a) of the colony's id picks a start block in the edge band (the outer 2 rings of blocks, in row-major order); if that block is taken, the colony gets the next free block along the band, and once the band is full, the first free inner block in row-major order. Blocks that hold a spawn, a node or another colony are never used. The same id always gets the same block, and no random state is stored. A colony's `position` is its block's top-left tile. A full map refuses new colonies (`MAP_FULL`, 409). If two colonies are founded at the same moment and want the same block, a unique constraint makes one of them fail with `CONFLICT`, and that request can be retried.
 
 ## Marches

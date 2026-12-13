@@ -62,6 +62,15 @@ import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repos
 /** Two colonies may not share a tile; see the colonies table. */
 const POSITION_CONSTRAINT = "colonies_position_key";
 
+const profileColumns = {
+    name: schema.colonies.name,
+    avatar: schema.colonies.avatar,
+    frame: schema.colonies.frame,
+    motto: schema.colonies.motto,
+    unlocks: schema.colonies.unlocks,
+    renamedAt: schema.colonies.renamedAt,
+};
+
 /**
  * Colonies and the parts stored in their own tables: marches, reports, queue jobs, and the
  * attacks on them. Marches, reports and jobs are few per colony, so they are rewritten as a set
@@ -128,14 +137,7 @@ export class PgColonyRepository implements ColonyRepository {
             .select({
                 id: colonies.id,
                 accountId: colonies.accountId,
-                profile: {
-                    name: colonies.name,
-                    avatar: colonies.avatar,
-                    frame: colonies.frame,
-                    motto: colonies.motto,
-                    unlocks: colonies.unlocks,
-                    renamedAt: colonies.renamedAt,
-                },
+                profile: profileColumns,
             })
             .from(colonies)
             .where(eq(colonies.id, id));
@@ -346,6 +348,13 @@ export class PgColonyRepository implements ColonyRepository {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
             .from(schema.colonies);
+    }
+
+    mapColonies(): ReturnType<ColonyRepository["mapColonies"]> {
+        const { colonies } = schema;
+        return this.db
+            .select({ id: colonies.id, x: colonies.x, y: colonies.y, profile: profileColumns })
+            .from(colonies);
     }
 
     async findPosition(id: string): Promise<Colony["position"] | null> {

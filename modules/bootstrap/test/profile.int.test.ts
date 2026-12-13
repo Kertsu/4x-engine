@@ -161,6 +161,40 @@ it("shows only the public profile to other signed-in players and keeps changes o
     expect((await patch(owner, { motto: null })).json().motto).toBeNull();
 });
 
+it("shows the current public profile on the colony's map marker", async () => {
+    const owner = await foundPlayer("Map Colony");
+    const viewer = await foundPlayer("Map Viewer");
+    const { position } = (await get(owner, "")).json();
+    const marker = async () => {
+        const response = await app.inject({ url: "/map", headers: viewer.headers });
+        expect(response.statusCode).toBe(200);
+        return response.json().colonies.find((colony: { id: string }) => colony.id === owner.id);
+    };
+
+    expect(await marker()).toEqual({
+        id: owner.id,
+        ...position,
+        profile: {
+            colonyId: owner.id,
+            name: "Map Colony",
+            avatar: "basic",
+            frame: null,
+            motto: null,
+        },
+    });
+    await allowRename(owner);
+    expect(
+        (await patch(owner, { name: "Map Renamed", avatar: "second", motto: "Explore" })).statusCode
+    ).toBe(200);
+    expect((await marker()).profile).toEqual({
+        colonyId: owner.id,
+        name: "Map Renamed",
+        avatar: "second",
+        frame: null,
+        motto: "Explore",
+    });
+});
+
 it("applies the unique name rule on group moves and frees old names immediately", async () => {
     const left = await foundPlayer("Pioneer");
     expect((await group(left, "red")).statusCode).toBe(200);

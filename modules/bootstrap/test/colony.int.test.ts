@@ -673,7 +673,9 @@ describe("colony flow against Postgres", () => {
             payload: { army: { "unit-a": 1 }, defends: true },
         });
         const map = await getMap(attacker.headers);
-        expect(map.colonies).toContainEqual({ id: defender.id, ...defender.position });
+        expect(map.colonies).toContainEqual(
+            expect.objectContaining({ id: defender.id, ...defender.position })
+        );
 
         const sent = await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } });
         expect(sent.statusCode).toBe(201);
