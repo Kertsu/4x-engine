@@ -21,6 +21,7 @@ import type {
     EncounterDefSchema,
     ItemDefSchema,
     MapDefSchema,
+    ProfileSchema,
     ResearchDefSchema,
     ResourceDefSchema,
     RoleDefSchema,
@@ -45,6 +46,7 @@ export type UncheckedPack = {
     store: StoreOffer[];
     products: Product[];
     colony: z.infer<typeof ColonySettingsSchema>;
+    profile: z.infer<typeof ProfileSchema>;
 };
 
 type IssuePath = (string | number)[];
@@ -87,6 +89,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateClassDamage(pack, known, report);
     validateResearch(pack, known, report);
     known.items = validateItems(pack, known, report);
+    validateProfile(pack.profile, known, report);
     validateRoles(pack, known, report);
     if (pack.vip) {
         validateVip(pack.vip, known, report);
@@ -108,6 +111,25 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
+}
+
+function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, report: ReportIssue) {
+    for (const [field, kind] of [
+        ["avatars", "avatar"],
+        ["frames", "frame"],
+    ] as const) {
+        const seen = new Set<string>();
+        profile[field].forEach((cosmetic, index) =>
+            trackId(seen, cosmetic.id, kind, ["profile", field, index], report)
+        );
+    }
+    requireKnownResources(
+        profile.renameCost.resources,
+        known,
+        ["profile", "renameCost", "resources"],
+        report
+    );
+    requireKnownItems(profile.renameCost.items, known, ["profile", "renameCost", "items"], report);
 }
 
 function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
@@ -587,6 +609,13 @@ function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue
 
         if (effect.type === "vipPoints" && !pack.vip) {
             report(["items", itemIndex, "effect", "type"], "vipPoints items require vip.json");
+        }
+        if (effect.type === "unlock") {
+            const { slot, id } = effect;
+            const catalog = slot === "avatar" ? pack.profile.avatars : pack.profile.frames;
+            if (!catalog.some((entry) => entry.id === id)) {
+                report(["items", itemIndex, "effect", slot], `unknown ${slot} "${id}"`);
+            }
         }
 
         if (effect.type === "resources") {

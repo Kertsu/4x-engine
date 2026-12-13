@@ -59,7 +59,46 @@ export const GrantsSchema = z.strictObject({
     researchQueues: z.number().int().nonnegative().optional(),
     /** While the sum is above 0, attacks on the colony find no target (usually from a perk). */
     shield: z.number().int().nonnegative().optional(),
+    rename: z.union([z.literal(0), z.literal(1)]).optional(),
 });
+
+const cosmetic = z.strictObject({ id, default: z.boolean().default(false) });
+const namePattern = z
+    .string()
+    .min(1)
+    .transform((source, ctx) => {
+        try {
+            return new RegExp(source, "iu");
+        } catch {
+            ctx.issues.push({
+                code: "custom",
+                message: "invalid regular expression",
+                input: source,
+            });
+            return z.NEVER;
+        }
+    });
+
+export const ProfileSchema = z
+    .strictObject({
+        avatars: z.array(cosmetic).refine((avatars) => avatars.some((avatar) => avatar.default), {
+            message: "at least one default avatar is required",
+        }),
+        frames: z.array(cosmetic).default([]),
+        nameMinLength: z.number().int().positive().default(3),
+        nameMaxLength: z.number().int().positive().default(16),
+        mottoMaxLength: z.number().int().positive().optional(),
+        bannedNamePatterns: z.array(namePattern).default([]),
+        renameCost: z
+            .strictObject({ resources: amounts.default({}), items: itemCost })
+            .prefault({}),
+        renameCooldownSeconds: z.number().int().nonnegative().default(0),
+    })
+    .refine((profile) => profile.nameMinLength <= profile.nameMaxLength, {
+        path: ["nameMaxLength"],
+        message: "must be at least nameMinLength",
+    })
+    .prefault({ avatars: [{ id: "default", default: true }] });
 
 /** Every queue holds one job unless a pack says otherwise; other sources add to these. */
 export const QUEUE_DEFAULTS = { buildQueues: 1, trainingQueues: 1, researchQueues: 1 };
@@ -253,6 +292,22 @@ export const UnitDefSchema = z.object({
  * `type` fails validation.
  */
 export const ItemEffectSchema = z.discriminatedUnion("type", [
+    z
+        .strictObject({ type: z.literal("unlock"), avatar: id.optional(), frame: id.optional() })
+        .transform(({ type, avatar, frame }, ctx) => {
+            if (avatar !== undefined && frame === undefined) {
+                return { type, slot: "avatar", id: avatar } as const;
+            }
+            if (frame !== undefined && avatar === undefined) {
+                return { type, slot: "frame", id: frame } as const;
+            }
+            ctx.issues.push({
+                code: "custom",
+                message: "an unlock needs exactly one avatar or frame",
+                input: { avatar, frame },
+            });
+            return z.NEVER;
+        }),
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
     z.strictObject({ type: z.literal("vipPoints"), amount: z.number().int().positive() }),

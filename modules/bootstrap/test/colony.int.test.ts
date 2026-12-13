@@ -93,7 +93,11 @@ afterAll(async () => {
 });
 
 async function signUp(api = app) {
-    const res = await api.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } });
+    const res = await api.inject({
+        method: "POST",
+        url: "/accounts",
+        payload: { name: `tester-${crypto.randomUUID()}` },
+    });
     expect(res.statusCode).toBe(201);
     return { authorization: `Bearer ${res.json().token}` };
 }

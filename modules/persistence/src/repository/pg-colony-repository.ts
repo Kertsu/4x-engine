@@ -1,6 +1,7 @@
 import {
     ColonyErrors,
     CommonErrors,
+    ProfileErrors,
     type ArrivalTarget,
     type Colony,
     type ColonyPosition,
@@ -85,6 +86,9 @@ export class PgColonyRepository implements ColonyRepository {
             if (constraint === POSITION_CONSTRAINT) {
                 throw CommonErrors.CONFLICT("another colony took this tile; try again");
             }
+            if (constraint === schema.COLONY_NAME_INDEX) {
+                throw ProfileErrors.NAME_TAKEN();
+            }
             if (constraint !== null) {
                 throw ColonyErrors.COLONY_LIMIT_REACHED();
             }
@@ -116,6 +120,26 @@ export class PgColonyRepository implements ColonyRepository {
             .from(colonies)
             .where(eq(colonies.id, id));
         return identity ?? null;
+    }
+
+    async findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null> {
+        const { colonies } = schema;
+        const [found] = await this.db
+            .select({
+                id: colonies.id,
+                accountId: colonies.accountId,
+                profile: {
+                    name: colonies.name,
+                    avatar: colonies.avatar,
+                    frame: colonies.frame,
+                    motto: colonies.motto,
+                    unlocks: colonies.unlocks,
+                    renamedAt: colonies.renamedAt,
+                },
+            })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return found ?? null;
     }
 
     async lockByIds(ids: readonly string[]): Promise<void> {
@@ -171,7 +195,13 @@ export class PgColonyRepository implements ColonyRepository {
             .where(
                 and(eq(schema.colonies.id, colony.id), eq(schema.colonies.version, colony.version))
             )
-            .returning({ id: schema.colonies.id });
+            .returning({ id: schema.colonies.id })
+            .catch((error: unknown) => {
+                if (uniqueViolation(error) === schema.COLONY_NAME_INDEX) {
+                    throw ProfileErrors.NAME_TAKEN();
+                }
+                throw error;
+            });
 
         if (updated.length === 0) {
             throw CommonErrors.CONFLICT("colony was modified concurrently");
@@ -692,7 +722,7 @@ export class PgColonyRepository implements ColonyRepository {
         }
     }
 
-    /** Saves the colony's group stints: new ones are added, and an ended one gets its `leftAt`. */
+    /** Ends old stints before opening the next; equal-time moves replace the empty stint. */
     private async saveGroups(colony: Colony) {
         for (const stint of colony.groups) {
             await this.db
@@ -700,7 +730,7 @@ export class PgColonyRepository implements ColonyRepository {
                 .values({ colonyId: colony.id, ...stint })
                 .onConflictDoUpdate({
                     target: [schema.colonyGroups.colonyId, schema.colonyGroups.joinedAt],
-                    set: { leftAt: stint.leftAt },
+                    set: { groupId: stint.groupId, leftAt: stint.leftAt },
                 });
         }
     }
