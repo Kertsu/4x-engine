@@ -12,6 +12,7 @@ import type {
     PurchaseRequirements,
     QuestPack,
     ResourceDef,
+    SignInPack,
     StoreOffer,
     VipPack,
 } from "./content-pack.js";
@@ -40,6 +41,7 @@ export type UncheckedPack = {
     items: z.infer<typeof ItemDefSchema>[];
     roles: z.infer<typeof RoleDefSchema>[];
     vip?: VipPack;
+    signIn?: SignInPack;
     map: z.infer<typeof MapDefSchema>;
     events: EventTemplate[];
     quests: QuestPack;
@@ -95,6 +97,13 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     if (pack.vip) {
         validateVip(pack.vip, known, report);
     }
+    pack.signIn?.days.forEach((day, dayIndex) => {
+        const path = ["signIn", "days", dayIndex];
+        validateReward(day.reward, known, [...path, "reward"], report);
+        if (day.vipPoints !== undefined && !pack.vip) {
+            report([...path, "vipPoints"], "sign-in vipPoints require vip.json");
+        }
+    });
     validateGrantSpeeds(pack, report);
     requireKnownResources(
         pack.colony.scoutCost,
