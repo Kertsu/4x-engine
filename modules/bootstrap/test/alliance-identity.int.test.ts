@@ -500,3 +500,29 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
         ).json()
     ).toMatchObject({ allianceTag: null });
 });
+
+it("keeps every replaced tag, so the tag at any past moment of a stint can be read", async () => {
+    const leader = await foundPlayer(tagged);
+    const loner = await foundPlayer(tagged);
+    const [first, second] = [nextTag(), nextTag()];
+    await found(leader, { tag: first });
+    const founded = now;
+    const at = (seconds: number) => addSeconds(founded, seconds);
+    now = at(10);
+    await leader.editIdentity({ tag: second });
+    now = at(10 + CHANGE_COOLDOWN_SECONDS);
+    await leader.editIdentity({ name: allianceName("Renamed") });
+    now = at(20 + CHANGE_COOLDOWN_SECONDS);
+    expect((await leader.post("/disband")).statusCode).toBe(200);
+
+    const moments = [0, 1, 10, 11, 20 + CHANGE_COOLDOWN_SECONDS, 21 + CHANGE_COOLDOWN_SECONDS];
+    const tags = await new PgUnitOfWork(database.db).run(({ alliances }) =>
+        alliances.tagsAt([
+            ...moments.map((seconds) => ({ colonyId: leader.id, at: at(seconds) })),
+            { colonyId: loner.id, at: at(1) },
+        ])
+    );
+    // A stint covers (joinedAt, leftAt]; a change at a moment still shows the earlier tag then.
+    expect(tags.map(({ tag }) => tag)).toEqual([null, first, first, second, second, null, null]);
+    expect(tags[1]).toEqual({ colonyId: leader.id, at: at(1), tag: first });
+});
