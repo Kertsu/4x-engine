@@ -36,7 +36,9 @@ it("backfills group-scoped names without taking existing suffixes, then enforces
             ('00000000-0000-0000-0000-000000000001', 'old', now() - interval '1 day', now()),
             ('00000000-0000-0000-0000-000000000004', 'other', date_trunc('milliseconds', now()), null);
     `);
-    await db.execute(await readFile(join(migrations, history[migration]), "utf8"));
+    for (const file of history.slice(migration)) {
+        await db.execute(await readFile(join(migrations, file), "utf8"));
+    }
 
     const ids = [1, 2, 3, 4].map((index) => `00000000-0000-0000-0000-00000000000${index}`);
     const transactions = new PgUnitOfWork(db);

@@ -120,6 +120,9 @@ export * from "./role/role.js";
 export * from "./role/role-errors.js";
 export * from "./role/role-commands.js";
 
+export * from "./sign-in/sign-in.js";
+export * from "./sign-in/sign-in-commands.js";
+export * from "./sign-in/sign-in-errors.js";
 export * from "./vip/vip.js";
 export * from "./vip/vip-errors.js";
 export { claimVipDaily } from "./vip/vip-commands.js";

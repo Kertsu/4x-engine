@@ -323,6 +323,13 @@
       "when": 1797149038212,
       "tag": "20261213080358_index_receipt_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797149316402,
+      "tag": "20261213080836_add_colony_sign_in",
+      "breakpoints": true
     }
   ]
 }
