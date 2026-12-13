@@ -146,6 +146,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
         avatar: "basic",
         frame: null,
         motto: null,
+        allianceTag: null,
     });
     expect((await get(visitor, "/profile/unlocks")).statusCode).toBe(404);
     expect((await patch(visitor, { motto: "No" })).statusCode).toBe(404);
@@ -181,6 +182,7 @@ it("shows the current public profile on the colony's map marker", async () => {
             avatar: "basic",
             frame: null,
             motto: null,
+            allianceTag: null,
         },
     });
     await allowRename(owner);
@@ -193,6 +195,7 @@ it("shows the current public profile on the colony's map marker", async () => {
         avatar: "second",
         frame: null,
         motto: "Explore",
+        allianceTag: null,
     });
 });
 
@@ -200,7 +203,7 @@ it("embeds live profiles in alliance rosters without changing membership order",
     const leader = await foundPlayer("Roster Lead");
     const member = await foundPlayer("Roster Member");
     const viewer = await foundPlayer("Roster Viewer");
-    const created = await post(leader, "/alliance", { name: "Roster" });
+    const created = await post(leader, "/alliance", { name: `Roster-${leader.id}` });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json();
     const leaderProfile = (await get(leader)).json();

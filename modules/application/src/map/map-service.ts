@@ -66,11 +66,11 @@ export class MapService {
                 height,
                 colonySize,
                 colonies: (await repositories.colonies.mapColonies()).map(
-                    ({ id, x, y, profile }) => ({
+                    ({ id, x, y, profile, allianceTag }) => ({
                         id,
                         x,
                         y,
-                        profile: toProfileView(this.pack, { id, profile }),
+                        profile: toProfileView(this.pack, { id, profile }, allianceTag),
                     })
                 ),
                 spawns: spawnViews,

@@ -3,25 +3,30 @@ import { randomUUID } from "node:crypto";
 import {
     AllianceErrors,
     approveRequest,
+    changeAllianceIdentity,
+    chargeIdentityChange,
     createAlliance,
+    fileTagChangedReport,
     kickMember,
     leaveAlliance,
     recallReinforcement,
     requireCooldownOver,
     requireLeader,
     requireRequestTo,
+    requireSameGroup,
     setDescription,
     setMemberRank,
     setMemberTitle,
     transferLeadership,
     type Alliance,
+    type AllianceIdentityChanges,
     type Clock,
     type ContentPack,
     type Repositories,
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyColonyIds } from "../rally/rally-locks.js";
 import {
@@ -73,12 +78,18 @@ export class AllianceService {
     }
 
     /**
-     * Founds an alliance led by the colony.
+     * Founds an alliance led by the colony, in the colony's current group (or none).
      *
-     * Throws `ALREADY_IN_ALLIANCE` if it is in one, and `ALLIANCE_COOLDOWN` while it waits out a
-     * past stint.
+     * Throws `ALREADY_IN_ALLIANCE` if it is in one, `ALLIANCE_COOLDOWN` while it waits out a past
+     * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, `INVALID_TAG` or
+     * `TAG_NOT_ALLOWED` for a missing, malformed or banned tag (or any tag without pack tags), and
+     * `NAME_TAKEN` or `TAG_TAKEN` when an alliance of its group has the name or tag, ignoring case.
      */
-    createAlliance(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
+    createAlliance(
+        accountId: string,
+        colonyId: string,
+        identity: { name: string; tag?: string }
+    ): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             await repositories.colonies.lockByIds([ownedId]);
@@ -87,8 +98,14 @@ export class AllianceService {
             }
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
+            const groupId = await repositories.colonies.currentGroupOf(ownedId);
 
-            const alliance = createAlliance({ id: randomUUID(), name }, ownedId, now);
+            const alliance = createAlliance(
+                this.pack,
+                { id: randomUUID(), ...identity, groupId },
+                ownedId,
+                now
+            );
             await repositories.alliances.insert(alliance);
 
             return this.allianceView(repositories, alliance);
@@ -100,8 +117,9 @@ export class AllianceService {
      * needs no cooldown check: the colony can't leave an alliance while its request waits, since
      * joining or founding one drops the request.
      *
-     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, and
-     * `ALLIANCE_COOLDOWN` while it waits out a past stint.
+     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, `WRONG_GROUP` for an
+     * alliance outside the colony's current group, and `ALLIANCE_COOLDOWN` while it waits out a
+     * past stint.
      */
     requestToJoin(
         accountId: string,
@@ -110,13 +128,17 @@ export class AllianceService {
     ): Promise<JoinRequestView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            if (!(await repositories.alliances.lockById(allianceId))) {
+            const alliance = (await repositories.alliances.lockById(allianceId))
+                ? await repositories.alliances.findById(allianceId)
+                : null;
+            if (!alliance) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
             await repositories.colonies.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
+            requireSameGroup(alliance, await repositories.colonies.currentGroupOf(ownedId));
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -161,16 +183,19 @@ export class AllianceService {
 
     /**
      * A member with `approveRequests` admits a colony that asked to join, under the alliance's lock so two approvals
-     * can't pass the size cap together. A full alliance keeps the request.
+     * can't pass the size cap together. A full alliance keeps the request; one from a colony that
+     * has since moved to another group is dropped.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST` and `ALLIANCE_FULL`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_GROUP`,
+     * `ALLIANCE_FULL` and `RANK_FULL`.
      */
-    approveRequest(
+    async approveRequest(
         accountId: string,
         colonyId: string,
         requesterColonyId: string
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        const wrongGroup = Symbol();
+        const outcome = await this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const replayIds = await membershipRallyColonyIds(
@@ -181,6 +206,13 @@ export class AllianceService {
             );
             await repositories.colonies.lockByIds([ownedId, requesterColonyId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterColonyId);
+            requireRequestTo(this.pack, alliance, ownedId, request);
+            const groupId = await repositories.colonies.currentGroupOf(requesterColonyId);
+            if (groupId !== alliance.groupId) {
+                // Dropped and committed before the error, so the request doesn't linger.
+                await repositories.alliances.deleteRequest(requesterColonyId);
+                return wrongGroup;
+            }
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
@@ -188,6 +220,11 @@ export class AllianceService {
 
             return this.allianceView(repositories, joined);
         });
+        if (outcome === wrongGroup) {
+            throw AllianceErrors.WRONG_GROUP("the colony has moved to another group");
+        }
+
+        return outcome;
     }
 
     /**
@@ -316,6 +353,64 @@ export class AllianceService {
     }
 
     /**
+     * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
+     * values are a no-op. A change starts the pack's cooldown and the colony pays its cost, once
+     * for both fields; a tag change also scores `alliance.tagChanged` for the colony and files a
+     * report to every member. Locks the alliance, then the colony and, for a tag change, every
+     * member, in ascending id order.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `IDENTITY_COOLDOWN`, `INVALID_NAME`,
+     * `NAME_NOT_ALLOWED`, `INVALID_TAG`, `TAG_NOT_ALLOWED`, `NAME_TAKEN`, `TAG_TAKEN`,
+     * `INSUFFICIENT_RESOURCES` and `INSUFFICIENT_ITEMS`.
+     */
+    changeIdentity(
+        accountId: string,
+        colonyId: string,
+        changes: AllianceIdentityChanges
+    ): Promise<AllianceView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const { alliances, colonies } = repositories;
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const retagged = changes.tag !== undefined && changes.tag !== alliance.tag;
+            const memberIds = alliance.members.map((member) => member.colonyId);
+            await colonies.lockByIds(retagged ? memberIds : [ownedId]);
+
+            const now = this.clock.now();
+            const changed = changeAllianceIdentity(this.pack, alliance, ownedId, changes, now);
+            if (changed === alliance) {
+                return this.allianceView(repositories, alliance);
+            }
+            await alliances.update(changed, now);
+
+            const reportId = randomUUID();
+            for (const memberId of retagged ? memberIds : [ownedId]) {
+                let colony = await settleColony(
+                    this.pack,
+                    repositories,
+                    (await colonies.findById(memberId))!,
+                    now
+                );
+                if (memberId === ownedId) {
+                    colony = chargeIdentityChange(this.pack, colony, alliance, changed, now);
+                }
+                if (retagged) {
+                    colony = fileTagChangedReport(colony, {
+                        reportId,
+                        alliance: changed,
+                        oldTag: alliance.tag,
+                        byColonyId: ownedId,
+                        at: now,
+                    });
+                }
+                await colonies.update(colony);
+            }
+
+            return this.allianceView(repositories, changed);
+        });
+    }
+
+    /**
      * The leader disbands the alliance at once: every stint ends now, so every member waits out
      * the cooldown, and every request to it goes.
      *
@@ -424,7 +519,9 @@ export class AllianceService {
         );
         return toAllianceView(
             alliance,
-            new Map(rows.map((colony) => [colony.id, toProfileView(this.pack, colony)]))
+            new Map(
+                rows.map((colony) => [colony.id, toProfileView(this.pack, colony, alliance.tag)])
+            )
         );
     }
 

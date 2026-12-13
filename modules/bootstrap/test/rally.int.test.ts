@@ -109,7 +109,7 @@ async function allies(leader: Player, joiner: Player) {
         method: "POST",
         url: `${leader.url}/alliance`,
         headers: leader.headers,
-        payload: { name: "rally allies" },
+        payload: { name: `rally allies-${leader.id}` },
     });
     expect(created.statusCode).toBe(201);
     const allianceId: string = created.json().id;
@@ -142,8 +142,8 @@ const reports = async (owner: Player) =>
     ).json().reports;
 const identity = async (owner: Player) => {
     const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
-    const { name, avatar } = response.json();
-    return { name, avatar };
+    const { name, avatar, allianceTag } = response.json();
+    return { name, avatar, allianceTag };
 };
 const mapSpawn = async (owner: Player, spawnId: string) =>
     (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))

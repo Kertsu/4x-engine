@@ -8,6 +8,7 @@ import {
     type CurrentMembership,
     type JoinRequest,
     type Membership,
+    type ProfileMoment,
 } from "@4x-engine/core";
 import {
     and,
@@ -22,6 +23,7 @@ import {
     lte,
     notInArray,
     or,
+    sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
@@ -30,6 +32,18 @@ import { uniqueViolation } from "../error/postgres-errors.js";
 import * as schema from "../schema.js";
 
 type AllianceRow = typeof schema.alliances.$inferSelect;
+
+/** Turns a clash on the alliance's name or tag into NAME_TAKEN or TAG_TAKEN. */
+function rethrowIdentityConflict(error: unknown): never {
+    const constraint = uniqueViolation(error);
+    if (constraint === schema.ALLIANCE_NAME_INDEX) {
+        throw AllianceErrors.NAME_TAKEN();
+    }
+    if (constraint === schema.ALLIANCE_TAG_INDEX) {
+        throw AllianceErrors.TAG_TAKEN();
+    }
+    throw error;
+}
 type RoleStintRow = typeof schema.allianceRoleStints.$inferSelect;
 type RoleSeat = Pick<RoleStintRow, "colonyId" | "kind" | "roleId">;
 
@@ -43,7 +57,7 @@ export class PgAllianceRepository implements AllianceRepository {
     async insert(alliance: Alliance): Promise<void> {
         const { members, ...row } = alliance;
 
-        await this.db.insert(schema.alliances).values(row);
+        await this.db.insert(schema.alliances).values(row).catch(rethrowIdentityConflict);
         await this.startStints(alliance.id, members);
         await this.saveRoles(alliance, alliance.createdAt, []);
     }
@@ -83,6 +97,50 @@ export class PgAllianceRepository implements AllianceRepository {
         return (await this.currentMembershipOf(colonyId))?.allianceId ?? null;
     }
 
+    async tagsAt(moments: ProfileMoment[]): Promise<(ProfileMoment & { tag: string | null })[]> {
+        if (moments.length === 0) {
+            return [];
+        }
+
+        // A stint covers (joinedAt, leftAt], and a kept tag was in effect through its replacedAt.
+        const { rows } = await this.db.execute<{
+            colonyId: string;
+            /** node-postgres parses timestamptz into a Date. */
+            at: Date;
+            tag: string | null;
+        }>(sql`
+            select moments."colonyId", moments.at,
+                case when previous.replaced_at is not null then previous.tag else alliances.tag end as tag
+            from jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("colonyId" uuid, at timestamptz)
+            left join lateral (
+                select alliance_id from alliance_memberships
+                where colony_id = moments."colonyId" and joined_at < moments.at
+                    and (left_at is null or left_at >= moments.at)
+                limit 1
+            ) stint on true
+            left join lateral (
+                select tag, replaced_at from alliance_tag_history
+                where alliance_id = stint.alliance_id and replaced_at >= moments.at
+                order by replaced_at
+                limit 1
+            ) previous on true
+            left join alliances on alliances.id = stint.alliance_id
+        `);
+
+        return rows.map(({ colonyId, at, tag }) => ({ colonyId, at: new Date(at), tag }));
+    }
+
+    async currentTag(colonyId: string): Promise<string | null> {
+        const { allianceMemberships: memberships, alliances } = schema;
+        const [row] = await this.db
+            .select({ tag: alliances.tag })
+            .from(memberships)
+            .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(and(eq(memberships.colonyId, colonyId), isNull(memberships.leftAt)));
+
+        return row?.tag ?? null;
+    }
+
     async lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null> {
         const initial = await this.currentMembershipOf(colonyId);
         if (!initial) {
@@ -119,10 +177,18 @@ export class PgAllianceRepository implements AllianceRepository {
             .from(memberships)
             .where(and(eq(memberships.allianceId, alliance.id), isNull(memberships.leftAt)));
 
+        await this.keepTagThrough(alliance.id, at, alliance.tag);
         await this.db
             .update(schema.alliances)
-            .set({ leaderColonyId: alliance.leaderColonyId, description: alliance.description })
-            .where(eq(schema.alliances.id, alliance.id));
+            .set({
+                name: alliance.name,
+                tag: alliance.tag,
+                identityChangedAt: alliance.identityChangedAt,
+                leaderColonyId: alliance.leaderColonyId,
+                description: alliance.description,
+            })
+            .where(eq(schema.alliances.id, alliance.id))
+            .catch(rethrowIdentityConflict);
 
         const memberIds = alliance.members.map((member) => member.colonyId);
         await this.endStints(alliance.id, at, memberIds);
@@ -136,6 +202,7 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async remove(id: string, at: Date): Promise<void> {
+        await this.keepTagThrough(id, at);
         await this.endStints(id, at);
         await this.db
             .delete(schema.allianceJoinRequests)
@@ -315,6 +382,26 @@ export class PgAllianceRepository implements AllianceRepository {
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
         return { ...row, members };
+    }
+
+    /**
+     * Keeps the alliance's stored tag through `at` when it is about to change to `nextTag` (or the
+     * alliance to go: undefined). Ties keep the first, the tag in effect before that moment.
+     */
+    private async keepTagThrough(id: string, at: Date, nextTag?: string | null) {
+        const [row] = await this.db
+            .select({ tag: schema.alliances.tag })
+            .from(schema.alliances)
+            .where(eq(schema.alliances.id, id));
+        // Without a kept row, a past moment reads the stored tag, or none once the alliance is gone.
+        if (!row || row.tag === (nextTag ?? null)) {
+            return;
+        }
+
+        await this.db
+            .insert(schema.allianceTagHistory)
+            .values({ allianceId: id, replacedAt: at, tag: row.tag })
+            .onConflictDoNothing();
     }
 
     /** Changes only the seats that moved, so one seat never restarts another's clock. */

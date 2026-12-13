@@ -447,14 +447,49 @@ export const queueJobs = pgTable(
     (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
 );
 
+export const ALLIANCE_NAME_INDEX = "alliances_name_key";
+export const ALLIANCE_TAG_INDEX = "alliances_tag_key";
+
 /** Alliances; members are the open rows of `alliance_memberships`. */
-export const alliances = pgTable("alliances", {
-    id: uuid("id").primaryKey(),
-    name: text("name").notNull(),
-    description: text("description").notNull().default(""),
-    leaderColonyId: uuid("leader_colony_id").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-});
+export const alliances = pgTable(
+    "alliances",
+    {
+        id: uuid("id").primaryKey(),
+        name: text("name").notNull(),
+        /** The founder's group at founding; null for an ungrouped alliance. */
+        groupId: text("group_id"),
+        /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
+        tag: text("tag"),
+        identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
+        description: text("description").notNull().default(""),
+        leaderColonyId: uuid("leader_colony_id").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    // Ungrouped alliances share one namespace, as ungrouped colony names do.
+    (t) => [
+        uniqueIndex(ALLIANCE_NAME_INDEX).on(
+            sql`coalesce(${t.groupId}, '')`,
+            sql`lower(trim(${t.name}) collate pg_c_utf8)`
+        ),
+        uniqueIndex(ALLIANCE_TAG_INDEX)
+            .on(sql`coalesce(${t.groupId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .where(sql`${t.tag} is not null`),
+    ]
+);
+
+/**
+ * An alliance's tag before each change, and at its disband: `tag` was in effect through
+ * `replaced_at`, so a report can read the tag at any past moment. Kept after a disband.
+ */
+export const allianceTagHistory = pgTable(
+    "alliance_tag_history",
+    {
+        allianceId: uuid("alliance_id").notNull(),
+        replacedAt: timestamp("replaced_at", { withTimezone: true, mode: "date" }).notNull(),
+        tag: text("tag"),
+    },
+    (t) => [primaryKey({ columns: [t.allianceId, t.replacedAt] })]
+);
 
 export const allianceAnnouncements = pgTable(
     "alliance_announcements",

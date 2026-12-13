@@ -32,6 +32,8 @@ export const FACT_KINDS = {
     "attack.won": {},
     "colony.scouted": {},
     "colony.renamed": { oldName: "string", newName: "string" },
+    /** A member changed its alliance's tag; `oldTag` is "" when the alliance had none. */
+    "alliance.tagChanged": { oldTag: "string", newTag: "string" },
     /** A player claimed a quest's zero-based `step`, worth `activity` activity points. */
     "quest.claimed": { questId: "string", step: "number", activity: "number" },
 } as const satisfies Record<string, Record<string, FactAttributeType>>;

@@ -27,14 +27,17 @@ export function behindColonyLock<Result>(
     database: Connection["db"],
     heldId: string,
     start: () => Promise<Result>[],
-    whileBlocked?: (colonies: ColonyRepository) => Promise<unknown> | void
+    whileBlocked?: (
+        colonies: ColonyRepository,
+        repositories: Repositories
+    ) => Promise<unknown> | void
 ): Promise<Result[]> {
     return behindRowLock(
         database,
         "colonies",
         async ({ colonies }) => expect(await colonies.findByIdForUpdate(heldId)).not.toBeNull(),
         start,
-        whileBlocked && (({ colonies }) => whileBlocked(colonies))
+        whileBlocked && (async (repositories) => whileBlocked(repositories.colonies, repositories))
     );
 }
 

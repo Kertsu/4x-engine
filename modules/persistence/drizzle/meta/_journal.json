@@ -337,6 +337,41 @@
       "when": 1797149904774,
       "tag": "20261213081824_report_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797155940809,
+      "tag": "20261213095900_add_alliance_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797156136121,
+      "tag": "20261213100216_index_alliance_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797156470894,
+      "tag": "20261213100750_add_alliance_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797156639988,
+      "tag": "20261213101039_add_alliance_identity_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797156920571,
+      "tag": "20261213101520_keep_alliance_tag_history",
+      "breakpoints": true
     }
   ]
 }

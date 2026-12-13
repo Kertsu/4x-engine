@@ -1,0 +1,1 @@
+ALTER TABLE "alliances" ADD COLUMN "identity_changed_at" timestamp with time zone;

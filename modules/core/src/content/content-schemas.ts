@@ -180,7 +180,12 @@ export const DEFAULT_HEAL = {
 };
 
 /** What an alliance rank may let its holders do; the leader can always do all of them. */
-export const ALLIANCE_PERMISSIONS = ["approveRequests", "kick", "postAnnouncements"] as const;
+export const ALLIANCE_PERMISSIONS = [
+    "approveRequests",
+    "kick",
+    "postAnnouncements",
+    "editIdentity",
+] as const;
 
 export const AllianceRewardSchema = z
     .strictObject({
@@ -201,7 +206,10 @@ export const AllianceRankSchema = z.object({
     id,
     /** Most members one alliance may have at this rank; no cap if unset. */
     cap: z.number().int().positive().optional(),
-    /** Actions this rank can take: decide join requests, kick lower ranks, or post announcements. */
+    /**
+     * Actions this rank can take: decide join requests, kick lower ranks, post announcements, or
+     * change the alliance's name.
+     */
     permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
     reward: AllianceRewardSchema.optional(),
 });
@@ -248,6 +256,28 @@ export const ColonySettingsSchema = z.object({
         .strictObject({
             secondsPerHelp: z.number().int().positive(),
             maxHelpers: z.number().int().positive(),
+        })
+        .optional(),
+    /**
+     * Alliance tags: a short code shown with member names. Set, every alliance needs one; unset,
+     * the game has none. Changing the tag or name waits `changeCooldownSeconds` (none if unset)
+     * and costs the acting colony `changeCost`.
+     */
+    allianceTag: z
+        .strictObject({
+            minLength: z.number().int().positive(),
+            maxLength: z.number().int().positive(),
+            changeCooldownSeconds: z.number().int().positive().optional(),
+            changeCost: z
+                .strictObject({
+                    resources: z.record(id, z.number().int().positive()).default({}),
+                    items: itemCost,
+                })
+                .prefault({}),
+        })
+        .refine((tag) => tag.minLength <= tag.maxLength, {
+            path: ["maxLength"],
+            message: "must be at least minLength",
         })
         .optional(),
 });

@@ -15,6 +15,8 @@ export type AllianceMemberView = {
 export type AllianceView = {
     id: string;
     name: string;
+    /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
+    tag: string | null;
     description: string;
     leaderColonyId: string;
     members: AllianceMemberView[];
@@ -66,6 +68,7 @@ export function toAllianceView(
     return {
         id: alliance.id,
         name: alliance.name,
+        tag: alliance.tag,
         description: alliance.description,
         leaderColonyId: alliance.leaderColonyId,
         members: alliance.members.map((member) => {

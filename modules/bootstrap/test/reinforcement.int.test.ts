@@ -114,7 +114,7 @@ async function ally(leader: Player, ...members: Player[]) {
         method: "POST",
         url: `${leader.url}/alliance`,
         headers: leader.headers,
-        payload: { name: "allies" },
+        payload: { name: `allies-${leader.id}` },
     });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json<{ id: string }>();
@@ -370,8 +370,8 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
     const landedAt = now.getTime();
     const identity = async (owner: Player) => {
         const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
-        const { name, avatar } = response.json();
-        return { name, avatar };
+        const { name, avatar, allianceTag } = response.json();
+        return { name, avatar, allianceTag };
     };
     const reports = async (owner: Player) =>
         (

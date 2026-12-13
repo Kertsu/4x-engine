@@ -1,4 +1,5 @@
 import type { AlliancePermission, ContentPack } from "../content/content-pack.js";
+import { isProfileTextAllowed } from "../profile/colony-profile.js";
 import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
@@ -23,6 +24,12 @@ export type AllianceMember = {
 export type Alliance = {
     id: string;
     name: string;
+    /** The group its founder was in, or null: only colonies in that group (or none) join it. */
+    groupId: string | null;
+    /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
+    tag: string | null;
+    /** When a member last changed the name or tag, for the pack's change cooldown; null if never. */
+    identityChangedAt: Date | null;
     /** Set by the leader; empty at first. */
     description: string;
     leaderColonyId: string;
@@ -159,14 +166,80 @@ export function membershipPruneBefore(
     return new Date(Math.min(...stillAsked.flatMap((date) => (date ? [date.getTime()] : []))));
 }
 
-/** A new alliance with its founder as the only member and leader. */
+/**
+ * The alliance name `name` asks for, trimmed. Names are unique per group, compared
+ * case-insensitively; the store enforces that.
+ *
+ * Throws `INVALID_NAME` for a blank name and `NAME_NOT_ALLOWED` for one the pack's
+ * `bannedNamePatterns` match.
+ */
+export function allianceName(pack: ContentPack, name: string): string {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+        throw AllianceErrors.INVALID_NAME("blank");
+    }
+    if (!isProfileTextAllowed(pack.profile, trimmed)) {
+        throw AllianceErrors.NAME_NOT_ALLOWED();
+    }
+
+    return trimmed;
+}
+
+/** What a tag may contain: Unicode letters and decimal digits. */
+const TAG_CHARACTERS = /^[\p{L}\p{Nd}]+$/u;
+
+/**
+ * The tag `tag` asks for, as given: the pack's `allianceTag` rules apply, case is kept, and
+ * length counts code points. Tags are unique per group, compared case-insensitively; the store
+ * enforces that. Without `allianceTag` in the pack, alliances have no tag (null).
+ *
+ * Throws `INVALID_TAG` for a missing tag when the pack has tags, a tag when it has none, other
+ * characters or a length outside the limits, and `TAG_NOT_ALLOWED` for one the pack's
+ * `bannedNamePatterns` match.
+ */
+export function allianceTag(pack: ContentPack, tag: string | undefined): string | null {
+    const rules = pack.colony.allianceTag;
+    if (!rules) {
+        if (tag !== undefined) {
+            throw AllianceErrors.INVALID_TAG("this game has no alliance tags");
+        }
+        return null;
+    }
+    if (tag === undefined) {
+        throw AllianceErrors.INVALID_TAG("a tag is required");
+    }
+
+    const length = Array.from(tag).length;
+    if (length < rules.minLength || length > rules.maxLength || !TAG_CHARACTERS.test(tag)) {
+        throw AllianceErrors.INVALID_TAG(
+            `${rules.minLength} to ${rules.maxLength} letters or digits`
+        );
+    }
+    if (!isProfileTextAllowed(pack.profile, tag)) {
+        throw AllianceErrors.TAG_NOT_ALLOWED();
+    }
+
+    return tag;
+}
+
+/**
+ * A new alliance with its founder as the only member and leader, in the founder's group (null
+ * when the founder is in none).
+ *
+ * Throws what allianceName and allianceTag throw.
+ */
 export function createAlliance(
-    details: { id: string; name: string },
+    pack: ContentPack,
+    details: { id: string; name: string; groupId: string | null; tag?: string },
     founderColonyId: string,
     now: Date
 ): Alliance {
     return {
-        ...details,
+        id: details.id,
+        name: allianceName(pack, details.name),
+        groupId: details.groupId,
+        tag: allianceTag(pack, details.tag),
+        identityChangedAt: null,
         description: "",
         leaderColonyId: founderColonyId,
         members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
@@ -417,6 +490,62 @@ export function setDescription(
     }
 
     return { ...alliance, description };
+}
+
+/**
+ * Throws `WRONG_GROUP` unless `groupId`, a colony's current group, is the alliance's: grouped
+ * colonies join alliances of their own group, ungrouped ones ungrouped alliances.
+ */
+export function requireSameGroup(alliance: Alliance, groupId: string | null): void {
+    if (alliance.groupId !== groupId) {
+        throw AllianceErrors.WRONG_GROUP("the alliance is in another group");
+    }
+}
+
+/** What a change of an alliance's identity asks for; a field left out stays as it is. */
+export type AllianceIdentityChanges = { name?: string; tag?: string };
+
+/**
+ * The leader, or a member whose rank has `editIdentity`, renames the alliance or changes its tag
+ * at `now`. A name equal to the current one after trimming, or a tag equal to the current one,
+ * changes nothing; when nothing changes it returns `alliance` itself. A case-only change counts.
+ * A change, of one field or both, starts the pack's `allianceTag.changeCooldownSeconds`; the
+ * acting colony pays for it (see chargeIdentityChange).
+ *
+ * Throws `NOT_PERMITTED` for anyone else, `IDENTITY_COOLDOWN` for a change before the cooldown
+ * since the last one is over, and what allianceName and allianceTag throw.
+ */
+export function changeAllianceIdentity(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    changes: AllianceIdentityChanges,
+    now: Date
+): Alliance {
+    requirePermission(pack, alliance, byColonyId, "editIdentity");
+    const name = changes.name === undefined ? alliance.name : allianceName(pack, changes.name);
+    // An unchanged tag stays even if the pack's rules have since changed.
+    const tag =
+        changes.tag === undefined || changes.tag === alliance.tag
+            ? alliance.tag
+            : allianceTag(pack, changes.tag);
+    if (name === alliance.name && tag === alliance.tag) {
+        return alliance;
+    }
+
+    const cooldown = pack.colony.allianceTag?.changeCooldownSeconds;
+    const endsAt =
+        cooldown !== undefined && alliance.identityChangedAt
+            ? addSeconds(alliance.identityChangedAt, cooldown)
+            : null;
+    if (endsAt && now < endsAt) {
+        throw AllianceErrors.IDENTITY_COOLDOWN(`until ${endsAt.toISOString()}`);
+    }
+
+    // Only a pack with tags has a cooldown; without one, a change leaves no mark to wait out later.
+    const identityChangedAt = pack.colony.allianceTag ? now : alliance.identityChangedAt;
+
+    return { ...alliance, name, tag, identityChangedAt };
 }
 
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */

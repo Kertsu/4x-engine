@@ -15,7 +15,7 @@
 }
 ```
 
-Declare at least one default avatar. Cosmetic IDs are unique within avatars or frames and are mapped to art by the client. Omit `mottoMaxLength` to disable mottos. `bannedNamePatterns` are Unicode, case-insensitive regular expressions checked against names and mottos. Rename cost accepts pack resources and items, either or both; `{}` is free.
+Declare at least one default avatar. Cosmetic IDs are unique within avatars or frames and are mapped to art by the client. Omit `mottoMaxLength` to disable mottos. `bannedNamePatterns` are Unicode, case-insensitive regular expressions checked against names, mottos and [alliance](alliances.md#identity) names. Rename cost accepts pack resources and items, either or both; `{}` is free.
 
 ## Names
 
@@ -31,6 +31,6 @@ Operators can reset a colony's name to `Colony-<first eight ID characters>` (usi
 
 ## Public display
 
-Map colony markers and alliance member lists include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto }`. It reflects current colony state. Alliances have no tag, so no `allianceTag` is exposed.
+Map colony markers and alliance member lists include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto, allianceTag }`. It reflects current state: `allianceTag` is the live [tag](alliances.md#tags) of the colony's alliance, or null for a colony in no alliance or in one without a tag (always, in a pack without `allianceTag`).
 
-Scout, attack, rally and reinforcement reports store `payload.profiles`, a map from colony ID to `{ name, avatar }`. Identities are taken at the report's `at`, not when the inbox is opened. A profile edit or operator reset preserves the previous identity for reports dated through that instant, even if they settle later. Saved reports never change on rename or avatar change. Reports already saved before this feature have no snapshot.
+Scout, attack, rally and reinforcement reports store `payload.profiles`, a map from colony ID to `{ name, avatar, allianceTag }`. Identities are taken at the report's `at`, not when the inbox is opened; `allianceTag` is the [tag](alliances.md#tags) of the colony's alliance then, or null outside an alliance or without a tag, even when the tag has changed or the alliance has disbanded since, and a tag change at exactly `at` still shows the earlier tag. A profile edit or operator reset preserves the previous identity for reports dated through that instant, even if they settle later. Saved reports never change on rename or avatar change. Reports already saved before this feature have no snapshot, and reports saved before alliance tags have no `allianceTag`.

@@ -1,10 +1,13 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ColonyParams, NameSchema } from "../shared/requests.js";
+import { ColonyParams, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const CreateAllianceRequest = z.object({ name: NameSchema });
+/** Long enough for any pack's tag limit; the pack's rules decide the rest. */
+const TagSchema = z.string().max(MAX_NAME_LENGTH);
+
+const CreateAllianceRequest = z.object({ name: NameSchema, tag: TagSchema.optional() });
 
 const JoinRequestRequest = z.object({ allianceId: z.uuid() });
 
@@ -19,6 +22,11 @@ const SetTitleRequest = z.object({ colonyId: z.uuid(), titleId: z.string().nulla
 const TransferLeadershipRequest = z.object({ colonyId: z.uuid() });
 
 const SetDescriptionRequest = z.object({ description: z.string() });
+
+const ChangeIdentityRequest = z.strictObject({
+    name: NameSchema.optional(),
+    tag: TagSchema.optional(),
+});
 
 const ListRewardsRequest = z.object({
     after: z
@@ -46,12 +54,12 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
 
     app.post("/colonies/:colonyId/alliance", async (request, reply) => {
         const { colonyId } = ColonyParams.parse(request.params);
-        const { name } = CreateAllianceRequest.parse(request.body);
+        const identity = CreateAllianceRequest.parse(request.body);
         const accountId = await callers.accountIdOf(request);
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await alliances.createAlliance(accountId, colonyId, name));
+            .send(await alliances.createAlliance(accountId, colonyId, identity));
     });
 
     app.post("/colonies/:colonyId/alliance/request", async (request) => {
@@ -132,6 +140,14 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         const accountId = await callers.accountIdOf(request);
 
         return alliances.setDescription(accountId, colonyId, description);
+    });
+
+    app.patch("/colonies/:colonyId/alliance/identity", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const changes = ChangeIdentityRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.changeIdentity(accountId, colonyId, changes);
     });
 
     app.post("/colonies/:colonyId/alliance/disband", async (request) => {

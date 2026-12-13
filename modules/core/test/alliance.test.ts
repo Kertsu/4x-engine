@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     allianceAt,
     approveRequest,
+    changeAllianceIdentity,
     cooldownEndsAt,
     createAlliance,
     joinAlliance,
@@ -13,6 +14,7 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    requireSameGroup,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
     setMemberRank,
@@ -35,11 +37,41 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
 describe("alliances", () => {
-    const founded = createAlliance({ id: "x", name: "X" }, "a", t0);
+    const founded = createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0);
 
     it("starts with its founder as leader", () => {
         expect(founded.leaderColonyId).toBe("a");
         expect(founded.members.map((m) => m.colonyId)).toEqual(["a"]);
+    });
+
+    it("trims its name and refuses a blank or banned one", () => {
+        const moderated = parseContentPack({
+            ...files,
+            profile: {
+                avatars: [{ id: "basic", default: true }],
+                bannedNamePatterns: ["forb[i1]dden"],
+            },
+        });
+        const found = (name: string) =>
+            createAlliance(moderated, { id: "n", name, groupId: null }, "a", t0);
+
+        expect(found("  Wolves  ").name).toBe("Wolves");
+        expect(() => found("   ")).toThrow(expect.objectContaining({ code: "INVALID_NAME" }));
+        expect(() => found("The FORB1DDEN ones")).toThrow(
+            expect.objectContaining({ code: "NAME_NOT_ALLOWED" })
+        );
+    });
+
+    it("admits only colonies of its own group, the ungrouped among themselves", () => {
+        const grouped = createAlliance(pack, { id: "g", name: "G", groupId: "red" }, "a", t0);
+        expect(grouped.groupId).toBe("red");
+        const wrongGroup = expect.objectContaining({ code: "WRONG_GROUP" });
+
+        expect(() => requireSameGroup(grouped, "red")).not.toThrow();
+        expect(() => requireSameGroup(grouped, "blue")).toThrow(wrongGroup);
+        expect(() => requireSameGroup(grouped, null)).toThrow(wrongGroup);
+        expect(() => requireSameGroup(founded, null)).not.toThrow();
+        expect(() => requireSameGroup(founded, "red")).toThrow(wrongGroup);
     });
 
     it("joins up to the pack's cap", () => {
@@ -237,6 +269,7 @@ describe("alliance ranks", () => {
                 { id: "r1" },
                 { id: "r2", cap: 1 },
                 { id: "r3", cap: 2, permissions: ["kick", "approveRequests"] },
+                { id: "r4", cap: 1, permissions: ["editIdentity"] },
             ],
             allianceTitles: [{ id: "officer", seats: 1, minRank: "r3" }],
         },
@@ -245,7 +278,7 @@ describe("alliance ranks", () => {
     /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
     const four = ["b", "c", "d"].reduce(
         (alliance, colonyId, index) => joinAlliance(ranked, alliance, colonyId, at(index + 1)),
-        createAlliance({ id: "x", name: "X" }, "a", t0)
+        createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0)
     );
     const promote = (alliance: Alliance, colonyId: string, rankId: string) =>
         setMemberRank(ranked, alliance, "a", colonyId, rankId);
@@ -275,7 +308,12 @@ describe("alliance ranks", () => {
             ...files,
             colony: { allianceRanks: [{ id: "r1", cap: 1 }] },
         });
-        const two = joinAlliance(tight, createAlliance({ id: "x", name: "X" }, "a", t0), "b", t0);
+        const two = joinAlliance(
+            tight,
+            createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0),
+            "b",
+            t0
+        );
         expect(() => joinAlliance(tight, two, "c", t0)).toThrow(
             expect.objectContaining({ code: "RANK_FULL" })
         );
@@ -357,5 +395,22 @@ describe("alliance ranks", () => {
         const rejoined = joinAlliance(ranked, leaveAlliance(ranked, promoted, "b")!, "b", at(9));
         expect(rankOf(rejoined, "b")).toBe("r1");
         expect(rankOf(promote(rejoined, "c", "r2"), "c")).toBe("r2");
+    });
+
+    it("lets the leader or an editIdentity rank rename, case-only changes included", () => {
+        const editor = promote(four, "b", "r4");
+        const rename = (alliance: Alliance, byColonyId: string, name: string) =>
+            changeAllianceIdentity(ranked, alliance, byColonyId, { name }, t0);
+
+        expect(rename(four, "a", "  Wolves ").name).toBe("Wolves");
+        expect(rename(editor, "b", "x").name).toBe("x");
+        expect(() => rename(four, "b", "Wolves")).toThrow(denied);
+        expect(() => rename(four, "a", " ")).toThrow(
+            expect.objectContaining({ code: "INVALID_NAME" })
+        );
+        // Unchanged is a no-op, but still needs the permission.
+        expect(rename(four, "a", " X ")).toBe(four);
+        expect(() => rename(four, "c", "X")).toThrow(denied);
+        expect(changeAllianceIdentity(ranked, four, "a", {}, t0)).toBe(four);
     });
 });

@@ -1,3 +1,4 @@
+import type { ProfileMoment } from "../colony/colony-repository.js";
 import type { AllianceRewardClaims, AllianceRoleStint } from "./alliance-rewards.js";
 import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
@@ -9,7 +10,10 @@ export type CurrentMembership = { id: string; allianceId: string };
  * Starting a stint deletes the colony's request, and disbanding deletes the alliance's.
  */
 export type AllianceRepository = {
-    /** Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance. */
+    /**
+     * Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance, and with
+     * NAME_TAKEN or TAG_TAKEN if an alliance of the same group has the name or tag, ignoring case.
+     */
     insert(alliance: Alliance): Promise<void>;
     findById(id: string): Promise<Alliance | null>;
     /** Locks the alliance and its open role stints until the surrounding transaction ends. */
@@ -18,14 +22,22 @@ export type AllianceRepository = {
     lockById(id: string): Promise<boolean>;
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
+    /**
+     * The tag of each colony's alliance at each moment: none outside an alliance (see allianceAt),
+     * else the tag in effect then. A change or disband at exactly `at` still shows the earlier
+     * tag. Kept tags outlive a disband; membership stints last as long as pruning keeps them.
+     */
+    tagsAt(moments: ProfileMoment[]): Promise<(ProfileMoment & { tag: string | null })[]>;
+    /** The tag of the colony's alliance now; null in none or in one without a tag. */
+    currentTag(colonyId: string): Promise<string | null>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null>;
     /**
-     * Saves the leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
-     * starts at its `joinedAt` for each new one. Same failure as insert.
+     * Saves the name, tag (keeping the replaced one through `at`), leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
+     * starts at its `joinedAt` for each new one. Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
-    /** Disbands: ends every stint at `at` and deletes the alliance. */
+    /** Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance. */
     remove(id: string, at: Date): Promise<void>;
     /** Saves the colony's request, replacing any it had. */
     saveRequest(request: JoinRequest): Promise<void>;

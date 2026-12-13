@@ -64,7 +64,12 @@ describe("alliance announcement posting", () => {
 
 describe("alliance announcement permissions", () => {
     const pack = withPermissions(["postAnnouncements"]);
-    const founded = createAlliance({ id: "alliance", name: "Alliance" }, "leader", now);
+    const founded = createAlliance(
+        pack,
+        { id: "alliance", name: "Alliance", groupId: null },
+        "leader",
+        now
+    );
     const joined = joinAlliance(pack, founded, "member", now);
 
     it("rejects unknown or repeated posting permissions at pack load", () => {
