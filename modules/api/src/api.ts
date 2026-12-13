@@ -26,6 +26,7 @@ import { registerScoutRoutes } from "./scout/scout-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
+import { registerSignInRoutes } from "./sign-in/sign-in-routes.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
 import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 import { registerVipRoutes } from "./vip/vip-routes.js";
@@ -71,6 +72,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerGroupRoutes(context);
     registerStoreRoutes(context);
     registerVipRoutes(context);
+    registerSignInRoutes(context);
     registerReceiptRoutes(context);
 
     const { adminToken } = options;

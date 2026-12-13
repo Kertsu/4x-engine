@@ -20,6 +20,7 @@ import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
 import { ScoutService } from "./scout/scout-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
+import { SignInService } from "./sign-in/sign-in-service.js";
 import { StoreService } from "./store/store-service.js";
 import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
@@ -55,6 +56,7 @@ export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
 export * from "./shared/service-dependencies.js";
+export * from "./sign-in/sign-in-service.js";
 export * from "./scout/scout-service.js";
 export * from "./scout/scout-view.js";
 export * from "./store/store-service.js";
@@ -85,6 +87,7 @@ export type Services = {
     groups: GroupService;
     store: StoreService;
     vip: VipService;
+    signIn: SignInService;
     receipts: ReceiptService;
     maintenance: MaintenanceService;
 };
@@ -120,6 +123,7 @@ export function createServices({
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
         vip: new VipService(pack, clock, unitOfWork, commands),
+        signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
