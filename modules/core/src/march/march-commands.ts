@@ -1,6 +1,7 @@
 import { sameColony, type Allied } from "../alliance/alliance.js";
 import type { SoloColonyAttack } from "../attack/incoming-attack.js";
 import { replaceMarch, type Colony } from "../colony/colony.js";
+import { colonyEffectPercent } from "../colony/effects.js";
 import { grantsAt } from "../colony/grants.js";
 import { colonyModifiers } from "../colony/modifiers.js";
 import { requireValidArmy } from "../combat/army.js";
@@ -12,7 +13,6 @@ import { endShieldPerks } from "../item/perk.js";
 import { levelOf } from "../map/spawn.js";
 import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { RallyErrors } from "../rally/rally-errors.js";
-import { roleEffectPercent, roleLoadPercent } from "../role/role.js";
 import { settle } from "../settle/settle.js";
 import { total } from "../shared/amounts.js";
 import { CommonErrors } from "../shared/domain-error.js";
@@ -148,7 +148,7 @@ export function attackOf(pack: ContentPack, attacker: Colony, march: March): Sol
         arrivesAt: march.arrivesAt,
         army: march.army,
         modifiers: march.modifiers,
-        loadPercent: roleLoadPercent(pack, attacker),
+        loadPercent: colonyEffectPercent(pack, attacker, "load"),
         result: null,
     };
 }
@@ -180,8 +180,8 @@ export function startGather(
         targetColonyId: null,
         nodeId: node.id,
         gather: {
-            loadPercent: roleLoadPercent(pack, colony),
-            speedPercent: roleEffectPercent(pack, colony, "gatherSpeed"),
+            loadPercent: colonyEffectPercent(pack, colony, "load"),
+            speedPercent: colonyEffectPercent(pack, colony, "gatherSpeed"),
             recalledAt: null,
         },
         target: { x: node.x, y: node.y },
