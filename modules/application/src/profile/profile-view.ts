@@ -1,4 +1,4 @@
-import { profileUnlocks, type Colony, type ContentPack } from "@4x-engine/core";
+import { equippedCosmetic, profileIdentity, type Colony, type ContentPack } from "@4x-engine/core";
 
 export type ProfileView = {
     colonyId: string;
@@ -13,19 +13,10 @@ export function toProfileView(
     pack: ContentPack,
     { id, profile }: Pick<Colony, "id" | "profile">
 ): ProfileView {
-    const available = profileUnlocks(pack, profile);
-    const defaultAvatar = pack.profile.avatars.find((entry) => entry.default)!.id;
     return {
         colonyId: id,
-        name: profile.name,
-        avatar:
-            profile.avatar !== null && available.avatars.includes(profile.avatar)
-                ? profile.avatar
-                : defaultAvatar,
-        frame:
-            profile.frame !== null && available.frames.includes(profile.frame)
-                ? profile.frame
-                : null,
+        ...profileIdentity(pack, profile),
+        frame: equippedCosmetic(pack, profile, "frame"),
         motto: pack.profile.mottoMaxLength === undefined ? null : profile.motto,
     };
 }

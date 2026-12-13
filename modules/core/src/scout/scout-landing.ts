@@ -63,6 +63,7 @@ export function recordScoutVisit(target: Colony, { id, senderColonyId, arrivesAt
         id,
         type: "colony.scouted",
         at: arrivesAt,
+        profileColonyIds: [senderColonyId],
         payload: { scoutId: id, senderColonyId },
     });
     return { ...target, reports };
@@ -81,6 +82,7 @@ export function recordScoutResult(
         id,
         type: scouted ? "scout.report" : "scout.blocked",
         at: arrivesAt,
+        profileColonyIds: [targetColonyId],
         payload: { scoutId: id, targetColonyId, ...details },
     });
     const colony = { ...sender, reports };

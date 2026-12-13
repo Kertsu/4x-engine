@@ -18,6 +18,8 @@ A march that arrives while another colony's march holds the node fights its surv
 
 To attack another colony's gathering march, send a march to its node: the fight above is the attack, and a winner takes the node and gathers. A colony's shield covers only the colony, not its marches on nodes. The holder gets a `march.attacked` report for each fight it defends, dated the fight, with payload `{ marchId, attackerColonyId, nodeId, result, lost }`. `result` is the arriving march's `fought` result, and `lost` is what the holder had gathered but could no longer carry. The report id is the attacker's march id. Like everything on a node, it comes from replaying the node's rows, so it is the same whichever colony is read first. Each fight files it once, even though a gathering march is replayed on every settle.
 
+Its `profiles` maps the attacker's colony ID to its [name and avatar at the fight](profiles.md#public-display).
+
 ## Recall
 
 An outbound march is recalled as usual. A gathering march can also be walked home: it leaves the node now with what it has gathered and takes one leg back; its arrival row gets `recalled_at` set to now, so later replays see it leave then.

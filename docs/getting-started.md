@@ -168,6 +168,10 @@ List entries are `{ id, targetColonyId, startedAt, arrivesAt, returnsAt, recalle
 
 All three routes are owner-only (404 `NOT_FOUND` otherwise); recall also returns 404 for a missing or foreign scout. Dispatch errors: 400 `UNKNOWN_COLONY` (including self), 403 `SCOUTING_NOT_ALLOWED`, 409 `ALLIED_TARGET`, `TARGET_SHIELDED`, `SCOUT_LIMIT_REACHED` or `INSUFFICIENT_RESOURCES`. Recall returns 409 `SCOUT_NOT_RECALLABLE` at or after arrival, or after a prior recall. See [Scouting](content-pack/scouting.md).
 
+### Reports
+
+`GET /colonies/:id/reports` returns `{ reports }`, newest first. `POST /colonies/:id/reports/read` accepts `{ ids }` or `{ all: true }` and returns the updated inbox in the same shape. Both are owner-only. Each entry is `{ id, type, at, payload, read }`. For new scout, attack, rally and reinforcement reports, `payload.profiles` is `{ [colonyId]: { name, avatar } }` at `at`. Older reports may omit it. See [report snapshots](content-pack/profiles.md#public-display).
+
 Send `Authorization: Bearer <token>` on every colony route and on `/map` and `/events`. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.

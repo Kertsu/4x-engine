@@ -216,6 +216,7 @@ const targetReport = {
     type: "colony.scouted",
     at,
     read: false,
+    profileColonyIds: [sender.id],
     payload: { scoutId: scout.id, senderColonyId: sender.id },
 };
 
@@ -236,6 +237,7 @@ it("reports and scores only for the sender at arrival, before the scout returns"
             type: "scout.report",
             at,
             read: false,
+            profileColonyIds: [target.id],
             payload: {
                 scoutId: scout.id,
                 targetColonyId: target.id,
@@ -271,6 +273,7 @@ it.each(["shielded", "allied"] as const)(
                 type: "scout.blocked",
                 at,
                 read: false,
+                profileColonyIds: [target.id],
                 payload: { scoutId: scout.id, targetColonyId: target.id, reason },
             },
         ]);

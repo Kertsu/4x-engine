@@ -676,6 +676,12 @@ describe("colony flow against Postgres", () => {
         expect(map.colonies).toContainEqual(
             expect.objectContaining({ id: defender.id, ...defender.position })
         );
+        const profileIdentity = (colonyId: string) => {
+            const { name, avatar } = map.colonies.find(
+                ({ id }: { id: string }) => id === colonyId
+            ).profile;
+            return { name, avatar };
+        };
 
         const sent = await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } });
         expect(sent.statusCode).toBe(201);
@@ -701,7 +707,12 @@ describe("colony flow against Postgres", () => {
             id: m.id,
             type: "colony.attacked",
             at: m.arrivesAt,
-            payload: { attackerColonyId: attacker.id, result, lost: result.loot },
+            payload: {
+                attackerColonyId: attacker.id,
+                result,
+                lost: result.loot,
+                profiles: { [attacker.id]: profileIdentity(attacker.id) },
+            },
         });
         const hit = await defender.get();
         expect(hit.units).toEqual({ "unit-a": 2 });
@@ -712,7 +723,12 @@ describe("colony flow against Postgres", () => {
         const [fought] = await inbox(attacker);
         expect(fought).toMatchObject({
             type: "march.fought",
-            payload: { targetColonyId: defender.id, result, reward: result.loot },
+            payload: {
+                targetColonyId: defender.id,
+                result,
+                reward: result.loot,
+                profiles: { [defender.id]: profileIdentity(defender.id) },
+            },
         });
         expect((await attacker.get()).units).toEqual({ "unit-a": survivors });
     });
@@ -773,6 +789,9 @@ describe("colony flow against Postgres", () => {
                 attackerColonyId: attacker.id,
                 nodeId: "node-1",
                 result: { outcome: "fought" },
+                profiles: {
+                    [attacker.id]: { name: expect.stringMatching(/^tester-/), avatar: "default" },
+                },
             },
         });
         // Read again: still one report, same content.

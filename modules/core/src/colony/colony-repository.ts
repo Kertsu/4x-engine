@@ -1,10 +1,16 @@
 import type { Tile } from "../map/tile.js";
+import type { ColonyProfile, ProfileIdentity } from "../profile/colony-profile.js";
 import type { Colony } from "./colony.js";
 
 /** Which arrival rows a march without a result still holds back from pruning. */
 export type ArrivalTarget = "spawn" | "node";
 
 export type ColonyPosition = Tile & { id: string };
+export type ProfileMoment = { colonyId: string; at: Date };
+export type ProfileAtMoment = ProfileMoment & {
+    current: ColonyProfile;
+    previous: ProfileIdentity | null;
+};
 
 export type ColonySaveOptions = {
     /** Windows read in full for retraction; only these may lose saved tier claims. */
@@ -29,6 +35,10 @@ export type ColonyRepository = {
     findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */
     profilesByIds(ids: string[]): Promise<Pick<Colony, "id" | "profile">[]>;
+    /** Reads the identity in effect for each report time, falling back to current when unchanged. */
+    profilesAt(moments: ProfileMoment[]): Promise<ProfileAtMoment[]>;
+    /** Keep the previous identity through this instant; ties retain the first replacement. */
+    recordProfileReplacement(colonyId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */

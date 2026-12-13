@@ -1,5 +1,5 @@
 import { sameColony, type Allied } from "../alliance/alliance.js";
-import { replaceMarch, type Colony } from "../colony/colony.js";
+import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
 import { advanceProduction } from "../colony/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
@@ -21,6 +21,7 @@ import { arrivalOf, type March } from "../march/march.js";
 import { dueQuestResets } from "../quest/quest-delivery.js";
 import {
     getRallyReplay,
+    rallyParticipantsAt,
     rallyStatusAt,
     rallyTurnaround,
     type RallyReplays,
@@ -370,10 +371,20 @@ function rallyCompletions(
               }
             : {
                   at: march.arrivesAt,
-                  apply: (current) =>
-                      attackResult
+                  apply: (current) => {
+                      const landed = attackResult
                           ? attackLanded(pack, current, march.id, attackResult)
-                          : marchArrives(pack, current, march.id, spawnRows, rallies),
+                          : marchArrives(pack, current, march.id, spawnRows, rallies);
+                      const participantColonyIds = rallyParticipantsAt(
+                          rally,
+                          rallies.memberships,
+                          march.arrivesAt
+                      ).map(({ colonyId }) => colonyId);
+                      return replaceMarch(landed, {
+                          ...getMarch(landed, march.id),
+                          rally: { ...march.rally!, participantColonyIds },
+                      });
+                  },
               },
     ];
     const returnsAt = turn?.returnsAt ?? march.returnsAt;

@@ -2,6 +2,7 @@ import type { ContentPack } from "../content/content-pack.js";
 import { ProfileErrors } from "./profile-errors.js";
 
 export type ProfileUnlocks = { avatars: string[]; frames: string[] };
+export type ProfileIdentity = { name: string; avatar: string };
 
 export type ColonyProfile = {
     name: string;
@@ -59,11 +60,41 @@ export function newColonyProfile(name: string): ColonyProfile {
 
 /** Every usable cosmetic in pack order, including the defaults. */
 export function profileUnlocks(pack: ContentPack, profile: ColonyProfile): ProfileUnlocks {
-    const available = (field: keyof ProfileUnlocks) =>
-        pack.profile[field]
-            .filter((entry) => entry.default || profile.unlocks[field].includes(entry.id))
-            .map((entry) => entry.id);
-    return { avatars: available("avatars"), frames: available("frames") };
+    return {
+        avatars: availableCosmetics(pack, profile, "avatar"),
+        frames: availableCosmetics(pack, profile, "frame"),
+    };
+}
+
+function availableCosmetics(
+    pack: ContentPack,
+    profile: ColonyProfile,
+    slot: CosmeticSlot
+): string[] {
+    const field = CATALOG[slot];
+    return pack.profile[field]
+        .filter((entry) => entry.default || profile.unlocks[field].includes(entry.id))
+        .map((entry) => entry.id);
+}
+
+export function equippedCosmetic(
+    pack: ContentPack,
+    profile: ColonyProfile,
+    slot: CosmeticSlot
+): string | null {
+    const equipped = profile[slot];
+    return equipped !== null && availableCosmetics(pack, profile, slot).includes(equipped)
+        ? equipped
+        : null;
+}
+
+export function profileIdentity(pack: ContentPack, profile: ColonyProfile): ProfileIdentity {
+    return {
+        name: profile.name,
+        avatar:
+            equippedCosmetic(pack, profile, "avatar") ??
+            pack.profile.avatars.find((entry) => entry.default)!.id,
+    };
 }
 
 /** Throws `UNKNOWN_COSMETIC` for an undeclared id or `COSMETIC_LOCKED` if not usable. */

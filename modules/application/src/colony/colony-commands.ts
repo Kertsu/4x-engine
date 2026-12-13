@@ -1,5 +1,6 @@
 import type { Clock, Colony, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
 
+import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedColony, settleColony } from "./colony-settlement.js";
 import { toColonyView, type ColonyView } from "./colony-view.js";
 
@@ -147,7 +148,9 @@ export class ColonyCommandRunner {
         const settled = await settleColony(this.pack, repositories, colony, now);
         const { colony: changed, result } = await command(settled, now, repositories);
 
-        await repositories.colonies.update(changed);
+        await repositories.colonies.update(
+            await snapshotReportProfiles(this.pack, repositories.colonies, changed)
+        );
 
         return result;
     }

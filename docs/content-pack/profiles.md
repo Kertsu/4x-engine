@@ -32,3 +32,5 @@ Operators can reset a colony's name to `Colony-<first eight ID characters>` (usi
 ## Public display
 
 Map colony markers and alliance member lists include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto }`. It reflects current colony state. Alliances have no tag, so no `allianceTag` is exposed.
+
+Scout, attack, rally and reinforcement reports store `payload.profiles`, a map from colony ID to `{ name, avatar }`. Identities are taken at the report's `at`, not when the inbox is opened. A profile edit or operator reset preserves the previous identity for reports dated through that instant, even if they settle later. Saved reports never change on rename or avatar change. Reports already saved before this feature have no snapshot.

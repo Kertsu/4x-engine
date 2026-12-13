@@ -46,7 +46,7 @@ export type March = {
     modifiers: CombatModifier[];
     /** A node march's snapshot for its arrival row (see NodeArrival); null for other marches. */
     gather: GatherSnapshot | null;
-    rally?: { id: string; launchAt: Date };
+    rally?: { id: string; launchAt: Date; participantColonyIds?: string[] };
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;

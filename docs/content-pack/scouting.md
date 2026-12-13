@@ -31,4 +31,6 @@ The sender gets a `scout.report` with intel and effective `level`, or `scout.blo
 
 ## Settlement
 
+Each report's `profiles` contains the other side's [name and avatar at landing](profiles.md#public-display). A blocked scout still captures only public identity, not intel.
+
 Scouts capture intel after other timers due at `arrivesAt`, including attack landings, transfers and event reward delivery. Scouts landing together do not affect one another. The first side to save past arrival stores the filtered result; each side files its own report once. Enable scouts only after every server supports scouting settlement. Before rolling back to a server without it, disable new dispatches and drain outstanding scouts and their arrivals.

@@ -368,6 +368,11 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
     // The sender reads the fight by replaying the host, which hasn't saved it yet.
     now = new Date(attack.arrivesAt);
     const landedAt = now.getTime();
+    const identity = async (owner: Player) => {
+        const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
+        const { name, avatar } = response.json();
+        return { name, avatar };
+    };
     const reports = async (owner: Player) =>
         (
             await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
@@ -382,11 +387,18 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
                 attackerColonyId: raider.id,
                 winner: "attacker",
                 lost: army,
+                profiles: { [host.id]: await identity(host), [raider.id]: await identity(raider) },
             },
         },
     ]);
     expect(await reports(host)).toMatchObject([
-        { type: "colony.attacked", payload: { allyLosses: { [sender.id]: army } } },
+        {
+            type: "colony.attacked",
+            payload: {
+                allyLosses: { [sender.id]: army },
+                profiles: { [sender.id]: await identity(sender) },
+            },
+        },
     ]);
 
     const outbound = (await view(sender)).reinforcing;

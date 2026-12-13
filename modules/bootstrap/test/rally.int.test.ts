@@ -140,6 +140,11 @@ const reports = async (owner: Player) =>
     (
         await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
     ).json().reports;
+const identity = async (owner: Player) => {
+    const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
+    const { name, avatar } = response.json();
+    return { name, avatar };
+};
 const mapSpawn = async (owner: Player, spawnId: string) =>
     (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))
         .json()
@@ -282,6 +287,10 @@ it("shows one private colony rally roster and retains the landing until every ma
         loot: { alpha: 100 },
     });
     expect((await getColony(defender)).incoming).toEqual([]);
+    const participants = {
+        [leader.id]: await identity(leader),
+        [joiner.id]: await identity(joiner),
+    };
     expect(await reports(defender)).toMatchObject([
         {
             type: "colony.attacked",
@@ -289,6 +298,7 @@ it("shows one private colony rally roster and retains the landing until every ma
                 rallyId,
                 participantColonyIds: [leader.id, joiner.id],
                 lost: { alpha: 300 },
+                profiles: participants,
             },
         },
     ]);
@@ -304,11 +314,12 @@ it("shows one private colony rally roster and retains the landing until every ma
     advance(25 * 3600);
     expect(await transactions.runAlone(({ attacks }) => attacks.prune(clock.now()))).toBe(0);
     expect((await prune()).json().colonyAttacks).toBe(1);
+    const profiles = { ...participants, [defender.id]: await identity(defender) };
     expect(await reports(joiner)).toMatchObject([
-        { type: "march.fought", payload: { rallyId, reward: { alpha: 100 } } },
+        { type: "march.fought", payload: { rallyId, reward: { alpha: 100 }, profiles } },
     ]);
     expect(await reports(leader)).toMatchObject([
-        { type: "march.fought", payload: { rallyId, reward: { alpha: 200 } } },
+        { type: "march.fought", payload: { rallyId, reward: { alpha: 200 }, profiles } },
     ]);
     await transactions.run(async ({ attacks, rallies }) => {
         expect(await attacks.result(rallyId)).toBeNull();
@@ -469,6 +480,10 @@ it("starts, shares and recalls spawn rallies through the colony API", async () =
                     rallyId,
                     result: expect.objectContaining({ winner: "attacker" }),
                     reward: { alpha: 7, items: { "crate-alpha": 2 } },
+                    profiles: {
+                        [leader.id]: await identity(leader),
+                        [remaining.id]: await identity(remaining),
+                    },
                 }),
             }),
         ]);
