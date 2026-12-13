@@ -1,10 +1,10 @@
 import type { Colony } from "../colony/colony.js";
+import { colonyTravelSpeed } from "../colony/effects.js";
 import { grantsAt } from "../colony/grants.js";
 import { deductResources } from "../colony/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { endShieldPerks } from "../item/perk.js";
 import { colonyCentre, travelSecondsAtRate } from "../map/tile.js";
-import { roleTravelSpeed } from "../role/role.js";
 import { addMilliseconds, addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
 import { ScoutErrors } from "./scout-errors.js";
 import { isScoutOut, type Scout } from "./scout.js";
@@ -57,7 +57,7 @@ export function startScout(
     if (baseSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send scouts");
     }
-    const speed = roleTravelSpeed(pack, sender, "scoutSpeed", baseSpeed);
+    const speed = colonyTravelSpeed(pack, sender, "scoutSpeed", baseSpeed);
     const leg = travelSecondsAtRate(
         colonyCentre(pack, sender.position),
         colonyCentre(pack, target.position),

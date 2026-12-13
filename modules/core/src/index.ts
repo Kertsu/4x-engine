@@ -112,6 +112,7 @@ export * from "./research/research.js";
 export * from "./research/research-errors.js";
 export * from "./research/research-commands.js";
 
+export * from "./colony/effects.js";
 export * from "./role/role.js";
 export * from "./role/role-errors.js";
 export * from "./role/role-commands.js";
