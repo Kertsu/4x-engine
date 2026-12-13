@@ -8,6 +8,11 @@ import type { GroupStint } from "../group/group.js";
 import { placeColony } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
+import {
+    defaultColonyName,
+    newColonyProfile,
+    type ColonyProfile,
+} from "../profile/colony-profile.js";
 import type { QuestProgress } from "../quest/quest.js";
 import type { Reinforcement } from "../reinforcement/reinforcement.js";
 import type { Report } from "../report/report.js";
@@ -50,6 +55,7 @@ export type Formation = { army: Army; defends: boolean };
 export type Colony = {
     id: string;
     accountId: string;
+    profile: ColonyProfile;
     /** The colony's anchor (top-left) tile, fixed when it is founded. See placeColony. */
     position: Tile;
     /** The role (account class) the colony picked, or null until it picks one. */
@@ -108,13 +114,19 @@ export type Colony = {
  */
 export function foundColony(
     pack: ContentPack,
-    ids: { id: string; accountId: string },
+    {
+        id,
+        accountId,
+        name = defaultColonyName(id),
+    }: { id: string; accountId: string; name?: string },
     now: Date,
     occupied: Tile[] = []
 ): Colony {
     return {
-        ...ids,
-        position: placeColony(pack, ids.id, occupied),
+        id,
+        accountId,
+        profile: newColonyProfile(name),
+        position: placeColony(pack, id, occupied),
         role: null,
         vipPoints: 0,
         vipDailyClaimedAt: null,

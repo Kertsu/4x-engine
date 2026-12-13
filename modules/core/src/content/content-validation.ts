@@ -610,6 +610,13 @@ function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         if (effect.type === "vipPoints" && !pack.vip) {
             report(["items", itemIndex, "effect", "type"], "vipPoints items require vip.json");
         }
+        if (effect.type === "unlock") {
+            const { slot, id } = effect;
+            const catalog = slot === "avatar" ? pack.profile.avatars : pack.profile.frames;
+            if (!catalog.some((entry) => entry.id === id)) {
+                report(["items", itemIndex, "effect", slot], `unknown ${slot} "${id}"`);
+            }
+        }
 
         if (effect.type === "resources") {
             requireKnownResources(

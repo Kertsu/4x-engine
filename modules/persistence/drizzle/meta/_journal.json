@@ -309,6 +309,13 @@
       "when": 1797145090423,
       "tag": "20261213065810_add_colony_vip",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797145287183,
+      "tag": "20261213070127_add_colony_profiles",
+      "breakpoints": true
     }
   ]
 }

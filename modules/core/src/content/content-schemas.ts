@@ -292,6 +292,22 @@ export const UnitDefSchema = z.object({
  * `type` fails validation.
  */
 export const ItemEffectSchema = z.discriminatedUnion("type", [
+    z
+        .strictObject({ type: z.literal("unlock"), avatar: id.optional(), frame: id.optional() })
+        .transform(({ type, avatar, frame }, ctx) => {
+            if (avatar !== undefined && frame === undefined) {
+                return { type, slot: "avatar", id: avatar } as const;
+            }
+            if (frame !== undefined && avatar === undefined) {
+                return { type, slot: "frame", id: frame } as const;
+            }
+            ctx.issues.push({
+                code: "custom",
+                message: "an unlock needs exactly one avatar or frame",
+                input: { avatar, frame },
+            });
+            return z.NEVER;
+        }),
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
     z.strictObject({ type: z.literal("vipPoints"), amount: z.number().int().positive() }),

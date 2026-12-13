@@ -37,10 +37,17 @@ type StoredJob = Timed & Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRo
 
 const timesOf = (job: Timed): Timed => ({ startedAt: job.startedAt, endsAt: job.endsAt });
 
-export function toColonyRow(colony: Omit<Colony, ColonyChildren>): ColonyRow {
+export function toColonyRow(colony: Colony): ColonyRow {
     return {
         id: colony.id,
         accountId: colony.accountId,
+        name: colony.profile.name,
+        avatar: colony.profile.avatar,
+        frame: colony.profile.frame,
+        motto: colony.profile.motto,
+        unlocks: colony.profile.unlocks,
+        renamedAt: colony.profile.renamedAt,
+        profileGroupId: colony.groups.find((stint) => stint.leftAt === null)?.groupId ?? null,
         x: colony.position.x,
         y: colony.position.y,
         role: colony.role,
@@ -70,6 +77,14 @@ export function fromColonyRow(row: ColonyRow): Omit<Colony, ColonyChildren> {
     return {
         id: row.id,
         accountId: row.accountId,
+        profile: {
+            name: row.name,
+            avatar: row.avatar,
+            frame: row.frame,
+            motto: row.motto,
+            unlocks: row.unlocks,
+            renamedAt: row.renamedAt,
+        },
         position: { x: row.x, y: row.y },
         role: row.role,
         vipPoints: row.vipPoints,

@@ -29,6 +29,7 @@ export const FACT_KINDS = {
     /** A march beat another colony's garrison. */
     "attack.won": {},
     "colony.scouted": {},
+    "colony.renamed": { oldName: "string", newName: "string" },
     /** A player claimed a quest's zero-based `step`, worth `activity` activity points. */
     "quest.claimed": { questId: "string", step: "number", activity: "number" },
 } as const satisfies Record<string, Record<string, FactAttributeType>>;
