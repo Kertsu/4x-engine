@@ -122,6 +122,26 @@ export class PgColonyRepository implements ColonyRepository {
         return identity ?? null;
     }
 
+    async findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null> {
+        const { colonies } = schema;
+        const [found] = await this.db
+            .select({
+                id: colonies.id,
+                accountId: colonies.accountId,
+                profile: {
+                    name: colonies.name,
+                    avatar: colonies.avatar,
+                    frame: colonies.frame,
+                    motto: colonies.motto,
+                    unlocks: colonies.unlocks,
+                    renamedAt: colonies.renamedAt,
+                },
+            })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return found ?? null;
+    }
+
     async lockByIds(ids: readonly string[]): Promise<void> {
         if (ids.length === 0) {
             return;

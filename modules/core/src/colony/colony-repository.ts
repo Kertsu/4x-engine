@@ -25,6 +25,8 @@ export type ColonyRepository = {
     findById(id: string): Promise<Colony | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null>;
+    /** Reads profile state and its owner without loading gameplay state. */
+    findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */

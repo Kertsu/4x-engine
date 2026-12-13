@@ -16,6 +16,7 @@ import {
 } from "./maintenance/maintenance-routes.js";
 import { registerMapRoutes } from "./map/map-routes.js";
 import { registerMarchRoutes } from "./march/march-routes.js";
+import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
 import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
@@ -54,6 +55,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
 
     registerAccountRoutes(context);
     registerColonyRoutes(context);
+    registerProfileRoutes(context);
     registerMarchRoutes(context);
     registerRallyRoutes(context);
     registerReinforcementRoutes(context);
