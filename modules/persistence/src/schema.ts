@@ -477,6 +477,20 @@ export const alliances = pgTable(
     ]
 );
 
+/**
+ * An alliance's tag before each change, and at its disband: `tag` was in effect through
+ * `replaced_at`, so a report can read the tag at any past moment. Kept after a disband.
+ */
+export const allianceTagHistory = pgTable(
+    "alliance_tag_history",
+    {
+        allianceId: uuid("alliance_id").notNull(),
+        replacedAt: timestamp("replaced_at", { withTimezone: true, mode: "date" }).notNull(),
+        tag: text("tag"),
+    },
+    (t) => [primaryKey({ columns: [t.allianceId, t.replacedAt] })]
+);
+
 export const allianceAnnouncements = pgTable(
     "alliance_announcements",
     {
