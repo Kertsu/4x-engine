@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { PERCENT } from "../shared/percent.js";
-import { SECONDS_PER_DAY } from "../shared/time.js";
+import { DEFAULT_DAY_RESET_HOUR_UTC, HOURS_PER_DAY, SECONDS_PER_DAY } from "../shared/time.js";
 
 /** Engine-owned ids are lowercase slugs. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
@@ -320,6 +320,25 @@ export const RewardSchema = z
         ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
         "a reward must grant resources or items"
     );
+
+const VipLevelSchema = z.strictObject({
+    points: z.number().int().nonnegative(),
+    grants: GrantsSchema.default({}),
+    modifiers: z.array(CombatModifierSchema).default([]),
+    effects: z.array(RoleEffectSchema).default([]),
+    dailyReward: RewardSchema.optional(),
+});
+
+export const VipPackSchema = z.strictObject({
+    levels: z.array(VipLevelSchema).min(1),
+    dayResetHourUtc: z
+        .number()
+        .int()
+        .nonnegative()
+        .lt(HOURS_PER_DAY)
+        .default(DEFAULT_DAY_RESET_HOUR_UTC),
+    pointsPerPremiumSpent: z.record(id, z.number().int().nonnegative()).default({}),
+});
 
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({

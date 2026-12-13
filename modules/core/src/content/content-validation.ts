@@ -12,6 +12,7 @@ import type {
     QuestPack,
     ResourceDef,
     StoreOffer,
+    VipPack,
 } from "./content-pack.js";
 import type {
     BuildingDefSchema,
@@ -36,6 +37,7 @@ export type UncheckedPack = {
     research: z.infer<typeof ResearchDefSchema>[];
     items: z.infer<typeof ItemDefSchema>[];
     roles: z.infer<typeof RoleDefSchema>[];
+    vip?: VipPack;
     map: z.infer<typeof MapDefSchema>;
     events: EventTemplate[];
     quests: QuestPack;
@@ -86,6 +88,9 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateResearch(pack, known, report);
     known.items = validateItems(pack, known, report);
     validateRoles(pack, known, report);
+    if (pack.vip) {
+        validateVip(pack.vip, known, report);
+    }
     validateGrantSpeeds(pack, report);
     requireKnownResources(
         pack.colony.scoutCost,
@@ -109,6 +114,7 @@ function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
     const sources: GrantSource[] = [
         pack.colony.grants,
         ...pack.roles.map((role) => role.grants),
+        ...(pack.vip?.levels ?? []).map((level) => level.grants),
         ...pack.buildings.flatMap(({ levels }) => levels.map((level) => level.grants)),
         ...pack.research.flatMap(({ levels }) => levels.map((level) => level.grants)),
         ...pack.items.flatMap(({ effect }) => (effect.type === "perk" ? [effect.grants] : [])),
@@ -607,6 +613,26 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
         trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
         requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
     });
+}
+
+function validateVip(vip: VipPack, known: KnownIds, report: ReportIssue) {
+    vip.levels.forEach((level, index) => {
+        const path = ["vip", "levels", index];
+        const previous = vip.levels[index - 1];
+        if (!previous && level.points !== 0) {
+            report([...path, "points"], "VIP level 0 must start at 0 points");
+        } else if (previous && level.points <= previous.points) {
+            report([...path, "points"], "VIP point thresholds must increase strictly");
+        }
+        requireKnownClasses(level.modifiers, known, [...path, "modifiers"], report);
+        validateReward(level.dailyReward, known, [...path, "dailyReward"], report);
+    });
+
+    for (const resourceId of Object.keys(vip.pointsPerPremiumSpent)) {
+        if (!known.resources.get(resourceId)?.premium) {
+            report(["vip", "pointsPerPremiumSpent", resourceId], "expected a premium resource id");
+        }
+    }
 }
 
 function validateItemCosts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
