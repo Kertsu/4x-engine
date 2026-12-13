@@ -23,6 +23,7 @@ Each file covers one topic, so read only the one you need.
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
+| Colony profiles                                        | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |
 | Combat                                                 | [docs/content-pack/combat.md](docs/content-pack/combat.md)                                 |

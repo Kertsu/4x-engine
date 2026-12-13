@@ -22,6 +22,7 @@ export function loadContentPack(directory: string): ContentPack {
         classDamage: readOptionalJson("classDamage.json"),
         encounters: readOptionalJson("encounters.json"),
         colony: readOptionalJson("colony.json"),
+        profile: readOptionalJson("profile.json"),
         research: readOptionalJson("research.json"),
         items: readOptionalJson("items.json"),
         roles: readOptionalJson("roles.json"),

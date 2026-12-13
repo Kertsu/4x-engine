@@ -28,6 +28,7 @@ import {
     ItemDefSchema,
     MapDefSchema,
     ProductSchema,
+    ProfileSchema,
     QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
@@ -53,6 +54,7 @@ export const ContentPackSchema = z
         roles: z.array(RoleDefSchema).default([]),
         vip: VipPackSchema.optional(),
         colony: ColonySettingsSchema.prefault({}),
+        profile: ProfileSchema,
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
         quests: QuestPackSchema,
@@ -85,6 +87,7 @@ export type Grants = {
     trainingQueues: number;
     researchQueues: number;
     shield: number;
+    rename: 0 | 1;
 };
 export type AllianceRank = z.infer<typeof AllianceRankSchema>;
 export type AllianceReward = z.infer<typeof AllianceRewardSchema>;
@@ -126,6 +129,8 @@ export type ContentPackFiles = {
     encounters?: unknown;
     /** Optional: a pack without colony.json passes undefined. */
     colony?: unknown;
+    /** Optional: a pack without profile.json uses the engine's profile defaults. */
+    profile?: unknown;
     /** Optional: a pack without research.json passes undefined. */
     research?: unknown;
     /** Optional: a pack without items.json passes undefined. */
