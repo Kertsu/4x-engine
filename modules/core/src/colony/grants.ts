@@ -22,6 +22,7 @@ export function sumGrants(sources: GrantSource[]): Grants {
         trainingQueues: 0,
         researchQueues: 0,
         shield: 0,
+        rename: 0,
     };
 
     for (const source of sources) {
@@ -34,6 +35,9 @@ export function sumGrants(sources: GrantSource[]): Grants {
         total.trainingQueues += source.trainingQueues ?? 0;
         total.researchQueues += source.researchQueues ?? 0;
         total.shield += source.shield ?? 0;
+        if (source.rename === 1) {
+            total.rename = 1;
+        }
         if (source.marchSize !== undefined) {
             total.marchSize = (total.marchSize ?? 0) + source.marchSize;
         }

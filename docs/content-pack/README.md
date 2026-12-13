@@ -4,7 +4,7 @@ How a game's JSON pack is laid out and validated. Per-mechanic rules live in the
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   research.json   items.json   roles.json   events.json   matches.json   store.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   profile.json   research.json   items.json   roles.json   events.json   matches.json   store.json
 ```
 
 ## Resources
@@ -64,6 +64,8 @@ Every resource gain, including positive net production, first repays any debt fo
 `transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax.
 
 `scouts` caps outgoing [scouts](scouting.md) independently of marches. `scoutDetail` raises the intel level a colony can see, and `antiScout` lowers the level its visitors see. All three sum across sources and default to 0.
+
+`rename` permits [colony renames](profiles.md). Defaults to `0`; any active source granting `1` enables it, without stacking.
 
 A building level's optional `modifiers` use the same [combat](combat.md) fields and class validation as [research](research.md). Only the current finished level counts; earlier levels don't stack. Modifiers are fixed at dispatch (at start for a rally leader, at join for each joiner) and read at landing for a defending colony. The fight filters them by `when`.
 
