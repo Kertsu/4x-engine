@@ -396,6 +396,19 @@ export const VipPackSchema = z.strictObject({
     pointsPerPremiumSpent: z.record(id, z.number().int().nonnegative()).default({}),
 });
 
+export const SignInPackSchema = z.strictObject({
+    days: z
+        .array(
+            z.strictObject({
+                reward: RewardSchema.optional(),
+                vipPoints: z.number().int().positive().optional(),
+            })
+        )
+        .min(1),
+    graceDays: z.number().int().nonnegative().default(0),
+    afterLast: z.enum(["repeatLast", "cycle"]).default("repeatLast"),
+});
+
 /** levels[i] describes level i + 1 of an encounter. */
 export const EncounterLevelSchema = z.object({
     /** Defending army, `{ unitId: count }`. Every unit must exist and have combat stats. */

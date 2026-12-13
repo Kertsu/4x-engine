@@ -53,6 +53,8 @@ export function toColonyRow(colony: Colony): ColonyRow {
         role: colony.role,
         vipPoints: colony.vipPoints,
         vipDailyClaimedAt: colony.vipDailyClaimedAt,
+        signInStreak: colony.signIn?.streak ?? 0,
+        signInClaimedAt: colony.signIn?.lastClaimedAt ?? null,
         formations: colony.formations,
         resources: colony.resources,
         debt: colony.debt,
@@ -89,6 +91,9 @@ export function fromColonyRow(row: ColonyRow): Omit<Colony, ColonyChildren> {
         role: row.role,
         vipPoints: row.vipPoints,
         vipDailyClaimedAt: row.vipDailyClaimedAt,
+        signIn: row.signInClaimedAt
+            ? { streak: row.signInStreak, lastClaimedAt: row.signInClaimedAt }
+            : null,
         formations: row.formations,
         resources: row.resources,
         debt: row.debt,

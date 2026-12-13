@@ -18,6 +18,7 @@ import type { Reinforcement } from "../reinforcement/reinforcement.js";
 import type { Report } from "../report/report.js";
 import type { ScoutResult } from "../scout/scout-landing.js";
 import type { Amounts } from "../shared/amounts.js";
+import type { SignInProgress } from "../sign-in/sign-in.js";
 
 /** A job that runs from `startedAt` and finishes at `endsAt`. */
 export type TimedJob = {
@@ -62,6 +63,7 @@ export type Colony = {
     role: string | null;
     vipPoints: number;
     vipDailyClaimedAt: Date | null;
+    signIn: SignInProgress | null;
     resources: Amounts;
     debt: Amounts;
     resourcesAt: Date;
@@ -130,6 +132,7 @@ export function foundColony(
         role: null,
         vipPoints: 0,
         vipDailyClaimedAt: null,
+        signIn: null,
         resources: Object.fromEntries(
             pack.resources.map((resource) => [resource.id, resource.starting])
         ),
