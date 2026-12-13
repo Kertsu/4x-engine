@@ -20,3 +20,9 @@
 ```
 
 `dayResetHourUtc` is the shared game-day boundary for VIP daily rewards and sign-in streaks: an integer from 0 to 23 (default 0, midnight UTC). The optional `dailyReward` uses the usual resource and item reward shape; claiming it is a separate feature. `pointsPerPremiumSpent` maps premium resource ids to nonnegative integer rates and defaults to an empty map.
+
+Colonies start at 0 VIP points. Use a [`vipPoints` item](items.md), or spend premium currency on a successful [store purchase](store.md) with a configured rate. Receiving currency does not award points. Points never expire or decrease, and points above the last threshold are kept so an extended ladder applies immediately.
+
+Only the current level contributes `grants`, combat `modifiers` and [effects](roles.md). List the full set at each level, including level 0; levels do not stack with one another, but their bonuses stack with other colony sources.
+
+An award that raises the level records one `vip.levelUp` report and [fact](events.md#facts) for the final reached level, in the same write. Both carry `previousLevel`, `level` and the new total `points`. A count quest for reaching VIP N should filter with `where: { "level": { "min": N } }` so it also counts an award that skips past N. Extending the ladder recalculates bonuses without generating a player-action fact or report.

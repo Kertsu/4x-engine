@@ -585,6 +585,10 @@ function validateItems(pack: UncheckedPack, known: KnownIds, report: ReportIssue
 
         const effect = item.effect;
 
+        if (effect.type === "vipPoints" && !pack.vip) {
+            report(["items", itemIndex, "effect", "type"], "vipPoints items require vip.json");
+        }
+
         if (effect.type === "resources") {
             requireKnownResources(
                 effect.amounts,

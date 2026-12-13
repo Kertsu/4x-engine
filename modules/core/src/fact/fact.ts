@@ -21,6 +21,7 @@ export const FACT_KINDS = {
     "research.completed": { researchId: "string", level: "number" },
     /** A store offer was bought for `price` of `currency` (a resource or item id). */
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
+    "vip.levelUp": { previousLevel: "number", level: "number", points: "number" },
     "receipt.granted": { provider: "string", productId: "string", amounts: "amounts" },
     "receipt.voided": { productId: "string" },
     /** A march won its fight at a spawn holding an encounter at `level`. */

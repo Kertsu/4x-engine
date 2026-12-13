@@ -38,4 +38,6 @@ The colony keeps `purchases`, `{ offerId: count }`, so a limit holds for good, e
 
 A purchase records a `purchase.made` fact at the moment of purchase, so event templates can score it like any other fact (see [Timed events](events.md#facts)). A rule `{ "on": "purchase.made", "where": { "currency": "gems" }, "points": { "per": "price", "points": 1 } }` gives a point per premium unit spent.
 
+If [VIP](vip.md) sets a rate for the purchase's premium currency, the price times that rate is also awarded as permanent VIP points in the same write.
+
 Real-money product rewards are configured separately in [Receipts](receipts.md).

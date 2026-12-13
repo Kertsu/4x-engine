@@ -9,6 +9,7 @@ import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
+import { awardVipPoints } from "../vip/vip-commands.js";
 import { ItemErrors } from "./item-errors.js";
 import { activePerks, perkEffectOf, type PerkEffect } from "./perk.js";
 
@@ -66,6 +67,9 @@ export function useItem(
     }
     if (effect.type === "perk") {
         return startPerk(pack, spent, itemId, effect, now);
+    }
+    if (effect.type === "vipPoints") {
+        return awardVipPoints(pack, spent, effect.amount * count, now);
     }
 
     const amounts = mapValues(effect.amounts, (amount) => amount * count);

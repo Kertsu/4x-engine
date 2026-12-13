@@ -5,13 +5,14 @@ import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 import { recordColonyFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
 import { settle } from "../settle/settle.js";
+import { awardVipPurchasePoints } from "../vip/vip-commands.js";
 import { StoreErrors } from "./store-errors.js";
 import { onSale, remainingPurchases } from "./store.js";
 
 /**
  * Buys one of `offerId` for a colony settled to `now`: deducts its price in its currency, credits
  * its reward (resources up to the storage caps, items in full), counts the purchase, records a
- * `purchase.made` fact at `now` and files a `store.purchased` report.
+ * `purchase.made` fact at `now`, files a `store.purchased` report and awards configured VIP points.
  *
  * Throws `UNKNOWN_OFFER` for an offer the pack doesn't have, `OFFER_UNAVAILABLE` outside its
  * availability, `PURCHASE_LIMIT_REACHED` once the colony bought it `limit` times, and
@@ -48,7 +49,7 @@ export function purchaseOffer(
         attributes: { offerId, currency: offer.currency, price: offer.price },
     });
 
-    return {
+    const purchased = {
         ...scored,
         reports: fileReport(scored.reports, {
             id: `purchase:${offerId}:${count}`,
@@ -62,6 +63,7 @@ export function purchaseOffer(
             },
         }),
     };
+    return awardVipPurchasePoints(pack, purchased, offer, now);
 }
 
 /** Throws `UNKNOWN_OFFER` for an offer the pack doesn't have. */

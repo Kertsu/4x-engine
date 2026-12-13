@@ -39,6 +39,7 @@ export * from "./colony/colony.js";
 export * from "./colony/colony-errors.js";
 export * from "./colony/colony-repository.js";
 export * from "./colony/economy.js";
+export * from "./colony/effects.js";
 export * from "./colony/grants.js";
 export * from "./colony/inventory.js";
 export * from "./colony/modifiers.js";
@@ -112,10 +113,11 @@ export * from "./research/research.js";
 export * from "./research/research-errors.js";
 export * from "./research/research-commands.js";
 
-export * from "./colony/effects.js";
 export * from "./role/role.js";
 export * from "./role/role-errors.js";
 export * from "./role/role-commands.js";
+
+export * from "./vip/vip.js";
 
 export * from "./item/item-errors.js";
 export * from "./item/perk.js";
