@@ -677,10 +677,10 @@ describe("colony flow against Postgres", () => {
             expect.objectContaining({ id: defender.id, ...defender.position })
         );
         const profileIdentity = (colonyId: string) => {
-            const { name, avatar } = map.colonies.find(
+            const { name, avatar, allianceTag } = map.colonies.find(
                 ({ id }: { id: string }) => id === colonyId
             ).profile;
-            return { name, avatar };
+            return { name, avatar, allianceTag };
         };
 
         const sent = await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } });
@@ -790,7 +790,11 @@ describe("colony flow against Postgres", () => {
                 nodeId: "node-1",
                 result: { outcome: "fought" },
                 profiles: {
-                    [attacker.id]: { name: expect.stringMatching(/^tester-/), avatar: "default" },
+                    [attacker.id]: {
+                        name: expect.stringMatching(/^tester-/),
+                        avatar: "default",
+                        allianceTag: null,
+                    },
                 },
             },
         });

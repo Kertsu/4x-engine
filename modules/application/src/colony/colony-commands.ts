@@ -149,7 +149,7 @@ export class ColonyCommandRunner {
         const { colony: changed, result } = await command(settled, now, repositories);
 
         await repositories.colonies.update(
-            await snapshotReportProfiles(this.pack, repositories.colonies, changed)
+            await snapshotReportProfiles(this.pack, repositories, changed)
         );
 
         return result;

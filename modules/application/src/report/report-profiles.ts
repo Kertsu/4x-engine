@@ -1,18 +1,21 @@
 import {
     profileIdentity,
     type Colony,
-    type ColonyRepository,
     type ContentPack,
     type ProfileIdentity,
     type ProfileMoment,
+    type Repositories,
 } from "@4x-engine/core";
 
 const momentKey = (colonyId: string, at: Date) => `${colonyId}/${at.toISOString()}`;
 
+/** A colony as a report shows it: its identity and its alliance's tag at the report's time. */
+export type ReportProfile = ProfileIdentity & { allianceTag: string | null };
+
 /** Resolves only newly filed reports, using their event times rather than the read time. */
 export async function snapshotReportProfiles(
     pack: ContentPack,
-    colonies: ColonyRepository,
+    { colonies, alliances }: Pick<Repositories, "colonies" | "alliances">,
     colony: Colony
 ): Promise<Colony> {
     const moments = new Map<string, ProfileMoment>();
@@ -25,11 +28,19 @@ export async function snapshotReportProfiles(
         return colony;
     }
 
-    const snapshots = new Map<string, ProfileIdentity>();
+    const tags = new Map<string, string | null>();
+    for (const { colonyId, at, tag } of await alliances.tagsAt([...moments.values()])) {
+        tags.set(momentKey(colonyId, at), tag);
+    }
+    const snapshots = new Map<string, ReportProfile>();
     for (const { colonyId, at, current, previous } of await colonies.profilesAt([
         ...moments.values(),
     ])) {
-        snapshots.set(momentKey(colonyId, at), previous ?? profileIdentity(pack, current));
+        const key = momentKey(colonyId, at);
+        snapshots.set(key, {
+            ...(previous ?? profileIdentity(pack, current)),
+            allianceTag: tags.get(key) ?? null,
+        });
     }
 
     return {

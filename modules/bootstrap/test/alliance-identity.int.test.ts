@@ -28,7 +28,10 @@ const files = {
     buildings: [],
     colony: {
         allianceRanks: [{ id: "member" }, { id: "editor", permissions: ["editIdentity"] }],
+        // A tile a minute: every scout takes at least a minute, longer than the steps before it lands.
+        scoutSpeed: 60,
     },
+    roles: [{ id: "scout", grants: { scouts: 1 } }],
     profile: { avatars: [{ id: "basic", default: true }], bannedNamePatterns: ["forbidden"] },
 };
 
@@ -525,4 +528,64 @@ it("keeps every replaced tag, so the tag at any past moment of a stint can be re
     // A stint covers (joinedAt, leftAt]; a change at a moment still shows the earlier tag then.
     expect(tags.map(({ tag }) => tag)).toEqual([null, first, first, second, second, null, null]);
     expect(tags[1]).toEqual({ colonyId: leader.id, at: at(1), tag: first });
+});
+
+it("snapshots each colony's alliance tag at the report's time, even when its inbox settles late", async () => {
+    const sender = await foundPlayer(tagged);
+    const target = await foundPlayer(tagged);
+    const loner = await foundPlayer(tagged);
+    const [senderTag, targetTag, targetRetag, senderRetag] = [1, 2, 3, 4].map(nextTag);
+    await found(sender, { tag: senderTag });
+    await found(target, { tag: targetTag });
+    const colony = (
+        player: Player,
+        path: string,
+        method: "GET" | "POST" = "GET",
+        payload?: object
+    ) =>
+        tagged.inject({
+            method,
+            url: `/colonies/${player.id}${path}`,
+            headers: player.headers,
+            payload,
+        });
+    const scoutProfiles = async (player: Player) =>
+        (await colony(player, "/reports"))
+            .json<{ reports: { type: string; payload: { profiles: object } }[] }>()
+            .reports.filter(
+                (report) => report.type.startsWith("scout") || report.type === "colony.scouted"
+            )
+            .map((report) => report.payload.profiles);
+    for (const scout of [sender, loner]) {
+        expect((await colony(scout, "/role", "POST", { roleId: "scout" })).statusCode).toBe(200);
+    }
+    expect((await colony(sender, "/scouts", "POST", { colonyId: target.id })).statusCode).toBe(201);
+    expect((await colony(loner, "/scouts", "POST", { colonyId: target.id })).statusCode).toBe(201);
+    const { arrivesAt } = (await colony(sender, "/scouts")).json().scouts[0];
+    const lonerArrivesAt = (await colony(loner, "/scouts")).json().scouts[0].arrivesAt;
+
+    // Before arrival the target's tag changes; at arrival exactly, the sender's does too, and
+    // the prior tag wins the tie.
+    now = addSeconds(now, 1);
+    expect((await target.editIdentity({ tag: targetRetag })).statusCode).toBe(200);
+    now = new Date(arrivesAt);
+    expect((await sender.editIdentity({ tag: senderRetag })).statusCode).toBe(200);
+    // Later still the sender's alliance disbands, before the target's inbox settles.
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
+    expect((await sender.post("/disband")).statusCode).toBe(200);
+    now = new Date(Math.max(now.getTime(), Date.parse(lonerArrivesAt)));
+
+    const identity = async (player: Player) => {
+        const { name, avatar } = (await colony(player, "/profile")).json();
+        return { name, avatar };
+    };
+    expect(await scoutProfiles(sender)).toEqual([
+        { [target.id]: { ...(await identity(target)), allianceTag: targetRetag } },
+    ]);
+    expect(await scoutProfiles(target)).toEqual(
+        expect.arrayContaining([
+            { [sender.id]: { ...(await identity(sender)), allianceTag: senderTag } },
+            { [loner.id]: { ...(await identity(loner)), allianceTag: null } },
+        ])
+    );
 });
