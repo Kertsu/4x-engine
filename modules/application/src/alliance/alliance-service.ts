@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
     AllianceErrors,
     approveRequest,
+    changeAllianceIdentity,
     createAlliance,
     kickMember,
     leaveAlliance,
@@ -16,6 +17,7 @@ import {
     setMemberTitle,
     transferLeadership,
     type Alliance,
+    type AllianceIdentityChanges,
     type Clock,
     type ContentPack,
     type Repositories,
@@ -340,6 +342,23 @@ export class AllianceService {
     ): Promise<AllianceView> {
         return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
             setDescription(alliance, ownedId, description)
+        );
+    }
+
+    /**
+     * The leader, or a rank with `editIdentity`, renames the alliance. An unchanged name is a
+     * no-op.
+     *
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `INVALID_NAME`, `NAME_NOT_ALLOWED` and
+     * `NAME_TAKEN`.
+     */
+    changeIdentity(
+        accountId: string,
+        colonyId: string,
+        changes: AllianceIdentityChanges
+    ): Promise<AllianceView> {
+        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
+            changeAllianceIdentity(this.pack, alliance, ownedId, changes)
         );
     }
 

@@ -15,7 +15,7 @@
 }
 ```
 
-Declare at least one default avatar. Cosmetic IDs are unique within avatars or frames and are mapped to art by the client. Omit `mottoMaxLength` to disable mottos. `bannedNamePatterns` are Unicode, case-insensitive regular expressions checked against names, mottos and [alliance](alliances.md#groups) names. Rename cost accepts pack resources and items, either or both; `{}` is free.
+Declare at least one default avatar. Cosmetic IDs are unique within avatars or frames and are mapped to art by the client. Omit `mottoMaxLength` to disable mottos. `bannedNamePatterns` are Unicode, case-insensitive regular expressions checked against names, mottos and [alliance](alliances.md#identity) names. Rename cost accepts pack resources and items, either or both; `{}` is free.
 
 ## Names
 

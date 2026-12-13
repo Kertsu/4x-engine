@@ -24,8 +24,8 @@ export type AllianceRepository = {
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null>;
     /**
-     * Saves the leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
-     * starts at its `joinedAt` for each new one. Same failure as insert.
+     * Saves the name, leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
+     * starts at its `joinedAt` for each new one. Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
     /** Disbands: ends every stint at `at` and deletes the alliance. */

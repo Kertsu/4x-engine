@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     allianceAt,
     approveRequest,
+    changeAllianceIdentity,
     cooldownEndsAt,
     createAlliance,
     joinAlliance,
@@ -268,6 +269,7 @@ describe("alliance ranks", () => {
                 { id: "r1" },
                 { id: "r2", cap: 1 },
                 { id: "r3", cap: 2, permissions: ["kick", "approveRequests"] },
+                { id: "r4", cap: 1, permissions: ["editIdentity"] },
             ],
             allianceTitles: [{ id: "officer", seats: 1, minRank: "r3" }],
         },
@@ -393,5 +395,22 @@ describe("alliance ranks", () => {
         const rejoined = joinAlliance(ranked, leaveAlliance(ranked, promoted, "b")!, "b", at(9));
         expect(rankOf(rejoined, "b")).toBe("r1");
         expect(rankOf(promote(rejoined, "c", "r2"), "c")).toBe("r2");
+    });
+
+    it("lets the leader or an editIdentity rank rename, case-only changes included", () => {
+        const editor = promote(four, "b", "r4");
+        const rename = (alliance: Alliance, byColonyId: string, name: string) =>
+            changeAllianceIdentity(ranked, alliance, byColonyId, { name });
+
+        expect(rename(four, "a", "  Wolves ").name).toBe("Wolves");
+        expect(rename(editor, "b", "x").name).toBe("x");
+        expect(() => rename(four, "b", "Wolves")).toThrow(denied);
+        expect(() => rename(four, "a", " ")).toThrow(
+            expect.objectContaining({ code: "INVALID_NAME" })
+        );
+        // Unchanged is a no-op, but still needs the permission.
+        expect(rename(four, "a", " X ")).toBe(four);
+        expect(() => rename(four, "c", "X")).toThrow(denied);
+        expect(changeAllianceIdentity(ranked, four, "a", {})).toBe(four);
     });
 });

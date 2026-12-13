@@ -180,7 +180,12 @@ export const DEFAULT_HEAL = {
 };
 
 /** What an alliance rank may let its holders do; the leader can always do all of them. */
-export const ALLIANCE_PERMISSIONS = ["approveRequests", "kick", "postAnnouncements"] as const;
+export const ALLIANCE_PERMISSIONS = [
+    "approveRequests",
+    "kick",
+    "postAnnouncements",
+    "editIdentity",
+] as const;
 
 export const AllianceRewardSchema = z
     .strictObject({
@@ -201,7 +206,10 @@ export const AllianceRankSchema = z.object({
     id,
     /** Most members one alliance may have at this rank; no cap if unset. */
     cap: z.number().int().positive().optional(),
-    /** Actions this rank can take: decide join requests, kick lower ranks, or post announcements. */
+    /**
+     * Actions this rank can take: decide join requests, kick lower ranks, post announcements, or
+     * change the alliance's name.
+     */
     permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
     reward: AllianceRewardSchema.optional(),
 });
