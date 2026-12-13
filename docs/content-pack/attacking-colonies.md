@@ -22,6 +22,8 @@ The attacker's side is fixed when the march is sent: its army, its modifiers (bu
 
 ## Reports
 
+The defender's `profiles` records the attacking colony or rally roster and any reinforcing defenders at landing. An attacking march's return report includes the target colony's [identity at return](profiles.md#public-display).
+
 The defender gets a `colony.attacked` report at `arrivesAt` with payload `{ marchId, attackerColonyId, result, lost }`, where `lost` is the loot taken. Allied losses are listed in `allyLosses` when allies defended. A rally adds `rallyId` and `participantColonyIds`. Each attacker gets the usual `march.fought` report at `returnsAt` with `targetColonyId` set, and its `reward` is the loot actually added. For solo attacks the fight result is the same on both sides, with the loot also in `result.loot`.
 
 ## Lazy, deterministic resolution

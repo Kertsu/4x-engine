@@ -53,6 +53,7 @@ export function reinforcementDefences(colony: Colony, since: Date, now: Date): C
                               id: `${defence.attackId}:${row.id}`,
                               type: "garrison.fought",
                               at: defence.at,
+                              profileColonyIds: [row.hostColonyId, defence.attackerColonyId],
                               payload: {
                                   reinforcementId: row.id,
                                   hostColonyId: row.hostColonyId,

@@ -125,6 +125,11 @@ type Player = Awaited<ReturnType<typeof player>>;
 const read = (owner: Player, suffix: string) =>
     app.inject({ url: `${owner.url}${suffix}`, headers: owner.headers });
 
+async function identity(owner: Player) {
+    const { name, avatar } = (await read(owner, "/profile")).json();
+    return { name, avatar };
+}
+
 const post = (owner: Player, suffix: string, payload?: object) =>
     app.inject({ method: "POST", url: `${owner.url}${suffix}`, headers: owner.headers, payload });
 
@@ -204,7 +209,11 @@ it.each(["target", "sender"])(
                 type: "colony.scouted",
                 at: scout.arrivesAt.toISOString(),
                 read: false,
-                payload: { scoutId: scout.id, senderColonyId: sender.id },
+                payload: {
+                    scoutId: scout.id,
+                    senderColonyId: sender.id,
+                    profiles: { [sender.id]: await identity(sender) },
+                },
             },
         ]);
         now = addSeconds(now, 1);
@@ -366,7 +375,12 @@ it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", 
             type: "scout.blocked",
             at: scout.arrivesAt,
             read: false,
-            payload: { scoutId: scout.id, targetColonyId: target.id, reason },
+            payload: {
+                scoutId: scout.id,
+                targetColonyId: target.id,
+                reason,
+                profiles: { [target.id]: await identity(target) },
+            },
         },
     ]);
     const stored = await transactions.run(({ colonies }) => colonies.findById(sender.id));

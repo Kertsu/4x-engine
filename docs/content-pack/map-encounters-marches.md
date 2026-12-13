@@ -71,6 +71,8 @@ Each colony has an inbox of reports `{ id, type, at, payload, read }`. `type` is
 
 Settling stays lazy, and `GET /colonies/:id` stays read-only. A report a read would file isn't lost: every write path (builds, training, marches, recall) saves its settled colony, and the reports endpoints settle and save under the colony's row lock when a march has come home since the last save. Whichever settle saves first files the report, with the same id and `at` it would have had anywhere else.
 
+Scout, attack, rally and reinforcement reports also store [profile snapshots](profiles.md#public-display). Ordinary encounter and gathering returns do not include them.
+
 ## Recall
 
 This is the ordinary march rule. [Rallies](rallies.md#gathering-and-launch) retain the shared arrival row on recall and use the recall times of the leader and joins.

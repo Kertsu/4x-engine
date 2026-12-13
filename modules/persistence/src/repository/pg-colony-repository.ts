@@ -7,6 +7,8 @@ import {
     type ColonyPosition,
     type ColonyRepository,
     type ColonySaveOptions,
+    type ProfileIdentity,
+    type ProfileMoment,
     scheduleIdOf,
     type EventProgress,
     type QuestProgress,
@@ -150,6 +152,42 @@ export class PgColonyRepository implements ColonyRepository {
             .select({ id: colonies.id, profile: profileColumns })
             .from(colonies)
             .where(inArray(colonies.id, ids));
+    }
+
+    profilesAt(moments: ProfileMoment[]): ReturnType<ColonyRepository["profilesAt"]> {
+        const { colonies, colonyProfileHistory: history } = schema;
+        const at = sql<Date>`moments.at`.mapWith(colonies.resourcesAt);
+        const previous = this.db
+            .select({ name: history.name, avatar: history.avatar })
+            .from(history)
+            .where(and(eq(history.colonyId, colonies.id), gte(history.replacedAt, at)))
+            .orderBy(asc(history.replacedAt))
+            .limit(1)
+            .as("previous");
+
+        return this.db
+            .select({
+                colonyId: colonies.id,
+                at,
+                current: profileColumns,
+                previous: { name: previous.name, avatar: previous.avatar },
+            })
+            .from(
+                sql`jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("colonyId" uuid, at timestamptz)`
+            )
+            .innerJoin(colonies, eq(colonies.id, sql`moments."colonyId"`))
+            .leftJoinLateral(previous, sql`true`);
+    }
+
+    async recordProfileReplacement(
+        colonyId: string,
+        at: Date,
+        previous: ProfileIdentity
+    ): Promise<void> {
+        await this.db
+            .insert(schema.colonyProfileHistory)
+            .values({ colonyId, replacedAt: at, ...previous })
+            .onConflictDoNothing();
     }
 
     async lockByIds(ids: readonly string[]): Promise<void> {

@@ -246,6 +246,10 @@ function recordLanding(
         id: attack.marchId,
         type: "colony.attacked",
         at: attack.arrivesAt,
+        profileColonyIds: [
+            ...(participantColonyIds ?? [attack.attackerColonyId]),
+            ...Object.keys(allyLosses),
+        ],
         payload: {
             marchId: attack.marchId,
             attackerColonyId: attack.attackerColonyId,

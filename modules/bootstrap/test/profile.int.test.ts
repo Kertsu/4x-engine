@@ -32,7 +32,8 @@ beforeAll(async () => {
         const files = {
             resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
             buildings: [],
-            roles: [{ id: "writer", grants: { rename: 1 } }],
+            colony: { scoutSpeed: 3600 },
+            roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
             profile: {
                 avatars: [
                     { id: "basic", default: true },
@@ -235,6 +236,43 @@ it("embeds live profiles in alliance rosters without changing membership order",
     expect((await post(leader, "/alliance/kick", { colonyId: member.id })).json().members).toEqual(
         roster.json().members.slice(0, 1)
     );
+});
+
+it("snapshots scout identities at arrival even when the other inbox settles after a rename", async () => {
+    const sender = await foundPlayer("Scout Sender");
+    const target = await foundPlayer("Scout Target");
+    await allowRename(sender);
+    await allowRename(target);
+    expect((await post(sender, "/scouts", { colonyId: target.id })).statusCode).toBe(201);
+    const {
+        scouts: [scout],
+    } = (await get(sender, "/scouts")).json();
+    expect((await patch(target, { name: "Before Arrival", avatar: "second" })).statusCode).toBe(
+        200
+    );
+
+    now = new Date(scout.arrivesAt);
+    const senderInbox = await get(sender, "/reports");
+    expect(senderInbox.json().reports).toMatchObject([
+        {
+            id: scout.id,
+            type: "scout.report",
+            payload: { profiles: { [target.id]: { name: "Before Arrival", avatar: "second" } } },
+        },
+    ]);
+
+    now = addSeconds(now, 1);
+    expect((await patch(sender, { name: "After Sending", avatar: "second" })).statusCode).toBe(200);
+    expect((await services.profiles.resetProfile(target.id)).name).not.toBe("Before Arrival");
+    expect((await get(sender, "/reports")).json()).toEqual(senderInbox.json());
+    expect((await get(target, "/reports")).json().reports).toMatchObject([
+        { type: "colony.profile.reset" },
+        {
+            id: scout.id,
+            type: "colony.scouted",
+            payload: { profiles: { [sender.id]: { name: "Scout Sender", avatar: "basic" } } },
+        },
+    ]);
 });
 
 it("applies the unique name rule on group moves and frees old names immediately", async () => {
