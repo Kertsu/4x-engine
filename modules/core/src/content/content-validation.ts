@@ -388,7 +388,10 @@ function validateQuests({ quests }: QuestPack, known: KnownIds, report: ReportIs
     }
 }
 
-/** Rank and title ids are unique, a rank lists each permission once, and minRank is a rank. */
+/**
+ * Rank and title ids are unique, a rank lists each permission once, minRank is a rank, and an
+ * alliance tag change costs known resources and items.
+ */
 function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const rankIds = new Set<string>();
     const titleIds = new Set<string>();
@@ -409,6 +412,13 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
         }
         validateReward(title.reward, known, [...path, "reward"], report);
     });
+
+    const cost = pack.colony.allianceTag?.changeCost;
+    if (cost) {
+        const path = ["colony", "allianceTag", "changeCost"];
+        requireKnownResources(cost.resources, known, [...path, "resources"], report);
+        requireKnownItems(cost.items, known, [...path, "items"], report);
+    }
 
     if (
         pack.colony.allianceRewardExpirySeconds === undefined &&
