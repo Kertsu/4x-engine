@@ -26,6 +26,7 @@ Each file covers one topic, so read only the one you need.
 | Colony profiles                                        | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |
+| Sign-in streaks                                        | [docs/content-pack/sign-in.md](docs/content-pack/sign-in.md)                               |
 | Combat                                                 | [docs/content-pack/combat.md](docs/content-pack/combat.md)                                 |
 | Map, encounters and marches                            | [docs/content-pack/map-encounters-marches.md](docs/content-pack/map-encounters-marches.md) |
 | Rallies                                                | [docs/content-pack/rallies.md](docs/content-pack/rallies.md)                               |
