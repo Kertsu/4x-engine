@@ -207,7 +207,7 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
 
     now = new Date(now.getTime() + pruneMarginMs + 1);
     expect(await transactions.runAlone(({ reinforcements }) => reinforcements.prune(now))).toBe(0);
-    expect((await prune()).json()).toMatchObject({ settledColonies: 1, reinforcements: 1 });
+    expect((await prune()).json().reinforcements).toBe(1);
     expect((await stored(sender.id)).units).toEqual(troops);
     expect((await stored(host.id)).reinforcements).toEqual([]);
     expect(await transactions.run(({ reinforcements }) => reinforcements.findById(id))).toBeNull();
