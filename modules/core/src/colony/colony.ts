@@ -54,6 +54,8 @@ export type Colony = {
     position: Tile;
     /** The role (account class) the colony picked, or null until it picks one. */
     role: string | null;
+    vipPoints: number;
+    vipDailyClaimedAt: Date | null;
     resources: Amounts;
     debt: Amounts;
     resourcesAt: Date;
@@ -114,6 +116,8 @@ export function foundColony(
         ...ids,
         position: placeColony(pack, ids.id, occupied),
         role: null,
+        vipPoints: 0,
+        vipDailyClaimedAt: null,
         resources: Object.fromEntries(
             pack.resources.map((resource) => [resource.id, resource.starting])
         ),

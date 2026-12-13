@@ -89,7 +89,7 @@ it("accepts scout speed effects down to -100 percent and adds them by type", () 
             },
         ],
     });
-    expect(colonyEffectPercent(pack, { role: "lookout" }, "scoutSpeed")).toBe(-80);
+    expect(colonyEffectPercent(pack, { role: "lookout", vipPoints: 0 }, "scoutSpeed")).toBe(-80);
     expect(() =>
         parseContentPack({
             ...files,
