@@ -23,6 +23,8 @@ export type AllianceMember = {
 export type Alliance = {
     id: string;
     name: string;
+    /** The group its founder was in, or null: only colonies in that group (or none) join it. */
+    groupId: string | null;
     /** Set by the leader; empty at first. */
     description: string;
     leaderColonyId: string;
@@ -159,9 +161,12 @@ export function membershipPruneBefore(
     return new Date(Math.min(...stillAsked.flatMap((date) => (date ? [date.getTime()] : []))));
 }
 
-/** A new alliance with its founder as the only member and leader. */
+/**
+ * A new alliance with its founder as the only member and leader, in the founder's group (null
+ * when the founder is in none).
+ */
 export function createAlliance(
-    details: { id: string; name: string },
+    details: { id: string; name: string; groupId: string | null },
     founderColonyId: string,
     now: Date
 ): Alliance {
@@ -417,6 +422,16 @@ export function setDescription(
     }
 
     return { ...alliance, description };
+}
+
+/**
+ * Throws `WRONG_GROUP` unless `groupId`, a colony's current group, is the alliance's: grouped
+ * colonies join alliances of their own group, ungrouped ones ungrouped alliances.
+ */
+export function requireSameGroup(alliance: Alliance, groupId: string | null): void {
+    if (alliance.groupId !== groupId) {
+        throw AllianceErrors.WRONG_GROUP("the alliance is in another group");
+    }
 }
 
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */

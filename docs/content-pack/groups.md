@@ -4,7 +4,7 @@ A group is a set of colonies an operator pits against other sets: a shard, a ser
 
 ## Membership
 
-A colony is in at most one group at a time. Every stint is kept with its `joinedAt` and `leftAt` (null while it lasts), dated when the change is made, so the past never changes. A stint covers `(joinedAt, leftAt]`, as an alliance stint does: a change takes effect just after the moment it is made. An operator assigns a colony with `PUT /admin/colonies/:colonyId/group` (see [Getting started](../getting-started.md)), which settles the colony first, so what landed before counts for its old group. Assigning a colony to the group it is in already changes nothing.
+A colony is in at most one group at a time. Every stint is kept with its `joinedAt` and `leftAt` (null while it lasts), dated when the change is made, so the past never changes. A stint covers `(joinedAt, leftAt]`, as an alliance stint does: a change takes effect just after the moment it is made. An operator assigns a colony with `PUT /admin/colonies/:colonyId/group` (see [Getting started](../getting-started.md)), which settles the colony first, so what landed before counts for its old group. Assigning a colony to the group it is in already changes nothing. A colony in an [alliance](alliances.md#groups) can't move to another group (`IN_ALLIANCE`, 409); it leaves the alliance first. Alliances belong to their founder's group, and only colonies of that group join them.
 
 [Profile name](profiles.md) uniqueness follows the open stint. A move that would duplicate a name in the destination (including the ungrouped namespace) fails atomically with `NAME_TAKEN`. Moves at the same timestamp keep only the last assignment from that time onward.
 

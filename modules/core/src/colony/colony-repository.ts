@@ -39,6 +39,8 @@ export type ColonyRepository = {
     profilesAt(moments: ProfileMoment[]): Promise<ProfileAtMoment[]>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(colonyId: string, at: Date, previous: ProfileIdentity): Promise<void>;
+    /** The colony's group now (null: in none), without loading its state. */
+    currentGroupOf(id: string): Promise<string | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */

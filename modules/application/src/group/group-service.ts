@@ -76,8 +76,9 @@ export class GroupService {
 
     /**
      * Puts the colony in `groupId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old group. Throws `NOT_FOUND` for an unknown colony or `NAME_TAKEN`
-     * if its name already exists in the destination group.
+     * before counts for its old group. Throws `NOT_FOUND` for an unknown colony, `IN_ALLIANCE`
+     * for a move out of its group while it is in an alliance, or `NAME_TAKEN` if its name already
+     * exists in the destination group.
      */
     assignGroup(colonyId: string, groupId: string | null): Promise<ColonyGroupView> {
         return this.unitOfWork.run(async (repositories) => {
@@ -88,7 +89,12 @@ export class GroupService {
             const now = this.clock.now();
 
             const settled = await settleColony(this.pack, repositories, colony, now);
-            await repositories.colonies.update(assignGroup(settled, groupId, now));
+            const moved = assignGroup(settled, groupId, now);
+            // Read under the colony's lock: joining and founding lock it too.
+            if (moved !== settled && (await repositories.alliances.allianceOf(colonyId))) {
+                throw GroupErrors.IN_ALLIANCE("leave the alliance first");
+            }
+            await repositories.colonies.update(moved);
 
             return { colonyId, groupId };
         });

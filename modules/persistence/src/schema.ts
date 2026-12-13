@@ -451,6 +451,8 @@ export const queueJobs = pgTable(
 export const alliances = pgTable("alliances", {
     id: uuid("id").primaryKey(),
     name: text("name").notNull(),
+    /** The founder's group at founding; null for an ungrouped alliance. */
+    groupId: text("group_id"),
     description: text("description").notNull().default(""),
     leaderColonyId: uuid("leader_colony_id").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
