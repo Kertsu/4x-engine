@@ -191,6 +191,7 @@ export * from "./report/report.js";
 export * from "./report/report-commands.js";
 
 export * from "./alliance/alliance.js";
+export * from "./alliance/alliance-commands.js";
 export * from "./alliance/alliance-errors.js";
 export * from "./alliance/alliance-repository.js";
 export * from "./alliance/alliance-rewards.js";

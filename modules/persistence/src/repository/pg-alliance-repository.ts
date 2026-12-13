@@ -136,6 +136,7 @@ export class PgAllianceRepository implements AllianceRepository {
             .set({
                 name: alliance.name,
                 tag: alliance.tag,
+                identityChangedAt: alliance.identityChangedAt,
                 leaderColonyId: alliance.leaderColonyId,
                 description: alliance.description,
             })

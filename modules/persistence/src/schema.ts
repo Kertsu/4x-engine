@@ -460,6 +460,7 @@ export const alliances = pgTable(
         groupId: text("group_id"),
         /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
         tag: text("tag"),
+        identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
         description: text("description").notNull().default(""),
         leaderColonyId: uuid("leader_colony_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),

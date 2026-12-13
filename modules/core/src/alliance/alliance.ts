@@ -28,6 +28,8 @@ export type Alliance = {
     groupId: string | null;
     /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
     tag: string | null;
+    /** When a member last changed the name or tag, for the pack's change cooldown; null if never. */
+    identityChangedAt: Date | null;
     /** Set by the leader; empty at first. */
     description: string;
     leaderColonyId: string;
@@ -237,6 +239,7 @@ export function createAlliance(
         name: allianceName(pack, details.name),
         groupId: details.groupId,
         tag: allianceTag(pack, details.tag),
+        identityChangedAt: null,
         description: "",
         leaderColonyId: founderColonyId,
         members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
@@ -503,17 +506,21 @@ export function requireSameGroup(alliance: Alliance, groupId: string | null): vo
 export type AllianceIdentityChanges = { name?: string; tag?: string };
 
 /**
- * The leader, or a member whose rank has `editIdentity`, renames the alliance or changes its tag.
- * A name equal to the current one after trimming, or a tag equal to the current one, changes
- * nothing; when nothing changes it returns `alliance` itself. A case-only change counts.
+ * The leader, or a member whose rank has `editIdentity`, renames the alliance or changes its tag
+ * at `now`. A name equal to the current one after trimming, or a tag equal to the current one,
+ * changes nothing; when nothing changes it returns `alliance` itself. A case-only change counts.
+ * A change, of one field or both, starts the pack's `allianceTag.changeCooldownSeconds`; the
+ * acting colony pays for it (see chargeIdentityChange).
  *
- * Throws `NOT_PERMITTED` for anyone else, and what allianceName and allianceTag throw.
+ * Throws `NOT_PERMITTED` for anyone else, `IDENTITY_COOLDOWN` for a change before the cooldown
+ * since the last one is over, and what allianceName and allianceTag throw.
  */
 export function changeAllianceIdentity(
     pack: ContentPack,
     alliance: Alliance,
     byColonyId: string,
-    changes: AllianceIdentityChanges
+    changes: AllianceIdentityChanges,
+    now: Date
 ): Alliance {
     requirePermission(pack, alliance, byColonyId, "editIdentity");
     const name = changes.name === undefined ? alliance.name : allianceName(pack, changes.name);
@@ -526,7 +533,19 @@ export function changeAllianceIdentity(
         return alliance;
     }
 
-    return { ...alliance, name, tag };
+    const cooldown = pack.colony.allianceTag?.changeCooldownSeconds;
+    const endsAt =
+        cooldown !== undefined && alliance.identityChangedAt
+            ? addSeconds(alliance.identityChangedAt, cooldown)
+            : null;
+    if (endsAt && now < endsAt) {
+        throw AllianceErrors.IDENTITY_COOLDOWN(`until ${endsAt.toISOString()}`);
+    }
+
+    // Only a pack with tags has a cooldown; without one, a change leaves no mark to wait out later.
+    const identityChangedAt = pack.colony.allianceTag ? now : alliance.identityChangedAt;
+
+    return { ...alliance, name, tag, identityChangedAt };
 }
 
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */
