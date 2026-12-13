@@ -17,6 +17,8 @@ let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
 let database: ReturnType<typeof connect>;
 let app: FastifyInstance;
+/** The same game with alliance tags. */
+let tagged: FastifyInstance;
 
 const files = {
     resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
@@ -53,10 +55,14 @@ beforeAll(async () => {
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
     app = await appWith();
+    tagged = await appWith({
+        colony: { ...files.colony, allianceTag: { minLength: 2, maxLength: 4 } },
+    });
 }, 120_000);
 
 afterAll(async () => {
     await app?.close();
+    await tagged?.close();
     await database?.close();
     await container?.stop();
 });
@@ -100,10 +106,14 @@ const moveToGroup = (player: Player, groupId: string | null, api = app) =>
 /** A distinct alliance name, so tests never share one. */
 const allianceName = (base: string) => `${base} ${crypto.randomUUID().slice(0, 8)}`;
 
+let tagCount = 0;
+/** A distinct tag of letters and digits: T1, T2, … */
+const nextTag = () => `T${(++tagCount).toString(36).toUpperCase()}`;
+
 async function found(leader: Player, payload: object = {}) {
     const created = await leader.post("", { name: allianceName("Alliance"), ...payload });
     expect(created.statusCode).toBe(201);
-    return created.json<{ id: string; name: string }>();
+    return created.json<{ id: string; name: string; tag: string | null }>();
 }
 
 it("founds alliances in the founder's group and admits only colonies of that group", async () => {
@@ -207,6 +217,7 @@ it("reads membership after waiting for the colony's row, so a founding just befo
                 id: crypto.randomUUID(),
                 name: allianceName("Racer"),
                 groupId: null,
+                tag: null,
                 description: "",
                 leaderColonyId: founder.id,
                 members: [{ colonyId: founder.id, joinedAt: now, rankId: null, titleId: null }],
@@ -281,4 +292,62 @@ it("lets the leader or an editIdentity rank rename, freeing the old name at once
     expect(
         (await app.inject({ url: `/alliances/${allianceId}`, headers: rival.headers })).json().name
     ).toBe(newName.toUpperCase());
+});
+
+it("requires a tag at founding when the pack has tags, and refuses one when it has none", async () => {
+    const leader = await foundPlayer(tagged);
+    for (const payload of [{}, { tag: "A" }, { tag: "A-B" }, { tag: "TOOLONG" }]) {
+        const refused = await leader.post("", { name: allianceName("Tagless"), ...payload });
+        expect(refused.statusCode).toBe(400);
+        expect(refused.json().error).toBe("INVALID_TAG");
+    }
+    const created = await found(leader, { tag: "aB1" });
+    expect(created.tag).toBe("aB1");
+    expect((await leader.get()).json().alliance.tag).toBe("aB1");
+
+    const untagged = await foundPlayer();
+    expect((await untagged.post("", { name: allianceName("Plain"), tag: "AB" })).json().error).toBe(
+        "INVALID_TAG"
+    );
+    expect((await found(untagged)).tag).toBeNull();
+});
+
+it("keeps tags unique per group, ignoring case, and frees a disbanded tag at once", async () => {
+    const tag = nextTag();
+    const [first, second, third, grouped] = await Promise.all(
+        [1, 2, 3, 4].map(() => foundPlayer(tagged))
+    );
+    expect((await moveToGroup(grouped, "pack", tagged)).statusCode).toBe(200);
+    await found(first, { tag });
+
+    const taken = await second.post("", { name: allianceName("Copy"), tag: tag.toLowerCase() });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toBe("TAG_TAKEN");
+    expect((await found(grouped, { tag })).tag).toBe(tag);
+
+    expect((await first.post("/disband")).statusCode).toBe(200);
+    expect((await found(third, { tag: tag.toLowerCase() })).tag).toBe(tag.toLowerCase());
+});
+
+it("lets the leader or an editIdentity rank change the tag, case-only changes included", async () => {
+    const leader = await foundPlayer(tagged);
+    const member = await foundPlayer(tagged);
+    const { id: allianceId } = await found(leader, { tag: nextTag() });
+    const { tag: rivalTag } = await found(await foundPlayer(tagged), { tag: nextTag() });
+    await member.post("/request", { allianceId });
+    now = addSeconds(now, 1);
+    await leader.post("/approve", { colonyId: member.id });
+
+    expect((await member.editIdentity({ tag: nextTag() })).json().error).toBe("NOT_PERMITTED");
+    const changed = await leader.editIdentity({ tag: "wolf" });
+    expect(changed.json()).toMatchObject({ id: allianceId, tag: "wolf" });
+    await leader.post("/rank", { colonyId: member.id, rankId: "editor" });
+    expect((await member.editIdentity({ tag: "WOLF" })).json().tag).toBe("WOLF");
+    expect((await member.editIdentity({ tag: rivalTag!.toLowerCase() })).json().error).toBe(
+        "TAG_TAKEN"
+    );
+    expect((await member.editIdentity({ tag: "W F" })).json().error).toBe("INVALID_TAG");
+    expect(
+        (await app.inject({ url: `/alliances/${allianceId}`, headers: leader.headers })).json().tag
+    ).toBe("WOLF");
 });

@@ -11,7 +11,7 @@ export type CurrentMembership = { id: string; allianceId: string };
 export type AllianceRepository = {
     /**
      * Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance, and with
-     * NAME_TAKEN if an alliance of the same group has the name, ignoring case.
+     * NAME_TAKEN or TAG_TAKEN if an alliance of the same group has the name or tag, ignoring case.
      */
     insert(alliance: Alliance): Promise<void>;
     findById(id: string): Promise<Alliance | null>;
@@ -24,7 +24,7 @@ export type AllianceRepository = {
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null>;
     /**
-     * Saves the name, leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
+     * Saves the name, tag, leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one. Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;

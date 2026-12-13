@@ -1,0 +1,2 @@
+ALTER TABLE "alliances" ADD COLUMN "tag" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "alliances_tag_key" ON "alliances" USING btree (coalesce("group_id", ''),lower("tag" collate pg_c_utf8)) WHERE "alliances"."tag" is not null;
