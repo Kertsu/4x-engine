@@ -195,6 +195,48 @@ it("shows the current public profile on the colony's map marker", async () => {
     });
 });
 
+it("embeds live profiles in alliance rosters without changing membership order", async () => {
+    const leader = await foundPlayer("Roster Lead");
+    const member = await foundPlayer("Roster Member");
+    const viewer = await foundPlayer("Roster Viewer");
+    const created = await post(leader, "/alliance", { name: "Roster" });
+    expect(created.statusCode).toBe(201);
+    const { id: allianceId } = created.json();
+    const leaderProfile = (await get(leader)).json();
+    expect(created.json().members[0].profile).toEqual(leaderProfile);
+    expect((await post(member, "/alliance/request", { allianceId })).statusCode).toBe(200);
+    now = addSeconds(now, 1);
+    const approved = await post(leader, "/alliance/approve", { colonyId: member.id });
+    expect(approved.statusCode).toBe(200);
+    expect(approved.json().members[1].profile).toEqual((await get(member)).json());
+
+    await allowRename(member);
+    const updated = await patch(member, { name: "Roster Renamed", avatar: "second" });
+    expect(updated.statusCode).toBe(200);
+    const roster = await app.inject({ url: `/alliances/${allianceId}`, headers: viewer.headers });
+    expect(roster.statusCode).toBe(200);
+    expect(roster.json().members).toEqual([
+        {
+            colonyId: leader.id,
+            joinedAt: created.json().createdAt,
+            rankId: null,
+            titleId: null,
+            profile: leaderProfile,
+        },
+        {
+            colonyId: member.id,
+            joinedAt: now.toISOString(),
+            rankId: null,
+            titleId: null,
+            profile: updated.json(),
+        },
+    ]);
+    expect((await get(member, "/alliance")).json().alliance).toEqual(roster.json());
+    expect((await post(leader, "/alliance/kick", { colonyId: member.id })).json().members).toEqual(
+        roster.json().members.slice(0, 1)
+    );
+});
+
 it("applies the unique name rule on group moves and frees old names immediately", async () => {
     const left = await foundPlayer("Pioneer");
     expect((await group(left, "red")).statusCode).toBe(200);

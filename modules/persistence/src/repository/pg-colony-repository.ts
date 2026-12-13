@@ -144,6 +144,14 @@ export class PgColonyRepository implements ColonyRepository {
         return found ?? null;
     }
 
+    profilesByIds(ids: string[]): ReturnType<ColonyRepository["profilesByIds"]> {
+        const { colonies } = schema;
+        return this.db
+            .select({ id: colonies.id, profile: profileColumns })
+            .from(colonies)
+            .where(inArray(colonies.id, ids));
+    }
+
     async lockByIds(ids: readonly string[]): Promise<void> {
         if (ids.length === 0) {
             return;

@@ -1,11 +1,14 @@
 import type { Alliance, AllianceRewardPayout, JoinRequest } from "@4x-engine/core";
 
+import type { ProfileView } from "../profile/profile-view.js";
+
 /** `rankId` is null for the leader and when the pack has no ranks. */
 export type AllianceMemberView = {
     colonyId: string;
     joinedAt: string;
     rankId: string | null;
     titleId: string | null;
+    profile: ProfileView;
 };
 
 /** An alliance as a client sees it; members in join order. */
@@ -56,16 +59,22 @@ export function toJoinRequestView(request: JoinRequest): JoinRequestView {
     return { ...request, requestedAt: request.requestedAt.toISOString() };
 }
 
-export function toAllianceView(alliance: Alliance): AllianceView {
+export function toAllianceView(
+    alliance: Alliance,
+    profiles: ReadonlyMap<string, ProfileView>
+): AllianceView {
     return {
         id: alliance.id,
         name: alliance.name,
         description: alliance.description,
         leaderColonyId: alliance.leaderColonyId,
-        members: alliance.members.map((member) => ({
-            ...member,
-            joinedAt: member.joinedAt.toISOString(),
-        })),
+        members: alliance.members.map((member) => {
+            const profile = profiles.get(member.colonyId);
+            if (!profile) {
+                throw new Error(`Missing colony ${member.colonyId} for alliance roster`);
+            }
+            return { ...member, joinedAt: member.joinedAt.toISOString(), profile };
+        }),
         createdAt: alliance.createdAt.toISOString(),
     };
 }
