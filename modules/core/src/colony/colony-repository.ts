@@ -51,8 +51,13 @@ export type ColonyRepository = {
     update(colony: Colony, options?: ColonySaveOptions): Promise<void>;
     /** Every colony's id and tile. */
     positions(): Promise<ColonyPosition[]>;
-    /** Map anchors and profile state, without loading gameplay state. */
-    mapColonies(): Promise<(ColonyPosition & Pick<Colony, "profile">)[]>;
+    /**
+     * Map anchors, profile state and the tag of each colony's alliance now (null in none or in
+     * one without a tag), without loading gameplay state.
+     */
+    mapColonies(): Promise<
+        (ColonyPosition & Pick<Colony, "profile"> & { allianceTag: string | null })[]
+    >;
     /**
      * For each spawn (or node) that saved marches without a result target, the earliest of their
      * arrivals: no arrival row from then on may be pruned, as those marches still replay them.

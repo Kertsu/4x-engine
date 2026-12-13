@@ -30,13 +30,13 @@ export class ProfileService {
 
     /** Public to signed-in players. Throws `NOT_FOUND` for an unknown colony. */
     getProfile(colonyId: string): Promise<ProfileView> {
-        return this.unitOfWork.run(async ({ colonies }) => {
+        return this.unitOfWork.run(async ({ colonies, alliances }) => {
             const found = await colonies.findProfile(colonyId);
             if (!found) {
                 throw CommonErrors.NOT_FOUND("colony not found");
             }
 
-            return toProfileView(this.pack, found);
+            return toProfileView(this.pack, found, await alliances.currentTag(found.id));
         });
     }
 
@@ -57,10 +57,11 @@ export class ProfileService {
         return this.commands.runReturning(
             accountId,
             colonyId,
-            async (settled, now, { colonies }) => {
+            async (settled, now, { colonies, alliances }) => {
                 const colony = updateColonyProfile(this.pack, settled, changes, now);
                 await this.recordReplacement(colonies, settled, colony, now);
-                return { colony, result: toProfileView(this.pack, colony) };
+                const allianceTag = await alliances.currentTag(colony.id);
+                return { colony, result: toProfileView(this.pack, colony, allianceTag) };
             }
         );
     }
@@ -80,7 +81,11 @@ export class ProfileService {
 
                 await this.recordReplacement(repositories.colonies, settled, colony, now);
                 await repositories.colonies.update(colony);
-                return toProfileView(this.pack, colony);
+                return toProfileView(
+                    this.pack,
+                    colony,
+                    await repositories.alliances.currentTag(colony.id)
+                );
             })
         );
     }

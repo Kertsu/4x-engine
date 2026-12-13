@@ -406,10 +406,21 @@ export class PgColonyRepository implements ColonyRepository {
     }
 
     mapColonies(): ReturnType<ColonyRepository["mapColonies"]> {
-        const { colonies } = schema;
+        const { colonies, allianceMemberships: memberships, alliances } = schema;
         return this.db
-            .select({ id: colonies.id, x: colonies.x, y: colonies.y, profile: profileColumns })
-            .from(colonies);
+            .select({
+                id: colonies.id,
+                x: colonies.x,
+                y: colonies.y,
+                profile: profileColumns,
+                allianceTag: alliances.tag,
+            })
+            .from(colonies)
+            .leftJoin(
+                memberships,
+                and(eq(memberships.colonyId, colonies.id), isNull(memberships.leftAt))
+            )
+            .leftJoin(alliances, eq(alliances.id, memberships.allianceId));
     }
 
     async findPosition(id: string): Promise<Colony["position"] | null> {

@@ -95,6 +95,17 @@ export class PgAllianceRepository implements AllianceRepository {
         return (await this.currentMembershipOf(colonyId))?.allianceId ?? null;
     }
 
+    async currentTag(colonyId: string): Promise<string | null> {
+        const { allianceMemberships: memberships, alliances } = schema;
+        const [row] = await this.db
+            .select({ tag: alliances.tag })
+            .from(memberships)
+            .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(and(eq(memberships.colonyId, colonyId), isNull(memberships.leftAt)));
+
+        return row?.tag ?? null;
+    }
+
     async lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null> {
         const initial = await this.currentMembershipOf(colonyId);
         if (!initial) {

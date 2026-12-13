@@ -21,6 +21,8 @@ export type AllianceRepository = {
     lockById(id: string): Promise<boolean>;
     /** The id of the colony's alliance now, or null. */
     allianceOf(colonyId: string): Promise<string | null>;
+    /** The tag of the colony's alliance now; null in none or in one without a tag. */
+    currentTag(colonyId: string): Promise<string | null>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null>;
     /**
