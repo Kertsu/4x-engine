@@ -16,3 +16,15 @@
 ```
 
 Declare at least one default avatar. Cosmetic IDs are unique within avatars or frames and are mapped to art by the client. Omit `mottoMaxLength` to disable mottos. `bannedNamePatterns` are Unicode, case-insensitive regular expressions checked against names and mottos. Rename cost accepts pack resources and items, either or both; `{}` is free.
+
+## Names
+
+The colony, not the account, owns the profile. Founding and backfill copy the trimmed account label without imposing player rename length or character limits. Blank labels become `Colony-<first eight ID characters>`; founding uses the same fallback for labels blocked by moderation. The SQL backfill preserves legacy labels without pack moderation. Names are unique within a group, with ungrouped colonies sharing one namespace. The database compares lowercased, trimmed names; clashes on founding and backfill append the first available `#2`, `#3`, and so on. Backfill reserves unsuffixed originals before resolving duplicates, with the lowest colony ID keeping the unsuffixed name. Later renames and group changes that would clash fail with `NAME_TAKEN`.
+
+A player rename accepts Unicode letters and decimal digits, spaces, `_`, and `-`, within the pack's code point limits after trimming. A different name (even a case-only change) needs the `rename` grant, sufficient resources and items, and an elapsed cooldown measured from the last paid or free player rename. An unchanged name does not charge, start a cooldown, or score a fact. Old names are available immediately. Successful player renames emit `colony.renamed` with `oldName` and `newName` for events and quests.
+
+## Cosmetics and motto
+
+Defaults are free for everyone. Other cosmetics unlock permanently by using [unlock items](items.md). Changing avatar, frame, or motto is free and needs no rename grant. `null` clears a frame or motto. An unequipped avatar uses the first pack default; an unequipped frame is absent.
+
+Operators can reset a colony's name to `Colony-<first eight ID characters>` (using a suffix if needed) and clear its motto. This does not spend anything, change the player cooldown, or score a rename. It files an unread `colony.profile.reset` report for that colony.
