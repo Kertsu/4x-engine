@@ -107,6 +107,16 @@ Each colony `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetColonyId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a colony), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
 
+### Colony profiles
+
+| Method  | Route                           | Request and result                                                                                                                             |
+| ------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`   | `/colonies/:id/profile`         | Any signed-in player. Returns `{ colonyId, name, avatar, frame, motto }`; `frame` and `motto` may be null.                                     |
+| `GET`   | `/colonies/:id/profile/unlocks` | Owner only. Returns `{ avatars, frames }`: cosmetic ID lists including all pack defaults.                                                      |
+| `PATCH` | `/colonies/:id/profile`         | Owner only. `{ name?, avatar?, frame?, motto? }` updates the provided fields and returns the public profile. `null` clears `frame` or `motto`. |
+
+Unknown colonies or owner-only requests by other players return 404. A profile write returns 400 for `INVALID_NAME`, `NAME_NOT_ALLOWED`, `INVALID_MOTTO`, `MOTTO_NOT_ALLOWED`, or `UNKNOWN_COSMETIC`; 403 for `RENAME_NOT_ALLOWED` or `COSMETIC_LOCKED`; 409 for `NAME_TAKEN`, `RENAME_COOLDOWN`, `INSUFFICIENT_RESOURCES`, or `INSUFFICIENT_ITEMS`. Using an item to unlock an available cosmetic returns 409 `ALREADY_UNLOCKED`. See [pack rules](content-pack/profiles.md). Operator resets are service-only.
+
 ### Rallies
 
 See [Rallies](content-pack/rallies.md) for pack options and timing. A rally march also has `rallyId` and `launchAt`; it is `gathering` before launch. `/map` marks rally-only spawns with `rallyOnly: true`; ordinary marches to them return 409 `RALLY_REQUIRED`.
