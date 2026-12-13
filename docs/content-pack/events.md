@@ -163,7 +163,7 @@ Set a nonzero `settleSeconds` for spending leaderboards (for example, `172800` f
 
 From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
 
-1. Every colony last settled before `endsAt` with a march out or a queue job started before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
+1. Every colony last settled before `endsAt` with a march out, a queue job started before then, or an unsaved outgoing transfer or scout arrival before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
 2. Every ranking is frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
 3. In the same transaction, each ranked colony whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to their [storage caps](README.md#resources)), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 

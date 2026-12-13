@@ -12,6 +12,7 @@ import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
+import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
 
 export type Repositories = {
@@ -20,6 +21,7 @@ export type Repositories = {
     spawns: SpawnRepository;
     rallies: RallyRepository;
     reinforcements: ReinforcementRepository;
+    scouts: ScoutRepository;
     transfers: TransferRepository;
     nodes: NodeRepository;
     attacks: AttackRepository;

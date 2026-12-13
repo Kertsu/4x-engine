@@ -1,0 +1,466 @@
+import { randomUUID } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
+import { connect, PgUnitOfWork } from "@4x-engine/persistence";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, expect, it } from "vitest";
+
+import { createApp, loadContentPack } from "../src/app.js";
+import { behindAllianceLock, behindColonyLock, expectRowLockWaiters } from "./postgres-locks.js";
+
+const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+const pruneMarginMs = 5_000;
+let now = new Date("2026-01-01T00:00:00Z");
+let container: StartedPostgreSqlContainer | undefined;
+let app: FastifyInstance;
+let database: ReturnType<typeof connect>;
+let transactions: PgUnitOfWork;
+let pack: ContentPack;
+
+beforeAll(async () => {
+    container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    const databaseUrl = container.getConnectionUri();
+    const directory = await mkdtemp(join(tmpdir(), "4x-scouts-"));
+    try {
+        await cp(fixture, directory, { recursive: true });
+        const colonyPath = join(directory, "colony.json");
+        const settings = JSON.parse(await readFile(colonyPath, "utf8"));
+        await writeFile(
+            colonyPath,
+            JSON.stringify({ ...settings, scoutSpeed: 3600, scoutCost: { beta: 20 } })
+        );
+        const rolePath = join(directory, "roles.json");
+        const roles = JSON.parse(await readFile(rolePath, "utf8"));
+        await writeFile(
+            rolePath,
+            JSON.stringify([
+                ...roles,
+                { id: "scout", grants: { scouts: 1, scoutDetail: 3 } },
+                { id: "shielded", grants: { shield: 1 } },
+                { id: "watcher", grants: { antiScout: 2 } },
+            ])
+        );
+        await writeFile(
+            join(directory, "quests.json"),
+            JSON.stringify({
+                quests: [
+                    {
+                        id: "visits",
+                        reset: "none",
+                        steps: [
+                            {
+                                count: { on: "colony.scouted", points: 1 },
+                                target: 10,
+                                reward: { resources: { beta: 1 } },
+                            },
+                        ],
+                    },
+                ],
+            })
+        );
+        const eventPath = join(directory, "events.json");
+        const events = JSON.parse(await readFile(eventPath, "utf8"));
+        await writeFile(
+            eventPath,
+            JSON.stringify([
+                ...events,
+                {
+                    id: "scouting",
+                    durationSeconds: 3600,
+                    rules: [{ on: "colony.scouted", points: 1 }],
+                    tiers: [{ points: 1, reward: { resources: { beta: 5 } } }],
+                    rankRewards: {
+                        personal: [{ from: 1, to: 10, reward: { resources: { beta: 1 } } }],
+                    },
+                },
+            ])
+        );
+        pack = loadContentPack(directory);
+        app = await createApp({
+            databaseUrl,
+            contentPackDir: directory,
+            authSecret: "test",
+            clock: { now: () => now },
+            adminToken: "admin",
+            maintenanceToken: "maintenance",
+            pruneMarginMs,
+        });
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+    database = connect(databaseUrl);
+    transactions = new PgUnitOfWork(database.db);
+}, 120_000);
+
+afterAll(async () => {
+    await database?.close();
+    await app?.close();
+    await container?.stop();
+});
+
+async function player(role?: string) {
+    const account = await app.inject({
+        method: "POST",
+        url: "/accounts",
+        payload: { name: "tester" },
+    });
+    const headers = { authorization: `Bearer ${account.json().token}` };
+    const created = await app.inject({ method: "POST", url: "/colonies", headers });
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json<{ id: string }>();
+    const owner = { id, headers, url: `/colonies/${id}` };
+    if (role) {
+        expect((await post(owner, "/role", { roleId: role })).statusCode).toBe(200);
+    }
+    return owner;
+}
+
+type Player = Awaited<ReturnType<typeof player>>;
+
+const read = (owner: Player, suffix: string) =>
+    app.inject({ url: `${owner.url}${suffix}`, headers: owner.headers });
+
+const post = (owner: Player, suffix: string, payload?: object) =>
+    app.inject({ method: "POST", url: `${owner.url}${suffix}`, headers: owner.headers, payload });
+
+const send = (sender: Player, colonyId: string) => post(sender, "/scouts", { colonyId });
+
+type Trip = {
+    id: string;
+    startedAt: string;
+    arrivesAt: string;
+    returnsAt: string;
+    recalledAt: string | null;
+    targetColonyId: string;
+};
+
+async function outgoing(owner: Player): Promise<Trip[]> {
+    const response = await read(owner, "/scouts");
+    expect(response.statusCode).toBe(200);
+    return response.json<{ scouts: Trip[] }>().scouts;
+}
+
+async function createAlliance(leader: Player): Promise<string> {
+    const response = await post(leader, "/alliance", { name: `scout-${leader.id}` });
+    expect(response.statusCode).toBe(201);
+    return response.json<{ id: string }>().id;
+}
+
+async function addToAlliance(leader: Player, member: Player, allianceId: string) {
+    await post(member, "/alliance/request", { allianceId });
+    expect((await post(leader, "/alliance/approve", { colonyId: member.id })).statusCode).toBe(200);
+}
+
+async function openScoutingWindow() {
+    const response = await app.inject({
+        method: "POST",
+        url: "/admin/event-windows",
+        headers: { authorization: "Bearer admin" },
+        payload: { templateId: "scouting", startsAt: now.toISOString() },
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json<{ id: string; endsAt: string }>();
+}
+
+async function seedScout(sender: Player, target: Player) {
+    return transactions.run(async ({ colonies, scouts }) => {
+        await colonies.lockByIds([sender.id, target.id]);
+        const sending = (await colonies.findById(sender.id))!;
+        const defending = (await colonies.findById(target.id))!;
+        const { colony, scout } = startScout(
+            pack,
+            sending,
+            { id: randomUUID(), target: defending, allied: false, scouts: [] },
+            now
+        );
+        await colonies.update(colony);
+        await scouts.insert(scout);
+        return scout;
+    });
+}
+
+it.each(["target", "sender"])(
+    "saves one immutable result when the %s settles first",
+    async (first) => {
+        const sender = await player("scout");
+        const target = await player();
+        const scout = await seedScout(sender, target);
+        now = addMilliseconds(scout.arrivesAt, -1);
+        expect((await read(target, "/reports")).json().reports).toEqual([]);
+
+        now = scout.arrivesAt;
+        if (first === "sender") {
+            expect((await read(sender, "/reports")).statusCode).toBe(200);
+        }
+        const targetInbox = await read(target, "/reports");
+        expect(targetInbox.json().reports).toEqual([
+            {
+                id: scout.id,
+                type: "colony.scouted",
+                at: scout.arrivesAt.toISOString(),
+                read: false,
+                payload: { scoutId: scout.id, senderColonyId: sender.id },
+            },
+        ]);
+        now = addSeconds(now, 1);
+        await transactions.run(async ({ colonies }) => {
+            const saved = (await colonies.findByIdForUpdate(target.id))!;
+            await colonies.update({ ...saved, resources: { ...saved.resources, beta: 35 } });
+        });
+        const senderInbox = await read(sender, "/reports");
+        expect(senderInbox.json().reports).toEqual([
+            expect.objectContaining({
+                id: scout.id,
+                type: "scout.report",
+                at: scout.arrivesAt.toISOString(),
+                payload: expect.objectContaining({
+                    scoutId: scout.id,
+                    targetColonyId: target.id,
+                    resources: { alpha: expect.any(Number), beta: 200 },
+                    level: 3,
+                }),
+            }),
+        ]);
+        expect((await read(sender, "/reports")).json()).toEqual(senderInbox.json());
+        expect((await read(target, "/reports")).json()).toEqual(targetInbox.json());
+        const savedSender = await transactions.run(({ colonies }) => colonies.findById(sender.id));
+        expect(savedSender?.questProgress).toMatchObject([{ questId: "visits", points: { 0: 1 } }]);
+    }
+);
+
+it("waits for a target write before capturing its arrival state", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const scout = await seedScout(sender, target);
+
+    const [inbox] = await behindColonyLock(
+        database.db,
+        target.id,
+        () => [read(sender, "/reports")],
+        async (colonies) => {
+            const stored = (await colonies.findById(target.id))!;
+            await colonies.update({ ...stored, resources: { ...stored.resources, beta: 35 } });
+            now = scout.arrivesAt;
+        }
+    );
+    expect(inbox.json().reports).toMatchObject([
+        { id: scout.id, payload: { resources: { beta: 35 } } },
+    ]);
+});
+
+it("retries a settlement whose lock set gained a scout while it waited", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    let inbox: ReturnType<typeof read> | undefined;
+    let scoutId: string | undefined;
+    try {
+        await transactions.run(async ({ colonies, scouts }) => {
+            await colonies.lockByIds([sender.id, target.id]);
+            inbox = read(target, "/reports");
+            await expectRowLockWaiters(database.db, "colonies", 1);
+
+            const sending = (await colonies.findById(sender.id))!;
+            const defending = (await colonies.findById(target.id))!;
+            const { colony, scout } = startScout(
+                pack,
+                sending,
+                { id: randomUUID(), target: defending, allied: false, scouts: [] },
+                now
+            );
+            await scouts.insert(scout);
+            await colonies.update(colony);
+            scoutId = scout.id;
+            now = scout.arrivesAt;
+        });
+    } finally {
+        await inbox;
+    }
+    expect((await inbox)?.json().reports).toMatchObject([{ id: scoutId, type: "colony.scouted" }]);
+});
+
+it("dispatches, lists only outgoing scouts, and recalls with no refund or reports", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const sent = await send(sender, target.id);
+    expect(sent.statusCode).toBe(201);
+    expect(sent.json()).toMatchObject({
+        id: sender.id,
+        resources: { beta: { amount: 180 } },
+        marches: [],
+    });
+    const [scout] = await outgoing(sender);
+    expect(scout).toEqual({
+        id: expect.any(String),
+        targetColonyId: target.id,
+        startedAt: now.toISOString(),
+        arrivesAt: expect.any(String),
+        returnsAt: expect.any(String),
+        recalledAt: null,
+    });
+    expect(await outgoing(target)).toEqual([]);
+
+    now = addMilliseconds(now, 250);
+    const recallUrl = `/scouts/${scout.id}/recall`;
+    expect((await post(target, recallUrl)).json().error).toBe("NOT_FOUND");
+    expect((await post(sender, recallUrl)).json()).toMatchObject({
+        id: sender.id,
+        resources: { beta: { amount: 180 } },
+    });
+    expect((await post(sender, recallUrl)).json().error).toBe("SCOUT_NOT_RECALLABLE");
+    expect((await send(sender, target.id)).json().error).toBe("SCOUT_LIMIT_REACHED");
+    const returnsAt = addMilliseconds(now, 250);
+    expect(await outgoing(sender)).toEqual([
+        { ...scout, recalledAt: now.toISOString(), returnsAt: returnsAt.toISOString() },
+    ]);
+    now = returnsAt;
+    expect(await outgoing(sender)).toEqual([]);
+    now = new Date(scout.arrivesAt);
+    expect((await read(sender, "/reports")).json().reports).toEqual([]);
+    expect((await read(target, "/reports")).json().reports).toEqual([]);
+});
+
+it("keeps the slot until return and evaluates counter-intel at arrival", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    expect((await send(sender, target.id)).statusCode).toBe(201);
+    const [scout] = await outgoing(sender);
+    now = addMilliseconds(now, 1);
+    expect((await post(target, "/role", { roleId: "watcher" })).statusCode).toBe(200);
+    now = new Date(scout.arrivesAt);
+    expect((await read(sender, "/reports")).json().reports).toMatchObject([
+        { id: scout.id, type: "scout.report", payload: { level: 1 } },
+    ]);
+    expect((await post(sender, `/scouts/${scout.id}/recall`)).json().error).toBe(
+        "SCOUT_NOT_RECALLABLE"
+    );
+    expect((await send(sender, target.id)).json().error).toBe("SCOUT_LIMIT_REACHED");
+    expect(await outgoing(sender)).toEqual([scout]);
+    now = new Date(scout.returnsAt);
+    expect(await outgoing(sender)).toEqual([]);
+    expect((await send(sender, target.id)).statusCode).toBe(201);
+});
+
+it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", async (reason) => {
+    const sender = await player("scout");
+    const target = await player();
+    expect((await send(sender, target.id)).statusCode).toBe(201);
+    const [scout] = await outgoing(sender);
+    now = addMilliseconds(now, 1);
+    if (reason === "allied") {
+        await addToAlliance(sender, target, await createAlliance(sender));
+    } else {
+        expect((await post(target, "/role", { roleId: "shielded" })).statusCode).toBe(200);
+    }
+    now = new Date(scout.arrivesAt);
+    expect((await read(target, "/reports")).json().reports).toMatchObject([
+        { id: scout.id, type: "colony.scouted", payload: { senderColonyId: sender.id } },
+    ]);
+    expect((await read(sender, "/reports")).json().reports).toEqual([
+        {
+            id: scout.id,
+            type: "scout.blocked",
+            at: scout.arrivesAt,
+            read: false,
+            payload: { scoutId: scout.id, targetColonyId: target.id, reason },
+        },
+    ]);
+    const stored = await transactions.run(({ colonies }) => colonies.findById(sender.id));
+    expect(stored?.questProgress).toEqual([]);
+    now = new Date(scout.returnsAt);
+    const rejected = await send(sender, target.id);
+    expect(rejected.statusCode).toBe(409);
+    expect(rejected.json().error).toBe(reason === "allied" ? "ALLIED_TARGET" : "TARGET_SHIELDED");
+});
+
+it("rejects disabled scouting, unknown targets and foreign colonies", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const disabled = await send(target, sender.id);
+    expect(disabled.statusCode).toBe(403);
+    expect(disabled.json().error).toBe("SCOUTING_NOT_ALLOWED");
+    for (const targetId of [sender.id, randomUUID()]) {
+        const rejected = await send(sender, targetId);
+        expect(rejected.statusCode).toBe(400);
+        expect(rejected.json().error).toBe("UNKNOWN_COLONY");
+    }
+    expect((await read({ ...sender, headers: target.headers }, "/scouts")).statusCode).toBe(404);
+    expect((await send({ ...sender, headers: target.headers }, target.id)).statusCode).toBe(404);
+});
+
+it("takes the alliance lock before two dispatches compete for the last slot", async () => {
+    const sender = await player("scout");
+    const first = await player();
+    const second = await player();
+    const allianceId = await createAlliance(sender);
+
+    const responses = await behindAllianceLock(database.db, allianceId, () => [
+        send(sender, first.id),
+        send(sender, second.id),
+    ]);
+    expect(
+        responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+    ).toEqual([201, 409]);
+    expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
+        "SCOUT_LIMIT_REACHED"
+    );
+    expect(await outgoing(sender)).toHaveLength(1);
+    expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
+});
+
+it("ranks an unsaved scout arrival and keeps the row until both sides save", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const window = await openScoutingWindow();
+    expect((await send(sender, target.id)).statusCode).toBe(201);
+    const [scout] = await outgoing(sender);
+    expect(Date.parse(scout.returnsAt)).toBeLessThan(Date.parse(window.endsAt));
+    now = new Date(window.endsAt);
+    const board = await app.inject({
+        url: `/events/${window.id}/leaderboard`,
+        headers: sender.headers,
+    });
+    expect(board.json()).toMatchObject({
+        final: true,
+        entries: expect.arrayContaining([expect.objectContaining({ id: sender.id, points: 1 })]),
+    });
+
+    const kept = await transactions.runAlone(async ({ scouts }) => {
+        await scouts.prune(addMilliseconds(now, -pruneMarginMs));
+        return scouts.findById(scout.id);
+    });
+    expect(kept).not.toBeNull();
+    const pruned = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(pruned.statusCode).toBe(200);
+    expect(pruned.json().scouts).toBeGreaterThanOrEqual(1);
+    expect(await transactions.run(({ scouts }) => scouts.findById(scout.id))).toBeNull();
+    expect((await read(target, "/reports")).json().reports).toMatchObject([
+        { id: scout.id, type: "colony.scouted" },
+    ]);
+});
+
+it("includes event rewards from an earlier unsaved scout in later intel", async () => {
+    const earner = await player("scout");
+    const firstTarget = await player();
+    const observer = await player("scout");
+    const window = await openScoutingWindow();
+    expect((await send(earner, firstTarget.id)).statusCode).toBe(201);
+    const [first] = await outgoing(earner);
+    expect(Date.parse(first.arrivesAt)).toBeLessThan(Date.parse(window.endsAt));
+
+    now = new Date(window.endsAt);
+    expect((await send(observer, earner.id)).statusCode).toBe(201);
+    const [second] = await outgoing(observer);
+    now = new Date(second.arrivesAt);
+    expect((await read(observer, "/reports")).json().reports).toMatchObject([
+        { id: second.id, type: "scout.report", payload: { resources: { beta: 185 } } },
+    ]);
+});

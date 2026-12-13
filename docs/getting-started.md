@@ -139,10 +139,22 @@ See [Reinforcements](content-pack/reinforcements.md). `GET /colonies/:id` lists 
 
 Both routes are owner-only (404 `NOT_FOUND` otherwise). Listing does not require a current alliance or transfer grant. Dispatch follows the [transfer rules and errors](content-pack/transfers.md#dispatch); an unknown receiver also returns 409 `NOT_SAME_ALLIANCE`. `delivered` is after dispatch tax and before any overflow; timestamps are ISO 8601.
 
+### Scouting
+
+| Method | Route                                  | Request and result                                                                            |
+| ------ | -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `POST` | `/colonies/:id/scouts`                 | `{ colonyId }` sends a scout to that colony and returns the sender's colony (201).            |
+| `GET`  | `/colonies/:id/scouts`                 | `{ scouts }`: sent scouts still away, oldest first (ties by id). No incoming scouts or intel. |
+| `POST` | `/colonies/:id/scouts/:scoutId/recall` | Turns an outbound scout home without a refund and returns the sender's colony (200).          |
+
+List entries are `{ id, targetColonyId, startedAt, arrivesAt, returnsAt, recalledAt }` with ISO 8601 timestamps (`recalledAt` is null until recalled). Listing does not require a current scout grant. Intel arrives in the existing inbox as `scout.report` (filtered snapshot with `level`) or `scout.blocked`; the target sees only `colony.scouted`.
+
+All three routes are owner-only (404 `NOT_FOUND` otherwise); recall also returns 404 for a missing or foreign scout. Dispatch errors: 400 `UNKNOWN_COLONY` (including self), 403 `SCOUTING_NOT_ALLOWED`, 409 `ALLIED_TARGET`, `TARGET_SHIELDED`, `SCOUT_LIMIT_REACHED` or `INSUFFICIENT_RESOURCES`. Recall returns 409 `SCOUT_NOT_RECALLABLE` at or after arrival, or after a prior recall. See [Scouting](content-pack/scouting.md).
+
 Send `Authorization: Bearer <token>` on every colony route and on `/map` and `/events`. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.
 
 `POST /colonies/:id/receipts` returns the original credits and `status: "voided"` on a verified replay after a refund. A purchase voided before any grant returns 409 `RECEIPT_VOIDED`.
 
-`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, landed transfers, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements` and `transfers`). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
+`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, landed transfers, returned scouts, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements`, `transfers` and `scouts`). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).

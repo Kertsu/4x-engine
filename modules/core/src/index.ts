@@ -167,6 +167,7 @@ export * from "./scout/scout.js";
 export * from "./scout/scout-commands.js";
 export * from "./scout/scout-errors.js";
 export * from "./scout/scout-landing.js";
+export * from "./scout/scout-repository.js";
 export type { ScoutIntel } from "./scout/scout-intel.js";
 
 export * from "./gather/node.js";

@@ -1,6 +1,7 @@
 import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
 import { attackResultFor, type AttackResult } from "../attack/incoming-attack.js";
 import type { Colony } from "../colony/colony.js";
+import { grantsAt } from "../colony/grants.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
 import type { EventSchedule } from "../event/event-schedule.js";
@@ -16,6 +17,9 @@ import {
     type RallyReplays,
 } from "../rally/rally.js";
 import type { Reinforcement, ReinforcementDefence } from "../reinforcement/reinforcement.js";
+import { scoutResultAtArrival, type ScoutResult } from "../scout/scout-landing.js";
+import type { ScoutRepository } from "../scout/scout-repository.js";
+import type { Scout } from "../scout/scout.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
 import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
@@ -33,6 +37,7 @@ export type SettleSources = {
     attackResult(attackId: string): Promise<AttackResult | null>;
     /** Shipments involving the colony with arrival in (`after`, `upTo`], without reading its counterpart. */
     transferArrivals(colonyId: string, after: Date, upTo: Date): Promise<Transfer[]>;
+    scouts: Pick<ScoutRepository, "arrivals" | "result">;
     /** Every alliance stint, past or current, of the given colonies. */
     memberships(colonyIds: string[]): Promise<Membership[]>;
     /** Every recurring event schedule, so facts can score in their windows. */
@@ -74,12 +79,25 @@ export type AttackScope = "all" | "returns";
  * and other colonies' points for its alliances since its last settle, whose claim periods may end
  * by `now`.
  */
-export async function settleWith(
+export function settleWith(
     pack: ContentPack,
     sources: SettleSources,
     colony: Colony,
     now: Date,
     scope: AttackScope = "all"
+): Promise<Colony> {
+    return replay(pack, sources, colony, now, scope, { resolved: new Map() });
+}
+
+type ScoutReplay = { resolved: Map<string, ScoutResult>; before?: Date };
+
+async function replay(
+    pack: ContentPack,
+    sources: SettleSources,
+    colony: Colony,
+    now: Date,
+    scope: AttackScope,
+    scoutReplay: ScoutReplay
 ): Promise<Colony> {
     const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
     const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
@@ -140,17 +158,73 @@ export async function settleWith(
             ? await sources.transferArrivals(colony.id, colony.resourcesAt, now)
             : [];
 
-    return settle(pack, colony, now, {
+    const scoutRows =
+        colony.resourcesAt < now
+            ? await sources.scouts.arrivals(colony.id, colony.resourcesAt, now)
+            : [];
+    const scoutLandings = [];
+    const scoutResults = new Map<string, ScoutResult>();
+    for (const { scout, result } of scoutRows) {
+        if (scoutReplay.before && scout.arrivesAt >= scoutReplay.before) {
+            continue;
+        }
+        const resolved =
+            result ?? (await resolveScout(pack, sources, colony, scout, scoutReplay.resolved));
+        if (!result) {
+            scoutResults.set(scout.id, resolved);
+        }
+        scoutLandings.push({ scout, result: resolved });
+    }
+
+    const settled = settle(pack, colony, now, {
         spawnArrivals,
         rallies,
         attackResults,
         reinforcementDefences,
         transfers,
+        scoutLandings,
         nodeArrivals,
         allied,
         schedules,
         alliancePoints,
     });
+    return scoutResults.size > 0 ? { ...settled, scoutResults } : settled;
+}
+
+/** Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel. */
+async function resolveScout(
+    pack: ContentPack,
+    sources: SettleSources,
+    colony: Colony,
+    scout: Scout,
+    resolved: Map<string, ScoutResult>
+): Promise<ScoutResult> {
+    const cached = resolved.get(scout.id);
+    if (cached) {
+        return cached;
+    }
+
+    const { senderColonyId, targetColonyId, arrivesAt } = scout;
+    const isSender = colony.id === senderColonyId;
+    const other = await sources.colony(isSender ? targetColonyId : senderColonyId);
+    const saved = await sources.scouts.result(scout.id);
+    if (saved) {
+        return saved;
+    }
+    if (!other || other.resourcesAt >= arrivesAt) {
+        throw new Error(`Scout ${scout.id} has no replayable colony or saved result`);
+    }
+
+    const arrival = { resolved, before: arrivesAt };
+    const local = await replay(pack, sources, colony, arrivesAt, "returns", arrival);
+    const remote = await replay(pack, sources, other, arrivesAt, "returns", arrival);
+    const [sender, target] = isSender ? [local, remote] : [remote, local];
+    const result = scoutResultAtArrival(pack, target, scout, {
+        allied: alliedBy([...sender.memberships, ...target.memberships]),
+        senderScoutDetail: grantsAt(pack, sender, arrivesAt).scoutDetail,
+    });
+    resolved.set(scout.id, result);
+    return result;
 }
 
 /** Loads the history for rallies in the spawn timeline and any other rallies being settled. */

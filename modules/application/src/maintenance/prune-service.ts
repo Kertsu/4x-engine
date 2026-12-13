@@ -23,6 +23,7 @@ export type PruneCounts = {
     colonyAttacks: number;
     reinforcements: number;
     transfers: number;
+    scouts: number;
     /** Alliance stints older than every retained replay and cooldown. */
     memberships: number;
     roleStints: number;
@@ -69,6 +70,9 @@ export class PruneService {
         const transfers = await this.unitOfWork.runAlone((repositories) =>
             repositories.transfers.prune(horizon)
         );
+        const scouts = await this.unitOfWork.runAlone((repositories) =>
+            repositories.scouts.prune(horizon)
+        );
         const questProgress = await this.unitOfWork.runAlone((repositories) =>
             repositories.colonies.pruneQuestProgress(horizon)
         );
@@ -80,6 +84,7 @@ export class PruneService {
             colonyAttacks,
             reinforcements,
             transfers,
+            scouts,
             memberships,
             roleStints,
             questProgress,
@@ -157,6 +162,7 @@ export class PruneService {
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
+                earliestUnsettledScout: await repositories.scouts.earliestUnsettled(),
             });
 
             return repositories.alliances.pruneMemberships(before);
