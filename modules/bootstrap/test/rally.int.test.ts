@@ -142,8 +142,8 @@ const reports = async (owner: Player) =>
     ).json().reports;
 const identity = async (owner: Player) => {
     const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
-    const { name, avatar } = response.json();
-    return { name, avatar };
+    const { name, avatar, allianceTag } = response.json();
+    return { name, avatar, allianceTag };
 };
 const mapSpawn = async (owner: Player, spawnId: string) =>
     (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))

@@ -38,7 +38,7 @@ export async function settleColony(
     now: Date
 ): Promise<Colony> {
     const settled = await settleWith(pack, settleSourcesOf(repositories), colony, now);
-    return snapshotReportProfiles(pack, repositories.colonies, settled);
+    return snapshotReportProfiles(pack, repositories, settled);
 }
 
 /**

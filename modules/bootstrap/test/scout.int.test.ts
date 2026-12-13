@@ -126,8 +126,8 @@ const read = (owner: Player, suffix: string) =>
     app.inject({ url: `${owner.url}${suffix}`, headers: owner.headers });
 
 async function identity(owner: Player) {
-    const { name, avatar } = (await read(owner, "/profile")).json();
-    return { name, avatar };
+    const { name, avatar, allianceTag } = (await read(owner, "/profile")).json();
+    return { name, avatar, allianceTag };
 }
 
 const post = (owner: Player, suffix: string, payload?: object) =>
