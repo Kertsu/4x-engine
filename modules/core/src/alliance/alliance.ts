@@ -458,6 +458,31 @@ export function requireSameGroup(alliance: Alliance, groupId: string | null): vo
     }
 }
 
+/** What a change of an alliance's identity asks for; a field left out stays as it is. */
+export type AllianceIdentityChanges = { name?: string };
+
+/**
+ * The leader, or a member whose rank has `editIdentity`, renames the alliance. A name equal to
+ * the current one after trimming changes nothing and returns `alliance` itself; a case-only
+ * change counts.
+ *
+ * Throws `NOT_PERMITTED` for anyone else, and what allianceName throws.
+ */
+export function changeAllianceIdentity(
+    pack: ContentPack,
+    alliance: Alliance,
+    byColonyId: string,
+    changes: AllianceIdentityChanges
+): Alliance {
+    requirePermission(pack, alliance, byColonyId, "editIdentity");
+    const name = changes.name === undefined ? alliance.name : allianceName(pack, changes.name);
+    if (name === alliance.name) {
+        return alliance;
+    }
+
+    return { ...alliance, name };
+}
+
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */
 export function requireLeader(alliance: Alliance, colonyId: string): void {
     if (alliance.leaderColonyId !== colonyId) {

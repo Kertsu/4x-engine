@@ -20,6 +20,8 @@ const TransferLeadershipRequest = z.object({ colonyId: z.uuid() });
 
 const SetDescriptionRequest = z.object({ description: z.string() });
 
+const ChangeIdentityRequest = z.strictObject({ name: NameSchema.optional() });
+
 const ListRewardsRequest = z.object({
     after: z
         .string()
@@ -132,6 +134,14 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         const accountId = await callers.accountIdOf(request);
 
         return alliances.setDescription(accountId, colonyId, description);
+    });
+
+    app.patch("/colonies/:colonyId/alliance/identity", async (request) => {
+        const { colonyId } = ColonyParams.parse(request.params);
+        const changes = ChangeIdentityRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.changeIdentity(accountId, colonyId, changes);
     });
 
     app.post("/colonies/:colonyId/alliance/disband", async (request) => {

@@ -21,7 +21,9 @@ let app: FastifyInstance;
 const files = {
     resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
     buildings: [],
-    colony: {},
+    colony: {
+        allianceRanks: [{ id: "member" }, { id: "editor", permissions: ["editIdentity"] }],
+    },
     profile: { avatars: [{ id: "basic", default: true }], bannedNamePatterns: ["forbidden"] },
 };
 
@@ -81,6 +83,7 @@ async function foundPlayer(api = app) {
         headers,
         get: (path = "") => request("GET", path),
         post: (path: string, payload?: object) => request("POST", path, payload),
+        editIdentity: (payload: object) => request("PATCH", "/identity", payload),
     };
 }
 
@@ -243,4 +246,39 @@ it("moderates alliance names with the profile's banned patterns", async () => {
         expect(refused.statusCode).toBe(400);
         expect(refused.json().error).toBe(error);
     }
+});
+
+it("lets the leader or an editIdentity rank rename, freeing the old name at once", async () => {
+    const leader = await foundPlayer();
+    const member = await foundPlayer();
+    const rival = await foundPlayer();
+    const { id: allianceId, name: oldName } = await found(leader);
+    const { name: rivalName } = await found(rival);
+    await member.post("/request", { allianceId });
+    now = addSeconds(now, 1);
+    await leader.post("/approve", { colonyId: member.id });
+
+    const newName = allianceName("Ravens");
+    const renamed = await leader.editIdentity({ name: ` ${newName} ` });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json()).toMatchObject({ id: allianceId, name: newName });
+    // The old name is free at once.
+    expect((await found(await foundPlayer(), { name: oldName })).name).toBe(oldName);
+
+    const denied = await member.editIdentity({ name: allianceName("Mine") });
+    expect(denied.statusCode).toBe(409);
+    expect(denied.json().error).toBe("NOT_PERMITTED");
+    await leader.post("/rank", { colonyId: member.id, rankId: "editor" });
+    expect((await member.editIdentity({ name: newName.toUpperCase() })).json().name).toBe(
+        newName.toUpperCase()
+    );
+    const clash = await member.editIdentity({ name: rivalName.toLowerCase() });
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json().error).toBe("NAME_TAKEN");
+    expect((await leader.editIdentity({ name: "forbidden" })).json().error).toBe(
+        "NAME_NOT_ALLOWED"
+    );
+    expect(
+        (await app.inject({ url: `/alliances/${allianceId}`, headers: rival.headers })).json().name
+    ).toBe(newName.toUpperCase());
 });
