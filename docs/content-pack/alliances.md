@@ -16,6 +16,23 @@ An alliance belongs to the [group](groups.md) its founder is in when founding it
 
 An alliance's name is trimmed and must not be blank (`INVALID_NAME`, 400) or match the [profile](profiles.md) `bannedNamePatterns` (`NAME_NOT_ALLOWED`, 400). Names are unique within a [group](#groups), compared case-insensitively on the trimmed text, with ungrouped alliances sharing one namespace (`NAME_TAKEN`, 409). This holds in every pack. The leader, or a member whose rank has `editIdentity`, renames the alliance (`NOT_PERMITTED`, 409, for anyone else). A name equal to the current one after trimming changes nothing; a case-only change counts. A rename or a disband frees the old name at once. Renames are free and have no cooldown.
 
+## Tags
+
+A pack opts in to alliance tags, a short code such as `[ABC]` shown with member names, in `colony.json`:
+
+```json
+{
+    "allianceTag": {
+        "minLength": 2,
+        "maxLength": 4,
+        "changeCooldownSeconds": 86400,
+        "changeCost": { "resources": { "gems": 50 }, "items": { "rename-token": 1 } }
+    }
+}
+```
+
+`minLength` and `maxLength` count code points; `changeCooldownSeconds` and `changeCost` are optional. The pack is rejected at load for a value that isn't a positive whole number, a `minLength` above `maxLength`, an unknown key, or an unknown resource or item. A tag holds Unicode letters and decimal digits only, keeps its case, and must not match the [profile](profiles.md) `bannedNamePatterns` (`INVALID_TAG` and `TAG_NOT_ALLOWED`, 400). Without `allianceTag`, alliances have no tag and asking for one is `INVALID_TAG`.
+
 ## Ranks and titles
 
 `colony.json` may list `allianceRanks`, lowest first, each `{ id, cap?, permissions?, reward? }`: `cap` is the most members one alliance may have at that rank (no cap if unset), and `permissions` picks from `approveRequests` (approve and reject join requests), `kick` (remove members of a lower rank), `postAnnouncements` (publish to the alliance feed) and `editIdentity` (rename the alliance, see [Identity](#identity)). It may also list `allianceTitles`, each `{ id, seats, minRank?, reward? }`: a seat, such as an officer post, that the leader gives to at most `seats` members ranked at least `minRank`. The leader is one seat above every rank and can do everything. A new member, and one who rejoins, starts at the lowest rank with no title (`RANK_FULL`, 409, when that rank is at its cap, and the request stays). Only the leader moves another member to a rank (`RANK_FULL` at the cap, `UNKNOWN_RANK`, 400) or gives or takes a title (`RANK_TOO_LOW` below its `minRank`, `TITLE_FULL` when its seats are taken, 409; `UNKNOWN_TITLE`, 400). A member demoted below its title's `minRank` loses the title. Leaving frees the member's rank and title. The member who takes over as leader leaves its rank and title. Rank and title stints are independent of membership history and never affect who was allied when. The engine knows no rank or title names; the client names them. The pack is rejected at load for duplicate rank or title ids, a cap or seat count that isn't a positive whole number, an unknown or repeated permission, or a `minRank` that isn't a rank. With no ranks, the alliance works as described above: the leader can do everything, and other members can do none of it.

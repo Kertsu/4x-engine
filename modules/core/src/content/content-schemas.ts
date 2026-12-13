@@ -258,6 +258,28 @@ export const ColonySettingsSchema = z.object({
             maxHelpers: z.number().int().positive(),
         })
         .optional(),
+    /**
+     * Alliance tags: a short code shown with member names. Set, every alliance needs one; unset,
+     * the game has none. Changing the tag or name waits `changeCooldownSeconds` (none if unset)
+     * and costs the acting colony `changeCost`.
+     */
+    allianceTag: z
+        .strictObject({
+            minLength: z.number().int().positive(),
+            maxLength: z.number().int().positive(),
+            changeCooldownSeconds: z.number().int().positive().optional(),
+            changeCost: z
+                .strictObject({
+                    resources: z.record(id, z.number().int().positive()).default({}),
+                    items: itemCost,
+                })
+                .prefault({}),
+        })
+        .refine((tag) => tag.minLength <= tag.maxLength, {
+            path: ["maxLength"],
+            message: "must be at least minLength",
+        })
+        .optional(),
 });
 
 export const BuildingDefSchema = z.object({

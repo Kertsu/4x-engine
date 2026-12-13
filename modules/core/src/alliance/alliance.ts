@@ -181,6 +181,43 @@ export function allianceName(pack: ContentPack, name: string): string {
     return trimmed;
 }
 
+/** What a tag may contain: Unicode letters and decimal digits. */
+const TAG_CHARACTERS = /^[\p{L}\p{Nd}]+$/u;
+
+/**
+ * The tag `tag` asks for, as given: the pack's `allianceTag` rules apply, case is kept, and
+ * length counts code points. Tags are unique per group, compared case-insensitively; the store
+ * enforces that. Without `allianceTag` in the pack, alliances have no tag (null).
+ *
+ * Throws `INVALID_TAG` for a missing tag when the pack has tags, a tag when it has none, other
+ * characters or a length outside the limits, and `TAG_NOT_ALLOWED` for one the pack's
+ * `bannedNamePatterns` match.
+ */
+export function allianceTag(pack: ContentPack, tag: string | undefined): string | null {
+    const rules = pack.colony.allianceTag;
+    if (!rules) {
+        if (tag !== undefined) {
+            throw AllianceErrors.INVALID_TAG("this game has no alliance tags");
+        }
+        return null;
+    }
+    if (tag === undefined) {
+        throw AllianceErrors.INVALID_TAG("a tag is required");
+    }
+
+    const length = Array.from(tag).length;
+    if (length < rules.minLength || length > rules.maxLength || !TAG_CHARACTERS.test(tag)) {
+        throw AllianceErrors.INVALID_TAG(
+            `${rules.minLength} to ${rules.maxLength} letters or digits`
+        );
+    }
+    if (!isProfileTextAllowed(pack.profile, tag)) {
+        throw AllianceErrors.TAG_NOT_ALLOWED();
+    }
+
+    return tag;
+}
+
 /**
  * A new alliance with its founder as the only member and leader, in the founder's group (null
  * when the founder is in none).

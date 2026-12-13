@@ -13,6 +13,8 @@ export const AllianceErrors = defineErrors({
     NAME_TAKEN: "conflict",
     INVALID_NAME: "invalid",
     NAME_NOT_ALLOWED: "invalid",
+    INVALID_TAG: "invalid",
+    TAG_NOT_ALLOWED: "invalid",
     UNKNOWN_ALLIANCE: "not_found",
     UNKNOWN_MEMBER: "invalid",
     UNKNOWN_REQUEST: "not_found",
