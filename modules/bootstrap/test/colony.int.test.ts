@@ -7,6 +7,8 @@ import type {
     AllianceAnnouncementView,
     AllianceRewardsView,
     AllianceView,
+    ColonyView,
+    MarchView,
 } from "@4x-engine/application";
 import {
     claimQuestStep,
@@ -174,6 +176,12 @@ async function join(
 }
 /** Moves the clock to `iso`, or leaves it if that is already past. */
 const advanceTo = (iso: string) => clock.advance(Math.max(0, (Date.parse(iso) - clock.t) / 1000));
+type MarchArrival = Pick<MarchView, "id" | "arrivesAt">;
+function compareMarchArrivals(left: MarchArrival, right: MarchArrival): number {
+    return (
+        Date.parse(left.arrivesAt) - Date.parse(right.arrivesAt) || (left.id < right.id ? -1 : 1)
+    );
+}
 /** Waits out any depletion left by an earlier test. */
 async function untilSpawn1Up(headers: object) {
     const s = await spawn1(headers);
@@ -608,12 +616,11 @@ describe("colony flow against Postgres", () => {
         const a = await armedColony();
         const b = await armedColony();
         await untilSpawn1Up(a.headers);
-        const ma = (await a.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
-        const mb = (await b.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json().marches[0];
-        // Arrival order decides, ties broken by march id.
-        const aFirst =
-            Date.parse(ma.arrivesAt) < Date.parse(mb.arrivesAt) ||
-            (ma.arrivesAt === mb.arrivesAt && ma.id < mb.id);
+        const ma = (await a.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json<ColonyView>()
+            .marches[0];
+        const mb = (await b.march({ spawnId: "spawn-1", army: { "unit-a": 3 } })).json<ColonyView>()
+            .marches[0];
+        const aFirst = compareMarchArrivals(ma, mb) < 0;
         const [first, second] = aFirst ? [a, b] : [b, a];
         const [mSecond] = aFirst ? [mb] : [ma];
 
@@ -811,21 +818,23 @@ describe("colony flow against Postgres", () => {
         const refused = await one.march({ colonyId: two.id, army: { "unit-a": 1 } });
         expect(refused.statusCode).toBe(409);
         expect(refused.json().error).toBe("ALLIED_TARGET");
-        /** Both send 3 units to node-1 now; the march that arrives second, and its colony. */
+        /** Both send 3 units to node-1 now; returns the ordered colonies and the second march. */
         const race = async () => {
             // Wait out anything an earlier march left on the node.
             clock.advance(3600);
-            const a = (await one.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
-            const b = (await two.march({ nodeId: "node-1", army: { "unit-a": 3 } })).json();
-            const [ma, mb] = [a.marches.at(-1), b.marches.at(-1)];
+            const oneSent = (
+                await one.march({ nodeId: "node-1", army: { "unit-a": 3 } })
+            ).json<ColonyView>();
+            const twoSent = (
+                await two.march({ nodeId: "node-1", army: { "unit-a": 3 } })
+            ).json<ColonyView>();
+            const [first, second] = [
+                { colony: one, march: oneSent.marches.at(-1)! },
+                { colony: two, march: twoSent.marches.at(-1)! },
+            ].toSorted((left, right) => compareMarchArrivals(left.march, right.march));
             // 3 units gather for 300 s, longer than any trip on the map, so the first is there.
-            const later = Date.parse(mb.arrivesAt) > Date.parse(ma.arrivesAt) ? 1 : 0;
-            advanceTo([ma, mb][later].arrivesAt);
-            return {
-                first: [one, two][1 - later],
-                second: [one, two][later],
-                march: [ma, mb][later],
-            };
+            advanceTo(second.march.arrivesAt);
+            return { first: first.colony, second: second.colony, march: second.march };
         };
 
         const allied = await race();
