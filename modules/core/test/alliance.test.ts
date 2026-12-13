@@ -400,7 +400,7 @@ describe("alliance ranks", () => {
     it("lets the leader or an editIdentity rank rename, case-only changes included", () => {
         const editor = promote(four, "b", "r4");
         const rename = (alliance: Alliance, byColonyId: string, name: string) =>
-            changeAllianceIdentity(ranked, alliance, byColonyId, { name });
+            changeAllianceIdentity(ranked, alliance, byColonyId, { name }, t0);
 
         expect(rename(four, "a", "  Wolves ").name).toBe("Wolves");
         expect(rename(editor, "b", "x").name).toBe("x");
@@ -411,6 +411,6 @@ describe("alliance ranks", () => {
         // Unchanged is a no-op, but still needs the permission.
         expect(rename(four, "a", " X ")).toBe(four);
         expect(() => rename(four, "c", "X")).toThrow(denied);
-        expect(changeAllianceIdentity(ranked, four, "a", {})).toBe(four);
+        expect(changeAllianceIdentity(ranked, four, "a", {}, t0)).toBe(four);
     });
 });

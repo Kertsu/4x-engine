@@ -4,7 +4,9 @@ import {
     AllianceErrors,
     approveRequest,
     changeAllianceIdentity,
+    chargeIdentityChange,
     createAlliance,
+    fileTagChangedReport,
     kickMember,
     leaveAlliance,
     recallReinforcement,
@@ -24,7 +26,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyColonyIds } from "../rally/rally-locks.js";
 import {
@@ -352,19 +354,60 @@ export class AllianceService {
 
     /**
      * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
-     * values are a no-op.
+     * values are a no-op. A change starts the pack's cooldown and the colony pays its cost, once
+     * for both fields; a tag change also scores `alliance.tagChanged` for the colony and files a
+     * report to every member. Locks the alliance, then the colony and, for a tag change, every
+     * member, in ascending id order.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `INVALID_NAME`, `NAME_NOT_ALLOWED`, `INVALID_TAG`,
-     * `TAG_NOT_ALLOWED`, `NAME_TAKEN` and `TAG_TAKEN`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `IDENTITY_COOLDOWN`, `INVALID_NAME`,
+     * `NAME_NOT_ALLOWED`, `INVALID_TAG`, `TAG_NOT_ALLOWED`, `NAME_TAKEN`, `TAG_TAKEN`,
+     * `INSUFFICIENT_RESOURCES` and `INSUFFICIENT_ITEMS`.
      */
     changeIdentity(
         accountId: string,
         colonyId: string,
         changes: AllianceIdentityChanges
     ): Promise<AllianceView> {
-        return this.changeAlliance(accountId, colonyId, (alliance, ownedId) =>
-            changeAllianceIdentity(this.pack, alliance, ownedId, changes)
-        );
+        return this.unitOfWork.run(async (repositories) => {
+            const { alliances, colonies } = repositories;
+            const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const retagged = changes.tag !== undefined && changes.tag !== alliance.tag;
+            const memberIds = alliance.members.map((member) => member.colonyId);
+            await colonies.lockByIds(retagged ? memberIds : [ownedId]);
+
+            const now = this.clock.now();
+            const changed = changeAllianceIdentity(this.pack, alliance, ownedId, changes, now);
+            if (changed === alliance) {
+                return this.allianceView(repositories, alliance);
+            }
+            await alliances.update(changed, now);
+
+            const reportId = randomUUID();
+            for (const memberId of retagged ? memberIds : [ownedId]) {
+                let colony = await settleColony(
+                    this.pack,
+                    repositories,
+                    (await colonies.findById(memberId))!,
+                    now
+                );
+                if (memberId === ownedId) {
+                    colony = chargeIdentityChange(this.pack, colony, alliance, changed, now);
+                }
+                if (retagged) {
+                    colony = fileTagChangedReport(colony, {
+                        reportId,
+                        alliance: changed,
+                        oldTag: alliance.tag,
+                        byColonyId: ownedId,
+                        at: now,
+                    });
+                }
+                await colonies.update(colony);
+            }
+
+            return this.allianceView(repositories, changed);
+        });
     }
 
     /**

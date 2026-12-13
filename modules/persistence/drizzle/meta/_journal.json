@@ -358,6 +358,13 @@
       "when": 1797156470894,
       "tag": "20261213100750_add_alliance_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797156639988,
+      "tag": "20261213101039_add_alliance_identity_changes",
+      "breakpoints": true
     }
   ]
 }

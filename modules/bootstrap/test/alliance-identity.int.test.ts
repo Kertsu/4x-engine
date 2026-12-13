@@ -20,6 +20,9 @@ let app: FastifyInstance;
 /** The same game with alliance tags. */
 let tagged: FastifyInstance;
 
+const CHANGE_COOLDOWN_SECONDS = 60;
+const CHANGE_COST = 5;
+
 const files = {
     resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
     buildings: [],
@@ -30,7 +33,7 @@ const files = {
 };
 
 /** Builds an app on the shared database from the base pack with `overrides` applied. */
-async function appWith(overrides: Partial<Record<keyof typeof files, unknown>> = {}) {
+async function appWith(overrides: Partial<Record<keyof typeof files | "quests", unknown>> = {}) {
     const directory = await mkdtemp(join(tmpdir(), "4x-alliance-identity-"));
     try {
         await Promise.all(
@@ -56,7 +59,30 @@ beforeAll(async () => {
     await runMigrations(database.db);
     app = await appWith();
     tagged = await appWith({
-        colony: { ...files.colony, allianceTag: { minLength: 2, maxLength: 4 } },
+        colony: {
+            ...files.colony,
+            allianceTag: {
+                minLength: 2,
+                maxLength: 4,
+                changeCooldownSeconds: CHANGE_COOLDOWN_SECONDS,
+                changeCost: { resources: { supply: CHANGE_COST } },
+            },
+        },
+        quests: {
+            quests: [
+                {
+                    id: "retag",
+                    reset: "none",
+                    steps: [
+                        {
+                            count: { on: "alliance.tagChanged", points: 1 },
+                            target: 5,
+                            reward: { resources: { supply: 1 } },
+                        },
+                    ],
+                },
+            ],
+        },
     });
 }, 120_000);
 
@@ -218,6 +244,7 @@ it("reads membership after waiting for the colony's row, so a founding just befo
                 name: allianceName("Racer"),
                 groupId: null,
                 tag: null,
+                identityChangedAt: null,
                 description: "",
                 leaderColonyId: founder.id,
                 members: [{ colonyId: founder.id, joinedAt: now, rankId: null, titleId: null }],
@@ -342,7 +369,9 @@ it("lets the leader or an editIdentity rank change the tag, case-only changes in
     const changed = await leader.editIdentity({ tag: "wolf" });
     expect(changed.json()).toMatchObject({ id: allianceId, tag: "wolf" });
     await leader.post("/rank", { colonyId: member.id, rankId: "editor" });
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
     expect((await member.editIdentity({ tag: "WOLF" })).json().tag).toBe("WOLF");
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
     expect((await member.editIdentity({ tag: rivalTag!.toLowerCase() })).json().error).toBe(
         "TAG_TAKEN"
     );
@@ -350,4 +379,67 @@ it("lets the leader or an editIdentity rank change the tag, case-only changes in
     expect(
         (await app.inject({ url: `/alliances/${allianceId}`, headers: leader.headers })).json().tag
     ).toBe("WOLF");
+});
+
+it("charges the acting colony once per change, waits out the cooldown and tells every member", async () => {
+    const leader = await foundPlayer(tagged);
+    const member = await foundPlayer(tagged);
+    const { id: allianceId, tag: oldTag } = await found(leader, { tag: nextTag() });
+    await member.post("/request", { allianceId });
+    now = addSeconds(now, 1);
+    await leader.post("/approve", { colonyId: member.id });
+    const colony = (player: Player, path = "") =>
+        tagged.inject({ url: `/colonies/${player.id}${path}`, headers: player.headers });
+    const supply = async (player: Player) => (await colony(player)).json().resources.supply.amount;
+    const tagReports = async (player: Player) =>
+        (await colony(player, "/reports"))
+            .json<{ reports: { type: string }[] }>()
+            .reports.filter((report) => report.type === "alliance.tagChanged");
+    const retagScore = async (player: Player) =>
+        (await colony(player, "/quests")).json().quests[0].steps[0].points;
+
+    const newTag = nextTag();
+    const both = await leader.editIdentity({ name: allianceName("Both"), tag: newTag });
+    expect(both.statusCode).toBe(200);
+    expect(await supply(leader)).toBe(20 - CHANGE_COST);
+    expect(await supply(member)).toBe(20);
+    expect(await retagScore(leader)).toBe(1);
+    for (const player of [leader, member]) {
+        expect(await tagReports(player)).toEqual([
+            {
+                id: expect.any(String),
+                type: "alliance.tagChanged",
+                at: now.toISOString(),
+                read: false,
+                payload: { allianceId, oldTag, newTag, byColonyId: leader.id },
+            },
+        ]);
+    }
+
+    // Unchanged values are free and need no wait; a real change waits out the cooldown.
+    expect((await leader.editIdentity({ tag: newTag })).statusCode).toBe(200);
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS - 1);
+    const early = await leader.editIdentity({ name: allianceName("Early") });
+    expect(early.statusCode).toBe(409);
+    expect(early.json().error).toBe("IDENTITY_COOLDOWN");
+    now = addSeconds(now, 1);
+    expect((await leader.editIdentity({ name: allianceName("Later") })).statusCode).toBe(200);
+    expect(await supply(leader)).toBe(20 - 2 * CHANGE_COST);
+    expect(await tagReports(member)).toHaveLength(1);
+    expect(await retagScore(leader)).toBe(1);
+
+    // A colony that can't pay changes nothing.
+    let lastTag = newTag;
+    for (const spent of [3, 4]) {
+        now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
+        lastTag = nextTag();
+        expect((await leader.editIdentity({ tag: lastTag })).statusCode).toBe(200);
+        expect(await supply(leader)).toBe(20 - spent * CHANGE_COST);
+    }
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
+    const broke = await leader.editIdentity({ tag: nextTag() });
+    expect(broke.json().error).toBe("INSUFFICIENT_RESOURCES");
+    expect((await leader.get()).json().alliance.tag).toBe(lastTag);
+    expect(await tagReports(member)).toHaveLength(3);
+    expect(await retagScore(leader)).toBe(3);
 });

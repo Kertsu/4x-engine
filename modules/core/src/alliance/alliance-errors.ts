@@ -16,6 +16,7 @@ export const AllianceErrors = defineErrors({
     INVALID_TAG: "invalid",
     TAG_NOT_ALLOWED: "invalid",
     TAG_TAKEN: "conflict",
+    IDENTITY_COOLDOWN: "conflict",
     UNKNOWN_ALLIANCE: "not_found",
     UNKNOWN_MEMBER: "invalid",
     UNKNOWN_REQUEST: "not_found",
