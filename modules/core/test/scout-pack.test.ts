@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { foundColony, grantsAt, parseContentPack, roleEffectPercent } from "../src/index.js";
+import { colonyEffectPercent, foundColony, grantsAt, parseContentPack } from "../src/index.js";
 
 const files = {
     resources: [
@@ -89,7 +89,7 @@ it("accepts scout speed effects down to -100 percent and adds them by type", () 
             },
         ],
     });
-    expect(roleEffectPercent(pack, { role: "lookout" }, "scoutSpeed")).toBe(-80);
+    expect(colonyEffectPercent(pack, { role: "lookout", vipPoints: 0 }, "scoutSpeed")).toBe(-80);
     expect(() =>
         parseContentPack({
             ...files,

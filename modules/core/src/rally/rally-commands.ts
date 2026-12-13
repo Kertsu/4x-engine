@@ -2,6 +2,7 @@ import { AllianceErrors } from "../alliance/alliance-errors.js";
 import type { Membership } from "../alliance/alliance.js";
 import type { RallyColonyAttack } from "../attack/incoming-attack.js";
 import { getMarch, type Colony } from "../colony/colony.js";
+import { colonyEffectPercent } from "../colony/effects.js";
 import { grantsAt } from "../colony/grants.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
@@ -15,7 +16,6 @@ import {
     spawnDestination,
 } from "../march/march-commands.js";
 import { MarchErrors, type March } from "../march/march.js";
-import { roleLoadPercent } from "../role/role.js";
 import { total } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
 import { RallyErrors } from "./rally-errors.js";
@@ -268,7 +268,7 @@ function deploymentOf(
         origin,
         army: march.army,
         modifiers: march.modifiers,
-        loadPercent: roleLoadPercent(pack, colony),
+        loadPercent: colonyEffectPercent(pack, colony, "load"),
         startedAt: march.startedAt,
         reachesLeaderAt,
         recalledAt: null,

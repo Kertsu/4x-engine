@@ -302,6 +302,13 @@
       "when": 1797106221129,
       "tag": "20261212201021_add_scouts",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797145090423,
+      "tag": "20261213065810_add_colony_vip",
+      "breakpoints": true
     }
   ]
 }

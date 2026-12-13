@@ -1,7 +1,8 @@
 import type { ContentPack, GrantSource, Grants } from "../content/content-pack.js";
 import { perkGrants } from "../item/perk.js";
 import { currentResearchLevels } from "../research/research.js";
-import { roleOf, type HasRole } from "../role/role.js";
+import { roleOf } from "../role/role.js";
+import { vipStatus } from "../vip/vip.js";
 import type { Colony } from "./colony.js";
 import { currentBuildingLevels } from "./economy.js";
 
@@ -51,18 +52,18 @@ export function sumGrants(sources: GrantSource[]): Grants {
 }
 
 /**
- * What the colony's settings, current building levels and finished research grant, summed. Like
- * `storage`, a building or research counts only its current level's grants. `extra` takes any
- * other source (a perk, an item) that the caller has found active; the engine just adds it.
+ * Permanent grants from colony settings, building and research levels, role and VIP, summed.
+ * Only the current level of each source counts. `extra` takes caller-supplied active grants.
  */
 export function grantsFor(
     pack: ContentPack,
-    colony: Pick<Colony, "buildings" | "research"> & HasRole,
+    colony: Pick<Colony, "buildings" | "research" | "role" | "vipPoints">,
     extra: GrantSource[] = []
 ): Grants {
     return sumGrants([
         pack.colony.grants,
         roleOf(pack, colony)?.grants ?? {},
+        vipStatus(pack, colony).current?.grants ?? {},
         ...currentBuildingLevels(pack, colony.buildings).map((level) => level.grants),
         ...currentResearchLevels(pack, colony.research).map((level) => level.grants),
         ...extra,

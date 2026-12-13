@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     carryCapacity,
     chooseRole,
-    roleLoadPercent,
+    colonyEffectPercent,
     DomainError,
     foundColony,
     grantsFor,
@@ -83,9 +83,11 @@ describe("load", () => {
         // unit-a carries 100, unit-b 20.
         expect(carryCapacity(pack, { "unit-a": 2, "unit-b": 1 })).toBe(220);
         const raider = chooseRole(pack, fresh(), "role-a", t0);
-        expect(roleLoadPercent(pack, raider)).toBe(150);
-        expect(roleLoadPercent(pack, fresh())).toBe(0);
-        expect(carryCapacity(pack, { "unit-a": 2 }, roleLoadPercent(pack, raider))).toBe(500);
+        expect(colonyEffectPercent(pack, raider, "load")).toBe(150);
+        expect(colonyEffectPercent(pack, fresh(), "load")).toBe(0);
+        expect(
+            carryCapacity(pack, { "unit-a": 2 }, colonyEffectPercent(pack, raider, "load"))
+        ).toBe(500);
     });
 
     it("defaults load to 0 and rejects unknown role effects", () => {

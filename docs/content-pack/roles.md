@@ -9,7 +9,7 @@
 }
 ```
 
-`effects` (optional) holds role effects from a fixed set the engine understands; an unknown `type` fails validation:
+`effects` (optional) holds effects from a fixed set shared by roles and [VIP](vip.md); an unknown `type` fails validation. The colony sums each effect type across all sources:
 
 | Effect          | Fields    | What it does                                                                                                                                                                                                                |
 | --------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
