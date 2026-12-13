@@ -1,7 +1,9 @@
 export const MS_PER_SECOND = 1000;
 export const SECONDS_PER_HOUR = 3600;
-export const SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
+export const HOURS_PER_DAY = 24;
+export const SECONDS_PER_DAY = HOURS_PER_DAY * SECONDS_PER_HOUR;
 export const MS_PER_HOUR = SECONDS_PER_HOUR * MS_PER_SECOND;
+export const DEFAULT_DAY_RESET_HOUR_UTC = 0;
 
 export function addSeconds(date: Date, seconds: number): Date {
     return new Date(date.getTime() + seconds * MS_PER_SECOND);
