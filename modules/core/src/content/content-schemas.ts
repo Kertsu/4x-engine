@@ -496,7 +496,12 @@ export const StoreOfferSchema = z.strictObject({
         .optional(),
 });
 
-export const ProductSchema = z.strictObject({ id: z.string().min(1), reward: RewardSchema });
+export const ProductSchema = z.strictObject({
+    id: z.string().min(1),
+    reward: RewardSchema,
+    limit: z.number().int().positive().optional(),
+    requires: PurchaseRequirementsSchema.optional(),
+});
 
 const factValue = z.union([z.string(), z.number()]);
 

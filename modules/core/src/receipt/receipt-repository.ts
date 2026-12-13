@@ -5,6 +5,11 @@ export type ReceiptRefund = { voidedAt: Date; unrecoveredItems: Amounts };
 
 export type ReceiptRepository = {
     find(key: ReceiptKey): Promise<Receipt | null>;
+    /** Counts non-voided grants across providers for the colony and requested products. */
+    countGrantedByProduct(
+        colonyId: string,
+        productIds: string[]
+    ): Promise<ReadonlyMap<string, number>>;
     /** False if the provider transaction already exists; the original receipt is unchanged. */
     insertIfNew(receipt: Receipt): Promise<boolean>;
     /** True only for the first transition from granted to voided. */

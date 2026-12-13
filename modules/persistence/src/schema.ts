@@ -127,7 +127,14 @@ export const receipts = pgTable(
             .$type<(Omit<QuestContribution, "periodStart"> & { periodStart: string })[]>()
             .notNull(),
     },
-    (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
+    (table) => [
+        primaryKey({ columns: [table.provider, table.transactionId] }),
+        index("receipts_colony_product_status_idx").on(
+            table.colonyId,
+            table.productId,
+            table.status
+        ),
+    ]
 );
 
 export const unmatchedReceiptVoids = pgTable(
