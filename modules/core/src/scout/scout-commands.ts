@@ -13,9 +13,9 @@ type ScoutOrder = {
     id: string;
     target: Colony | null;
     allied: boolean;
-    scouts: readonly Scout[];
-    senderExtraGrants?: GrantSource[];
-    targetExtraGrants?: GrantSource[];
+    scouts: ReadonlyArray<Scout>;
+    senderExtraGrants?: Array<GrantSource>;
+    targetExtraGrants?: Array<GrantSource>;
 };
 
 /**

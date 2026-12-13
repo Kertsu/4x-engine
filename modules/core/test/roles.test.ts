@@ -41,7 +41,7 @@ const code = (fn: () => unknown) => {
     return undefined;
 };
 
-const parse = (roles: object[]) => () => parseContentPack({ ...files, roles });
+const parse = (roles: Array<object>) => () => parseContentPack({ ...files, roles });
 
 describe("roles", () => {
     it("starts without a role and picks one once", () => {

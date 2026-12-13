@@ -38,7 +38,7 @@ export class PgSpawnRepository implements SpawnRepository {
         return removed.length;
     }
 
-    async arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnReplayArrival[]> {
+    async arrivals(upTo: Date, spawnIds?: Array<string>): Promise<Array<SpawnReplayArrival>> {
         if (spawnIds?.length === 0) {
             return [];
         }

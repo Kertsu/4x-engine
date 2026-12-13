@@ -7,7 +7,7 @@ export type AllianceAnnouncementRepository = {
     listForMember(
         colonyId: string,
         query: AllianceAnnouncementQuery
-    ): Promise<AllianceAnnouncement[] | null>;
+    ): Promise<Array<AllianceAnnouncement> | null>;
     findLatestPostedAt(allianceId: string): Promise<Date | null>;
     insert(announcement: AllianceAnnouncement): Promise<void>;
     /** Drops all but the newest `keep` announcements of this alliance. */

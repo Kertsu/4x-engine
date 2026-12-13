@@ -113,7 +113,7 @@ describe("colony rally dispatch", () => {
 });
 const leader = () => colony("leader", 4);
 const joiner = () => colony("joiner", 2);
-const stints: Membership[] = ["leader", "joiner"].map((colonyId) => ({
+const stints: Array<Membership> = ["leader", "joiner"].map((colonyId) => ({
     colonyId,
     allianceId,
     joinedAt: at(-1),

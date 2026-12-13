@@ -21,9 +21,9 @@ export type RankedStanding = Standing & { rank: number };
 export type EventResult = {
     windowId: string;
     finalizedAt: Date;
-    personal: RankedStanding[];
-    alliance: RankedStanding[];
-    group: RankedStanding[];
+    personal: Array<RankedStanding>;
+    alliance: Array<RankedStanding>;
+    group: Array<RankedStanding>;
 };
 
 /** When the window can be finalised: `settleSeconds` after it ends. */
@@ -51,7 +51,7 @@ const UNKNOWN_REACHED_TIME = Number.MAX_SAFE_INTEGER;
  * (a standing with no time after those with one), then to the lower id (colony, alliance or
  * group id), so every reader ranks the same standings the same way and no two share a rank.
  */
-export function rankStandings(standings: TimedStanding[]): RankedStanding[] {
+export function rankStandings(standings: Array<TimedStanding>): Array<RankedStanding> {
     const reachedTime = (standing: TimedStanding) =>
         standing.reachedAt?.getTime() ?? UNKNOWN_REACHED_TIME;
 
@@ -67,7 +67,7 @@ export function rankStandings(standings: TimedStanding[]): RankedStanding[] {
 }
 
 /** The reward for `rank`, or null when no range covers it. */
-export function rankRewardOf(ranges: RankReward[], rank: number): RankReward["reward"] | null {
+export function rankRewardOf(ranges: Array<RankReward>, rank: number): RankReward["reward"] | null {
     return ranges.find((range) => rank >= range.from && rank <= range.to)?.reward ?? null;
 }
 
@@ -132,9 +132,9 @@ export function rewardRanking(
  * out scored nothing), not by what colonies have saved since.
  */
 export function withFrozenTotals(
-    others: AlliancePoints[],
-    results: EventResult[]
-): AlliancePoints[] {
+    others: Array<AlliancePoints>,
+    results: Array<EventResult>
+): Array<AlliancePoints> {
     return others.map((entry) => {
         const result = results.find((candidate) => candidate.windowId === entry.window.id);
         if (!result) {

@@ -130,9 +130,9 @@ export class ReceiptRefundService {
 async function allianceScoresByClaimant(
     { events }: Repositories,
     payer: Colony,
-    contributions: EventContribution[]
-): Promise<Map<string, EventTierScore[]>> {
-    const byColony = new Map<string, EventTierScore[]>();
+    contributions: Array<EventContribution>
+): Promise<Map<string, Array<EventTierScore>>> {
+    const byColony = new Map<string, Array<EventTierScore>>();
     for (const { windowId, alliance } of contributions) {
         if (!alliance) {
             continue;

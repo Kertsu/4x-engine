@@ -44,7 +44,7 @@ export class PgReinforcementRepository implements ReinforcementRepository {
         return row ? fromReinforcementRow(row) : null;
     }
 
-    async participantIds(id: string, involvingColonyId: string): Promise<string[]> {
+    async participantIds(id: string, involvingColonyId: string): Promise<Array<string>> {
         const { senderColonyId, hostColonyId } = reinforcements;
         const [row] = await this.db
             .select({ senderColonyId, hostColonyId })
@@ -58,7 +58,7 @@ export class PgReinforcementRepository implements ReinforcementRepository {
         return row ? [row.senderColonyId, row.hostColonyId] : [];
     }
 
-    async activeInvolving(colonyIds: string[]): Promise<Reinforcement[]> {
+    async activeInvolving(colonyIds: Array<string>): Promise<Array<Reinforcement>> {
         if (colonyIds.length === 0) {
             return [];
         }

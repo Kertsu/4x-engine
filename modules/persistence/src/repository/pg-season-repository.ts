@@ -49,7 +49,7 @@ export class PgSeasonRepository implements SeasonRepository {
         return row ? fromSeasonRow(row) : null;
     }
 
-    async list(): Promise<Season[]> {
+    async list(): Promise<Array<Season>> {
         const rows = await this.db
             .select()
             .from(schema.seasons)

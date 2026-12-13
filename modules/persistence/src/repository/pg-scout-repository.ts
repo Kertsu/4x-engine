@@ -30,7 +30,10 @@ export function scoutAfterCheckpoint(checkpoint: Date | SQLWrapper) {
 }
 
 /** Includes every unresolved scout whose snapshot can depend on these colonies, or vice versa. */
-export async function scoutLockIds(db: Executor, ids: readonly string[]): Promise<string[]> {
+export async function scoutLockIds(
+    db: Executor,
+    ids: ReadonlyArray<string>
+): Promise<Array<string>> {
     const seeds = sql.join(
         ids.map((id) => sql`(${id}::uuid)`),
         sql`, `
@@ -75,7 +78,7 @@ export class PgScoutRepository implements ScoutRepository {
         await this.db.update(scouts).set({ recalledAt, returnsAt }).where(eq(scouts.id, id));
     }
 
-    outgoing(colonyId: string, now: Date): Promise<Scout[]> {
+    outgoing(colonyId: string, now: Date): Promise<Array<Scout>> {
         return this.db
             .select(trip)
             .from(scouts)
@@ -89,7 +92,7 @@ export class PgScoutRepository implements ScoutRepository {
             .orderBy(asc(scouts.startedAt), asc(scouts.id));
     }
 
-    arrivals(colonyId: string, after: Date, upTo: Date): Promise<ScoutArrival[]> {
+    arrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>> {
         return this.db
             .select({ scout: trip, result })
             .from(scouts)

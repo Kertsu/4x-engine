@@ -12,7 +12,7 @@ export type NodeRepository = {
     /** Deletes the node's arrivals before `before`; returns how many. */
     removeBefore(nodeId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given nodes, or at every node if omitted. */
-    arrivals(upTo: Date, nodeIds?: string[]): Promise<NodeArrival[]>;
+    arrivals(upTo: Date, nodeIds?: Array<string>): Promise<Array<NodeArrival>>;
     /** The earliest arrival of any node, or null if there are none. */
     earliest(): Promise<Date | null>;
 };

@@ -76,7 +76,7 @@ export const colonies = pgTable(
         purchases: jsonb("purchases").$type<Record<string, number>>().notNull().default({}),
         /** Perks in use; times are ISO strings, as jsonb has no dates. */
         perks: jsonb("perks")
-            .$type<{ itemId: string; startedAt: string; endsAt: string }[]>()
+            .$type<Array<{ itemId: string; startedAt: string; endsAt: string }>>()
             .notNull()
             .default([]),
         role: text("role"),
@@ -85,7 +85,7 @@ export const colonies = pgTable(
         signInStreak: integer("sign_in_streak").notNull().default(0),
         signInClaimedAt: timestamp("sign_in_claimed_at", { withTimezone: true, mode: "date" }),
         formations: jsonb("formations")
-            .$type<{ army: Record<string, number>; defends: boolean }[]>()
+            .$type<Array<{ army: Record<string, number>; defends: boolean }>>()
             .notNull()
             .default([]),
         x: integer("x").notNull(),
@@ -137,9 +137,9 @@ export const receipts = pgTable(
             .notNull()
             .default({}),
         items: jsonb("items").$type<Receipt["items"]>().notNull(),
-        eventPoints: jsonb("event_points").$type<EventContribution[]>().notNull(),
+        eventPoints: jsonb("event_points").$type<Array<EventContribution>>().notNull(),
         questProgress: jsonb("quest_progress")
-            .$type<(Omit<QuestContribution, "periodStart"> & { periodStart: string })[]>()
+            .$type<Array<Omit<QuestContribution, "periodStart"> & { periodStart: string }>>()
             .notNull(),
     },
     (table) => [
@@ -186,7 +186,7 @@ export const marches = pgTable(
         targetX: integer("target_x").notNull(),
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull().default([]),
+        modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull().default([]),
         /** A node march's snapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
         gather: jsonb("gather").$type<{
             loadPercent: number;
@@ -263,7 +263,7 @@ export const spawnArrivals = pgTable(
             .unique()
             .references(() => rallies.id),
         army: jsonb("army").$type<Record<string, number>>(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>(),
+        modifiers: jsonb("modifiers").$type<Array<CombatModifier>>(),
     },
     (t) => [
         primaryKey({ columns: [t.marchId] }),
@@ -289,7 +289,7 @@ export const nodeArrivals = pgTable(
         colonyId: uuid("colony_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
+        modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull(),
         loadPercent: doublePrecision("load_percent").notNull(),
         speedPercent: doublePrecision("speed_percent").notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
@@ -313,7 +313,7 @@ export const colonyAttacks = pgTable(
         attackerColonyId: uuid("attacker_colony_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         army: jsonb("army").$type<Record<string, number>>(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>(),
+        modifiers: jsonb("modifiers").$type<Array<CombatModifier>>(),
         loadPercent: doublePrecision("load_percent"),
         rallyId: uuid("rally_id").references(() => rallies.id),
         result: jsonb("result").$type<AttackResult>(),
@@ -342,14 +342,14 @@ export const reinforcements = pgTable(
             .notNull()
             .references(() => colonies.id),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
-        modifiers: jsonb("modifiers").$type<CombatModifier[]>().notNull(),
+        modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }),
         returned: boolean("returned").notNull().default(false),
         /** Written by the host's saves; dates as ISO strings. */
-        defences: jsonb("defences").$type<StoredDefence[]>().notNull().default([]),
+        defences: jsonb("defences").$type<Array<StoredDefence>>().notNull().default([]),
     },
     (t) => [
         index("reinforcements_host_idx").on(t.hostColonyId),
@@ -628,7 +628,7 @@ export const eventSchedules = pgTable("event_schedules", {
     templateId: text("template_id").notNull(),
     anchorAt: timestamp("anchor_at", { withTimezone: true, mode: "date" }).notNull(),
     periodSeconds: integer("period_seconds").notNull(),
-    slots: jsonb("slots").$type<ScheduleSlot[]>().notNull(),
+    slots: jsonb("slots").$type<Array<ScheduleSlot>>().notNull(),
     untilAt: timestamp("until_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
@@ -781,8 +781,8 @@ export const eventGroupPoints = pgTable(
 export const matches = pgTable("matches", {
     id: uuid("id").primaryKey(),
     formatId: text("format_id").notNull(),
-    groupIds: jsonb("group_ids").$type<string[]>().notNull(),
-    windowIds: jsonb("window_ids").$type<string[]>().notNull(),
+    groupIds: jsonb("group_ids").$type<Array<string>>().notNull(),
+    windowIds: jsonb("window_ids").$type<Array<string>>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
@@ -792,16 +792,16 @@ export const matches = pgTable("matches", {
  */
 export const seasons = pgTable("seasons", {
     id: uuid("id").primaryKey(),
-    tiers: jsonb("tiers").$type<string[][]>().notNull(),
+    tiers: jsonb("tiers").$type<Array<Array<string>>>().notNull(),
     promote: integer("promote").notNull(),
     demote: integer("demote").notNull(),
-    matchIds: jsonb("match_ids").$type<string[]>().notNull(),
+    matchIds: jsonb("match_ids").$type<Array<string>>().notNull(),
     phases: jsonb("phases")
-        .$type<{ name: string; startsAt: string; endsAt: string; ranked: boolean }[]>()
+        .$type<Array<{ name: string; startsAt: string; endsAt: string; ranked: boolean }>>()
         .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
-    nextTiers: jsonb("next_tiers").$type<string[][]>(),
+    nextTiers: jsonb("next_tiers").$type<Array<Array<string>>>(),
 });
 
 /**
@@ -811,7 +811,7 @@ export const seasons = pgTable("seasons", {
 export const eventResults = pgTable("event_results", {
     windowId: text("window_id").primaryKey(),
     finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
-    personal: jsonb("personal").$type<RankedStanding[]>().notNull(),
-    alliance: jsonb("alliance").$type<RankedStanding[]>().notNull(),
-    group: jsonb("group").$type<RankedStanding[]>().notNull().default([]),
+    personal: jsonb("personal").$type<Array<RankedStanding>>().notNull(),
+    alliance: jsonb("alliance").$type<Array<RankedStanding>>().notNull(),
+    group: jsonb("group").$type<Array<RankedStanding>>().notNull().default([]),
 });

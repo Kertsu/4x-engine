@@ -15,7 +15,7 @@ export type ScheduleSlot = {
     offsetSeconds: number;
     templateId?: string;
     durationSeconds?: number;
-    options?: string[];
+    options?: Array<string>;
     cutoffSeconds?: number;
 };
 
@@ -32,11 +32,11 @@ export type EventSchedule = {
     templateId: string;
     anchorAt: Date;
     periodSeconds: number;
-    slots: ScheduleSlot[];
+    slots: Array<ScheduleSlot>;
     untilAt: Date | null;
     createdAt: Date;
     /** Choices for its selective slots, oldest first. */
-    choices: SlotChoice[];
+    choices: Array<SlotChoice>;
 };
 
 /** What an operator asks for when creating a schedule. */
@@ -169,7 +169,7 @@ export function scheduledWindows(
     schedule: EventSchedule,
     from: Date,
     to: Date
-): EventWindow[] {
+): Array<EventWindow> {
     const periodMs = schedule.periodSeconds * MS_PER_SECOND;
     const longestMs = Math.max(
         ...schedule.slots.flatMap((slot) =>
@@ -183,7 +183,7 @@ export function scheduledWindows(
     const firstPeriod = Math.max(0, Math.floor((from.getTime() - longestMs - anchorMs) / periodMs));
     const lastPeriod = Math.floor((to.getTime() - anchorMs) / periodMs);
 
-    const windows: EventWindow[] = [];
+    const windows: Array<EventWindow> = [];
     for (let period = firstPeriod; period <= lastPeriod; period++) {
         for (const slot of schedule.slots) {
             const window = windowAt(pack, schedule, slot, anchorMs + period * periodMs);
@@ -226,7 +226,7 @@ export function findScheduledWindow(
 export function withScheduledWindows(
     pack: ContentPack,
     colony: Colony,
-    schedules: EventSchedule[],
+    schedules: Array<EventSchedule>,
     now: Date
 ): Colony {
     const known = new Set(colony.events.map((progress) => progress.window.id));

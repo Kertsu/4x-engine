@@ -11,15 +11,15 @@ export type SeasonPhase = { name: string; startsAt: Date; endsAt: Date; ranked: 
 export type Season = {
     id: string;
     /** Group ids per tier, best tier first. */
-    tiers: string[][];
+    tiers: Array<Array<string>>;
     promote: number;
     demote: number;
-    matchIds: string[];
-    phases: SeasonPhase[];
+    matchIds: Array<string>;
+    phases: Array<SeasonPhase>;
     createdAt: Date;
     closedAt: Date | null;
     /** The tiers for the next season, set when it is closed. */
-    nextTiers: string[][] | null;
+    nextTiers: Array<Array<string>> | null;
 };
 
 /** What an operator asks for when creating a season. */
@@ -65,13 +65,13 @@ export function createSeason(id: string, request: SeasonRequest, now: Date): Sea
 export type SeasonWindow = { startsAt: Date; winnerGroupId: string | null; victoryPoints: number };
 
 /** Each tier's groups by season victory points, most first, ties to the lower group id. */
-export type SeasonStandings = { tiers: { groupId: string; victoryPoints: number }[][] };
+export type SeasonStandings = { tiers: Array<Array<{ groupId: string; victoryPoints: number }>> };
 
 /**
  * The season's standings from its matches' windows. A window counts only if it starts inside a
  * ranked phase; one won by a group outside the season counts for nobody.
  */
-export function seasonStandings(season: Season, windows: SeasonWindow[]): SeasonStandings {
+export function seasonStandings(season: Season, windows: Array<SeasonWindow>): SeasonStandings {
     const counted = windows.filter((window) =>
         season.phases.some(
             (phase) =>

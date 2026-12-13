@@ -43,7 +43,7 @@ const colony = (id: string, units: Record<string, number>, role: string | null =
 let ids = 0;
 const gather = (c: Colony, army: Record<string, number>, now = t0, id = `m${++ids}`) =>
     startGather(pack, c, { id, nodeId: "node-1" }, army, now);
-const rows = (...cs: Colony[]): NodeArrival[] =>
+const rows = (...cs: Array<Colony>): Array<NodeArrival> =>
     cs.flatMap((c) => c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m)));
 const beta = (c: Colony) => c.resources.beta;
 
@@ -253,7 +253,7 @@ const stint = (colonyId: string, allianceId: string, from: number, to: number | 
 });
 
 /** Every colony settled on its own, reading them in both orders and both row orders. */
-const settledBothWays = (cs: Colony[], history: Membership[], now: Date) => {
+const settledBothWays = (cs: Array<Colony>, history: Array<Membership>, now: Date) => {
     const all = rows(...cs);
     const allied = alliedBy(history);
     const forward = cs.map((c) => settle(pack, c, now, { nodeArrivals: all, allied }));

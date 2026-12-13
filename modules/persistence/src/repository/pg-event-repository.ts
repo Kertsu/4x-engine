@@ -15,8 +15,8 @@ import * as schema from "../schema.js";
 
 /** Standings from rows whose points are a SQL sum and reached time a SQL max. */
 const summed = (
-    rows: { id: string; points: string | null; reachedAt: Date | null }[]
-): TimedStanding[] =>
+    rows: Array<{ id: string; points: string | null; reachedAt: Date | null }>
+): Array<TimedStanding> =>
     rows.map((row) => ({ id: row.id, points: Number(row.points), reachedAt: row.reachedAt }));
 
 /** Event windows and schedules; colony progress is stored by PgColonyRepository. */
@@ -36,14 +36,14 @@ export class PgEventRepository implements EventRepository {
         return row ?? null;
     }
 
-    windows(): Promise<EventWindow[]> {
+    windows(): Promise<Array<EventWindow>> {
         return this.db
             .select()
             .from(schema.eventWindows)
             .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id));
     }
 
-    windowsEndingAfter(after: Date): Promise<EventWindow[]> {
+    windowsEndingAfter(after: Date): Promise<Array<EventWindow>> {
         return this.db
             .select()
             .from(schema.eventWindows)
@@ -69,7 +69,7 @@ export class PgEventRepository implements EventRepository {
         return row ? { ...row, choices: (await this.choicesOf([row.id])).get(row.id) ?? [] } : null;
     }
 
-    async schedules(): Promise<EventSchedule[]> {
+    async schedules(): Promise<Array<EventSchedule>> {
         const rows = await this.db
             .select()
             .from(schema.eventSchedules)
@@ -106,8 +106,8 @@ export class PgEventRepository implements EventRepository {
     }
 
     /** The schedules' choices by schedule id, oldest first. */
-    private async choicesOf(scheduleIds: string[]): Promise<Map<string, SlotChoice[]>> {
-        const byScheduleId = new Map<string, SlotChoice[]>();
+    private async choicesOf(scheduleIds: Array<string>): Promise<Map<string, Array<SlotChoice>>> {
+        const byScheduleId = new Map<string, Array<SlotChoice>>();
         if (scheduleIds.length === 0) {
             return byScheduleId;
         }
@@ -125,10 +125,10 @@ export class PgEventRepository implements EventRepository {
     }
 
     async alliancePoints(
-        allianceIds: string[],
+        allianceIds: Array<string>,
         endedAfter: Date,
         exceptColonyId: string
-    ): Promise<AlliancePoints[]> {
+    ): Promise<Array<AlliancePoints>> {
         if (allianceIds.length === 0) {
             return [];
         }
@@ -182,7 +182,7 @@ export class PgEventRepository implements EventRepository {
         }));
     }
 
-    async standings(windowId: string): Promise<Record<EventScope, TimedStanding[]>> {
+    async standings(windowId: string): Promise<Record<EventScope, Array<TimedStanding>>> {
         const {
             eventProgress: progress,
             eventAlliancePoints: given,
@@ -238,7 +238,7 @@ export class PgEventRepository implements EventRepository {
         return Number(standing.points);
     }
 
-    async allianceTierClaimants(windowId: string, allianceId: string): Promise<string[]> {
+    async allianceTierClaimants(windowId: string, allianceId: string): Promise<Array<string>> {
         const claims = schema.eventClaims;
         const rows = await this.db
             .select({ colonyId: claims.colonyId })
@@ -257,7 +257,7 @@ export class PgEventRepository implements EventRepository {
         return row ?? null;
     }
 
-    async results(windowIds: string[]): Promise<EventResult[]> {
+    async results(windowIds: Array<string>): Promise<Array<EventResult>> {
         if (windowIds.length === 0) {
             return [];
         }
@@ -278,7 +278,7 @@ export class PgEventRepository implements EventRepository {
         return inserted.length > 0;
     }
 
-    async finalizedWindowIds(windowIds: string[]): Promise<string[]> {
+    async finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>> {
         if (windowIds.length === 0) {
             return [];
         }

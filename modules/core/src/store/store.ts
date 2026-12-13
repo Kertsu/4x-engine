@@ -28,7 +28,7 @@ export function remainingPurchases(colony: Colony, offer: StoreOffer): number | 
 }
 
 /** Every offer in pack order, for a colony settled to `now`. */
-export function storeOf(pack: ContentPack, settled: Colony, now: Date): StoreEntry[] {
+export function storeOf(pack: ContentPack, settled: Colony, now: Date): Array<StoreEntry> {
     return pack.store.map((offer) => {
         const remaining = remainingPurchases(settled, offer);
         const locked = isPurchaseLocked(pack, settled, offer.requires);

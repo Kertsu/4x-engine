@@ -20,7 +20,7 @@ const request = {
 };
 
 /** Match windows that started at the given offsets, won by these groups for these points. */
-const match = (wins: [number, string, number][]) =>
+const match = (wins: Array<[number, string, number]>) =>
     wins.map(([start, winnerGroupId, victoryPoints]) => ({
         startsAt: at(start),
         winnerGroupId,

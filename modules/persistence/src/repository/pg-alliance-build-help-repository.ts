@@ -7,7 +7,7 @@ import { allianceMemberships, queueJobs } from "../schema.js";
 export class PgAllianceBuildHelpRepository implements AllianceBuildHelpRepository {
     constructor(private readonly db: Executor) {}
 
-    async listActive(allianceId: string, now: Date): Promise<BuildHelpRequest[]> {
+    async listActive(allianceId: string, now: Date): Promise<Array<BuildHelpRequest>> {
         return this.activeRequests(allianceId, now).orderBy(
             asc(queueJobs.endsAt),
             asc(queueJobs.colonyId),

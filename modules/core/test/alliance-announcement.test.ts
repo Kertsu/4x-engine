@@ -20,7 +20,7 @@ const files = {
 };
 const now = new Date("2026-01-01T00:00:00Z");
 
-const withPermissions = (permissions: string[]) =>
+const withPermissions = (permissions: Array<string>) =>
     parseContentPack({
         ...files,
         colony: { allianceRanks: [{ id: "lower" }, { id: "higher", permissions }] },

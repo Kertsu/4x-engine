@@ -9,7 +9,7 @@ export type RallyDeployment = {
     marchId: string;
     origin: Tile;
     army: Army;
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
     loadPercent: number;
     startedAt: Date;
     reachesLeaderAt: Date;
@@ -34,12 +34,12 @@ export type Rally = {
     arrivesAt: Date;
     capacity: number | null;
     leader: RallyDeployment;
-    joins: RallyDeployment[];
+    joins: Array<RallyDeployment>;
 };
 
 export type RallyReplays = {
     byId: ReadonlyMap<string, Rally>;
-    memberships: Membership[];
+    memberships: Array<Membership>;
 };
 
 export type RallyStatus = {
@@ -48,13 +48,13 @@ export type RallyStatus = {
     phase: "gathering" | "marching";
     launchAt: Date;
     arrivesAt: Date;
-    participantColonyIds: string[];
+    participantColonyIds: Array<string>;
 };
 
 /** The public roster while gathering or marching, with no troop details. */
 export function rallyStatusAt(
     rally: Rally,
-    memberships: Membership[],
+    memberships: Array<Membership>,
     at: Date
 ): RallyStatus | undefined {
     if (rally.arrivesAt <= at) {
@@ -85,9 +85,9 @@ export function getRallyReplay(replays: RallyReplays, id: string): Rally {
 /** The live gathering roster, or the fixed launch roster, unless recalled or cancelled by `at`. */
 export function rallyParticipantsAt(
     rally: Rally,
-    memberships: Membership[],
+    memberships: Array<Membership>,
     at: Date
-): RallyDeployment[] {
+): Array<RallyDeployment> {
     const { leader, launchAt, allianceId } = rally;
     const launched = at >= launchAt;
     const memberAtLaunch = (colonyId: string) =>
@@ -113,7 +113,7 @@ function outAt(deployment: RallyDeployment, at: Date): boolean {
 export function rallyTurnaround(
     pack: ContentPack,
     rally: Rally,
-    memberships: Membership[],
+    memberships: Array<Membership>,
     marchId: string,
     now: Date
 ): { at: Date; returnsAt: Date } | null {

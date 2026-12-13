@@ -31,7 +31,7 @@ const request = {
     windowIds: ["w1", "w2", "w3"],
 };
 const windows = ["w1", "w2", "w3"].map(window);
-const withMatches = (matches: object[]) => () => parseContentPack({ ...files, matches });
+const withMatches = (matches: Array<object>) => () => parseContentPack({ ...files, matches });
 
 describe("matches", () => {
     it("validates match formats at boot", () => {
@@ -62,7 +62,7 @@ describe("matches", () => {
             createMatch(pack, "m", { ...request, ...changes }, windows, t0);
         expect(invalid({ groupIds: ["red"] })).toThrow("at least 2 groups");
         expect(invalid({ groupIds: ["red", "red"] })).toThrow("group can't be in a match twice");
-        const over = (ids: string[]) => () =>
+        const over = (ids: Array<string>) => () =>
             createMatch(pack, "m", { ...request, windowIds: ids }, ids.map(window), t0);
         expect(over(["w1", "w2"])).toThrow('format "weekly" needs 3 windows');
         expect(over(["w1", "w1", "w2"])).toThrow("window can't be in a match twice");

@@ -70,7 +70,7 @@ export type LeaderboardView = {
     scope: EventScope;
     final: boolean;
     finalizedAt: string | null;
-    entries: RankedStanding[];
+    entries: Array<RankedStanding>;
 };
 
 /** What a claim credited (resources up to the caps) and the event afterwards. */
@@ -95,7 +95,7 @@ export class EventService {
      * Windows that are not closed, soonest start first, with their state now. A schedule's
      * upcoming windows are listed a day ahead.
      */
-    listEvents(): Promise<EventView[]> {
+    listEvents(): Promise<Array<EventView>> {
         return this.unitOfWork.run(async (repositories) => {
             const now = this.clock.now();
 
@@ -108,7 +108,7 @@ export class EventService {
     }
 
     /** Read-only: the colony's standing in every window that is not closed. Throws `NOT_FOUND`. */
-    getColonyEvents(accountId: string, colonyId: string): Promise<ColonyEventView[]> {
+    getColonyEvents(accountId: string, colonyId: string): Promise<Array<ColonyEventView>> {
         return this.unitOfWork.run(async (repositories) => {
             const colony = requireOwnedColony(
                 await repositories.colonies.findById(colonyId),
@@ -302,7 +302,7 @@ export class EventService {
         result: EventResult
     ) {
         const { rankRewards } = templateOf(this.pack, window)!;
-        const paid = (ranges: typeof rankRewards.personal, standings: RankedStanding[]) =>
+        const paid = (ranges: typeof rankRewards.personal, standings: Array<RankedStanding>) =>
             standings.filter((standing) => rankRewardOf(ranges, standing.rank) !== null);
         const personal = new Map(
             paid(rankRewards.personal, result.personal).map((standing) => [standing.id, standing])
@@ -339,7 +339,7 @@ export class EventService {
     }
 
     /** The windows by id, in that order. Throws `UNKNOWN_EVENT` for an unknown window. */
-    async getWindows(ids: string[]): Promise<EventWindow[]> {
+    async getWindows(ids: Array<string>): Promise<Array<EventWindow>> {
         const windows = await this.findWindows(ids);
         if (windows.includes(null)) {
             throw EventErrors.UNKNOWN_EVENT();
@@ -352,9 +352,9 @@ export class EventService {
      * The windows by id, in that order, with null for one that doesn't exist (any more: deleted
      * while upcoming, or past the end of a stopped schedule).
      */
-    findWindows(ids: string[]): Promise<(EventWindow | null)[]> {
+    findWindows(ids: Array<string>): Promise<Array<EventWindow | null>> {
         return this.unitOfWork.run(async (repositories) => {
-            const windows: (EventWindow | null)[] = [];
+            const windows: Array<EventWindow | null> = [];
             for (const id of ids) {
                 windows.push(await this.findWindow(repositories, id));
             }
@@ -374,7 +374,7 @@ export class EventService {
     }
 
     /** Every scheduled window, soonest start first. */
-    listWindows(): Promise<EventWindowView[]> {
+    listWindows(): Promise<Array<EventWindowView>> {
         return this.unitOfWork.run(async (repositories) =>
             (await repositories.events.windows()).map(toEventWindowView)
         );
@@ -401,7 +401,7 @@ export class EventService {
     }
 
     /** Every schedule, earliest anchor first. */
-    listSchedules(): Promise<EventScheduleView[]> {
+    listSchedules(): Promise<Array<EventScheduleView>> {
         return this.unitOfWork.run(async (repositories) =>
             (await repositories.events.schedules()).map(toEventScheduleView)
         );
@@ -466,7 +466,7 @@ export class EventService {
         repositories: Repositories,
         colony: Colony,
         now: Date
-    ): Promise<AlliancePoints[]> {
+    ): Promise<Array<AlliancePoints>> {
         const allianceId = allianceAt(colony.memberships, colony.id, now);
         const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
 
@@ -511,7 +511,7 @@ export class EventService {
         return schedule && findScheduledWindow(this.pack, schedule, id);
     }
 
-    private async openWindows(repositories: Repositories, now: Date): Promise<EventWindow[]> {
+    private async openWindows(repositories: Repositories, now: Date): Promise<Array<EventWindow>> {
         const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
         const lookahead = addSeconds(now, SCHEDULE_LOOKAHEAD_SECONDS);
         const scheduled = (await repositories.events.schedules()).flatMap((schedule) =>

@@ -19,7 +19,7 @@ export type ResourceCredit = { colony: Colony; added: Amounts; debtPaid: Amounts
 export function currentBuildingLevels(
     pack: ContentPack,
     buildings: Record<string, number>
-): BuildingLevel[] {
+): Array<BuildingLevel> {
     return pack.buildings.flatMap((building) => {
         const level = buildings[building.id] ?? 0;
         return level === 0 ? [] : [building.levels[level - 1]];

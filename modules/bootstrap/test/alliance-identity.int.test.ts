@@ -396,7 +396,7 @@ it("charges the acting colony once per change, waits out the cooldown and tells 
     const supply = async (player: Player) => (await colony(player)).json().resources.supply.amount;
     const tagReports = async (player: Player) =>
         (await colony(player, "/reports"))
-            .json<{ reports: { type: string }[] }>()
+            .json<{ reports: Array<{ type: string }> }>()
             .reports.filter((report) => report.type === "alliance.tagChanged");
     const retagScore = async (player: Player) =>
         (await colony(player, "/quests")).json().quests[0].steps[0].points;
@@ -462,11 +462,11 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
         ).json();
     const marker = async (player: Player) =>
         (await tagged.inject({ url: "/map", headers: viewer.headers }))
-            .json<{ colonies: { id: string; profile: object }[] }>()
+            .json<{ colonies: Array<{ id: string; profile: object }> }>()
             .colonies.find((colony) => colony.id === player.id)?.profile;
     const roster = async () =>
         (await tagged.inject({ url: `/alliances/${allianceId}`, headers: viewer.headers }))
-            .json<{ members: { profile: object }[] }>()
+            .json<{ members: Array<{ profile: object }> }>()
             .members.map((entry) => entry.profile);
 
     expect(await profile(member)).toMatchObject({ colonyId: member.id, allianceTag: tag });
@@ -551,7 +551,7 @@ it("snapshots each colony's alliance tag at the report's time, even when its inb
         });
     const scoutProfiles = async (player: Player) =>
         (await colony(player, "/reports"))
-            .json<{ reports: { type: string; payload: { profiles: object } }[] }>()
+            .json<{ reports: Array<{ type: string; payload: { profiles: object } }> }>()
             .reports.filter(
                 (report) => report.type.startsWith("scout") || report.type === "colony.scouted"
             )

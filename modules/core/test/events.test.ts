@@ -55,7 +55,7 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
     createdAt: t0,
 });
 const job = (endsAt: Date) => ({ startedAt: t0, endsAt });
-const withWindows = (colony: Colony, ...windows: EventWindow[]): Colony => ({
+const withWindows = (colony: Colony, ...windows: Array<EventWindow>): Colony => ({
     ...colony,
     events: windows.map(emptyProgress),
 });
@@ -64,7 +64,7 @@ const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
     position: { x: 6, y: 4 },
     units,
 });
-const rows = (c: Colony): NodeArrival[] =>
+const rows = (c: Colony): Array<NodeArrival> =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
 /** `amount` of `resourceId` gathered at 100 by a colony in no alliance and no group. */
 const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
@@ -76,7 +76,7 @@ const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => (
 });
 /** 200 beta gathered at 100 by a colony in `allianceId`. */
 const fact = (allianceId: string | null): Fact => ({ ...gathered(200), allianceId });
-const template = (rules: Omit<EventRule, "scopes">[]): EventTemplate => ({
+const template = (rules: Array<Omit<EventRule, "scopes">>): EventTemplate => ({
     id: "t",
     durationSeconds: 60,
     claimSeconds: 0,
@@ -97,7 +97,7 @@ const withRule = (rule: object) => () =>
     });
 
 /** Parses the fixture pack with one event paying `personal` rank rewards. */
-const ranked = (personal: object[]) => () =>
+const ranked = (personal: Array<object>) => () =>
     parseContentPack({
         ...files,
         events: [

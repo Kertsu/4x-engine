@@ -9,6 +9,6 @@ export function roleOf(pack: ContentPack, holder: HasRole): RoleDef | undefined 
 }
 
 /** The modifiers of the colony's role, for both attacking and defending (filtered by `when`). */
-export function roleModifiers(pack: ContentPack, holder: HasRole): CombatModifier[] {
+export function roleModifiers(pack: ContentPack, holder: HasRole): Array<CombatModifier> {
     return roleOf(pack, holder)?.modifiers ?? [];
 }

@@ -16,10 +16,10 @@ export function compareArrivals(left: Arrival, right: Arrival): number {
 
 /** The arrivals that `isAtTarget` accepts, up to `now`, each march once, in arrival order. */
 export function dueArrivals<T extends Arrival>(
-    arrivals: T[],
+    arrivals: Array<T>,
     isAtTarget: (arrival: T) => boolean,
     now: Date
-): T[] {
+): Array<T> {
     const seenMarchIds = new Set<string>();
 
     return arrivals

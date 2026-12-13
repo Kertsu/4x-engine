@@ -453,7 +453,7 @@ describe("the map", () => {
 
     it("places 2 × 2 colonies on aligned blocks clear of spawns and measures from their centre", () => {
         const big = parseContentPack({ ...files, map: { ...files.map, colonySize: 2 } });
-        const placed: { x: number; y: number }[] = [];
+        const placed: Array<{ x: number; y: number }> = [];
         // 10 × 10 blocks, minus the 3 holding spawns and the 1 holding a node.
         for (let i = 0; i < 96; i++) {
             placed.push(placeColony(big, "c", placed));

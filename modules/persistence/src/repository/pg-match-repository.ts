@@ -18,7 +18,7 @@ export class PgMatchRepository implements MatchRepository {
         return row ?? null;
     }
 
-    list(): Promise<Match[]> {
+    list(): Promise<Array<Match>> {
         return this.db
             .select()
             .from(schema.matches)

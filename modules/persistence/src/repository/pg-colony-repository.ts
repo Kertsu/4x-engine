@@ -79,7 +79,7 @@ const profileColumns = {
  * on every save rather than diffed.
  */
 /** Reached times by id, leaving out rows saved before they were kept. */
-function reachedAtBy(entries: [string, Date | null][]): Record<string, Date> {
+function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
     return Object.fromEntries(
         entries.flatMap(([id, reachedAt]) => (reachedAt === null ? [] : [[id, reachedAt]]))
     );
@@ -146,7 +146,7 @@ export class PgColonyRepository implements ColonyRepository {
         return found ?? null;
     }
 
-    profilesByIds(ids: string[]): ReturnType<ColonyRepository["profilesByIds"]> {
+    profilesByIds(ids: Array<string>): ReturnType<ColonyRepository["profilesByIds"]> {
         const { colonies } = schema;
         return this.db
             .select({ id: colonies.id, profile: profileColumns })
@@ -154,7 +154,7 @@ export class PgColonyRepository implements ColonyRepository {
             .where(inArray(colonies.id, ids));
     }
 
-    profilesAt(moments: ProfileMoment[]): ReturnType<ColonyRepository["profilesAt"]> {
+    profilesAt(moments: Array<ProfileMoment>): ReturnType<ColonyRepository["profilesAt"]> {
         const { colonies, colonyProfileHistory: history } = schema;
         const at = sql<Date>`moments.at`.mapWith(colonies.resourcesAt);
         const previous = this.db
@@ -199,7 +199,7 @@ export class PgColonyRepository implements ColonyRepository {
             .onConflictDoNothing();
     }
 
-    async lockByIds(ids: readonly string[]): Promise<void> {
+    async lockByIds(ids: ReadonlyArray<string>): Promise<void> {
         if (ids.length === 0) {
             return;
         }
@@ -221,7 +221,7 @@ export class PgColonyRepository implements ColonyRepository {
 
     async findByIdForUpdate(
         id: string,
-        includeEventWindows: string[] = []
+        includeEventWindows: Array<string> = []
     ): Promise<Colony | null> {
         await this.lockByIds([id]);
         const [row] = await this.db
@@ -281,7 +281,7 @@ export class PgColonyRepository implements ColonyRepository {
         return new Map(rows.map((row) => [row.targetId!, row.earliest!]));
     }
 
-    async staleIds(before: Date): Promise<string[]> {
+    async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const attacks = schema.colonyAttacks;
         const { colonies, reinforcements, scouts, transfers } = schema;
@@ -342,7 +342,7 @@ export class PgColonyRepository implements ColonyRepository {
         return rows.map((row) => row.id);
     }
 
-    async unsettledIds(before: Date): Promise<string[]> {
+    async unsettledIds(before: Date): Promise<Array<string>> {
         const { colonies, marches, queueJobs: jobs, scouts, transfers } = schema;
 
         const rows = await this.db
@@ -399,7 +399,7 @@ export class PgColonyRepository implements ColonyRepository {
         return rows.map((row) => row.id);
     }
 
-    positions(): Promise<ColonyPosition[]> {
+    positions(): Promise<Array<ColonyPosition>> {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
             .from(schema.colonies);
@@ -454,8 +454,8 @@ export class PgColonyRepository implements ColonyRepository {
 
     private async withChildren(
         row: ColonyRow | undefined,
-        reinforcements: ReinforcementRow[],
-        includeEventWindows: string[] = []
+        reinforcements: Array<ReinforcementRow>,
+        includeEventWindows: Array<string> = []
     ): Promise<Colony | null> {
         if (!row) {
             return null;
@@ -518,7 +518,7 @@ export class PgColonyRepository implements ColonyRepository {
         };
     }
 
-    private loadQuestProgress(colony: ColonyRow): Promise<QuestProgress[]> {
+    private loadQuestProgress(colony: ColonyRow): Promise<Array<QuestProgress>> {
         const { questProgress } = schema;
         return this.db
             .select({
@@ -550,8 +550,8 @@ export class PgColonyRepository implements ColonyRepository {
     private async loadEvents(
         colonyId: string,
         resourcesAt: Date,
-        includeEventWindows: string[]
-    ): Promise<EventProgress[]> {
+        includeEventWindows: Array<string>
+    ): Promise<Array<EventProgress>> {
         const { eventWindows: windows, eventProgress: progress } = schema;
         const explicitlyIncluded =
             includeEventWindows.length > 0

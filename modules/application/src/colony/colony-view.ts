@@ -83,36 +83,36 @@ export type ColonyView = {
     debt: Record<string, number>;
     buildings: Record<string, number>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
-    buildQueue: BuildJobView[];
+    buildQueue: Array<BuildJobView>;
     units: Record<string, number>;
     /** Wounded units in the hospital, and how many it holds in all (0 without one). */
     wounded: Record<string, number>;
     hospitalCapacity: number;
     /** At most one job: wounded units healing, back in `units` at endsAt. */
-    healQueue: UnitJobView[];
-    trainingQueue: UnitJobView[];
+    healQueue: Array<UnitJobView>;
+    trainingQueue: Array<UnitJobView>;
     /** Finished research levels by research id. */
     research: Record<string, number>;
-    researchQueue: ResearchJobView[];
+    researchQueue: Array<ResearchJobView>;
     /** Inventory: `{ itemId: count }`. */
     items: Record<string, number>;
     /** Perks active now. */
-    perks: PerkView[];
+    perks: Array<PerkView>;
     queueLimits: QueueLimits;
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
-    marches: MarchView[];
+    marches: Array<MarchView>;
     /** Attacks on the colony still on their way, soonest first. */
-    incoming: IncomingAttackView[];
+    incoming: Array<IncomingAttackView>;
     /** One per march slot (`marchLimit`); units in `defends` slots guard the colony at home. */
-    formations: Formation[];
+    formations: Array<Formation>;
     /** How many marches may be out at once. */
     marchLimit: number;
     /** Most units in total one march may carry; null means no cap. */
     marchSize: number | null;
     /** Allied troops travelling to or stationed at the colony, one entry per ally. */
-    garrison: ReinforcementView[];
+    garrison: Array<ReinforcementView>;
     /** The colony's troops sent to allies, until they are home. */
-    reinforcing: OutboundReinforcementView[];
+    reinforcing: Array<OutboundReinforcementView>;
 };
 
 export function toColonyView(pack: ContentPack, colony: Colony): ColonyView {
@@ -205,7 +205,7 @@ function toMarchView(march: March, asOf: Date): MarchView {
     };
 }
 
-function toIncomingAttackViews(attack: IncomingAttack): IncomingAttackView[] {
+function toIncomingAttackViews(attack: IncomingAttack): Array<IncomingAttackView> {
     if ("rallyId" in attack) {
         return attack.rallyStatus ? [toRallyStatusView(attack.rallyStatus)] : [];
     }

@@ -9,7 +9,7 @@ export type QuestProgress = QuestPeriod & {
     questId: string;
     /** Count points by step index. Reach steps use the colony's current state instead. */
     points: Record<number, number>;
-    claimedSteps: number[];
+    claimedSteps: Array<number>;
     stepCredits: Record<number, CountRewardCredit>;
     /** When the last step was claimed; earlier facts cannot use this progress to unlock a quest. */
     completedAt: Date | null;
@@ -19,7 +19,7 @@ export type QuestContribution = Pick<QuestProgress, "questId" | "periodStart" | 
 
 type QuestStepStatus = (
     | (Extract<QuestStep, { count: unknown }> & { points: number })
-    | (Extract<QuestStep, { reach: unknown }> & { unmet: Requirement[] })
+    | (Extract<QuestStep, { reach: unknown }> & { unmet: Array<Requirement> })
 ) & {
     reached: boolean;
     claimed: boolean;
@@ -32,12 +32,12 @@ export type QuestStatus = {
     resetsAt: Date | null;
     after?: string;
     locked: boolean;
-    unmet: Requirement[];
-    steps: QuestStepStatus[];
+    unmet: Array<Requirement>;
+    steps: Array<QuestStepStatus>;
 };
 
 /** What the colony sees of its quests at `now`, in pack order. The colony is already settled. */
-export function questStatuses(pack: ContentPack, colony: Colony, now: Date): QuestStatus[] {
+export function questStatuses(pack: ContentPack, colony: Colony, now: Date): Array<QuestStatus> {
     return pack.quests.quests.map((quest) => questStatus(pack.quests, colony, quest, now));
 }
 
@@ -93,7 +93,7 @@ function questGate(colony: Colony, quest: QuestDef, at: Date) {
 /** Scores each matching count step in the period containing the fact. */
 export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
     let current = colony;
-    const contributions: QuestContribution[] = [];
+    const contributions: Array<QuestContribution> = [];
     for (const quest of quests.quests) {
         const scored = quest.steps.flatMap((step, index) => {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
@@ -119,10 +119,10 @@ export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
 /** Reverses saved progress in current periods and recovers any steps it disqualifies. */
 export function retractQuestProgress(
     colony: Colony,
-    contributions: QuestContribution[],
+    contributions: Array<QuestContribution>,
     at: Date
 ): RewardClawback {
-    const credits: CountRewardCredit[] = [];
+    const credits: Array<CountRewardCredit> = [];
     const questProgress = colony.questProgress.map((progress) => {
         if (
             at < progress.periodStart ||

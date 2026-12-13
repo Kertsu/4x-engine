@@ -144,10 +144,10 @@ type Trip = {
     targetColonyId: string;
 };
 
-async function outgoing(owner: Player): Promise<Trip[]> {
+async function outgoing(owner: Player): Promise<Array<Trip>> {
     const response = await read(owner, "/scouts");
     expect(response.statusCode).toBe(200);
-    return response.json<{ scouts: Trip[] }>().scouts;
+    return response.json<{ scouts: Array<Trip> }>().scouts;
 }
 
 async function createAlliance(leader: Player): Promise<string> {

@@ -13,6 +13,8 @@ The layers above stay as they are; these keep the code inside them consistent.
 
 **Naming.** Names are spelled out: `colony`, `march`, `resourceId`, `repositories`, never `c`, `m`, `rid`, `r`. A `get*` function returns the thing or throws; a `find*` function returns it or null; a `require*` function returns nothing and throws when a rule is broken. Classes take what they use in the constructor as `private readonly` fields.
 
+**Array types.** Use `Array<T>` for mutable arrays and `ReadonlyArray<T>` for readonly arrays.
+
 **Errors.** Each feature declares its codes with `defineErrors` in its own `<feature>-errors.ts`. Every exported operation that can fail says in its doc comment which codes it throws and when ("Throws `QUEUE_BUSY` when every build queue is taken").
 
 **Numbers.** No unexplained literals in rules: name the constant (`MAX_COMBAT_ROUNDS`, `KEPT_REPORTS`) and use the shared helpers in `core/src/shared/` for time (`addSeconds`, `MS_PER_HOUR`), percents (`percentOf`, `withBonus`) and amounts.

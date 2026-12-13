@@ -5,7 +5,7 @@ import type { ContentPack, ResearchLevel } from "../content/content-pack.js";
 export function currentResearchLevels(
     pack: ContentPack,
     research: Record<string, number>
-): ResearchLevel[] {
+): Array<ResearchLevel> {
     return pack.research.flatMap((definition) => {
         const level = research[definition.id] ?? 0;
         return level === 0 ? [] : [definition.levels[level - 1]];
@@ -16,6 +16,6 @@ export function currentResearchLevels(
 export function researchModifiers(
     pack: ContentPack,
     research: Record<string, number>
-): CombatModifier[] {
+): Array<CombatModifier> {
     return currentResearchLevels(pack, research).flatMap((level) => level.modifiers);
 }

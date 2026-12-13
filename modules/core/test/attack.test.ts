@@ -63,7 +63,7 @@ let world: Map<string, Colony>;
 let stored: Map<string, AttackResult>;
 let rallies: Map<string, Rally>;
 /** Every alliance stint, as the membership table holds it. */
-let history: Membership[] = [];
+let history: Array<Membership> = [];
 const src: SettleSources = {
     colony: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],

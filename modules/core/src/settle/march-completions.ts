@@ -24,7 +24,7 @@ export function marchArrives(
     pack: ContentPack,
     colony: Colony,
     marchId: string,
-    spawnArrivals: SpawnReplayArrival[],
+    spawnArrivals: Array<SpawnReplayArrival>,
     rallies?: RallyReplays
 ): Colony {
     const march = getMarch(colony, marchId);
@@ -228,9 +228,9 @@ export function nodeCompletions(
     colony: Colony,
     march: March,
     now: Date,
-    otherArrivals: NodeArrival[],
+    otherArrivals: Array<NodeArrival>,
     allied: Allied
-): Completion[] {
+): Array<Completion> {
     // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
     // marches without a result: older ones come from the rows alone (see nodePruneBefore).
     const ownArrivals = colony.marches
@@ -239,7 +239,7 @@ export function nodeCompletions(
     const state = replayNode(pack, march.nodeId!, [...ownArrivals, ...otherArrivals], now, allied);
     const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
 
-    const attacked: Completion[] = state.defences
+    const attacked: Array<Completion> = state.defences
         .filter((defence) => defence.marchId === march.id)
         .map((defence) => ({
             at: defence.at,
@@ -265,7 +265,7 @@ export function nodeCompletions(
         result: visit.result,
         returnsAt: addMilliseconds(visit.departsAt, legMs),
     };
-    const due: Completion[] = [
+    const due: Array<Completion> = [
         ...attacked,
         { at: visit.departsAt, apply: (current) => replaceMarch(current, left) },
     ];

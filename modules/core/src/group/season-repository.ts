@@ -7,7 +7,7 @@ export type SeasonRepository = {
     /** Like find, but locks the season until the unit of work ends, so it closes only once. */
     findForUpdate(id: string): Promise<Season | null>;
     /** Every season, newest first. */
-    list(): Promise<Season[]>;
+    list(): Promise<Array<Season>>;
     /** Stores a closed season's `closedAt` and `nextTiers`; nothing else changes. */
     close(season: Season): Promise<void>;
 };

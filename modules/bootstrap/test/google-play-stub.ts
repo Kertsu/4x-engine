@@ -34,7 +34,7 @@ export async function startGooglePlayStub(respond: (request: StubRequest) => Stu
         { mode: 0o600 }
     );
 
-    const requests: StubRequest[] = [];
+    const requests: Array<StubRequest> = [];
     const server = createServer((request, response) => {
         void text(request)
             .then((body) => {

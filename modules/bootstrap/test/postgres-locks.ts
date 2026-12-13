@@ -26,12 +26,12 @@ export async function expectRowLockWaiters(
 export function behindColonyLock<Result>(
     database: Connection["db"],
     heldId: string,
-    start: () => Promise<Result>[],
+    start: () => Array<Promise<Result>>,
     whileBlocked?: (
         colonies: ColonyRepository,
         repositories: Repositories
     ) => Promise<unknown> | void
-): Promise<Result[]> {
+): Promise<Array<Result>> {
     return behindRowLock(
         database,
         "colonies",
@@ -44,8 +44,8 @@ export function behindColonyLock<Result>(
 export function behindAllianceLock<Result>(
     database: Connection["db"],
     heldId: string,
-    start: () => Promise<Result>[]
-): Promise<Result[]> {
+    start: () => Array<Promise<Result>>
+): Promise<Array<Result>> {
     return behindRowLock(
         database,
         "alliances",
@@ -58,11 +58,11 @@ async function behindRowLock<Result>(
     database: Connection["db"],
     table: LockTable,
     hold: (repositories: Repositories) => Promise<void>,
-    start: () => Promise<Result>[],
+    start: () => Array<Promise<Result>>,
     whileBlocked?: (repositories: Repositories) => Promise<unknown>
-): Promise<Result[]> {
+): Promise<Array<Result>> {
     const transactions = new PgUnitOfWork(database);
-    let requests: Promise<Result>[] = [];
+    let requests: Array<Promise<Result>> = [];
     let finished: Promise<unknown> | undefined;
     try {
         await transactions.run(async (repositories) => {

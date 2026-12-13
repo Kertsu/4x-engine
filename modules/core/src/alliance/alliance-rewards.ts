@@ -4,7 +4,7 @@ import { addSeconds, MS_PER_SECOND } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
 /** Interval numbers through `through` are closed to claims; `individual` holds later claims. */
-export type AllianceRewardClaims = { through: number; individual: number[] };
+export type AllianceRewardClaims = { through: number; individual: Array<number> };
 
 /** A continuous stint in one seat. A rank and a title run independently. */
 export type AllianceRoleStint = {
@@ -23,7 +23,7 @@ export type AllianceRewardCursor = { earnedAt: Date; stintId: string };
 
 export type AllianceRewardAmounts = { resources: Amounts; items: Amounts };
 type AllianceRewardClaim = AllianceRewardAmounts & {
-    changes: { stintId: string; claims: AllianceRewardClaims }[];
+    changes: Array<{ stintId: string; claims: AllianceRewardClaims }>;
 };
 export type AllianceRewardPayout = AllianceRewardId &
     AllianceRewardAmounts & {
@@ -48,11 +48,11 @@ export function allianceRewardCutoff(pack: ContentPack, now: Date): Date {
 /** Claimable payouts in expiry order, starting after the cursor, if given. */
 export function listAllianceRewards(
     pack: ContentPack,
-    stints: AllianceRoleStint[],
+    stints: Array<AllianceRoleStint>,
     now: Date,
     page: { limit: number; after?: AllianceRewardCursor }
-): AllianceRewardPayout[] {
-    const payouts: AllianceRewardPayout[] = [];
+): Array<AllianceRewardPayout> {
+    const payouts: Array<AllianceRewardPayout> = [];
     const expirySeconds = pack.colony.allianceRewardExpirySeconds ?? 0;
 
     for (const { stint, reward, first, last } of rewardWindows(pack, stints, now)) {
@@ -98,7 +98,7 @@ export function listAllianceRewards(
  */
 export function claimAllianceRewards(
     pack: ContentPack,
-    stints: AllianceRoleStint[],
+    stints: Array<AllianceRoleStint>,
     now: Date,
     selection: AllianceRewardSelection
 ): AllianceRewardClaim {
@@ -155,7 +155,11 @@ export function claimAllianceRewards(
     return result;
 }
 
-function rewardWindows(pack: ContentPack, stints: AllianceRoleStint[], now: Date): RewardWindow[] {
+function rewardWindows(
+    pack: ContentPack,
+    stints: Array<AllianceRoleStint>,
+    now: Date
+): Array<RewardWindow> {
     const cutoff = allianceRewardCutoff(pack, now);
     return stints.flatMap((stint) => {
         const roles =

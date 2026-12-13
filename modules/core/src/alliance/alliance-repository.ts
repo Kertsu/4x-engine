@@ -27,7 +27,7 @@ export type AllianceRepository = {
      * else the tag in effect then. A change or disband at exactly `at` still shows the earlier
      * tag. Kept tags outlive a disband; membership stints last as long as pruning keeps them.
      */
-    tagsAt(moments: ProfileMoment[]): Promise<(ProfileMoment & { tag: string | null })[]>;
+    tagsAt(moments: Array<ProfileMoment>): Promise<Array<ProfileMoment & { tag: string | null }>>;
     /** The tag of the colony's alliance now; null in none or in one without a tag. */
     currentTag(colonyId: string): Promise<string | null>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
@@ -43,20 +43,23 @@ export type AllianceRepository = {
     saveRequest(request: JoinRequest): Promise<void>;
     findRequest(colonyId: string): Promise<JoinRequest | null>;
     /** Requests to join the alliance, oldest first. */
-    requestsTo(allianceId: string): Promise<JoinRequest[]>;
+    requestsTo(allianceId: string): Promise<Array<JoinRequest>>;
     /** Deletes the colony's request; returns whether it had one. */
     deleteRequest(colonyId: string): Promise<boolean>;
     /** The colonies in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */
-    membersAt(allianceIds: string[], at: Date): Promise<{ colonyId: string; allianceId: string }[]>;
+    membersAt(
+        allianceIds: Array<string>,
+        at: Date
+    ): Promise<Array<{ colonyId: string; allianceId: string }>>;
     /** Every stint, past or current, of the given colonies. */
-    memberships(colonyIds: string[]): Promise<Membership[]>;
+    memberships(colonyIds: Array<string>): Promise<Array<Membership>>;
     /**
      * Deletes stints that ended before `before` and whose colony has settled since they ended;
      * returns how many.
      */
     pruneMemberships(before: Date): Promise<number>;
     /** Open role stints and those that ended after `cutoff`; optionally locks them for a claim. */
-    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<AllianceRoleStint[]>;
+    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<Array<AllianceRoleStint>>;
     /** Saves claim progress on a locked stint in the same transaction as the payout. */
     saveRewardClaims(stintId: string, claims: AllianceRewardClaims): Promise<void>;
     /** Deletes role stints that ended by `cutoff`; returns how many. */

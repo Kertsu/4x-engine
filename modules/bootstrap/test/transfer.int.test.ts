@@ -346,7 +346,7 @@ it("enforces ownership and dispatch rules without debiting rejected requests", a
             status: 409,
             error: "INSUFFICIENT_RESOURCES",
         },
-    ] satisfies { actor: Player; to: string; cargo: Amounts; status: number; error: string }[];
+    ] satisfies Array<{ actor: Player; to: string; cargo: Amounts; status: number; error: string }>;
     for (const { actor, to, cargo, status, error } of failures) {
         const denied = await send(actor, to, cargo);
         expect(denied.statusCode, error).toBe(status);
@@ -409,7 +409,7 @@ it("paginates incoming and outgoing transfers without dropping tied dispatches",
 
     const first = await read(receiver, "/transfers");
     expect(first.statusCode).toBe(200);
-    const page = first.json<{ transfers: { id: string }[]; next: string }>();
+    const page = first.json<{ transfers: Array<{ id: string }>; next: string }>();
     expect(page.transfers.map(({ id }) => id)).toEqual([outgoing.json().id, ...ids.slice(0, 19)]);
     expect(page.next).toBeTruthy();
     const second = await read(receiver, `/transfers?after=${encodeURIComponent(page.next)}`);

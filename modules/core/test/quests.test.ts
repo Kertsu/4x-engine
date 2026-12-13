@@ -23,7 +23,7 @@ const files = {
     units: load("units.json"),
     items: load("items.json"),
 };
-const packWith = (quests: object[], reset?: object) =>
+const packWith = (quests: Array<object>, reset?: object) =>
     parseContentPack({ ...files, quests: { reset, quests } });
 const reward = { items: { "crate-alpha": 1 } };
 const at = (time: string) => new Date(`2026-01-${time}Z`);

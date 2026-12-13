@@ -33,7 +33,7 @@ function hash(text: string): number {
  *
  * Throws `MAP_FULL` when no block is free.
  */
-export function placeColony(pack: ContentPack, colonyId: string, occupied: Tile[]): Tile {
+export function placeColony(pack: ContentPack, colonyId: string, occupied: Array<Tile>): Tile {
     const { width, height, colonySize, spawns, nodes } = pack.map;
 
     const blockKeyOf = (tile: Tile) =>
@@ -42,8 +42,8 @@ export function placeColony(pack: ContentPack, colonyId: string, occupied: Tile[
 
     const columns = Math.floor(width / colonySize);
     const rows = Math.floor(height / colonySize);
-    const edgeBlocks: Tile[] = [];
-    const innerBlocks: Tile[] = [];
+    const edgeBlocks: Array<Tile> = [];
+    const innerBlocks: Array<Tile> = [];
 
     for (let blockY = 0; blockY < rows; blockY++) {
         for (let blockX = 0; blockX < columns; blockX++) {

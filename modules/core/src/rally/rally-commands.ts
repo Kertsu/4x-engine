@@ -217,7 +217,7 @@ export function joinRally(
 export function recallRally(
     rally: Rally,
     colonyId: string,
-    memberships: Membership[],
+    memberships: Array<Membership>,
     now: Date
 ): Rally {
     if (now >= rally.arrivesAt || (now >= rally.launchAt && rally.leader.colonyId !== colonyId)) {

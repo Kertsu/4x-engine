@@ -294,7 +294,7 @@ describe("perk modifiers in march combat", () => {
         const weak = send(armed("c1", {}), "m-weak");
         const strong = send(armed("c2", { "war-banner": 1 }), "m-strong", at(1));
         const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
-        const results = (order: Colony[]) =>
+        const results = (order: Array<Colony>) =>
             order.map((c) => {
                 const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
                 return [s.id, winnerOf(s.marches[0].result)];
@@ -311,11 +311,11 @@ const token = (l: object) => ({ ...l, itemCost: { "crate-alpha": 1 } });
 describe("item costs", () => {
     const costly = parseContentPack({
         ...files,
-        buildings: files.buildings.map((b: { levels: object[] }) => ({
+        buildings: files.buildings.map((b: { levels: Array<object> }) => ({
             ...b,
             levels: b.levels.map(token),
         })),
-        research: files.research.map((r: { levels: object[] }) => ({
+        research: files.research.map((r: { levels: Array<object> }) => ({
             ...r,
             levels: r.levels.map(token),
         })),

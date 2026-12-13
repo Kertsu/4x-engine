@@ -97,7 +97,9 @@ export class PgAllianceRepository implements AllianceRepository {
         return (await this.currentMembershipOf(colonyId))?.allianceId ?? null;
     }
 
-    async tagsAt(moments: ProfileMoment[]): Promise<(ProfileMoment & { tag: string | null })[]> {
+    async tagsAt(
+        moments: Array<ProfileMoment>
+    ): Promise<Array<ProfileMoment & { tag: string | null }>> {
         if (moments.length === 0) {
             return [];
         }
@@ -233,7 +235,7 @@ export class PgAllianceRepository implements AllianceRepository {
         return row ?? null;
     }
 
-    requestsTo(allianceId: string): Promise<JoinRequest[]> {
+    requestsTo(allianceId: string): Promise<Array<JoinRequest>> {
         const requests = schema.allianceJoinRequests;
 
         return this.db
@@ -253,7 +255,7 @@ export class PgAllianceRepository implements AllianceRepository {
         return removed.length > 0;
     }
 
-    async memberships(colonyIds: string[]): Promise<Membership[]> {
+    async memberships(colonyIds: Array<string>): Promise<Array<Membership>> {
         if (colonyIds.length === 0) {
             return [];
         }
@@ -271,9 +273,9 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     membersAt(
-        allianceIds: string[],
+        allianceIds: Array<string>,
         at: Date
-    ): Promise<{ colonyId: string; allianceId: string }[]> {
+    ): Promise<Array<{ colonyId: string; allianceId: string }>> {
         if (allianceIds.length === 0) {
             return Promise.resolve([]);
         }
@@ -313,7 +315,7 @@ export class PgAllianceRepository implements AllianceRepository {
         return removed.length;
     }
 
-    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<AllianceRoleStint[]> {
+    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<Array<AllianceRoleStint>> {
         const roles = schema.allianceRoleStints;
         const query = this.db
             .select()
@@ -405,9 +407,13 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     /** Changes only the seats that moved, so one seat never restarts another's clock. */
-    private async saveRoles(alliance: Alliance, at: Date, active: (RoleSeat & { id: string })[]) {
+    private async saveRoles(
+        alliance: Alliance,
+        at: Date,
+        active: Array<RoleSeat & { id: string }>
+    ) {
         const roles = schema.allianceRoleStints;
-        const desired: RoleSeat[] = [];
+        const desired: Array<RoleSeat> = [];
         for (const { colonyId, rankId, titleId } of alliance.members) {
             if (rankId !== null) {
                 desired.push({ colonyId, kind: "rank", roleId: rankId });
@@ -465,7 +471,7 @@ export class PgAllianceRepository implements AllianceRepository {
      * Throws `ALREADY_IN_ALLIANCE` when a member already has an open stint, which breaks the
      * unique index on open stints.
      */
-    private async startStints(allianceId: string, members: AllianceMember[]) {
+    private async startStints(allianceId: string, members: Array<AllianceMember>) {
         if (members.length === 0) {
             return;
         }
@@ -493,7 +499,7 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     /** Ends the alliance's open stints at `at`, except those of the colonies in `keepColonyIds`. */
-    private async endStints(allianceId: string, at: Date, keepColonyIds: string[] = []) {
+    private async endStints(allianceId: string, at: Date, keepColonyIds: Array<string> = []) {
         const memberships = schema.allianceMemberships;
 
         await this.db

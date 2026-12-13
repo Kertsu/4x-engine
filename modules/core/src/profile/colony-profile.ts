@@ -1,7 +1,7 @@
 import type { ContentPack } from "../content/content-pack.js";
 import { ProfileErrors } from "./profile-errors.js";
 
-export type ProfileUnlocks = { avatars: string[]; frames: string[] };
+export type ProfileUnlocks = { avatars: Array<string>; frames: Array<string> };
 export type ProfileIdentity = { name: string; avatar: string };
 
 export type ColonyProfile = {
@@ -70,7 +70,7 @@ function availableCosmetics(
     pack: ContentPack,
     profile: ColonyProfile,
     slot: CosmeticSlot
-): string[] {
+): Array<string> {
     const field = CATALOG[slot];
     return pack.profile[field]
         .filter((entry) => entry.default || profile.unlocks[field].includes(entry.id))

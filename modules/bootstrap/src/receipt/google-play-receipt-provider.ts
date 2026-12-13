@@ -89,14 +89,14 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
     }
 
     /** Returns every page, or throws on a failed or invalid poll so its cursor is not advanced. */
-    async listVoided(since: Date | null): Promise<VoidedReceipt[]> {
+    async listVoided(since: Date | null): Promise<Array<VoidedReceipt>> {
         const url = new URL(`${this.purchasesUrl}/voidedpurchases`);
         const oldestAvailable = this.clock.now().getTime() - VOID_HISTORY_MS;
         if (since && since.getTime() > oldestAvailable) {
             url.searchParams.set("startTime", String(since.getTime()));
         }
 
-        const voids: VoidedReceipt[] = [];
+        const voids: Array<VoidedReceipt> = [];
         const seenPageTokens = new Set<string>();
         while (true) {
             const response = await this.getPublisherJson(

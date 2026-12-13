@@ -43,10 +43,10 @@ export type March = {
     target: Tile;
     army: Army;
     /** The attacker's modifiers when the march was sent; its fight uses these, not later ones. */
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
     /** A node march's snapshot for its arrival row (see NodeArrival); null for other marches. */
     gather: GatherSnapshot | null;
-    rally?: { id: string; launchAt: Date; participantColonyIds?: string[] };
+    rally?: { id: string; launchAt: Date; participantColonyIds?: Array<string> };
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;

@@ -5,7 +5,7 @@ export type TransferView = Omit<Transfer, "sentAt" | "arrivesAt"> & {
     arrivesAt: string;
 };
 
-export type TransfersPage = { transfers: TransferView[]; next: TransferCursor | null };
+export type TransfersPage = { transfers: Array<TransferView>; next: TransferCursor | null };
 
 export function toTransferView(transfer: Transfer): TransferView {
     return {

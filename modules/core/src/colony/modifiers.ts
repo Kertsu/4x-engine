@@ -8,7 +8,11 @@ import type { Colony } from "./colony.js";
 import { currentBuildingLevels } from "./economy.js";
 
 /** Combat modifiers from settled buildings, research, role, VIP and active perks. */
-export function colonyModifiers(pack: ContentPack, colony: Colony, now: Date): CombatModifier[] {
+export function colonyModifiers(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date
+): Array<CombatModifier> {
     return [
         ...currentBuildingLevels(pack, colony.buildings).flatMap((level) => level.modifiers),
         ...researchModifiers(pack, colony.research),

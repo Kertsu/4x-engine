@@ -5,7 +5,7 @@ export type AllianceAnnouncementView = Omit<AllianceAnnouncement, "postedAt"> & 
 };
 
 export type AllianceAnnouncementsPage = {
-    announcements: AllianceAnnouncementView[];
+    announcements: Array<AllianceAnnouncementView>;
     next: AllianceAnnouncementCursor | null;
 };
 

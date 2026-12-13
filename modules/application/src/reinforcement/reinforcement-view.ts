@@ -23,14 +23,14 @@ export type ReinforcementView = {
 export type OutboundReinforcementView = ReinforcementView & { returnsAt: string | null };
 
 /** Allied troops travelling to or stationed at the colony, oldest first. */
-export function toGarrisonView(colony: Colony, asOf: Date): ReinforcementView[] {
+export function toGarrisonView(colony: Colony, asOf: Date): Array<ReinforcementView> {
     return colony.reinforcements
         .filter((row) => row.hostColonyId === colony.id && isGarrisoning(row, asOf))
         .map((row) => toReinforcementView(row, row.senderColonyId, asOf));
 }
 
 /** The colony's troops out reinforcing allies, until they are home. */
-export function toReinforcingView(colony: Colony, asOf: Date): OutboundReinforcementView[] {
+export function toReinforcingView(colony: Colony, asOf: Date): Array<OutboundReinforcementView> {
     return colony.reinforcements
         .filter(
             (row) => row.senderColonyId === colony.id && reinforcementStatusAt(row, asOf) !== null

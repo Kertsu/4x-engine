@@ -6,7 +6,8 @@ const files = { resources: [{ id: "supply", baseStorage: 100 }], buildings: [] }
 const reward = { resources: { supply: 1 } };
 const countStep = { count: { on: "attack.won", points: 1 }, target: 1, reward };
 const quest = (id: string, after?: string) => ({ id, after, reset: "none", steps: [countStep] });
-const withQuests = (quests: unknown[]) => () => parseContentPack({ ...files, quests: { quests } });
+const withQuests = (quests: Array<unknown>) => () =>
+    parseContentPack({ ...files, quests: { quests } });
 
 describe("quests in the pack", () => {
     it("is optional and parses a pack-wide reset and activity scoring", () => {

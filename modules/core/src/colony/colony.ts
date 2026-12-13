@@ -69,44 +69,44 @@ export type Colony = {
     resourcesAt: Date;
     buildings: Record<string, number>;
     /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
-    buildQueue: BuildJob[];
+    buildQueue: Array<BuildJob>;
     units: Record<string, number>;
     /** Units wounded in combat, in the colony's hospital (see hospitalFor). */
     wounded: Record<string, number>;
     /** At most one heal job; its units still take hospital room until it ends. */
-    healQueue: TrainingJob[];
-    trainingQueue: TrainingJob[];
+    healQueue: Array<TrainingJob>;
+    trainingQueue: Array<TrainingJob>;
     /** Finished research levels by research id. */
     research: Record<string, number>;
-    researchQueue: ResearchJob[];
+    researchQueue: Array<ResearchJob>;
     /** Inventory: `{ itemId: count }`, never below 0. */
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
-    perks: Perk[];
+    perks: Array<Perk>;
     /** How many times the colony has bought each store offer: `{ offerId: count }`. */
     purchases: Record<string, number>;
     /** Saved line-ups by slot; slots past the end are empty and don't defend. */
-    formations: Formation[];
+    formations: Array<Formation>;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
-    marches: March[];
-    reinforcements: Reinforcement[];
+    marches: Array<March>;
+    reinforcements: Array<Reinforcement>;
     /** The inbox, oldest first, at most KEPT_REPORTS. */
-    reports: Report[];
+    reports: Array<Report>;
     /** Newly resolved intel to commit atomically with this colony's settlement checkpoint. */
     scoutResults?: ReadonlyMap<string, ScoutResult>;
     /** Attacks on this colony not yet landed when it was loaded, plus any a settle has landed. */
-    incoming: IncomingAttack[];
+    incoming: Array<IncomingAttack>;
     /**
      * Progress in the event windows that can still change for this colony: those ending after
      * resourcesAt, and those whose unclaimed tiers are not delivered yet.
      */
-    events: EventProgress[];
+    events: Array<EventProgress>;
     /** Count points and claimed steps for quests, by quest and period. */
-    questProgress: QuestProgress[];
+    questProgress: Array<QuestProgress>;
     /** The colony's alliance stints, so a fact records the alliance it was in at that moment. */
-    memberships: Membership[];
+    memberships: Array<Membership>;
     /** The colony's group stints, so a fact records the group it was in at that moment. */
-    groups: GroupStint[];
+    groups: Array<GroupStint>;
     version: number;
 };
 
@@ -122,7 +122,7 @@ export function foundColony(
         name = defaultColonyName(id),
     }: { id: string; accountId: string; name?: string },
     now: Date,
-    occupied: Tile[] = []
+    occupied: Array<Tile> = []
 ): Colony {
     return {
         id,

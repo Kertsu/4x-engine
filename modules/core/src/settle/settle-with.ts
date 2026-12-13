@@ -28,28 +28,28 @@ import { settle } from "./settle.js";
 export type SettleSources = {
     colony(id: string): Promise<Colony | null>;
     /** Arrivals at the given spawns at or before `upTo`. */
-    spawnArrivals(upTo: Date, spawnIds: string[]): Promise<SpawnReplayArrival[]>;
+    spawnArrivals(upTo: Date, spawnIds: Array<string>): Promise<Array<SpawnReplayArrival>>;
     /** The rallies and their join rows for arrivals or still-outbound deployments. */
-    rallies(ids: string[]): Promise<Rally[]>;
+    rallies(ids: Array<string>): Promise<Array<Rally>>;
     /** Arrivals at the given nodes at or before `upTo`. */
-    nodeArrivals(upTo: Date, nodeIds: string[]): Promise<NodeArrival[]>;
+    nodeArrivals(upTo: Date, nodeIds: Array<string>): Promise<Array<NodeArrival>>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
     /** Shipments involving the colony with arrival in (`after`, `upTo`], without reading its counterpart. */
-    transferArrivals(colonyId: string, after: Date, upTo: Date): Promise<Transfer[]>;
+    transferArrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<Transfer>>;
     scouts: Pick<ScoutRepository, "arrivals" | "result">;
     /** Every alliance stint, past or current, of the given colonies. */
-    memberships(colonyIds: string[]): Promise<Membership[]>;
+    memberships(colonyIds: Array<string>): Promise<Array<Membership>>;
     /** Every recurring event schedule, so facts can score in their windows. */
-    eventSchedules(): Promise<EventSchedule[]>;
+    eventSchedules(): Promise<Array<EventSchedule>>;
     /** Other colonies' event points for `allianceIds` in windows ending after `endedAfter`. */
     alliancePoints(
-        allianceIds: string[],
+        allianceIds: Array<string>,
         endedAfter: Date,
         exceptColonyId: string
-    ): Promise<AlliancePoints[]>;
+    ): Promise<Array<AlliancePoints>>;
     /** The results of those of `windowIds` that are finalised. */
-    eventResults(windowIds: string[]): Promise<EventResult[]>;
+    eventResults(windowIds: Array<string>): Promise<Array<EventResult>>;
 };
 
 /**
@@ -129,7 +129,7 @@ async function replay(
         }
     }
 
-    const reinforcementDefences = new Map<string, ReinforcementDefence[]>();
+    const reinforcementDefences = new Map<string, Array<ReinforcementDefence>>();
     for (const row of colony.reinforcements) {
         if (row.senderColonyId === colony.id && !row.returned) {
             const defences = await resolveDefences(pack, sources, row, now, scope);
@@ -230,8 +230,8 @@ async function resolveScout(
 /** Loads the history for rallies in the spawn timeline and any other rallies being settled. */
 export async function rallyReplaysFor(
     sources: Pick<SettleSources, "rallies" | "memberships">,
-    arrivals: SpawnReplayArrival[],
-    pendingRallyIds: string[] = []
+    arrivals: Array<SpawnReplayArrival>,
+    pendingRallyIds: Array<string> = []
 ): Promise<RallyReplays> {
     const ids = new Set(pendingRallyIds);
     for (const arrival of arrivals) {
@@ -249,8 +249,8 @@ export async function rallyReplaysFor(
 /** History for every colony in these rally rosters. */
 export function rallyMemberships(
     sources: Pick<SettleSources, "memberships">,
-    rallies: Rally[]
-): Promise<Membership[]> {
+    rallies: Array<Rally>
+): Promise<Array<Membership>> {
     const colonies = new Set(
         rallies.flatMap(({ leader, joins }) => [
             leader.colonyId,
@@ -269,7 +269,7 @@ function alliancePointsFor(
     pack: ContentPack,
     sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
     colony: Colony
-): Promise<AlliancePoints[]> {
+): Promise<Array<AlliancePoints>> {
     const allianceIds = colony.memberships
         .filter((stint) => stint.leftAt === null || stint.leftAt > colony.resourcesAt)
         .map((stint) => stint.allianceId);
@@ -289,10 +289,10 @@ function alliancePointsFor(
  */
 export async function frozenAlliancePoints(
     sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    allianceIds: string[],
+    allianceIds: Array<string>,
     endedAfter: Date,
     exceptColonyId: string
-): Promise<AlliancePoints[]> {
+): Promise<Array<AlliancePoints>> {
     const others = await sources.alliancePoints(allianceIds, endedAfter, exceptColonyId);
     if (others.length === 0) {
         return others;
@@ -306,7 +306,7 @@ export async function frozenAlliancePoints(
 /** Who is allied at each of `arrivals`: the history of every colony that sent one. */
 export function alliesAt(
     sources: Pick<SettleSources, "memberships">,
-    arrivals: NodeArrival[]
+    arrivals: Array<NodeArrival>
 ): Promise<Allied> {
     return alliesOf(
         sources,
@@ -319,7 +319,7 @@ export function nodeArrivalsFor(
     sources: Pick<SettleSources, "nodeArrivals">,
     colony: Colony,
     now: Date
-): Promise<NodeArrival[]> {
+): Promise<Array<NodeArrival>> {
     const nodeIds = unresolvedTargets(colony, (march) => march.nodeId);
 
     return nodeIds.length > 0 ? sources.nodeArrivals(now, nodeIds) : Promise.resolve([]);
@@ -328,7 +328,7 @@ export function nodeArrivalsFor(
 /** Who is allied among `colonyIds`, at any moment: their membership history. */
 async function alliesOf(
     sources: Pick<SettleSources, "memberships">,
-    colonyIds: string[]
+    colonyIds: Array<string>
 ): Promise<Allied> {
     const uniqueIds = [...new Set(colonyIds)];
 
@@ -336,7 +336,10 @@ async function alliesOf(
 }
 
 /** The distinct targets (spawn or node ids) of the colony's marches without a result. */
-function unresolvedTargets(colony: Colony, targetOf: (march: March) => string | null): string[] {
+function unresolvedTargets(
+    colony: Colony,
+    targetOf: (march: March) => string | null
+): Array<string> {
     const targetIds = colony.marches.flatMap((march) => {
         const targetId = targetOf(march);
         return !march.result && targetId !== null ? [targetId] : [];
@@ -385,7 +388,7 @@ async function resolveDefences(
     row: Reinforcement,
     now: Date,
     scope: AttackScope
-): Promise<ReinforcementDefence[] | null> {
+): Promise<Array<ReinforcementDefence> | null> {
     const legMs = row.arrivesAt.getTime() - row.startedAt.getTime();
     const needed = scope === "all" ? now : addMilliseconds(now, -legMs);
     const upTo = row.recall && row.recall.at < needed ? row.recall.at : needed;

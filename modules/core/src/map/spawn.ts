@@ -15,7 +15,7 @@ type ArrivalAtSpawn = {
 export type SpawnArrival = ArrivalAtSpawn & {
     army: Army;
     /** The attacker's modifiers, snapshotted when the march was sent so every replay agrees. */
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
 };
 
 export type RallySpawnArrival = ArrivalAtSpawn & {
@@ -54,7 +54,7 @@ export function levelOf(pack: ContentPack, spawn: SpawnDef): EncounterLevel | un
 export function replaySpawn(
     pack: ContentPack,
     spawnId: string,
-    arrivals: SpawnReplayArrival[],
+    arrivals: Array<SpawnReplayArrival>,
     now: Date,
     rallies?: RallyReplays
 ): SpawnState {
@@ -98,7 +98,7 @@ function resolveArrival(
     arrival: SpawnReplayArrival,
     defenders: Army | undefined,
     rallies: RallyReplays | undefined
-): [string, MarchResult][] {
+): Array<[string, MarchResult]> {
     if (!("rallyId" in arrival)) {
         return [
             [
@@ -152,7 +152,7 @@ function resolveArrival(
 export function spawnPruneBefore(
     pack: ContentPack,
     spawnId: string,
-    arrivals: SpawnReplayArrival[],
+    arrivals: Array<SpawnReplayArrival>,
     limit: Date,
     rallies?: RallyReplays
 ): Date | null {

@@ -52,7 +52,7 @@ export function clawBackReceipt(
     return clawBackRewards(colony, [{ ...grant, resources: grant.amounts }]);
 }
 
-type RetractionOptions = { at: Date; unfinalizedEventPoints: EventContribution[] };
+type RetractionOptions = { at: Date; unfinalizedEventPoints: Array<EventContribution> };
 
 /** Recovers direct credits, points and personal rewards. Alliance tiers use the new shared total. */
 export function retractReceipt(
@@ -67,7 +67,7 @@ export function retractReceipt(
             .filter((entry) => entry.personalPoints > 0)
             .map((entry) => entry.windowId)
     );
-    const scores: EventTierScore[] = retracted.events.flatMap(({ window, points }) =>
+    const scores: Array<EventTierScore> = retracted.events.flatMap(({ window, points }) =>
         personallyReduced.has(window.id) ? [{ windowId: window.id, scope: "personal", points }] : []
     );
     const tiers = clawBackEventTiers(retracted, scores);

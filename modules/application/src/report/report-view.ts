@@ -9,7 +9,7 @@ export type ReportView = {
 };
 
 /** A colony's inbox as a client sees it, newest first. */
-export type ReportsView = { reports: ReportView[] };
+export type ReportsView = { reports: Array<ReportView> };
 
 export function toReportsView(colony: Colony): ReportsView {
     return {

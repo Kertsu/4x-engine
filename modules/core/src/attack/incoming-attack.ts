@@ -16,7 +16,7 @@ export type IncomingAttack = SoloColonyAttack | RallyColonyAttack;
 /** A solo attack carries its own dispatch snapshot. */
 export type SoloColonyAttack = AttackLanding & {
     army: Army;
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
     loadPercent: number;
 };
 
