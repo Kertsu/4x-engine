@@ -1,11 +1,11 @@
 import { mapValues } from "es-toolkit";
 
 import type { Colony } from "../colony/colony.js";
+import { colonyEffectPercent, colonyTravelSpeed } from "../colony/effects.js";
 import { grantsAt } from "../colony/grants.js";
 import { deductResources } from "../colony/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { colonyCentre, travelSecondsAtRate } from "../map/tile.js";
-import { roleEffectPercent, roleTravelSpeed } from "../role/role.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
 import { PERCENT } from "../shared/percent.js";
 import { addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
@@ -61,7 +61,10 @@ export function startTransfer(
     const resources = deductResources(sender.resources, sent);
     const tax = Math.min(
         PERCENT,
-        Math.max(0, pack.colony.transferTaxPercent + roleEffectPercent(pack, sender, "transferTax"))
+        Math.max(
+            0,
+            pack.colony.transferTaxPercent + colonyEffectPercent(pack, sender, "transferTax")
+        )
     );
     const delivered = cargoAfterTax(sent, tax);
 
@@ -69,7 +72,7 @@ export function startTransfer(
     if (baseSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send transfers");
     }
-    const speed = roleTravelSpeed(pack, sender, "transferSpeed", baseSpeed);
+    const speed = colonyTravelSpeed(pack, sender, "transferSpeed", baseSpeed);
     const travel = travelSecondsAtRate(
         colonyCentre(pack, sender.position),
         colonyCentre(pack, receiver.position),

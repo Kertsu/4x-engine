@@ -66,6 +66,8 @@ export const colonies = pgTable(
             .notNull()
             .default([]),
         role: text("role"),
+        vipPoints: doublePrecision("vip_points").notNull().default(0),
+        vipDailyClaimedAt: timestamp("vip_daily_claimed_at", { withTimezone: true, mode: "date" }),
         formations: jsonb("formations")
             .$type<{ army: Record<string, number>; defends: boolean }[]>()
             .notNull()

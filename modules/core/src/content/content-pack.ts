@@ -34,6 +34,7 @@ import {
     RoleDefSchema,
     StoreOfferSchema,
     UnitDefSchema,
+    VipPackSchema,
 } from "./content-schemas.js";
 import { validateContentPack } from "./content-validation.js";
 
@@ -50,6 +51,7 @@ export const ContentPackSchema = z
         research: z.array(ResearchDefSchema).default([]),
         items: z.array(ItemDefSchema).default([]),
         roles: z.array(RoleDefSchema).default([]),
+        vip: VipPackSchema.optional(),
         colony: ColonySettingsSchema.prefault({}),
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
@@ -92,6 +94,7 @@ export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
 export type RoleEffect = z.infer<typeof RoleEffectSchema>;
+export type VipPack = z.infer<typeof VipPackSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -129,6 +132,7 @@ export type ContentPackFiles = {
     items?: unknown;
     /** Optional: a pack without roles.json passes undefined. */
     roles?: unknown;
+    vip?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */
