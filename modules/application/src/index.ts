@@ -21,6 +21,7 @@ import { ScoutService } from "./scout/scout-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { StoreService } from "./store/store-service.js";
 import { TransferService } from "./transfer/transfer-service.js";
+import { VipService } from "./vip/vip-service.js";
 
 export * from "./account/account-service.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
@@ -57,6 +58,8 @@ export * from "./store/store-service.js";
 export * from "./store/store-view.js";
 export * from "./transfer/transfer-service.js";
 export * from "./transfer/transfer-view.js";
+export * from "./vip/vip-service.js";
+export * from "./vip/vip-view.js";
 
 /** Every service the API calls, one per feature. */
 export type Services = {
@@ -77,6 +80,7 @@ export type Services = {
     quests: QuestService;
     groups: GroupService;
     store: StoreService;
+    vip: VipService;
     receipts: ReceiptService;
     maintenance: MaintenanceService;
 };
@@ -110,6 +114,7 @@ export function createServices({
         quests: new QuestService(pack, clock, unitOfWork),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
+        vip: new VipService(pack, clock, unitOfWork),
         receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
