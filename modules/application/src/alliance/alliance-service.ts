@@ -22,6 +22,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyColonyIds } from "../rally/rally-locks.js";
 import {
     toAllianceView,
@@ -53,7 +54,7 @@ export class AllianceService {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
 
-            return toAllianceView(alliance);
+            return this.allianceView(repositories, alliance);
         });
     }
 
@@ -65,7 +66,7 @@ export class AllianceService {
             const request = await repositories.alliances.findRequest(ownedId);
 
             return {
-                alliance: alliance && toAllianceView(alliance),
+                alliance: alliance && (await this.allianceView(repositories, alliance)),
                 request: request && toJoinRequestView(request),
             };
         });
@@ -90,7 +91,7 @@ export class AllianceService {
             const alliance = createAlliance({ id: randomUUID(), name }, ownedId, now);
             await repositories.alliances.insert(alliance);
 
-            return toAllianceView(alliance);
+            return this.allianceView(repositories, alliance);
         });
     }
 
@@ -138,7 +139,10 @@ export class AllianceService {
             const allianceId = await repositories.alliances.allianceOf(ownedId);
             const alliance = allianceId ? await repositories.alliances.findById(allianceId) : null;
 
-            return { alliance: alliance && toAllianceView(alliance), request: null };
+            return {
+                alliance: alliance && (await this.allianceView(repositories, alliance)),
+                request: null,
+            };
         });
     }
 
@@ -182,7 +186,7 @@ export class AllianceService {
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
             await repositories.alliances.update(joined, now);
 
-            return toAllianceView(joined);
+            return this.allianceView(repositories, joined);
         });
     }
 
@@ -215,10 +219,12 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE` for a colony in none.
      */
     async leaveAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        await this.removeMembers(accountId, colonyId, (alliance) =>
-            leaveAlliance(this.pack, alliance, colonyId)
+        return this.removeMembers(
+            accountId,
+            colonyId,
+            (alliance) => leaveAlliance(this.pack, alliance, colonyId),
+            () => ({ alliance: null, request: null })
         );
-        return { alliance: null, request: null };
     }
 
     /**
@@ -226,15 +232,13 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
-    async kickMember(
-        accountId: string,
-        colonyId: string,
-        memberColonyId: string
-    ): Promise<AllianceView> {
-        const remaining = await this.removeMembers(accountId, colonyId, (alliance) =>
-            kickMember(this.pack, alliance, colonyId, memberColonyId)
+    kickMember(accountId: string, colonyId: string, memberColonyId: string): Promise<AllianceView> {
+        return this.removeMembers(
+            accountId,
+            colonyId,
+            (alliance) => kickMember(this.pack, alliance, colonyId, memberColonyId),
+            (repositories, remaining) => this.allianceView(repositories, remaining)
         );
-        return toAllianceView(remaining);
     }
 
     /**
@@ -317,19 +321,24 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
-    async disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
-        await this.removeMembers(accountId, colonyId, (alliance) => {
-            requireLeader(alliance, colonyId);
-            return null;
-        });
-        return { alliance: null, request: null };
+    disbandAlliance(accountId: string, colonyId: string): Promise<MembershipView> {
+        return this.removeMembers(
+            accountId,
+            colonyId,
+            (alliance) => {
+                requireLeader(alliance, colonyId);
+                return null;
+            },
+            () => ({ alliance: null, request: null })
+        );
     }
 
-    private async removeMembers<Remaining extends Alliance | null>(
+    private async removeMembers<Remaining extends Alliance | null, Result>(
         accountId: string,
         colonyId: string,
-        change: (alliance: Alliance) => Remaining
-    ): Promise<Remaining> {
+        change: (alliance: Alliance) => Remaining,
+        result: (repositories: Repositories, remaining: Remaining) => Result | Promise<Result>
+    ): Promise<Result> {
         const retry = Symbol();
         for (;;) {
             const outcome = await this.unitOfWork.run(async (repositories) => {
@@ -379,7 +388,7 @@ export class AllianceService {
                 } else {
                     await alliances.remove(alliance.id, now);
                 }
-                return remaining;
+                return result(repositories, remaining);
             });
             if (outcome !== retry) {
                 return outcome;
@@ -402,8 +411,21 @@ export class AllianceService {
             const now = this.clock.now();
             await repositories.alliances.update(changed, now);
 
-            return toAllianceView(changed);
+            return this.allianceView(repositories, changed);
         });
+    }
+
+    private async allianceView(
+        repositories: Repositories,
+        alliance: Alliance
+    ): Promise<AllianceView> {
+        const rows = await repositories.colonies.profilesByIds(
+            alliance.members.map(({ colonyId }) => colonyId)
+        );
+        return toAllianceView(
+            alliance,
+            new Map(rows.map((colony) => [colony.id, toProfileView(this.pack, colony)]))
+        );
     }
 
     private async requireCooldownOver(repositories: Repositories, colonyId: string, now: Date) {

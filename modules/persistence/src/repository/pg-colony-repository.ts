@@ -7,6 +7,8 @@ import {
     type ColonyPosition,
     type ColonyRepository,
     type ColonySaveOptions,
+    type ProfileIdentity,
+    type ProfileMoment,
     scheduleIdOf,
     type EventProgress,
     type QuestProgress,
@@ -61,6 +63,15 @@ import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repos
 
 /** Two colonies may not share a tile; see the colonies table. */
 const POSITION_CONSTRAINT = "colonies_position_key";
+
+const profileColumns = {
+    name: schema.colonies.name,
+    avatar: schema.colonies.avatar,
+    frame: schema.colonies.frame,
+    motto: schema.colonies.motto,
+    unlocks: schema.colonies.unlocks,
+    renamedAt: schema.colonies.renamedAt,
+};
 
 /**
  * Colonies and the parts stored in their own tables: marches, reports, queue jobs, and the
@@ -128,18 +139,55 @@ export class PgColonyRepository implements ColonyRepository {
             .select({
                 id: colonies.id,
                 accountId: colonies.accountId,
-                profile: {
-                    name: colonies.name,
-                    avatar: colonies.avatar,
-                    frame: colonies.frame,
-                    motto: colonies.motto,
-                    unlocks: colonies.unlocks,
-                    renamedAt: colonies.renamedAt,
-                },
+                profile: profileColumns,
             })
             .from(colonies)
             .where(eq(colonies.id, id));
         return found ?? null;
+    }
+
+    profilesByIds(ids: string[]): ReturnType<ColonyRepository["profilesByIds"]> {
+        const { colonies } = schema;
+        return this.db
+            .select({ id: colonies.id, profile: profileColumns })
+            .from(colonies)
+            .where(inArray(colonies.id, ids));
+    }
+
+    profilesAt(moments: ProfileMoment[]): ReturnType<ColonyRepository["profilesAt"]> {
+        const { colonies, colonyProfileHistory: history } = schema;
+        const at = sql<Date>`moments.at`.mapWith(colonies.resourcesAt);
+        const previous = this.db
+            .select({ name: history.name, avatar: history.avatar })
+            .from(history)
+            .where(and(eq(history.colonyId, colonies.id), gte(history.replacedAt, at)))
+            .orderBy(asc(history.replacedAt))
+            .limit(1)
+            .as("previous");
+
+        return this.db
+            .select({
+                colonyId: colonies.id,
+                at,
+                current: profileColumns,
+                previous: { name: previous.name, avatar: previous.avatar },
+            })
+            .from(
+                sql`jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("colonyId" uuid, at timestamptz)`
+            )
+            .innerJoin(colonies, eq(colonies.id, sql`moments."colonyId"`))
+            .leftJoinLateral(previous, sql`true`);
+    }
+
+    async recordProfileReplacement(
+        colonyId: string,
+        at: Date,
+        previous: ProfileIdentity
+    ): Promise<void> {
+        await this.db
+            .insert(schema.colonyProfileHistory)
+            .values({ colonyId, replacedAt: at, ...previous })
+            .onConflictDoNothing();
     }
 
     async lockByIds(ids: readonly string[]): Promise<void> {
@@ -346,6 +394,13 @@ export class PgColonyRepository implements ColonyRepository {
         return this.db
             .select({ id: schema.colonies.id, x: schema.colonies.x, y: schema.colonies.y })
             .from(schema.colonies);
+    }
+
+    mapColonies(): ReturnType<ColonyRepository["mapColonies"]> {
+        const { colonies } = schema;
+        return this.db
+            .select({ id: colonies.id, x: colonies.x, y: colonies.y, profile: profileColumns })
+            .from(colonies);
     }
 
     async findPosition(id: string): Promise<Colony["position"] | null> {

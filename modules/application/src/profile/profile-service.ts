@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import {
     CommonErrors,
+    profileIdentity,
     profileUnlocks,
     resetColonyProfile,
     updateColonyProfile,
     type Clock,
+    type Colony,
+    type ColonyRepository,
     type ContentPack,
     type ProfileChanges,
     type ProfileUnlocks,
@@ -51,10 +54,15 @@ export class ProfileService {
         colonyId: string,
         changes: ProfileChanges
     ): Promise<ProfileView> {
-        return this.commands.runReturning(accountId, colonyId, async (settled, now) => {
-            const colony = updateColonyProfile(this.pack, settled, changes, now);
-            return { colony, result: toProfileView(this.pack, colony) };
-        });
+        return this.commands.runReturning(
+            accountId,
+            colonyId,
+            async (settled, now, { colonies }) => {
+                const colony = updateColonyProfile(this.pack, settled, changes, now);
+                await this.recordReplacement(colonies, settled, colony, now);
+                return { colony, result: toProfileView(this.pack, colony) };
+            }
+        );
     }
 
     /** Operator-only; no HTTP route. Throws `NOT_FOUND` for an unknown colony. */
@@ -70,9 +78,23 @@ export class ProfileService {
                 const settled = await settleColony(this.pack, repositories, found, now);
                 const colony = resetColonyProfile(settled, now, { reportId, attempt });
 
+                await this.recordReplacement(repositories.colonies, settled, colony, now);
                 await repositories.colonies.update(colony);
                 return toProfileView(this.pack, colony);
             })
         );
+    }
+
+    private async recordReplacement(
+        colonies: ColonyRepository,
+        previous: Colony,
+        changed: Colony,
+        now: Date
+    ): Promise<void> {
+        const before = profileIdentity(this.pack, previous.profile);
+        const after = profileIdentity(this.pack, changed.profile);
+        if (before.name !== after.name || before.avatar !== after.avatar) {
+            await colonies.recordProfileReplacement(changed.id, now, before);
+        }
     }
 }

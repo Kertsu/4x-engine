@@ -20,3 +20,5 @@ Every participant fights with their own [stacks and snapshotted modifiers](comba
 - **Colony:** A win [plunders the defender once](attacking-colonies.md#colony-rallies) and splits the loot by surviving load. Each participant credits only their share, subject to their own storage caps.
 
 See [the HTTP API](../getting-started.md#rallies) for alliance rally discovery and commands.
+
+An arriving rally keeps its actual roster so participants' return reports can include [each participant's name and avatar at return](profiles.md#public-display), plus the target if it was a colony. For a cancelled rally, a returning member sees their own identity and any colony target, not a combat roster. Rallies already saved as landed before this feature do not have a stored roster for their return reports.

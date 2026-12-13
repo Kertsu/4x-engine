@@ -106,10 +106,16 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     const items = addItems(colony.items, wonItems);
     const reward = isEmpty(wonItems) ? credit.added : { ...credit.added, items: wonItems };
 
+    const profileColonyIds = [
+        ...(march.rally ? (march.rally.participantColonyIds ?? [colony.id]) : []),
+        ...(march.targetColonyId ? [march.targetColonyId] : []),
+    ];
+
     const reports = fileReport(colony.reports, {
         id: march.id,
         type: `march.${result.outcome}`,
         at: march.returnsAt,
+        ...(profileColonyIds.length > 0 && { profileColonyIds }),
         payload: {
             marchId: march.id,
             ...(march.rally && { rallyId: march.rally.id }),
@@ -199,6 +205,7 @@ function marchAttacked(colony: Colony, march: March, defence: NodeDefence): Colo
         id: defence.attackerMarchId,
         type: "march.attacked",
         at: defence.at,
+        profileColonyIds: [defence.attackerColonyId],
         payload: {
             marchId: march.id,
             attackerColonyId: defence.attackerColonyId,

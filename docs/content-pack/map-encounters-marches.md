@@ -49,6 +49,8 @@ The map is a grid of integer tiles, `0 ≤ x < width`, `0 ≤ y < height`. There
 
 ## Colony placement
 
+Each colony's map marker includes its current [public profile](profiles.md), without changing the marker's anchor.
+
 A colony covers `colonySize` × `colonySize` tiles (default 2 × 2); a spawn covers one tile. The map is cut into blocks of that size, aligned to multiples of `colonySize`, and each colony fills one block, so colonies never partly overlap. If `width` or `height` isn't a multiple of `colonySize`, the leftover strip at the right or bottom edge holds no colony (spawns may still go there). A colony gets its block when it is founded. A hash (FNV-1a) of the colony's id picks a start block in the edge band (the outer 2 rings of blocks, in row-major order); if that block is taken, the colony gets the next free block along the band, and once the band is full, the first free inner block in row-major order. Blocks that hold a spawn, a node or another colony are never used. The same id always gets the same block, and no random state is stored. A colony's `position` is its block's top-left tile. A full map refuses new colonies (`MAP_FULL`, 409). If two colonies are founded at the same moment and want the same block, a unique constraint makes one of them fail with `CONFLICT`, and that request can be retried.
 
 ## Marches
@@ -68,6 +70,8 @@ A march that wins on arrival depletes its spawn until `arrivesAt + respawnSecond
 Each colony has an inbox of reports `{ id, type, at, payload, read }`. `type` is a generic string and `payload` is JSON shaped by it. When a march's return is settled, a `march.fought`, `march.gathered`, `march.no-target`, `march.occupied` or `march.recalled` report is filed with payload `{ marchId, spawnId, encounterId, level, targetColonyId, nodeId, result, reward }` (the fields of the other kinds of target are null), where `reward` is what was actually added after storage caps (`{}` without a win), with any items won under `reward.items` (so no resource may be called `items`). The report's id is the march id and its `at` is the march's `returnsAt`, not the time it was read, so settling the same return twice always gives the same report. The inbox keeps the newest 50 reports (`KEPT_REPORTS`); filing a 51st drops the oldest, read or not.
 
 Settling stays lazy, and `GET /colonies/:id` stays read-only. A report a read would file isn't lost: every write path (builds, training, marches, recall) saves its settled colony, and the reports endpoints settle and save under the colony's row lock when a march has come home since the last save. Whichever settle saves first files the report, with the same id and `at` it would have had anywhere else.
+
+Scout, attack, rally and reinforcement reports also store [profile snapshots](profiles.md#public-display). Ordinary encounter and gathering returns do not include them.
 
 ## Recall
 

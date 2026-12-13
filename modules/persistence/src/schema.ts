@@ -102,6 +102,19 @@ export const colonies = pgTable(
     ]
 );
 
+export const colonyProfileHistory = pgTable(
+    "colony_profile_history",
+    {
+        colonyId: uuid("colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        replacedAt: timestamp("replaced_at", { withTimezone: true, mode: "date" }).notNull(),
+        name: text("name").notNull(),
+        avatar: text("avatar").notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.colonyId, table.replacedAt] })]
+);
+
 export const receipts = pgTable(
     "receipts",
     {
@@ -182,6 +195,7 @@ export const marches = pgTable(
         }>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
+        rallyParticipantColonyIds: uuid("rally_participant_colony_ids").array(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),

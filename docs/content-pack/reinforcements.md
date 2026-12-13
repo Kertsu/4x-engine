@@ -18,6 +18,8 @@ Each fight adds that ally's losses to the deployment; the survivors keep defendi
 
 ### Reports
 
+Each `garrison.fought` report's `profiles` includes the host and the attacker (the leader for a rally) [at landing](profiles.md#public-display).
+
 The host's `colony.attacked` report adds `allyLosses: { colonyId: { unitId: count } }` when allies fought. Each ally gets a `garrison.fought` report per fight, dated at the landing, with id `<attackId>:<reinforcementId>` and payload `{ reinforcementId, hostColonyId, attackId, attackerColonyId, winner, lost }`, where `attackId` is the march id, or the rally id for a rally.
 
 ### Lazy, deterministic resolution
