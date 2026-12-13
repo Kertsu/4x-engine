@@ -9,6 +9,7 @@ import type {
     GrantSource,
     MatchFormat,
     Product,
+    PurchaseRequirements,
     QuestPack,
     ResourceDef,
     StoreOffer,
@@ -183,6 +184,13 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
             report([...path, "availableUntil"], "an offer must end after it starts");
         }
         validateReward(offer.reward, known, [...path, "reward"], report);
+        validatePurchaseRequirements(
+            offer.requires,
+            pack.vip,
+            known,
+            [...path, "requires"],
+            report
+        );
     });
 }
 
@@ -300,6 +308,22 @@ function validateRequirements(
             report([...path, index], `unknown ${kind} "${requiredId}"`);
         }
     });
+}
+
+function validatePurchaseRequirements(
+    requires: PurchaseRequirements | undefined,
+    vip: VipPack | undefined,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    if (!requires) {
+        return;
+    }
+    validateRequirements(requires.levels, known, [...path, "levels"], report);
+    if (requires.vipLevel !== undefined && requires.vipLevel >= (vip?.levels.length ?? 0)) {
+        report([...path, "vipLevel"], "expected a configured VIP level");
+    }
 }
 
 function validateQuests({ quests }: QuestPack, known: KnownIds, report: ReportIssue) {

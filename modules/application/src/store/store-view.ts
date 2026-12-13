@@ -1,4 +1,4 @@
-import type { StoreEntry } from "@4x-engine/core";
+import type { PurchaseRequirements, StoreEntry } from "@4x-engine/core";
 
 /** One offer as a client sees it; availability times as ISO strings, null when unbounded. */
 export type StoreOfferView = {
@@ -9,6 +9,8 @@ export type StoreOfferView = {
     limit: number | null;
     purchased: number;
     remaining: number | null;
+    requires: PurchaseRequirements | null;
+    locked: boolean;
     availableFrom: string | null;
     availableUntil: string | null;
     available: boolean;
@@ -26,6 +28,8 @@ export function toStoreView(entries: StoreEntry[]): StoreView {
             limit: entry.limit ?? null,
             purchased: entry.purchased,
             remaining: entry.remaining,
+            requires: entry.requires ?? null,
+            locked: entry.locked,
             availableFrom: entry.availableFrom?.toISOString() ?? null,
             availableUntil: entry.availableUntil?.toISOString() ?? null,
             available: entry.available,
