@@ -31,4 +31,4 @@ Operators can reset a colony's name to `Colony-<first eight ID characters>` (usi
 
 ## Public display
 
-Map colony markers include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto }`. It reflects current colony state. Alliances have no tag, so no `allianceTag` is exposed.
+Map colony markers and alliance member lists include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto }`. It reflects current colony state. Alliances have no tag, so no `allianceTag` is exposed.

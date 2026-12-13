@@ -27,6 +27,8 @@ export type ColonyRepository = {
     findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null>;
+    /** Profile state for a roster, without owners or gameplay state. */
+    profilesByIds(ids: string[]): Promise<Pick<Colony, "id" | "profile">[]>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
