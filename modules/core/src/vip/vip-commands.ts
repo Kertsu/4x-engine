@@ -1,8 +1,41 @@
 import type { Colony } from "../colony/colony.js";
+import { creditRewards } from "../colony/reward.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 import { recordColonyFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
-import { vipStatus } from "./vip.js";
+import { VipErrors } from "./vip-errors.js";
+import { hasClaimedVipDaily, vipStatus } from "./vip.js";
+
+/**
+ * Claims the current level's daily reward on a colony settled to `now`.
+ * Throws `ALREADY_CLAIMED` for a repeat that game day, or `NO_VIP_DAILY_REWARD` when absent.
+ */
+export function claimVipDaily(pack: ContentPack, settled: Colony, now: Date): Colony {
+    if (hasClaimedVipDaily(pack, settled, now)) {
+        throw VipErrors.ALREADY_CLAIMED();
+    }
+    const { level, current } = vipStatus(pack, settled);
+    if (!current?.dailyReward) {
+        throw VipErrors.NO_VIP_DAILY_REWARD();
+    }
+
+    const credit = creditRewards(pack, settled, [current.dailyReward]);
+    const claimed = { ...credit.colony, vipDailyClaimedAt: now };
+    const scored = recordColonyFact(pack, claimed, {
+        kind: "vip.dailyClaimed",
+        occurredAt: now,
+        attributes: { level },
+    });
+    return {
+        ...scored,
+        reports: fileReport(scored.reports, {
+            id: `vip-daily:${now.toISOString()}`,
+            type: "vip.dailyClaimed",
+            at: now,
+            payload: { level, reward: { resources: credit.resources, items: credit.items } },
+        }),
+    };
+}
 
 /** Awards the configured points for a successful premium-currency purchase. */
 export function awardVipPurchasePoints(

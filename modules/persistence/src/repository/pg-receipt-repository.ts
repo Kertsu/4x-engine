@@ -1,5 +1,5 @@
 import type { Receipt, ReceiptKey, ReceiptRefund, ReceiptRepository } from "@4x-engine/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, count, eq, inArray, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { fromReceiptRow, toReceiptRow } from "../mapper/receipt-mapper.js";
@@ -16,6 +16,28 @@ export class PgReceiptRepository implements ReceiptRepository {
         const [row] = await this.db.select().from(receipts).where(matchingReceipt(key, receipts));
 
         return row ? fromReceiptRow(row) : null;
+    }
+
+    async countGrantedByProduct(
+        colonyId: string,
+        productIds: string[]
+    ): Promise<ReadonlyMap<string, number>> {
+        if (productIds.length === 0) {
+            return new Map();
+        }
+
+        const grants = await this.db
+            .select({ productId: receipts.productId, granted: count() })
+            .from(receipts)
+            .where(
+                and(
+                    eq(receipts.colonyId, colonyId),
+                    inArray(receipts.productId, productIds),
+                    eq(receipts.status, "granted")
+                )
+            )
+            .groupBy(receipts.productId);
+        return new Map(grants.map(({ productId, granted }) => [productId, granted]));
     }
 
     async insertIfNew(receipt: Receipt): Promise<boolean> {

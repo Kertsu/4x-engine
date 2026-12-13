@@ -1,0 +1,1 @@
+CREATE INDEX "receipts_colony_product_status_idx" ON "receipts" USING btree ("colony_id","product_id","status");

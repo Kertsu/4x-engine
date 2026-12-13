@@ -29,6 +29,7 @@ import {
     MapDefSchema,
     ProductSchema,
     ProfileSchema,
+    type PurchaseRequirementsSchema,
     QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
@@ -115,6 +116,7 @@ export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type Product = z.infer<typeof ProductSchema>;
+export type PurchaseRequirements = z.infer<typeof PurchaseRequirementsSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
 /** The pack's files, already parsed from JSON. Every file but resources and buildings is optional. */

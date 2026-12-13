@@ -13,6 +13,8 @@ Optional `products.json` maps verified store products to colony rewards. Use the
 
 Product ids are nonempty and unique. Rewards have the same shape as [store offers](store.md): `resources` and/or `items` with known ids and positive integer quantities. Invalid products stop boot. Without this file, no receipt products are configured.
 
+Products may also set the same `requires` as [store offers](store.md) and a positive integer `limit`. The owner-only `GET /colonies/:id/products` lists products in pack order with `locked` (unmet prerequisites) and `soldOut` (non-voided grants for the product reach the colony's limit). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked or sold-out products; the receipt grant never checks either flag, since the player already paid. Display badges are client data.
+
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
 The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, colony, product, grant time, exact resource and item credits, debt paid, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
