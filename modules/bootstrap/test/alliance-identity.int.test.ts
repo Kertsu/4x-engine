@@ -1,0 +1,214 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { createServices } from "@4x-engine/application";
+import { addSeconds, assignGroup, createAlliance } from "@4x-engine/core";
+import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, expect, it } from "vitest";
+
+import { loadContentPack } from "../src/app.js";
+import { behindColonyLock } from "./postgres-locks.js";
+
+let now = new Date("2026-01-01T00:00:00Z");
+let container: StartedPostgreSqlContainer | undefined;
+let database: ReturnType<typeof connect>;
+let app: FastifyInstance;
+
+const files = {
+    resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
+    buildings: [],
+    colony: {},
+    profile: { avatars: [{ id: "basic", default: true }], bannedNamePatterns: ["forbidden"] },
+};
+
+/** Builds an app on the shared database from the base pack with `overrides` applied. */
+async function appWith(overrides: Partial<Record<keyof typeof files, unknown>> = {}) {
+    const directory = await mkdtemp(join(tmpdir(), "4x-alliance-identity-"));
+    try {
+        await Promise.all(
+            Object.entries({ ...files, ...overrides }).map(([file, contents]) =>
+                writeFile(join(directory, `${file}.json`), JSON.stringify(contents))
+            )
+        );
+        const services = createServices({
+            pack: loadContentPack(directory),
+            clock: { now: () => now },
+            unitOfWork: new PgUnitOfWork(database.db),
+            authenticator: new DevAuthenticator("test"),
+        });
+        return buildApi(services, { adminToken: "admin" });
+    } finally {
+        await rm(directory, { force: true, recursive: true });
+    }
+}
+
+beforeAll(async () => {
+    container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    database = connect(container.getConnectionUri());
+    await runMigrations(database.db);
+    app = await appWith();
+}, 120_000);
+
+afterAll(async () => {
+    await app?.close();
+    await database?.close();
+    await container?.stop();
+});
+
+async function foundPlayer(api = app) {
+    const account = await api.inject({
+        method: "POST",
+        url: "/accounts",
+        payload: { name: `player-${crypto.randomUUID().slice(0, 8)}` },
+    });
+    const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    const colony = await api.inject({ method: "POST", url: "/colonies", headers });
+    expect(colony.statusCode).toBe(201);
+    const { id } = colony.json<{ id: string }>();
+    const request = (method: "GET" | "POST" | "PATCH" | "DELETE", path = "", payload?: object) =>
+        api.inject({
+            method,
+            url: `/colonies/${id}/alliance${path}`,
+            headers,
+            ...(payload ? { payload } : {}),
+        });
+    return {
+        id,
+        headers,
+        get: (path = "") => request("GET", path),
+        post: (path: string, payload?: object) => request("POST", path, payload),
+    };
+}
+
+type Player = Awaited<ReturnType<typeof foundPlayer>>;
+
+const moveToGroup = (player: Player, groupId: string | null, api = app) =>
+    api.inject({
+        method: "PUT",
+        url: `/admin/colonies/${player.id}/group`,
+        headers: { authorization: "Bearer admin" },
+        payload: { groupId },
+    });
+
+/** A distinct alliance name, so tests never share one. */
+const allianceName = (base: string) => `${base} ${crypto.randomUUID().slice(0, 8)}`;
+
+async function found(leader: Player, payload: object = {}) {
+    const created = await leader.post("", { name: allianceName("Alliance"), ...payload });
+    expect(created.statusCode).toBe(201);
+    return created.json<{ id: string; name: string }>();
+}
+
+it("founds alliances in the founder's group and admits only colonies of that group", async () => {
+    const leader = await foundPlayer();
+    const sameGroup = await foundPlayer();
+    const otherGroup = await foundPlayer();
+    const ungrouped = await foundPlayer();
+    for (const player of [leader, sameGroup]) {
+        expect((await moveToGroup(player, "red")).statusCode).toBe(200);
+    }
+    expect((await moveToGroup(otherGroup, "blue")).statusCode).toBe(200);
+    const { id: allianceId } = await found(leader);
+
+    expect((await sameGroup.post("/request", { allianceId })).statusCode).toBe(200);
+    for (const outsider of [otherGroup, ungrouped]) {
+        const refused = await outsider.post("/request", { allianceId });
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().error).toBe("WRONG_GROUP");
+    }
+
+    // Ungrouped founders found ungrouped alliances, which only ungrouped colonies join.
+    const ungroupedLeader = await foundPlayer();
+    const { id: ungroupedAlliance } = await found(ungroupedLeader);
+    expect((await ungrouped.post("/request", { allianceId: ungroupedAlliance })).statusCode).toBe(
+        200
+    );
+    expect(
+        (await otherGroup.post("/request", { allianceId: ungroupedAlliance })).json().error
+    ).toBe("WRONG_GROUP");
+});
+
+it("re-checks the group at approval and drops a request from a colony that moved", async () => {
+    const leader = await foundPlayer();
+    const mover = await foundPlayer();
+    const { id: allianceId } = await found(leader);
+    expect((await mover.post("/request", { allianceId })).statusCode).toBe(200);
+    // A colony with only a pending request is in no alliance, so the operator may move it.
+    expect((await moveToGroup(mover, "green")).statusCode).toBe(200);
+
+    const approved = await leader.post("/approve", { colonyId: mover.id });
+    expect(approved.statusCode).toBe(409);
+    expect(approved.json().error).toBe("WRONG_GROUP");
+    expect((await mover.get()).json()).toEqual({ alliance: null, request: null });
+    expect((await leader.get("/requests")).json()).toEqual({ requests: [] });
+});
+
+it("refuses to move a colony in an alliance to another group", async () => {
+    const leader = await foundPlayer();
+    const member = await foundPlayer();
+    for (const player of [leader, member]) {
+        expect((await moveToGroup(player, "amber")).statusCode).toBe(200);
+    }
+    const { id: allianceId } = await found(leader);
+    await member.post("/request", { allianceId });
+    expect((await leader.post("/approve", { colonyId: member.id })).statusCode).toBe(200);
+
+    for (const groupId of ["violet", null]) {
+        const moved = await moveToGroup(member, groupId);
+        expect(moved.statusCode).toBe(409);
+        expect(moved.json().error).toBe("IN_ALLIANCE");
+    }
+    expect((await moveToGroup(member, "amber")).json()).toEqual({
+        colonyId: member.id,
+        groupId: "amber",
+    });
+
+    now = addSeconds(now, 1);
+    expect((await member.post("/leave")).statusCode).toBe(200);
+    expect((await moveToGroup(member, "violet")).statusCode).toBe(200);
+});
+
+it("reads the requester's group after waiting for its row, so a move just before approval wins", async () => {
+    const leader = await foundPlayer();
+    const requester = await foundPlayer();
+    const { id: allianceId } = await found(leader);
+    await requester.post("/request", { allianceId });
+
+    const [approved] = await behindColonyLock(
+        database.db,
+        requester.id,
+        () => [leader.post("/approve", { colonyId: requester.id })],
+        async (colonies) => {
+            const colony = (await colonies.findById(requester.id))!;
+            await colonies.update(assignGroup(colony, "late", now));
+        }
+    );
+
+    expect(approved.json().error).toBe("WRONG_GROUP");
+    expect((await requester.get()).json()).toEqual({ alliance: null, request: null });
+});
+
+it("reads membership after waiting for the colony's row, so a founding just before a move wins", async () => {
+    const founder = await foundPlayer();
+
+    const [moved] = await behindColonyLock(
+        database.db,
+        founder.id,
+        () => [moveToGroup(founder, "late")],
+        async (_colonies, { alliances }) =>
+            alliances.insert(
+                createAlliance(
+                    { id: crypto.randomUUID(), name: allianceName("Racer"), groupId: null },
+                    founder.id,
+                    now
+                )
+            )
+    );
+
+    expect(moved.statusCode).toBe(409);
+    expect(moved.json().error).toBe("IN_ALLIANCE");
+});

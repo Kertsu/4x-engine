@@ -179,6 +179,15 @@ export class PgColonyRepository implements ColonyRepository {
             .leftJoinLateral(previous, sql`true`);
     }
 
+    async currentGroupOf(id: string): Promise<string | null> {
+        const { colonies } = schema;
+        const [row] = await this.db
+            .select({ groupId: colonies.profileGroupId })
+            .from(colonies)
+            .where(eq(colonies.id, id));
+        return row?.groupId ?? null;
+    }
+
     async recordProfileReplacement(
         colonyId: string,
         at: Date,

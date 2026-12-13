@@ -337,6 +337,13 @@
       "when": 1797149904774,
       "tag": "20261213081824_report_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797155940809,
+      "tag": "20261213095900_add_alliance_groups",
+      "breakpoints": true
     }
   ]
 }

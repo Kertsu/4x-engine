@@ -9,6 +9,7 @@ export const AllianceErrors = defineErrors({
     RANK_FULL: "conflict",
     TITLE_FULL: "conflict",
     RANK_TOO_LOW: "conflict",
+    WRONG_GROUP: "conflict",
     UNKNOWN_ALLIANCE: "not_found",
     UNKNOWN_MEMBER: "invalid",
     UNKNOWN_REQUEST: "not_found",

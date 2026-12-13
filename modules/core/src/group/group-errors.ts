@@ -7,4 +7,5 @@ export const GroupErrors = defineErrors({
     UNKNOWN_SEASON: "not_found",
     INVALID_SEASON: "invalid",
     SEASON_CLOSED: "conflict",
+    IN_ALLIANCE: "conflict",
 });

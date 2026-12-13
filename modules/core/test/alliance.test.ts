@@ -13,6 +13,7 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    requireSameGroup,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
     setMemberRank,
@@ -35,11 +36,23 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
 describe("alliances", () => {
-    const founded = createAlliance({ id: "x", name: "X" }, "a", t0);
+    const founded = createAlliance({ id: "x", name: "X", groupId: null }, "a", t0);
 
     it("starts with its founder as leader", () => {
         expect(founded.leaderColonyId).toBe("a");
         expect(founded.members.map((m) => m.colonyId)).toEqual(["a"]);
+    });
+
+    it("admits only colonies of its own group, the ungrouped among themselves", () => {
+        const grouped = createAlliance({ id: "g", name: "G", groupId: "red" }, "a", t0);
+        expect(grouped.groupId).toBe("red");
+        const wrongGroup = expect.objectContaining({ code: "WRONG_GROUP" });
+
+        expect(() => requireSameGroup(grouped, "red")).not.toThrow();
+        expect(() => requireSameGroup(grouped, "blue")).toThrow(wrongGroup);
+        expect(() => requireSameGroup(grouped, null)).toThrow(wrongGroup);
+        expect(() => requireSameGroup(founded, null)).not.toThrow();
+        expect(() => requireSameGroup(founded, "red")).toThrow(wrongGroup);
     });
 
     it("joins up to the pack's cap", () => {
@@ -245,7 +258,7 @@ describe("alliance ranks", () => {
     /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
     const four = ["b", "c", "d"].reduce(
         (alliance, colonyId, index) => joinAlliance(ranked, alliance, colonyId, at(index + 1)),
-        createAlliance({ id: "x", name: "X" }, "a", t0)
+        createAlliance({ id: "x", name: "X", groupId: null }, "a", t0)
     );
     const promote = (alliance: Alliance, colonyId: string, rankId: string) =>
         setMemberRank(ranked, alliance, "a", colonyId, rankId);
@@ -275,7 +288,12 @@ describe("alliance ranks", () => {
             ...files,
             colony: { allianceRanks: [{ id: "r1", cap: 1 }] },
         });
-        const two = joinAlliance(tight, createAlliance({ id: "x", name: "X" }, "a", t0), "b", t0);
+        const two = joinAlliance(
+            tight,
+            createAlliance({ id: "x", name: "X", groupId: null }, "a", t0),
+            "b",
+            t0
+        );
         expect(() => joinAlliance(tight, two, "c", t0)).toThrow(
             expect.objectContaining({ code: "RANK_FULL" })
         );

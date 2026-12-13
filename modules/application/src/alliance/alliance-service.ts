@@ -10,6 +10,7 @@ import {
     requireCooldownOver,
     requireLeader,
     requireRequestTo,
+    requireSameGroup,
     setDescription,
     setMemberRank,
     setMemberTitle,
@@ -73,7 +74,7 @@ export class AllianceService {
     }
 
     /**
-     * Founds an alliance led by the colony.
+     * Founds an alliance led by the colony, in the colony's current group (or none).
      *
      * Throws `ALREADY_IN_ALLIANCE` if it is in one, and `ALLIANCE_COOLDOWN` while it waits out a
      * past stint.
@@ -87,8 +88,9 @@ export class AllianceService {
             }
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
+            const groupId = await repositories.colonies.currentGroupOf(ownedId);
 
-            const alliance = createAlliance({ id: randomUUID(), name }, ownedId, now);
+            const alliance = createAlliance({ id: randomUUID(), name, groupId }, ownedId, now);
             await repositories.alliances.insert(alliance);
 
             return this.allianceView(repositories, alliance);
@@ -100,8 +102,9 @@ export class AllianceService {
      * needs no cooldown check: the colony can't leave an alliance while its request waits, since
      * joining or founding one drops the request.
      *
-     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, and
-     * `ALLIANCE_COOLDOWN` while it waits out a past stint.
+     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a colony in one, `WRONG_GROUP` for an
+     * alliance outside the colony's current group, and `ALLIANCE_COOLDOWN` while it waits out a
+     * past stint.
      */
     requestToJoin(
         accountId: string,
@@ -110,13 +113,17 @@ export class AllianceService {
     ): Promise<JoinRequestView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
-            if (!(await repositories.alliances.lockById(allianceId))) {
+            const alliance = (await repositories.alliances.lockById(allianceId))
+                ? await repositories.alliances.findById(allianceId)
+                : null;
+            if (!alliance) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
             await repositories.colonies.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
+            requireSameGroup(alliance, await repositories.colonies.currentGroupOf(ownedId));
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -161,16 +168,19 @@ export class AllianceService {
 
     /**
      * A member with `approveRequests` admits a colony that asked to join, under the alliance's lock so two approvals
-     * can't pass the size cap together. A full alliance keeps the request.
+     * can't pass the size cap together. A full alliance keeps the request; one from a colony that
+     * has since moved to another group is dropped.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST` and `ALLIANCE_FULL`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_GROUP`,
+     * `ALLIANCE_FULL` and `RANK_FULL`.
      */
-    approveRequest(
+    async approveRequest(
         accountId: string,
         colonyId: string,
         requesterColonyId: string
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        const wrongGroup = Symbol();
+        const outcome = await this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const replayIds = await membershipRallyColonyIds(
@@ -181,6 +191,13 @@ export class AllianceService {
             );
             await repositories.colonies.lockByIds([ownedId, requesterColonyId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterColonyId);
+            requireRequestTo(this.pack, alliance, ownedId, request);
+            const groupId = await repositories.colonies.currentGroupOf(requesterColonyId);
+            if (groupId !== alliance.groupId) {
+                // Dropped and committed before the error, so the request doesn't linger.
+                await repositories.alliances.deleteRequest(requesterColonyId);
+                return wrongGroup;
+            }
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
@@ -188,6 +205,11 @@ export class AllianceService {
 
             return this.allianceView(repositories, joined);
         });
+        if (outcome === wrongGroup) {
+            throw AllianceErrors.WRONG_GROUP("the colony has moved to another group");
+        }
+
+        return outcome;
     }
 
     /**
