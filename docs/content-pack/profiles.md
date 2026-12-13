@@ -28,3 +28,7 @@ A player rename accepts Unicode letters and decimal digits, spaces, `_`, and `-`
 Defaults are free for everyone. Other cosmetics unlock permanently by using [unlock items](items.md). Changing avatar, frame, or motto is free and needs no rename grant. `null` clears a frame or motto. An unequipped avatar uses the first pack default; an unequipped frame is absent.
 
 Operators can reset a colony's name to `Colony-<first eight ID characters>` (using a suffix if needed) and clear its motto. This does not spend anything, change the player cooldown, or score a rename. It files an unread `colony.profile.reset` report for that colony.
+
+## Public display
+
+Map colony markers include the same public profile as the profile endpoint: `{ colonyId, name, avatar, frame, motto }`. It reflects current colony state. Alliances have no tag, so no `allianceTag` is exposed.
