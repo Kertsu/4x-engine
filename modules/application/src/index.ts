@@ -119,7 +119,7 @@ export function createServices({
         quests: new QuestService(pack, clock, unitOfWork),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
-        vip: new VipService(pack, clock, unitOfWork),
+        vip: new VipService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),

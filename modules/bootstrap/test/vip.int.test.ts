@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { connect, PgUnitOfWork } from "@4x-engine/persistence";
+import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -18,6 +18,7 @@ const vipOne = {
     grants: { marches: 2 },
     modifiers: [{ stat: "atk", percent: 10 }],
     effects: [{ type: "load", percent: 25 }],
+    dailyReward: { resources: { food: 5 }, items: { "vip-token": 1 } },
 };
 const files = {
     resources: [
@@ -28,7 +29,7 @@ const files = {
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: 8 } }],
     vip: {
         dayResetHourUtc: 4,
-        levels: [{ points: 0 }, vipOne, { points: 25 }],
+        levels: [{ points: 0, dailyReward: { resources: { food: 2 } } }, vipOne, { points: 25 }],
         pointsPerPremiumSpent: { gems: 2 },
     },
     store: [
@@ -44,6 +45,17 @@ const files = {
                     {
                         count: { on: "vip.levelUp", where: { level: { min: 1 } }, points: 1 },
                         target: 1,
+                        reward: { resources: { food: 1 } },
+                    },
+                ],
+            },
+            {
+                id: "claim-vip-one",
+                reset: "none",
+                steps: [
+                    {
+                        count: { on: "vip.dailyClaimed", where: { level: 1 }, points: 1 },
+                        target: 2,
                         reward: { resources: { food: 1 } },
                     },
                 ],
@@ -167,26 +179,114 @@ it("serializes item use and premium spend, retaining both awards and only one tr
         { at: now.toISOString(), payload: { previousLevel: 0, level: 1, points: 8 } },
     ]);
     const quests = await api.inject({ url: `${root}/quests`, headers });
-    expect(quests.json().quests).toMatchObject([
-        { questId: "reach-vip", steps: [{ points: 1, reached: true }] },
-    ]);
+    const statuses = quests.json<{ quests: { questId: string }[] }>().quests;
+    expect(statuses.find(({ questId }) => questId === "reach-vip")).toMatchObject({
+        steps: [{ points: 1, reached: true }],
+    });
 });
 
-it("reads the persisted claim against the shared UTC game-day boundary", async () => {
+it("claims only the current level once per game day, without catch-up", async () => {
     const { id, root, headers } = await found();
-    const transactions = new PgUnitOfWork(connection!.db);
-    await transactions.run(async ({ colonies }) => {
-        await colonies.lockByIds([id]);
-        const colony = (await colonies.findById(id))!;
-        await colonies.update({ ...colony, vipDailyClaimedAt: now });
-    });
+    const url = `${root}/vip/daily`;
+    const claim = () => api.inject({ method: "POST", url, headers });
     const status = async () => (await api.inject({ url: `${root}/vip`, headers })).json();
     try {
+        const first = await claim();
+        expect(first.statusCode).toBe(200);
+        expect(first.json()).toMatchObject({ resources: { food: { amount: 32 } }, items: {} });
+        const levelUp = await api.inject({
+            method: "POST",
+            url: `${root}/store/premium/purchase`,
+            headers,
+        });
+        expect(levelUp.statusCode).toBe(200);
         now = new Date("2026-01-01T03:59:59.999Z");
         expect((await status()).dailyClaimed).toBe(true);
-        now = new Date("2026-01-01T04:00:00Z");
+        const duplicate = await claim();
+        expect(duplicate.statusCode).toBe(409);
+        expect(duplicate.json().error).toBe("ALREADY_CLAIMED");
+
+        const responses = await behindColonyLock(
+            connection!.db,
+            id,
+            () => [claim(), claim()],
+            () => {
+                now = new Date("2026-01-01T04:00:00Z");
+            }
+        );
+        expect(
+            responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
+        ).toEqual([200, 409]);
+        expect(responses.find(({ statusCode }) => statusCode === 200)?.json()).toMatchObject({
+            resources: { food: { amount: 38 } },
+            items: { "vip-token": 1 },
+        });
+        expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
+            "ALREADY_CLAIMED"
+        );
+        expect((await status()).dailyClaimed).toBe(true);
+
+        now = new Date("2026-01-04T04:00:00Z");
         expect((await status()).dailyClaimed).toBe(false);
+        const afterGap = await claim();
+        expect(afterGap.statusCode).toBe(200);
+        expect(afterGap.json()).toMatchObject({
+            resources: { food: { amount: 43 } },
+            items: { "vip-token": 2 },
+        });
+
+        const { reports } = (await api.inject({ url: `${root}/reports`, headers })).json<{
+            reports: { type: string }[];
+        }>();
+        expect(reports.filter(({ type }) => type === "vip.dailyClaimed")).toMatchObject([
+            {
+                at: now.toISOString(),
+                payload: {
+                    level: 1,
+                    reward: { resources: { food: 5 }, items: { "vip-token": 1 } },
+                },
+            },
+            { at: "2026-01-01T04:00:00.000Z", payload: { level: 1 } },
+            { at: "2026-01-01T03:00:00.000Z", payload: { level: 0 } },
+        ]);
+        const { quests } = (await api.inject({ url: `${root}/quests`, headers })).json<{
+            quests: { questId: string }[];
+        }>();
+        expect(quests.find(({ questId }) => questId === "claim-vip-one")).toMatchObject({
+            steps: [{ points: 2, reached: true }],
+        });
     } finally {
         now = new Date("2026-01-01T03:00:00Z");
+    }
+});
+
+it("requires ownership and a reward on the current level", async () => {
+    const colony = await found();
+    const url = `${colony.root}/vip/daily`;
+    expect((await api.inject({ method: "POST", url })).statusCode).toBe(401);
+    expect((await api.inject({ method: "POST", url, headers: await signUp(api) })).statusCode).toBe(
+        404
+    );
+
+    for (let purchase = 0; purchase < 4; purchase += 1) {
+        expect(
+            (
+                await api.inject({
+                    method: "POST",
+                    url: `${colony.root}/store/premium/purchase`,
+                    headers: colony.headers,
+                })
+            ).statusCode
+        ).toBe(200);
+    }
+    const disabled = await found(withoutVip);
+    for (const [app, { root, headers }] of [
+        [api, colony],
+        [withoutVip, disabled],
+    ] as const) {
+        const response = await app.inject({ method: "POST", url: `${root}/vip/daily`, headers });
+        expect(response.statusCode).toBe(404);
+        expect(response.json().error).toBe("NO_VIP_DAILY_REWARD");
+        expect((await app.inject({ url: `${root}/vip`, headers })).json().dailyClaimed).toBe(false);
     }
 });
