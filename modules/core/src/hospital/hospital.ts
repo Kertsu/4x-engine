@@ -58,7 +58,7 @@ export function admitWounded(pack: ContentPack, colony: Colony, losses: Army): A
 /** Admits losses for the supplied owners only, using each colony's current hospital. */
 export function admitWoundedByOwner(
     pack: ContentPack,
-    colonies: readonly Colony[],
+    colonies: ReadonlyArray<Colony>,
     lossesByOwner: Readonly<LossesByOwner>
 ): Record<string, Admission> {
     return Object.fromEntries(

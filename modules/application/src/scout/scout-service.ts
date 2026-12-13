@@ -24,7 +24,7 @@ export class ScoutService {
     ) {}
 
     /** Lists only the owner's outgoing scouts still away. Throws `NOT_FOUND` for an unowned colony. */
-    list(accountId: string, colonyId: string): Promise<{ scouts: ScoutView[] }> {
+    list(accountId: string, colonyId: string): Promise<{ scouts: Array<ScoutView> }> {
         return this.unitOfWork.run(async ({ colonies, scouts }) => {
             const colony = requireOwnedColony(await colonies.findIdentity(colonyId), accountId);
             const outgoing = await scouts.outgoing(colony.id, this.clock.now());

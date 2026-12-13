@@ -10,7 +10,11 @@ export type CountRewardCredit = CreditedReward & { target: number };
 export type RewardClawback = { colony: Colony; unrecoveredItems: Amounts };
 
 /** Credits `rewards` to the colony: resources through the economy, items in full. */
-export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward[]): RewardCredit {
+export function creditRewards(
+    pack: ContentPack,
+    colony: Colony,
+    rewards: Array<Reward>
+): RewardCredit {
     const resources: Amounts = {};
     let items: Record<string, number> = {};
     for (const reward of rewards) {
@@ -31,7 +35,7 @@ export function creditRewards(pack: ContentPack, colony: Colony, rewards: Reward
 }
 
 /** Recovers what was actually granted, including debt repaid. Missing items create no debt. */
-export function clawBackRewards(colony: Colony, credits: CreditedReward[]): RewardClawback {
+export function clawBackRewards(colony: Colony, credits: Array<CreditedReward>): RewardClawback {
     if (credits.length === 0) {
         return { colony, unrecoveredItems: {} };
     }

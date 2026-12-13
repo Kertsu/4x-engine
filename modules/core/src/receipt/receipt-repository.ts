@@ -8,7 +8,7 @@ export type ReceiptRepository = {
     /** Counts non-voided grants across providers for the colony and requested products. */
     countGrantedByProduct(
         colonyId: string,
-        productIds: string[]
+        productIds: Array<string>
     ): Promise<ReadonlyMap<string, number>>;
     /** False if the provider transaction already exists; the original receipt is unchanged. */
     insertIfNew(receipt: Receipt): Promise<boolean>;

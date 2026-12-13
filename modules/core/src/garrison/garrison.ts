@@ -4,7 +4,7 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 
 /** The colony's formations, one per march slot (the `marches` grant at `now`), empty if unset. */
-export function formationsAt(pack: ContentPack, colony: Colony, now: Date): Formation[] {
+export function formationsAt(pack: ContentPack, colony: Colony, now: Date): Array<Formation> {
     return Array.from(
         { length: grantsAt(pack, colony, now).marches },
         (_, slot): Formation => colony.formations[slot] ?? { army: {}, defends: false }

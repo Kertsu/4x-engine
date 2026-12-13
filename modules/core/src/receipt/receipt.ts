@@ -12,8 +12,8 @@ export type ReceiptGrant = {
     amounts: Amounts;
     debtPaid: Amounts;
     items: Amounts;
-    eventPoints: EventContribution[];
-    questProgress: QuestContribution[];
+    eventPoints: Array<EventContribution>;
+    questProgress: Array<QuestContribution>;
 };
 
 export type Receipt = ReceiptKey &
@@ -34,7 +34,7 @@ export function productsOf(
     pack: ContentPack,
     settled: Colony,
     grantedByProduct: ReadonlyMap<string, number>
-): ProductEntry[] {
+): Array<ProductEntry> {
     return pack.products.map((product) => ({
         ...product,
         locked: isPurchaseLocked(pack, settled, product.requires),

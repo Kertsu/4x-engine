@@ -134,7 +134,7 @@ const getMap = async (headers: object) =>
 const spawn1 = async (headers: object) =>
     (await getMap(headers)).spawns.find((s: { id: string }) => s.id === "spawn-1");
 type ReportJson = { id: string; type: string; at: string; read: boolean; payload: object };
-const inbox = async (c: { id: string; headers: object }): Promise<ReportJson[]> =>
+const inbox = async (c: { id: string; headers: object }): Promise<Array<ReportJson>> =>
     (
         await app.inject({
             method: "GET",
@@ -705,7 +705,7 @@ describe("colony flow against Postgres", () => {
         expect(result).toMatchObject({ outcome: "fought", winner: "attacker" });
         expect(result.defenderLosses).toEqual({ "unit-a": 1 });
         const survivors = 3 - (result.attackerLosses["unit-a"] ?? 0);
-        const looted: number[] = Object.values(result.loot);
+        const looted: Array<number> = Object.values(result.loot);
         expect(looted.reduce((x, y) => x + y, 0)).toBeLessThanOrEqual(survivors * 100);
         expect(looted.reduce((x, y) => x + y, 0)).toBeGreaterThan(0);
 
@@ -882,7 +882,7 @@ describe("colony flow against Postgres", () => {
     it("prunes arrival rows nobody can need again, and keeps the rest", async () => {
         expect((await prune("wrong")).statusCode).toBe(401);
         const { db, close } = connect(databaseUrl);
-        const rowsOf = async (...ids: string[]) =>
+        const rowsOf = async (...ids: Array<string>) =>
             (await db.select().from(schema.spawnArrivals)).filter((r) => ids.includes(r.marchId));
 
         // spawn-2's 5 unit-a beat 3, so it stays up and every arrival can be cut at the next.
@@ -924,7 +924,7 @@ describe("colony flow against Postgres", () => {
     it("runs a prune step only once no request is part-way through", async () => {
         const { db, close } = connect(databaseUrl);
         const uow = new PgUnitOfWork(db);
-        const log: string[] = [];
+        const log: Array<string> = [];
         let finish!: () => void;
         const held = new Promise<void>((resolve) => (finish = resolve));
         let started!: () => void;
@@ -988,7 +988,7 @@ function rewards(colony: Awaited<ReturnType<typeof member>>, after?: string) {
     });
 }
 
-type AnnouncementFeed = { announcements: AllianceAnnouncementView[]; next: string | null };
+type AnnouncementFeed = { announcements: Array<AllianceAnnouncementView>; next: string | null };
 
 function announcements(colony: Awaited<ReturnType<typeof member>>, after?: string) {
     return app.inject({
@@ -2023,7 +2023,7 @@ type EventJson = {
     points: number;
     state: string;
     eligible: boolean;
-    tiers: { claimed: boolean; reached: boolean }[];
+    tiers: Array<{ claimed: boolean; reached: boolean }>;
 };
 
 describe("timed events", () => {
@@ -2079,7 +2079,7 @@ describe("timed events", () => {
                 startsAt: iso(0),
             })
         ).json();
-        const events = async (): Promise<EventJson[]> =>
+        const events = async (): Promise<Array<EventJson>> =>
             (
                 await app.inject({
                     method: "GET",
@@ -2174,7 +2174,7 @@ describe("timed events", () => {
         const runningIds = [`${schedule.id}:${iso(-3610)}`, `${schedule.id}:${iso(-10)}`];
         const { headers } = await armedColony();
         const { events } = (await app.inject({ method: "GET", url: "/events", headers })).json<{
-            events: { id: string }[];
+            events: Array<{ id: string }>;
         }>();
         // The first slot's window has ended but is still claimable.
         expect(events.map((e) => e.id).filter((id) => id.startsWith(`${schedule.id}:`))).toEqual(
@@ -2213,7 +2213,7 @@ describe("timed events", () => {
         const templates = async () =>
             Object.fromEntries(
                 (await app.inject({ method: "GET", url: "/events", headers }))
-                    .json<{ events: { id: string; templateId: string }[] }>()
+                    .json<{ events: Array<{ id: string; templateId: string }> }>()
                     .events.filter((e) => e.id.startsWith(`${schedule.id}:`))
                     .map((e) => [e.id.slice(schedule.id.length + 1), e.templateId])
             );
@@ -2273,7 +2273,7 @@ describe("timed events", () => {
 
         const listed = (
             await app.inject({ method: "GET", url: "/events", headers: c.headers })
-        ).json<{ events: { id: string }[] }>().events;
+        ).json<{ events: Array<{ id: string }> }>().events;
         // Windows starting up to a day ahead are listed: now, then every 2 hours through +24h.
         const ofSchedule = listed.filter((e) => e.id.startsWith(`${schedule.id}:`));
         expect(ofSchedule).toHaveLength(13);
@@ -2572,7 +2572,8 @@ describe("timed events", () => {
             board("alliance", second),
             prune(),
         ]);
-        const entries: { id: string; points: number; rank: number }[] = personal.json().entries;
+        const entries: Array<{ id: string; points: number; rank: number }> =
+            personal.json().entries;
         expect(personal.json().final).toBe(true);
         expect(entries.map((e) => [e.rank, e.points])).toEqual([
             [1, 20],
@@ -2735,7 +2736,8 @@ describe("groups and matches", () => {
         expect((await assign(blue.id, null)).json()).toEqual({ colonyId: blue.id, groupId: null });
         clock.advance(3600);
 
-        const personal: { id: string; points: number }[] = (await board("personal")).json().entries;
+        const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
+            .entries;
         const groupOf = (colonyId: string) => (colonyId === red.id ? "red" : "blue");
         const expected = personal
             .map((entry, index) => ({
@@ -2758,7 +2760,7 @@ describe("groups and matches", () => {
         await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
         await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
         clock.advance(1);
-        const windowIds: string[] = [];
+        const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
             const created = await admin("POST", "/admin/event-windows", {
                 templateId: "gather-race",
@@ -2831,7 +2833,7 @@ describe("groups and matches", () => {
         await admin("PUT", `/admin/colonies/${red.id}/group`, { groupId: "red" });
         await admin("PUT", `/admin/colonies/${blue.id}/group`, { groupId: "blue" });
         clock.advance(1);
-        const windowIds: string[] = [];
+        const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
             const created = await admin("POST", "/admin/event-windows", {
                 templateId: "gather-race",
@@ -2973,7 +2975,7 @@ describe("groups and matches", () => {
             ).json();
         const themes = async () =>
             (await app.inject({ method: "GET", url: "/events", headers: red.headers }))
-                .json<{ events: { id: string; templateId: string }[] }>()
+                .json<{ events: Array<{ id: string; templateId: string }> }>()
                 .events.filter((event) => windowIds.includes(event.id))
                 .map((event) => event.templateId);
 
@@ -3046,7 +3048,7 @@ describe("groups and matches", () => {
     it("reads and closes a match and season whose window was deleted", async () => {
         clock.advance(4 * 7200);
         const red = await armedColony();
-        const windowIds: string[] = [];
+        const windowIds: Array<string> = [];
         for (const offset of [10, 3600, 7200]) {
             const created = await admin("POST", "/admin/event-windows", {
                 templateId: "gather-race",
@@ -3245,7 +3247,7 @@ describe("store", () => {
                 startsAt: iso(0),
             })
         ).json();
-        const store = async (): Promise<OfferJson[]> =>
+        const store = async (): Promise<Array<OfferJson>> =>
             (await app.inject({ method: "GET", url: `/colonies/${c.id}/store`, headers })).json()
                 .offers;
         const buy = (offerId: string) =>
@@ -3274,7 +3276,7 @@ describe("store", () => {
         const reports = await inbox(c);
         expect(reports.filter((report) => report.type === "store.purchased")).toHaveLength(2);
 
-        const events: EventJson[] = (
+        const events: Array<EventJson> = (
             await app.inject({ method: "GET", url: `/colonies/${c.id}/events`, headers })
         ).json().events;
         expect(events.find((event) => event.eventId === window.id)?.points).toBe(20);
@@ -3805,7 +3807,7 @@ describe("receipts", () => {
             resources: { alpha: { amount: 1000 }, gems: { amount: 2500, cap: null } },
             items: { "crate-alpha": 2 },
         });
-        const events = (await read("/events")).json<{ events: EventJson[] }>().events;
+        const events = (await read("/events")).json<{ events: Array<EventJson> }>().events;
         expect(events.find((entry) => entry.eventId === windowId)?.points).toBe(50);
         expect((await read("/quests")).json()).toMatchObject({
             quests: [{ questId: "receipt-quest", steps: [{ points: 3 }] }],

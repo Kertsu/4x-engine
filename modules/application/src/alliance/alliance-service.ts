@@ -496,7 +496,7 @@ export class AllianceService {
         accountId: string,
         colonyId: string,
         change: (alliance: Alliance, ownedId: string) => Alliance,
-        lockAlso: readonly string[] = []
+        lockAlso: ReadonlyArray<string> = []
     ): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
@@ -533,7 +533,7 @@ export class AllianceService {
     private async requestViews(
         repositories: Repositories,
         allianceId: string
-    ): Promise<JoinRequestView[]> {
+    ): Promise<Array<JoinRequestView>> {
         return (await repositories.alliances.requestsTo(allianceId)).map(toJoinRequestView);
     }
 

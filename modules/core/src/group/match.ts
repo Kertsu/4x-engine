@@ -13,14 +13,14 @@ export const MIN_MATCH_GROUPS = 2;
 export type Match = {
     id: string;
     formatId: string;
-    groupIds: string[];
+    groupIds: Array<string>;
     /** In the format's order: the window at index i pays `victoryPoints[i]`. */
-    windowIds: string[];
+    windowIds: Array<string>;
     createdAt: Date;
 };
 
 /** What an operator asks for when creating a match. */
-export type MatchRequest = { formatId: string; groupIds: string[]; windowIds: string[] };
+export type MatchRequest = { formatId: string; groupIds: Array<string>; windowIds: Array<string> };
 
 /**
  * A new match. `windows` are the request's windows, already found.
@@ -32,7 +32,7 @@ export function createMatch(
     pack: ContentPack,
     id: string,
     request: MatchRequest,
-    windows: EventWindow[],
+    windows: Array<EventWindow>,
     now: Date
 ): Match {
     const format = matchFormatOf(pack, request.formatId);
@@ -69,7 +69,7 @@ export function matchFormatOf(pack: ContentPack, formatId: string): MatchFormat 
 }
 
 /** A window's group standings: frozen once it is finalised, live before. */
-export type GroupBoard = { final: boolean; entries: Standing[] };
+export type GroupBoard = { final: boolean; entries: Array<Standing> };
 
 /**
  * The board of a match window that no longer exists (deleted while upcoming, or past the end of
@@ -90,8 +90,8 @@ export type MatchWindowStanding = {
 
 /** Where a match stands: its windows, and each group's victory points, most first. */
 export type MatchStandings = {
-    windows: MatchWindowStanding[];
-    groups: { groupId: string; victoryPoints: number }[];
+    windows: Array<MatchWindowStanding>;
+    groups: Array<{ groupId: string; victoryPoints: number }>;
 };
 
 /**
@@ -103,7 +103,7 @@ export type MatchStandings = {
 export function matchStandings(
     pack: ContentPack,
     match: Match,
-    boards: GroupBoard[]
+    boards: Array<GroupBoard>
 ): MatchStandings {
     const victoryPoints = matchFormatOf(pack, match.formatId)?.victoryPoints ?? [];
     const windows = match.windowIds.map((windowId, index) => {

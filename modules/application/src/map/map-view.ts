@@ -34,7 +34,7 @@ export type MapView = {
     height: number;
     colonySize: number;
     /** Every colony, by its anchor (top-left) tile, so players can pick one to attack. */
-    colonies: ColonyMarker[];
-    spawns: SpawnView[];
-    nodes: NodeView[];
+    colonies: Array<ColonyMarker>;
+    spawns: Array<SpawnView>;
+    nodes: Array<NodeView>;
 };

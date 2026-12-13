@@ -36,7 +36,7 @@ export class PgNodeRepository implements NodeRepository {
         return removed.length;
     }
 
-    arrivals(upTo: Date, nodeIds?: string[]): Promise<NodeArrival[]> {
+    arrivals(upTo: Date, nodeIds?: Array<string>): Promise<Array<NodeArrival>> {
         if (nodeIds?.length === 0) {
             return Promise.resolve([]);
         }

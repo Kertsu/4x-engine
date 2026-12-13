@@ -8,8 +8,8 @@ export function transferCompletions(
     pack: ContentPack,
     colony: Colony,
     now: Date,
-    transfers: Transfer[]
-): Completion[] {
+    transfers: Array<Transfer>
+): Array<Completion> {
     return transfers
         .filter(({ arrivesAt }) => colony.resourcesAt < arrivesAt && arrivesAt <= now)
         .toSorted((left, right) => left.id.localeCompare(right.id))

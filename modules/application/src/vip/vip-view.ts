@@ -12,7 +12,7 @@ export type VipView = {
     level: number;
     points: number;
     nextLevelPoints: number | null;
-    bonuses: { grants: GrantSource; modifiers: CombatModifier[]; effects: RoleEffect[] };
+    bonuses: { grants: GrantSource; modifiers: Array<CombatModifier>; effects: Array<RoleEffect> };
     dailyClaimed: boolean;
 };
 

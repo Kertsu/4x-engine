@@ -47,7 +47,7 @@ function rng(seed: number) {
 }
 
 // Armies of 1 lose to the spawn, 3 or more win, 2 draw: a mix of wins, losses and no-targets.
-const spawnRows = (seed: number): SpawnArrival[] => {
+const spawnRows = (seed: number): Array<SpawnArrival> => {
     const r = rng(seed);
     return Array.from({ length: 40 }, (_, i) => ({
         spawnId: "spawn-1",
@@ -59,7 +59,7 @@ const spawnRows = (seed: number): SpawnArrival[] => {
     }));
 };
 
-const rowsOf = (...cs: Colony[]): SpawnArrival[] =>
+const rowsOf = (...cs: Array<Colony>): Array<SpawnArrival> =>
     cs.flatMap((x) =>
         x.marches.map((m) => ({
             spawnId: "spawn-1",
@@ -97,7 +97,7 @@ describe("pruning spawn arrivals", () => {
     });
 
     it("never cuts inside a respawn wait", () => {
-        const rows: SpawnArrival[] = [
+        const rows: Array<SpawnArrival> = [
             {
                 spawnId: "spawn-1",
                 marchId: "a",
@@ -171,7 +171,7 @@ describe("pruning spawn arrivals", () => {
 });
 
 // node-1: 300 beta at 1 per second, back 600 s after it empties. unit-a carries 100.
-const nodeRows = (seed: number): NodeArrival[] => {
+const nodeRows = (seed: number): Array<NodeArrival> => {
     const r = rng(seed);
     return Array.from({ length: 30 }, (_, i) => {
         const arrivesAt = at(r(8000));
@@ -200,14 +200,14 @@ const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
     speedPercent: 0,
     recalledAt: null,
 });
-const nodeRowsOf = (...cs: Colony[]) =>
+const nodeRowsOf = (...cs: Array<Colony>) =>
     cs.flatMap((x) => x.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(x.id, m)));
 
 /** Colonies c0–c2 joining and leaving alliances x and y at random moments. */
-const histories = (seed: number): Membership[] => {
+const histories = (seed: number): Array<Membership> => {
     const r = rng(seed * 7919);
     return ["c0", "c1", "c2"].flatMap((colonyId) => {
-        const out: Membership[] = [];
+        const out: Array<Membership> = [];
         for (let t = r(1000); t < 8000; t += 1 + r(3000)) {
             const end = t + 1 + r(3000);
             out.push({

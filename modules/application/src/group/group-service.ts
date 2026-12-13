@@ -34,13 +34,13 @@ export type MatchView = Omit<Match, "createdAt"> & { createdAt: string };
 
 /** A match and where it stands: per window, and each group's victory points. */
 export type MatchStandingsView = MatchView & {
-    windows: MatchWindowStanding[];
-    groups: { groupId: string; victoryPoints: number }[];
+    windows: Array<MatchWindowStanding>;
+    groups: Array<{ groupId: string; victoryPoints: number }>;
 };
 
 /** A season as a client (or operator) sees it. */
 export type SeasonView = Omit<Season, "phases" | "createdAt" | "closedAt"> & {
-    phases: { name: string; startsAt: string; endsAt: string; ranked: boolean }[];
+    phases: Array<{ name: string; startsAt: string; endsAt: string; ranked: boolean }>;
     createdAt: string;
     closedAt: string | null;
 };
@@ -115,7 +115,7 @@ export class GroupService {
     }
 
     /** Every match, newest first. */
-    listMatches(): Promise<MatchView[]> {
+    listMatches(): Promise<Array<MatchView>> {
         return this.unitOfWork.run(async (repositories) =>
             (await repositories.matches.list()).map(toMatchView)
         );
@@ -130,7 +130,7 @@ export class GroupService {
         const match = await this.getMatch(matchId);
         const windows = await this.events.findWindows(match.windowIds);
 
-        const boards: GroupBoard[] = [];
+        const boards: Array<GroupBoard> = [];
         for (const window of windows) {
             boards.push(
                 window ? await this.events.leaderboard(window.id, "group") : REMOVED_WINDOW_BOARD
@@ -156,7 +156,7 @@ export class GroupService {
     }
 
     /** Every season, newest first. */
-    listSeasons(): Promise<SeasonView[]> {
+    listSeasons(): Promise<Array<SeasonView>> {
         return this.unitOfWork.run(async (repositories) =>
             (await repositories.seasons.list()).map(toSeasonView)
         );
@@ -193,7 +193,7 @@ export class GroupService {
 
     /** The season's standings from every window of its matches. */
     private async standingsOf(season: Season): Promise<SeasonStandings> {
-        const windows: SeasonWindow[] = [];
+        const windows: Array<SeasonWindow> = [];
         for (const matchId of season.matchIds) {
             const match = await this.getMatch(matchId);
             const starts = await this.events.findWindows(match.windowIds);

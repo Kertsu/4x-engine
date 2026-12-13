@@ -22,7 +22,7 @@ export class FakeReceiptProvider implements ReceiptProvider {
         }
     }
 
-    async listVoided(since: Date | null): Promise<VoidedReceipt[]> {
+    async listVoided(since: Date | null): Promise<Array<VoidedReceipt>> {
         return [...this.voids.values()].filter(
             (entry) => since === null || entry.voidedAt >= since
         );

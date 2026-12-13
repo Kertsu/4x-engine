@@ -114,8 +114,8 @@ export function fromColonyRow(row: ColonyRow): Omit<Colony, ColonyChildren> {
 }
 
 /** Every queue's jobs as queue_jobs rows, numbered by their place in their queue. */
-export function toJobRows(colony: Colony): JobRow[] {
-    const rowsOf = (kind: QueueKind, jobs: StoredJob[]): JobRow[] =>
+export function toJobRows(colony: Colony): Array<JobRow> {
+    const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> =>
         jobs.map(({ buildHelp = null, ...job }, position) => ({
             colonyId: colony.id,
             kind,
@@ -162,7 +162,7 @@ export function toJobRows(colony: Colony): JobRow[] {
 }
 
 /** The colony's queues from its queue_jobs rows, which come in queue order. */
-export function fromJobRows(rows: JobRow[]): ColonyQueues {
+export function fromJobRows(rows: Array<JobRow>): ColonyQueues {
     const rowsOf = (kind: QueueKind) => rows.filter((row) => row.kind === kind);
 
     return {

@@ -48,7 +48,7 @@ const hours = (h: number) => new Date(monday.getTime() + h * HOUR * 1000);
  * One weekday of an event calendar: 1-hour themed slots in an 8-slot pattern that repeats every
  * 8 hours, so 24 slots a day, and the whole thing repeats weekly.
  */
-const weekday = (day: number, pattern: string[]): ScheduleRequest => ({
+const weekday = (day: number, pattern: Array<string>): ScheduleRequest => ({
     templateId: pattern[0],
     anchorAt: hours(day * 24),
     periodSeconds: WEEK,

@@ -6,5 +6,5 @@ export type ReceiptProvider = {
     /** Returns the provider's purchase identity and binding. Throws `INVALID_RECEIPT` for an invalid purchase. */
     verify(receipt: unknown, accountId: string): Promise<VerifiedReceipt>;
     /** Reads all available voids since the inclusive cursor, or all available history from null. */
-    listVoided(since: Date | null): Promise<VoidedReceipt[]>;
+    listVoided(since: Date | null): Promise<Array<VoidedReceipt>>;
 };

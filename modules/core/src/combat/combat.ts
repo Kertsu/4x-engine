@@ -35,7 +35,7 @@ export type RallyGarrisonCombatResult = CombatOutcome & {
 };
 
 type CombatParticipants = Readonly<
-    Record<string, { army: Army; modifiers?: readonly CombatModifier[] }>
+    Record<string, { army: Army; modifiers?: ReadonlyArray<CombatModifier> }>
 >;
 
 export type RallyAttack = {
@@ -67,7 +67,10 @@ export type CombatSide = "attacking" | "defending";
  */
 export type CombatModifier = z.infer<typeof CombatModifierSchema>;
 
-export type CombatModifiers = { attacker?: CombatModifier[]; defender?: CombatModifier[] };
+export type CombatModifiers = {
+    attacker?: Array<CombatModifier>;
+    defender?: Array<CombatModifier>;
+};
 
 /** One owner's stack of a unit type, with its stats after modifiers. */
 type Stack = {
@@ -82,7 +85,7 @@ type Stack = {
     hitPoints: number;
 };
 
-type StacksByOwner = Map<string, Stack[]>;
+type StacksByOwner = Map<string, Array<Stack>>;
 
 /**
  * Resolves a fight between armies: attackers may rally and defenders may share a garrison.
@@ -104,13 +107,13 @@ export function resolveCombat(
     pack: ContentPack,
     attacker: RallyAttack,
     defender: Army,
-    modifiers?: { defender?: CombatModifier[]; attacker?: never }
+    modifiers?: { defender?: Array<CombatModifier>; attacker?: never }
 ): RallyCombatResult;
 export function resolveCombat(
     pack: ContentPack,
     attacker: Army,
     defender: GarrisonDefense,
-    modifiers?: { attacker?: CombatModifier[]; defender?: never }
+    modifiers?: { attacker?: Array<CombatModifier>; defender?: never }
 ): GarrisonCombatResult;
 export function resolveCombat(
     pack: ContentPack,
@@ -190,7 +193,7 @@ function stacksByOwner(
     pack: ContentPack,
     participants: CombatParticipants,
     side: CombatSide,
-    sharedModifiers: readonly CombatModifier[]
+    sharedModifiers: ReadonlyArray<CombatModifier>
 ): StacksByOwner {
     const owners: StacksByOwner = new Map();
     for (const colonyId of Object.keys(participants).toSorted()) {
@@ -203,11 +206,11 @@ function stacksByOwner(
     return owners;
 }
 
-function allStacks(side: Stack[] | StacksByOwner): Stack[] {
+function allStacks(side: Array<Stack> | StacksByOwner): Array<Stack> {
     return Array.isArray(side) ? side : [...side.values()].flat();
 }
 
-function fight(pack: ContentPack, attackers: Stack[], defenders: Stack[]): CombatOutcome {
+function fight(pack: ContentPack, attackers: Array<Stack>, defenders: Array<Stack>): CombatOutcome {
     let rounds = 0;
     while (rounds < MAX_COMBAT_ROUNDS && isStanding(attackers) && isStanding(defenders)) {
         fightRound(pack, attackers, defenders);
@@ -231,17 +234,17 @@ function winnerOf(attackerStanding: boolean, defenderStanding: boolean): CombatW
 }
 
 function modifiersForSide(
-    modifiers: readonly CombatModifier[] = [],
+    modifiers: ReadonlyArray<CombatModifier> = [],
     side: CombatSide
-): CombatModifier[] {
+): Array<CombatModifier> {
     return modifiers.filter(({ when }) => when === undefined || when === "always" || when === side);
 }
 
 function toStacks(
     pack: ContentPack,
     army: Army,
-    activeModifiers: readonly CombatModifier[]
-): Stack[] {
+    activeModifiers: ReadonlyArray<CombatModifier>
+): Array<Stack> {
     return Object.entries(army)
         .filter(([, count]) => count !== 0)
         .map(([unitId, count]) => {
@@ -290,11 +293,11 @@ function unitsStanding(stack: Stack): number {
     return Math.ceil(stack.hitPoints / stack.hp - EPSILON);
 }
 
-function isStanding(side: Stack[]): boolean {
+function isStanding(side: Array<Stack>): boolean {
     return side.some((stack) => unitsStanding(stack) > 0);
 }
 
-function lossesOf(side: Stack[]): Army {
+function lossesOf(side: Array<Stack>): Army {
     return Object.fromEntries(
         side.map((stack) => [stack.unitId, stack.count - unitsStanding(stack)])
     );
@@ -315,7 +318,7 @@ function classMultiplier(pack: ContentPack, striker: Stack, target: Stack): numb
  * Damage each target stack takes from `strikers`: each striker's `standing × atk` is split by
  * the targets' share of remaining hp, times the class multiplier, times 100 / (100 + def).
  */
-function damageTo(pack: ContentPack, strikers: Stack[], targets: Stack[]): number[] {
+function damageTo(pack: ContentPack, strikers: Array<Stack>, targets: Array<Stack>): Array<number> {
     const totalHitPoints = targets.reduce((sum, target) => sum + target.hitPoints, 0);
 
     return targets.map((target) => {
@@ -335,7 +338,7 @@ function damageTo(pack: ContentPack, strikers: Stack[], targets: Stack[]): numbe
     });
 }
 
-function applyDamage(targets: Stack[], damage: number[]) {
+function applyDamage(targets: Array<Stack>, damage: Array<number>) {
     targets.forEach((target, index) => {
         target.hitPoints = Math.max(0, target.hitPoints - damage[index]);
         if (target.hitPoints < EPSILON) {
@@ -345,13 +348,13 @@ function applyDamage(targets: Stack[], damage: number[]) {
 }
 
 /** One round: stacks strike in descending speed; stacks with equal speed strike together. */
-function fightRound(pack: ContentPack, attackers: Stack[], defenders: Stack[]) {
+function fightRound(pack: ContentPack, attackers: Array<Stack>, defenders: Array<Stack>) {
     const speeds = [...new Set([...attackers, ...defenders].map((stack) => stack.speed))].toSorted(
         (left, right) => right - left
     );
 
     for (const speed of speeds) {
-        const strikingAt = (side: Stack[]) => side.filter((stack) => stack.speed === speed);
+        const strikingAt = (side: Array<Stack>) => side.filter((stack) => stack.speed === speed);
 
         const damageToDefenders = damageTo(pack, strikingAt(attackers), defenders);
         const damageToAttackers = damageTo(pack, strikingAt(defenders), attackers);

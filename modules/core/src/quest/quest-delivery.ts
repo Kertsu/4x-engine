@@ -8,8 +8,8 @@ import { questPeriod } from "./quest-period.js";
 import { questStatus } from "./quest.js";
 
 /** Resets crossed since the last settle. Each closes a period before work at its boundary. */
-export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Completion[] {
-    const due: Completion[] = [];
+export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Array<Completion> {
+    const due: Array<Completion> = [];
     for (const reset of ["daily", "weekly"] as const) {
         const quests = pack.quests.quests.filter((quest) => quest.reset === reset);
         if (quests.length === 0) {
@@ -32,7 +32,7 @@ export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Compl
 function deliverQuests(
     pack: ContentPack,
     colony: Colony,
-    quests: QuestDef[],
+    quests: Array<QuestDef>,
     { at, periodStart }: { at: Date; periodStart: Date }
 ): Colony {
     const beforeReset = addMilliseconds(at, -1);

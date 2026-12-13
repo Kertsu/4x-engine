@@ -4,7 +4,7 @@ import type { ContentPack, GrantSource, ItemEffect } from "../content/content-pa
 export type PerkEffect = Extract<ItemEffect, { type: "perk" }>;
 
 /** The colony's perks in use at `now`. */
-export function activePerks(colony: Pick<Colony, "perks">, now: Date): Perk[] {
+export function activePerks(colony: Pick<Colony, "perks">, now: Date): Array<Perk> {
     return colony.perks.filter((perk) => perk.startedAt <= now && now < perk.endsAt);
 }
 
@@ -19,7 +19,7 @@ export function perkEffects(
     pack: ContentPack,
     colony: Pick<Colony, "perks">,
     now: Date
-): PerkEffect[] {
+): Array<PerkEffect> {
     return activePerks(colony, now).flatMap((perk) => {
         const effect = perkEffectOf(pack, perk.itemId);
         return effect ? [effect] : [];
@@ -31,7 +31,7 @@ export function perkGrants(
     pack: ContentPack,
     colony: Pick<Colony, "perks">,
     now: Date
-): GrantSource[] {
+): Array<GrantSource> {
     return perkEffects(pack, colony, now).map((effect) => effect.grants);
 }
 

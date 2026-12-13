@@ -19,13 +19,13 @@ export type Reinforcement = {
     senderColonyId: string;
     hostColonyId: string;
     army: Army;
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
     startedAt: Date;
     arrivesAt: Date;
     recall: ReinforcementRecall | null;
     returned: boolean;
     /** Every fight at the host, in landing order; written by the host's settles. */
-    defences: ReinforcementDefence[];
+    defences: Array<ReinforcementDefence>;
 };
 
 export type ReinforcementStatus = "travelling" | "stationed" | "returning";
@@ -60,7 +60,7 @@ export function reinforcementSurvivors(row: Reinforcement): Army {
 export function stationedGarrisons(
     colony: Pick<Colony, "id" | "reinforcements">,
     at: Date
-): { row: Reinforcement; army: Army }[] {
+): Array<{ row: Reinforcement; army: Army }> {
     return colony.reinforcements.flatMap((row) => {
         if (row.hostColonyId !== colony.id || reinforcementStatusAt(row, at) !== "stationed") {
             return [];

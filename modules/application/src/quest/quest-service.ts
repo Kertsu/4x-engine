@@ -18,7 +18,7 @@ export class QuestService {
     ) {}
 
     /** Lists quests after settling and saving any deliveries. Throws `NOT_FOUND` for an unowned colony. */
-    getQuests(accountId: string, colonyId: string): Promise<QuestView[]> {
+    getQuests(accountId: string, colonyId: string): Promise<Array<QuestView>> {
         return this.unitOfWork.run(async (repositories) => {
             const { colony, now } = await this.settleOwnedColony(repositories, accountId, colonyId);
             await repositories.colonies.update(colony);

@@ -177,7 +177,7 @@ it("awards once when two sign-ins wait across the reset hour", async () => {
     expect(vip.json()).toMatchObject({ level: 1, points: 5 });
     const inbox = await api.inject({ url: `${root}/reports`, headers });
     const signInReports = inbox
-        .json<{ reports: { type: string }[] }>()
+        .json<{ reports: Array<{ type: string }> }>()
         .reports.filter(({ type }) => type === "signIn.claimed");
     expect(signInReports).toHaveLength(2);
     expect(signInReports).toContainEqual(

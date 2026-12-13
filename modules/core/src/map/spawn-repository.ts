@@ -10,5 +10,5 @@ export type SpawnRepository = {
     /** Deletes the spawn's arrivals before `before` and their rallies and joins; returns arrivals removed. */
     removeBefore(spawnId: string, before: Date): Promise<number>;
     /** Arrivals at or before `upTo`, at the given spawns, or at every spawn if omitted. */
-    arrivals(upTo: Date, spawnIds?: string[]): Promise<SpawnReplayArrival[]>;
+    arrivals(upTo: Date, spawnIds?: Array<string>): Promise<Array<SpawnReplayArrival>>;
 };

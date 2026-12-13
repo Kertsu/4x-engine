@@ -58,14 +58,14 @@ export class PgRallyRepository implements RallyRepository {
         }
     }
 
-    async findByIds(ids: string[]): Promise<Rally[]> {
+    async findByIds(ids: Array<string>): Promise<Array<Rally>> {
         if (ids.length === 0) {
             return [];
         }
         return this.withJoins(await this.db.select().from(rallies).where(inArray(rallies.id, ids)));
     }
 
-    async outbound(allianceId: string, now: Date): Promise<Rally[]> {
+    async outbound(allianceId: string, now: Date): Promise<Array<Rally>> {
         const rows = await this.db
             .select()
             .from(rallies)
@@ -85,7 +85,7 @@ export class PgRallyRepository implements RallyRepository {
         return row.earliest;
     }
 
-    private async withJoins(rows: RallyRow[]): Promise<Rally[]> {
+    private async withJoins(rows: Array<RallyRow>): Promise<Array<Rally>> {
         if (rows.length === 0) {
             return [];
         }
@@ -99,7 +99,7 @@ export class PgRallyRepository implements RallyRepository {
                 )
             )
             .orderBy(asc(rallyJoins.startedAt), asc(rallyJoins.marchId));
-        const joinsByRally = new Map<string, RallyDeployment[]>();
+        const joinsByRally = new Map<string, Array<RallyDeployment>>();
         for (const { rallyId, deployment, ...join } of joins) {
             const group = joinsByRally.get(rallyId) ?? [];
             group.push({ ...deployment, ...join, loadPercent: deployment.loadPercent ?? 0 });

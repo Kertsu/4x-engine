@@ -13,6 +13,6 @@ export function fromReinforcementRow(row: ReinforcementRow): Reinforcement {
     };
 }
 
-export function toStoredDefences(defences: ReinforcementDefence[]): StoredDefence[] {
+export function toStoredDefences(defences: Array<ReinforcementDefence>): Array<StoredDefence> {
     return defences.map(({ at, ...defence }) => ({ ...defence, at: at.toISOString() }));
 }

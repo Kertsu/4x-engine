@@ -14,7 +14,7 @@ export type ScoutResult =
 type ScoutLandingInputs = {
     allied: Allied;
     senderScoutDetail: number;
-    targetExtraGrants?: GrantSource[];
+    targetExtraGrants?: Array<GrantSource>;
 };
 
 /**

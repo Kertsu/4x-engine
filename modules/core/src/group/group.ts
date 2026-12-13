@@ -11,7 +11,7 @@ export type GroupStint = { groupId: string; joinedAt: Date; leftAt: Date | null 
  * The group in `stints` at `at`, or null outside one. A stint covers `(joinedAt, leftAt]`, as an
  * alliance stint does: a change made at `now` takes effect just after it.
  */
-export function groupAt(stints: GroupStint[], at: Date): string | null {
+export function groupAt(stints: Array<GroupStint>, at: Date): string | null {
     const stint = stints.find(
         (candidate) =>
             candidate.joinedAt < at && (candidate.leftAt === null || at <= candidate.leftAt)

@@ -32,27 +32,27 @@ import type {
 
 /** A pack as the schemas parsed it, before its cross-references are checked. */
 export type UncheckedPack = {
-    resources: z.infer<typeof ResourceDefSchema>[];
-    buildings: z.infer<typeof BuildingDefSchema>[];
-    units: z.infer<typeof UnitDefSchema>[];
+    resources: Array<z.infer<typeof ResourceDefSchema>>;
+    buildings: Array<z.infer<typeof BuildingDefSchema>>;
+    units: Array<z.infer<typeof UnitDefSchema>>;
     classDamage: Record<string, Record<string, number>>;
-    encounters: z.infer<typeof EncounterDefSchema>[];
-    research: z.infer<typeof ResearchDefSchema>[];
-    items: z.infer<typeof ItemDefSchema>[];
-    roles: z.infer<typeof RoleDefSchema>[];
+    encounters: Array<z.infer<typeof EncounterDefSchema>>;
+    research: Array<z.infer<typeof ResearchDefSchema>>;
+    items: Array<z.infer<typeof ItemDefSchema>>;
+    roles: Array<z.infer<typeof RoleDefSchema>>;
     vip?: VipPack;
     signIn?: SignInPack;
     map: z.infer<typeof MapDefSchema>;
-    events: EventTemplate[];
+    events: Array<EventTemplate>;
     quests: QuestPack;
-    matches: MatchFormat[];
-    store: StoreOffer[];
-    products: Product[];
+    matches: Array<MatchFormat>;
+    store: Array<StoreOffer>;
+    products: Array<Product>;
     colony: z.infer<typeof ColonySettingsSchema>;
     profile: z.infer<typeof ProfileSchema>;
 };
 
-type IssuePath = (string | number)[];
+type IssuePath = Array<string | number>;
 
 type ReportIssue = (path: IssuePath, message: string) => void;
 
@@ -143,7 +143,7 @@ function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, rep
 }
 
 function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
-    const sources: GrantSource[] = [
+    const sources: Array<GrantSource> = [
         pack.colony.grants,
         ...pack.roles.map((role) => role.grants),
         ...(pack.vip?.levels ?? []).map((level) => level.grants),
@@ -310,7 +310,7 @@ function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, repo
 }
 
 function validateRequirements(
-    requirements: Requirement[],
+    requirements: Array<Requirement>,
     known: KnownIds,
     path: IssuePath,
     report: ReportIssue
@@ -472,7 +472,7 @@ function requireKnownResources(
 }
 
 function requireKnownClasses(
-    modifiers: z.infer<typeof CombatModifierSchema>[],
+    modifiers: Array<z.infer<typeof CombatModifierSchema>>,
     known: KnownIds,
     path: IssuePath,
     report: ReportIssue

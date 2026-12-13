@@ -5,9 +5,9 @@ type ProductView = Omit<ProductEntry, "requires" | "limit"> & {
     limit: number | null;
 };
 
-export type ProductCatalogView = { products: ProductView[] };
+export type ProductCatalogView = { products: Array<ProductView> };
 
-export function toProductCatalogView(entries: ProductEntry[]): ProductCatalogView {
+export function toProductCatalogView(entries: Array<ProductEntry>): ProductCatalogView {
     return {
         products: entries.map((entry) => ({
             ...entry,

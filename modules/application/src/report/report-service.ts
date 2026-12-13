@@ -32,7 +32,7 @@ export class ReportService {
     markReportsRead(
         accountId: string,
         colonyId: string,
-        ids: string[] | "all"
+        ids: Array<string> | "all"
     ): Promise<ReportsView> {
         return this.unitOfWork.run(async (repositories) => {
             // Settle first, so "all" also covers reports filed by returns not yet saved.

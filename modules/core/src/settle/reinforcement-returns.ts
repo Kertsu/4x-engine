@@ -18,7 +18,7 @@ import type { Completion } from "./completion.js";
  */
 export function withResolvedDefences(
     colony: Colony,
-    defences: ReadonlyMap<string, ReinforcementDefence[]>
+    defences: ReadonlyMap<string, Array<ReinforcementDefence>>
 ): Colony {
     if (defences.size === 0) {
         return colony;
@@ -39,7 +39,7 @@ export function withResolvedDefences(
  * A `garrison.fought` report, dated at its landing, for each defence of the colony's own
  * deployments after `since` and by `now`.
  */
-export function reinforcementDefences(colony: Colony, since: Date, now: Date): Completion[] {
+export function reinforcementDefences(colony: Colony, since: Date, now: Date): Array<Completion> {
     return colony.reinforcements.flatMap((row) =>
         row.senderColonyId !== colony.id
             ? []
@@ -72,7 +72,11 @@ export function reinforcementDefences(colony: Colony, since: Date, now: Date): C
  * Deployments that are home by `now`: survivors rejoin the colony, and its own hospital admits
  * the wounded among every unit lost on the way (see admitWounded); the rest are dead.
  */
-export function reinforcementReturns(pack: ContentPack, colony: Colony, now: Date): Completion[] {
+export function reinforcementReturns(
+    pack: ContentPack,
+    colony: Colony,
+    now: Date
+): Array<Completion> {
     return colony.reinforcements.flatMap((row) => {
         if (
             row.senderColonyId !== colony.id ||

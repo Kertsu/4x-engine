@@ -30,8 +30,8 @@ type ResultCommand<Result> = (
 
 /** Known row ids or a lookup of immutable participants before taking any row locks. */
 type AdditionalColonyIds =
-    | readonly string[]
-    | ((repositories: Repositories, colonyId: string) => Promise<readonly string[]>);
+    | ReadonlyArray<string>
+    | ((repositories: Repositories, colonyId: string) => Promise<ReadonlyArray<string>>);
 type CommandLocks = { lockAlso: AdditionalColonyIds };
 
 /**

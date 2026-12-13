@@ -38,7 +38,7 @@ export class RallyService {
         private readonly commands: ColonyCommandRunner
     ) {}
 
-    list(accountId: string, colonyId: string): Promise<{ rallies: RallyView[] }> {
+    list(accountId: string, colonyId: string): Promise<{ rallies: Array<RallyView> }> {
         return this.unitOfWork.run(async (repositories) => {
             requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
             const now = this.clock.now();

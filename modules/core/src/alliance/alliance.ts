@@ -33,7 +33,7 @@ export type Alliance = {
     /** Set by the leader; empty at first. */
     description: string;
     leaderColonyId: string;
-    members: AllianceMember[];
+    members: Array<AllianceMember>;
     createdAt: Date;
 };
 
@@ -68,7 +68,7 @@ export const sameColony: Allied = (colonyId, otherColonyId) => colonyId === othe
  * The colony's alliance at `at`. A stint covers `(joinedAt, leftAt]`: a change made at `now` takes
  * effect just after it, because a read at `now` may already have replayed an arrival at `now`.
  */
-export function allianceAt(history: Membership[], colonyId: string, at: Date): string | null {
+export function allianceAt(history: Array<Membership>, colonyId: string, at: Date): string | null {
     const stint = history.find(
         (membership) =>
             membership.colonyId === colonyId &&
@@ -84,7 +84,7 @@ export function allianceAt(history: Membership[], colonyId: string, at: Date): s
  * Membership changes are dated when they are made and never rewrite the past, so every reader gets
  * the same answer for any moment it replays.
  */
-export function alliedBy(history: Membership[]): Allied {
+export function alliedBy(history: Array<Membership>): Allied {
     return (colonyId, otherColonyId, at) => {
         if (colonyId === otherColonyId) {
             return true;
@@ -103,7 +103,7 @@ export function alliedBy(history: Membership[]): Allied {
  */
 export function cooldownEndsAt(
     pack: ContentPack,
-    history: Membership[],
+    history: Array<Membership>,
     colonyId: string
 ): Date | null {
     const seconds = pack.colony.allianceCooldownSeconds;
@@ -126,7 +126,7 @@ export function cooldownEndsAt(
  */
 export function requireCooldownOver(
     pack: ContentPack,
-    history: Membership[],
+    history: Array<Membership>,
     colonyId: string,
     now: Date
 ): void {

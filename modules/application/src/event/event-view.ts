@@ -24,7 +24,7 @@ export type ColonyEventView = Omit<EventStatus, "startsAt" | "endsAt" | "claimEn
     startsAt: string;
     endsAt: string;
     claimEndsAt: string;
-    unmet: Requirement[];
+    unmet: Array<Requirement>;
 };
 
 export function toEventWindowView(window: EventWindow): EventWindowView {
@@ -52,11 +52,11 @@ export type EventScheduleView = {
     templateId: string;
     anchorAt: string;
     periodSeconds: number;
-    slots: ScheduleSlot[];
+    slots: Array<ScheduleSlot>;
     untilAt: string | null;
     createdAt: string;
     /** Choices for its selective slots, oldest first. */
-    choices: { offsetSeconds: number; templateId: string; chosenAt: string }[];
+    choices: Array<{ offsetSeconds: number; templateId: string; chosenAt: string }>;
 };
 
 export function toEventScheduleView(schedule: EventSchedule): EventScheduleView {

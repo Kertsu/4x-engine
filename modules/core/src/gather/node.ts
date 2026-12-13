@@ -23,7 +23,7 @@ export type NodeArrival = {
     arrivesAt: Date;
     army: Army;
     /** Snapshotted when the march was sent, like a spawn arrival's. */
-    modifiers: CombatModifier[];
+    modifiers: Array<CombatModifier>;
     /** The sender's `load` percent when it was sent: raises what the march can carry. */
     loadPercent: number;
     /** The sender's `gatherSpeed` percent when it was sent. */
@@ -54,7 +54,7 @@ export type NodeState = {
     /** Every march that has left the node by `now`, by march id. */
     visits: Map<string, NodeVisit>;
     /** Every fight a holder defended by `now`, in time order. */
-    defences: NodeDefence[];
+    defences: Array<NodeDefence>;
     /** The march on the node at `now`, and when it will leave if nothing else arrives. */
     occupant: NodeOccupant | null;
     /** What the pool holds, not counting what the occupant has gathered so far. */
@@ -122,7 +122,7 @@ type Occupant = {
 export function replayNode(
     pack: ContentPack,
     nodeId: string,
-    arrivals: NodeArrival[],
+    arrivals: Array<NodeArrival>,
     now: Date,
     allied: Allied = sameColony
 ): NodeState {
@@ -137,7 +137,7 @@ export function replayNode(
 }
 
 /** A node the pack no longer has: every arrival finds `no-target`. */
-function replayMissingNode(due: NodeArrival[]): NodeState {
+function replayMissingNode(due: Array<NodeArrival>): NodeState {
     const visits = new Map<string, NodeVisit>();
 
     for (const arrival of due) {
@@ -160,7 +160,7 @@ function replayMissingNode(due: NodeArrival[]): NodeState {
 /** The state of one node while its arrivals are replayed in order. */
 class NodeReplay {
     private readonly visits = new Map<string, NodeVisit>();
-    private readonly defences: NodeDefence[] = [];
+    private readonly defences: Array<NodeDefence> = [];
     private left: number;
     private respawnsAt: Date | null = null;
     private restartAt: Date | null = null;
@@ -174,7 +174,7 @@ class NodeReplay {
         this.left = node.amount;
     }
 
-    run(due: NodeArrival[], now: Date): NodeState {
+    run(due: Array<NodeArrival>, now: Date): NodeState {
         for (const [index, arrival] of due.entries()) {
             const isFirstAtThisMoment =
                 index === 0 || due[index - 1].arrivesAt.getTime() < arrival.arrivesAt.getTime();
@@ -344,7 +344,7 @@ class NodeReplay {
 export function nodePruneBefore(
     pack: ContentPack,
     nodeId: string,
-    arrivals: NodeArrival[],
+    arrivals: Array<NodeArrival>,
     limit: Date,
     allied: Allied = sameColony
 ): Date | null {

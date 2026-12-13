@@ -19,7 +19,7 @@ export type AllianceView = {
     tag: string | null;
     description: string;
     leaderColonyId: string;
-    members: AllianceMemberView[];
+    members: Array<AllianceMemberView>;
     createdAt: string;
 };
 
@@ -29,18 +29,20 @@ export type JoinRequestView = { colonyId: string; allianceId: string; requestedA
 export type MembershipView = { alliance: AllianceView | null; request: JoinRequestView | null };
 
 /** The requests to join an alliance, oldest first. */
-export type JoinRequestsView = { requests: JoinRequestView[] };
+export type JoinRequestsView = { requests: Array<JoinRequestView> };
 
 export type AllianceRewardsView = {
-    rewards: (Omit<AllianceRewardPayout, "earnedAt" | "expiresAt"> & {
-        earnedAt: string;
-        expiresAt: string;
-    })[];
+    rewards: Array<
+        Omit<AllianceRewardPayout, "earnedAt" | "expiresAt"> & {
+            earnedAt: string;
+            expiresAt: string;
+        }
+    >;
     next: string | null;
 };
 
 export function toAllianceRewardsView(
-    payouts: AllianceRewardPayout[],
+    payouts: Array<AllianceRewardPayout>,
     limit: number
 ): AllianceRewardsView {
     const last = payouts[limit - 1];

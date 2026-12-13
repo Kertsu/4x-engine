@@ -5,5 +5,5 @@ export type MatchRepository = {
     insert(match: Match): Promise<void>;
     find(id: string): Promise<Match | null>;
     /** Every match, newest first. */
-    list(): Promise<Match[]>;
+    list(): Promise<Array<Match>>;
 };

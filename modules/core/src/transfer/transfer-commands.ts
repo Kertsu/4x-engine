@@ -16,8 +16,8 @@ type TransferOrder = {
     id: string;
     receiver: Pick<Colony, "id" | "position">;
     allied: boolean;
-    transfers: readonly Transfer[];
-    extraGrants?: GrantSource[];
+    transfers: ReadonlyArray<Transfer>;
+    extraGrants?: Array<GrantSource>;
 };
 
 /**

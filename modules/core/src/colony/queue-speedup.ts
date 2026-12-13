@@ -14,7 +14,7 @@ export function speedUpQueuedJob<Field extends QueueField>(
     seconds: number,
     now: Date
 ): Colony {
-    const jobs: TimedJob[] = colony[field];
+    const jobs: Array<TimedJob> = colony[field];
     const endsAt = new Date(
         Math.max(now.getTime(), job.endsAt.getTime() - seconds * MS_PER_SECOND)
     );

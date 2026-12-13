@@ -16,7 +16,7 @@ export class PgAllianceAnnouncementRepository implements AllianceAnnouncementRep
     async listForMember(
         colonyId: string,
         { limit, after }: AllianceAnnouncementQuery
-    ): Promise<AllianceAnnouncement[] | null> {
+    ): Promise<Array<AllianceAnnouncement> | null> {
         const rows = await this.db
             .select({ announcement: allianceAnnouncements })
             .from(allianceMemberships)

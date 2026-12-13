@@ -5,8 +5,8 @@ export type RallyRepository = {
     insert(rally: Omit<Rally, "joins">): Promise<void>;
     addJoin(rallyId: string, join: RallyDeployment): Promise<void>;
     recall(rallyId: string, colonyId: string, at: Date): Promise<void>;
-    findByIds(ids: string[]): Promise<Rally[]>;
+    findByIds(ids: Array<string>): Promise<Array<Rally>>;
     /** Potentially active rallies in one alliance, before applying recalls and launch history. */
-    outbound(allianceId: string, now: Date): Promise<Rally[]>;
+    outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     earliestLaunch(): Promise<Date | null>;
 };

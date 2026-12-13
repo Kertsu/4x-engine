@@ -276,7 +276,7 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
 }
 
 /** The colony's marches without the returned ones that a new march pushes past the limit. */
-function keptMarches(marches: March[]): March[] {
+function keptMarches(marches: Array<March>): Array<March> {
     const returned = marches.filter((march) => march.returned);
     const droppedCount = Math.max(0, returned.length - KEPT_RETURNED_MARCHES + 1);
     const droppedIds = new Set(returned.slice(0, droppedCount).map((march) => march.id));
@@ -307,7 +307,7 @@ export function recallMarch(
     marchId: string,
     now: Date,
     mode: RecallMode,
-    nodeArrivals: NodeArrival[] = [],
+    nodeArrivals: Array<NodeArrival> = [],
     allied: Allied = sameColony
 ): Colony {
     const settled = settle(pack, colony, now);

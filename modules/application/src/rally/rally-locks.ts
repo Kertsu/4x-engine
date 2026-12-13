@@ -1,10 +1,10 @@
 import type { Rally, RallyRepository } from "@4x-engine/core";
 
-function rallyParticipantIds({ leader, joins }: Rally): string[] {
+function rallyParticipantIds({ leader, joins }: Rally): Array<string> {
     return [leader.colonyId, ...joins.map(({ colonyId }) => colonyId)];
 }
 
-export function rallyReplayColonyIds(rally: Rally): string[] {
+export function rallyReplayColonyIds(rally: Rally): Array<string> {
     return [
         ...rallyParticipantIds(rally),
         ...("colonyId" in rally.target ? [rally.target.colonyId] : []),
@@ -15,9 +15,9 @@ export function rallyReplayColonyIds(rally: Rally): string[] {
 export async function membershipRallyColonyIds(
     rallies: RallyRepository,
     allianceId: string,
-    changedColonyIds: string[],
+    changedColonyIds: Array<string>,
     earliestChange: Date
-): Promise<string[]> {
+): Promise<Array<string>> {
     const changed = new Set(changedColonyIds);
     const outbound = await rallies.outbound(allianceId, earliestChange);
     return outbound.flatMap((rally) => {

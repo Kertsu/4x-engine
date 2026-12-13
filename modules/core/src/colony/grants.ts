@@ -7,7 +7,7 @@ import type { Colony } from "./colony.js";
 import { currentBuildingLevels } from "./economy.js";
 
 /** Sums grant sources. A size cap stays null unless some source sets it. */
-export function sumGrants(sources: GrantSource[]): Grants {
+export function sumGrants(sources: Array<GrantSource>): Grants {
     const total: Grants = {
         marches: 0,
         marchSize: null,
@@ -62,7 +62,7 @@ export function sumGrants(sources: GrantSource[]): Grants {
 export function grantsFor(
     pack: ContentPack,
     colony: Pick<Colony, "buildings" | "research" | "role" | "vipPoints">,
-    extra: GrantSource[] = []
+    extra: Array<GrantSource> = []
 ): Grants {
     return sumGrants([
         pack.colony.grants,
@@ -79,7 +79,7 @@ export function grantsAt(
     pack: ContentPack,
     colony: Colony,
     now: Date,
-    extra: GrantSource[] = []
+    extra: Array<GrantSource> = []
 ): Grants {
     return grantsFor(pack, colony, [...perkGrants(pack, colony, now), ...extra]);
 }

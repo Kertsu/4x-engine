@@ -9,7 +9,7 @@ import { AllianceBuildHelpErrors } from "./alliance-build-help-errors.js";
 export type BuildHelp = {
     requestId: string;
     requesterMembershipId: string;
-    helperColonyIds: string[];
+    helperColonyIds: Array<string>;
 };
 
 export type UpgradeTarget = Pick<BuildJob, "buildingId" | "targetLevel">;

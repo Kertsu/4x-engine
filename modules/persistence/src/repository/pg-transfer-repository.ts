@@ -23,7 +23,7 @@ export class PgTransferRepository implements TransferRepository {
         await this.db.insert(transfers).values(transfer);
     }
 
-    outgoingInFlight(colonyId: string, now: Date): Promise<Transfer[]> {
+    outgoingInFlight(colonyId: string, now: Date): Promise<Array<Transfer>> {
         return this.db
             .select()
             .from(transfers)
@@ -34,7 +34,7 @@ export class PgTransferRepository implements TransferRepository {
         colonyId: string,
         now: Date,
         { after, limit }: TransferPageQuery
-    ): Promise<Transfer[]> {
+    ): Promise<Array<Transfer>> {
         const older =
             after &&
             or(
@@ -49,7 +49,7 @@ export class PgTransferRepository implements TransferRepository {
             .limit(limit);
     }
 
-    arrivals(colonyId: string, after: Date, upTo: Date): Promise<Transfer[]> {
+    arrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<Transfer>> {
         return this.db
             .select()
             .from(transfers)

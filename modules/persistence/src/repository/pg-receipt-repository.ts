@@ -20,7 +20,7 @@ export class PgReceiptRepository implements ReceiptRepository {
 
     async countGrantedByProduct(
         colonyId: string,
-        productIds: string[]
+        productIds: Array<string>
     ): Promise<ReadonlyMap<string, number>> {
         if (productIds.length === 0) {
             return new Map();

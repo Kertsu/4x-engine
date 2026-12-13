@@ -16,9 +16,9 @@ export type StoreOfferView = {
     available: boolean;
 };
 
-export type StoreView = { offers: StoreOfferView[] };
+export type StoreView = { offers: Array<StoreOfferView> };
 
-export function toStoreView(entries: StoreEntry[]): StoreView {
+export function toStoreView(entries: Array<StoreEntry>): StoreView {
     return {
         offers: entries.map((entry) => ({
             id: entry.id,

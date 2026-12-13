@@ -238,7 +238,7 @@ function recordLanding(
     colony: Colony,
     attack: IncomingAttack,
     result: AttackResult,
-    participantColonyIds?: string[],
+    participantColonyIds?: Array<string>,
     wounded: Army = {},
     allyLosses: LossesByOwner = {}
 ): Colony {

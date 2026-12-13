@@ -45,24 +45,24 @@ import { transferCompletions } from "./transfer-completions.js";
 /** What a settle needs from outside the colony; see settle. */
 export type SettleInputs = {
     /** Other colonies' arrivals at the spawns this colony's marches target, up to `now`. */
-    spawnArrivals?: SpawnReplayArrival[];
+    spawnArrivals?: Array<SpawnReplayArrival>;
     /** Deployments and membership history for the spawn timeline and incoming or outgoing rallies. */
     rallies?: RallyReplays;
     /** What this colony's deployments fought at their hosts, by deployment id; see settleWith. */
-    reinforcementDefences?: ReadonlyMap<string, ReinforcementDefence[]>;
+    reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
     /** Shipments sent or received by this colony; each side settles on its own timeline. */
-    transfers?: Transfer[];
-    scoutLandings?: ScoutLanding[];
+    transfers?: Array<Transfer>;
+    scoutLandings?: Array<ScoutLanding>;
     /** Results of this colony's marches on other colonies, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
     /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
-    nodeArrivals?: NodeArrival[];
+    nodeArrivals?: Array<NodeArrival>;
     /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
     allied?: Allied;
     /** Recurring event schedules; their windows that can take facts up to `now` are added. */
-    schedules?: EventSchedule[];
+    schedules?: Array<EventSchedule>;
     /** Other colonies' points in the alliances this colony was in; see withAllianceWindows. */
-    alliancePoints?: AlliancePoints[];
+    alliancePoints?: Array<AlliancePoints>;
 };
 
 /**
@@ -162,8 +162,8 @@ function dueCompletions(
     colony: Colony,
     now: Date,
     inputs: SettleInputs
-): Completion[] {
-    const due: Completion[] = [
+): Array<Completion> {
+    const due: Array<Completion> = [
         ...dueQuestResets(pack, colony.resourcesAt, now),
         ...jobCompletions(pack, colony, now),
         ...marchCompletions(pack, colony, now, inputs),
@@ -188,11 +188,11 @@ function dueCompletions(
  * Build, training, heal and research jobs that have finished by `now`. Builds, training and
  * research record a fact as they finish; heals bring back units the colony had already.
  */
-function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Completion[] {
+function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Completion> {
     const recorded = (current: Colony, at: Date, kind: FactKind, attributes: Fact["attributes"]) =>
         recordColonyFact(pack, current, { kind, occurredAt: at, attributes });
 
-    const due: Completion[] = [];
+    const due: Array<Completion> = [];
 
     for (const build of colony.buildQueue.filter((job) => job.endsAt <= now)) {
         due.push({
@@ -276,7 +276,7 @@ function marchCompletions(
     colony: Colony,
     now: Date,
     inputs: SettleInputs
-): Completion[] {
+): Array<Completion> {
     const {
         spawnArrivals = [],
         rallies,
@@ -284,7 +284,7 @@ function marchCompletions(
         nodeArrivals,
         allied = sameColony,
     } = inputs;
-    const due: Completion[] = [];
+    const due: Array<Completion> = [];
 
     // The colony's own marches without a result as of the last save, then everyone's rows. A
     // recalled march never arrives, and older own marches come from the rows alone, so a replay
@@ -348,8 +348,12 @@ function rallyCompletions(
     pack: ContentPack,
     march: March,
     now: Date,
-    inputs: { spawnRows: SpawnReplayArrival[]; rallies: RallyReplays; attackResult?: MarchResult }
-): Completion[] {
+    inputs: {
+        spawnRows: Array<SpawnReplayArrival>;
+        rallies: RallyReplays;
+        attackResult?: MarchResult;
+    }
+): Array<Completion> {
     const { spawnRows, rallies, attackResult } = inputs;
     const rally = getRallyReplay(rallies, march.rally!.id);
     const turn = rallyTurnaround(pack, rally, rallies.memberships, march.id, now);
@@ -357,7 +361,7 @@ function rallyCompletions(
         return [];
     }
 
-    const due: Completion[] = [
+    const due: Array<Completion> = [
         turn
             ? {
                   at: turn.at,
@@ -404,7 +408,7 @@ function attackLandings(
     colony: Colony,
     now: Date,
     { allied = sameColony, rallies }: SettleInputs
-): Completion[] {
+): Array<Completion> {
     return colony.incoming
         .filter((attack) => !attack.result && attack.arrivesAt <= now)
         .toSorted(compareArrivals)
@@ -422,8 +426,8 @@ function eventDeliveries(
     pack: ContentPack,
     colony: Colony,
     now: Date,
-    alliancePoints: AlliancePoints[]
-): Completion[] {
+    alliancePoints: Array<AlliancePoints>
+): Array<Completion> {
     return colony.events.flatMap((progress) => {
         const template = templateOf(pack, progress.window);
         if (progress.delivered || !template) {
@@ -452,7 +456,7 @@ function eventDeliveries(
 function withAllianceWindows(
     pack: ContentPack,
     colony: Colony,
-    alliancePoints: AlliancePoints[]
+    alliancePoints: Array<AlliancePoints>
 ): Colony {
     const known = new Set(colony.events.map((progress) => progress.window.id));
     const added = new Map<string, EventProgress>();

@@ -11,7 +11,7 @@ export type Requirement =
  */
 export function requireLevels(
     colony: Pick<Colony, "buildings" | "research">,
-    requirements: Requirement[]
+    requirements: Array<Requirement>
 ) {
     const [unmet] = unmetRequirements(colony, requirements);
     if (unmet) {
@@ -24,8 +24,8 @@ export function requireLevels(
 /** The requirements in `requirements` whose building or research level isn't reached yet. */
 export function unmetRequirements(
     colony: Pick<Colony, "buildings" | "research">,
-    requirements: Requirement[]
-): Requirement[] {
+    requirements: Array<Requirement>
+): Array<Requirement> {
     return requirements.filter((requirement) =>
         "buildingId" in requirement
             ? (colony.buildings[requirement.buildingId] ?? 0) < requirement.level

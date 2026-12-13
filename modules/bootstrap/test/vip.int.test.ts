@@ -192,13 +192,13 @@ it("serializes item use and premium spend, retaining both awards and only one tr
     const inbox = await api.inject({ url: `${root}/reports`, headers });
     expect(
         inbox
-            .json<{ reports: { type: string }[] }>()
+            .json<{ reports: Array<{ type: string }> }>()
             .reports.filter(({ type }) => type === "vip.levelUp")
     ).toMatchObject([
         { at: now.toISOString(), payload: { previousLevel: 0, level: 1, points: 8 } },
     ]);
     const quests = await api.inject({ url: `${root}/quests`, headers });
-    const statuses = quests.json<{ quests: { questId: string }[] }>().quests;
+    const statuses = quests.json<{ quests: Array<{ questId: string }> }>().quests;
     expect(statuses.find(({ questId }) => questId === "reach-vip")).toMatchObject({
         steps: [{ points: 1, reached: true }],
     });
@@ -255,7 +255,7 @@ it("claims only the current level once per game day, without catch-up", async ()
         });
 
         const { reports } = (await api.inject({ url: `${root}/reports`, headers })).json<{
-            reports: { type: string }[];
+            reports: Array<{ type: string }>;
         }>();
         expect(reports.filter(({ type }) => type === "vip.dailyClaimed")).toMatchObject([
             {
@@ -269,7 +269,7 @@ it("claims only the current level once per game day, without catch-up", async ()
             { at: "2026-01-01T03:00:00.000Z", payload: { level: 0 } },
         ]);
         const { quests } = (await api.inject({ url: `${root}/quests`, headers })).json<{
-            quests: { questId: string }[];
+            quests: Array<{ questId: string }>;
         }>();
         expect(quests.find(({ questId }) => questId === "claim-vip-one")).toMatchObject({
             steps: [{ points: 2, reached: true }],
@@ -318,7 +318,7 @@ it("unlocks the one-time VIP offer when its last prerequisite finishes", async (
         const result = await api.inject({ url: `${root}/store`, headers });
         expect(result.statusCode).toBe(200);
         return result
-            .json<{ offers: { id: string }[] }>()
+            .json<{ offers: Array<{ id: string }> }>()
             .offers.find(({ id }) => id === "vip-exclusive");
     };
     expect(await exclusive()).toMatchObject({ locked: true, available: false, remaining: 1 });

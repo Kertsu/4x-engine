@@ -109,7 +109,7 @@ const leave = (member: Player) =>
 const view = async (owner: Player) =>
     (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
 
-async function ally(leader: Player, ...members: Player[]) {
+async function ally(leader: Player, ...members: Array<Player>) {
     const created = await app.inject({
         method: "POST",
         url: `${leader.url}/alliance`,
@@ -138,7 +138,7 @@ async function ally(leader: Player, ...members: Player[]) {
 async function deploy(sender: Player, host: Player): Promise<Deployment> {
     const response = await send(sender, host.id);
     expect(response.statusCode).toBe(201);
-    return response.json<{ reinforcing: Deployment[] }>().reinforcing.at(-1)!;
+    return response.json<{ reinforcing: Array<Deployment> }>().reinforcing.at(-1)!;
 }
 
 it("locks colony sets in ascending order, ignoring missing and repeated ids", async () => {
@@ -363,7 +363,9 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
         payload: { colonyId: host.id, army: { "unit-a": 5 } },
     });
     expect(sent.statusCode).toBe(201);
-    const attack = sent.json<{ marches: { id: string; arrivesAt: string }[] }>().marches.at(-1)!;
+    const attack = sent
+        .json<{ marches: Array<{ id: string; arrivesAt: string }> }>()
+        .marches.at(-1)!;
 
     // The sender reads the fight by replaying the host, which hasn't saved it yet.
     now = new Date(attack.arrivesAt);
@@ -376,7 +378,7 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
     const reports = async (owner: Player) =>
         (
             await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
-        ).json<{ reports: { type: string; payload: Record<string, unknown> }[] }>().reports;
+        ).json<{ reports: Array<{ type: string; payload: Record<string, unknown> }> }>().reports;
     expect(await reports(sender)).toMatchObject([
         {
             type: "garrison.fought",
@@ -473,7 +475,7 @@ it("recalls a send that commits while its sender is trying to leave", async () =
         );
         expect(sent.statusCode).toBe(201);
         expect((await leaving)?.statusCode).toBe(200);
-        const { id } = sent.json<{ reinforcing: Deployment[] }>().reinforcing[0];
+        const { id } = sent.json<{ reinforcing: Array<Deployment> }>().reinforcing[0];
         await transactions.run(async ({ reinforcements }) => {
             expect(await reinforcements.activeInvolving([sender.id, host.id])).toEqual([]);
             expect((await reinforcements.findById(id))?.recall?.at).toEqual(now);
