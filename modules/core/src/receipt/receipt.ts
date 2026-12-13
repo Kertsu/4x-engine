@@ -1,3 +1,5 @@
+import type { Colony } from "../colony/colony.js";
+import { isPurchaseLocked } from "../colony/purchase-requirements.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
 import type { EventContribution } from "../event/event.js";
 import type { QuestContribution } from "../quest/quest.js";
@@ -24,6 +26,22 @@ export type Receipt = ReceiptKey &
         voidedAt: Date | null;
         unrecoveredItems: Amounts;
     };
+
+export type ProductEntry = Product & { locked: boolean; soldOut: boolean };
+
+/** Catalog statuses for a settled colony. Neither flag constrains verified receipt grants. */
+export function productsOf(
+    pack: ContentPack,
+    settled: Colony,
+    grantedByProduct: ReadonlyMap<string, number>
+): ProductEntry[] {
+    return pack.products.map((product) => ({
+        ...product,
+        locked: isPurchaseLocked(pack, settled, product.requires),
+        soldOut:
+            product.limit !== undefined && (grantedByProduct.get(product.id) ?? 0) >= product.limit,
+    }));
+}
 
 /** Throws `UNKNOWN_PRODUCT` for a provider product not configured in the pack. */
 export function getProduct(pack: ContentPack, productId: string): Product {

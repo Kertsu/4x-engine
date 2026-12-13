@@ -1,6 +1,7 @@
 import {
     getProduct,
     grantReceipt,
+    productsOf,
     ReceiptErrors,
     type Clock,
     type ContentPack,
@@ -10,6 +11,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
+import { toProductCatalogView, type ProductCatalogView } from "./product-view.js";
 import { toReceiptView, type ReceiptView } from "./receipt-view.js";
 
 type ReceiptSubmission = { provider: string; receipt: unknown };
@@ -21,6 +23,25 @@ export class ReceiptService {
         private readonly unitOfWork: UnitOfWork,
         private readonly providers: ReadonlyMap<string, ReceiptProvider>
     ) {}
+
+    /** Lists advisory product statuses. Throws `NOT_FOUND` for an unowned colony. */
+    getProducts(accountId: string, colonyId: string): Promise<ProductCatalogView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const colony = requireOwnedColony(
+                await repositories.colonies.findById(colonyId),
+                accountId
+            );
+            const settled = this.pack.products.some(({ requires }) => requires !== undefined)
+                ? await settleColony(this.pack, repositories, colony, this.clock.now())
+                : colony;
+            const limitedIds = this.pack.products
+                .filter(({ limit }) => limit !== undefined)
+                .map(({ id }) => id);
+            const grants = await repositories.receipts.countGrantedByProduct(colonyId, limitedIds);
+
+            return toProductCatalogView(productsOf(this.pack, settled, grants));
+        });
+    }
 
     /**
      * Returns the original grant for a verified replay. The colony lock serialises retries;

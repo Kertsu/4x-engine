@@ -201,6 +201,13 @@ function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIs
         const path = ["products", productIndex];
         trackId(productIds, product.id, "product", path, report);
         validateReward(product.reward, known, [...path, "reward"], report);
+        validatePurchaseRequirements(
+            product.requires,
+            pack.vip,
+            known,
+            [...path, "requires"],
+            report
+        );
     });
 }
 

@@ -46,6 +46,18 @@ describe("receipt products", () => {
         expect(() => parseProducts([{ ...product, reward: { items: { crate: 0 } } }])).toThrow();
         expect(() => parseProducts([{ ...product, reward: {} }])).toThrow(/must grant/);
     });
+
+    it("validates advisory limits and prerequisite references at boot", () => {
+        expect(() => parseProducts([{ ...product, limit: 0 }])).toThrow(/limit/);
+        expect(() => parseProducts([{ ...product, requires: { vipLevel: 1 } }])).toThrow(
+            /configured VIP level/
+        );
+        expect(() =>
+            parseProducts([
+                { ...product, requires: { levels: [{ researchId: "missing", level: 1 }] } },
+            ])
+        ).toThrow(/unknown research "missing"/);
+    });
 });
 
 const receiptRule = {

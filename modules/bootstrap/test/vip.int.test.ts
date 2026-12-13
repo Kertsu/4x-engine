@@ -10,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
+import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { behindColonyLock } from "./postgres-locks.js";
 
 const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
@@ -20,6 +21,9 @@ const vipOne = {
     effects: [{ type: "load", percent: 25 }],
     dailyReward: { resources: { food: 5 }, items: { "vip-token": 1 } },
 };
+const productId = "vip.perks";
+const maintenanceToken = "test-maintenance";
+const fakeReceipts = new FakeReceiptProvider();
 const files = {
     resources: [
         { id: "food", baseStorage: 100, starting: 30 },
@@ -43,6 +47,10 @@ const files = {
             limit: 1,
             requires: { levels: [{ buildingId: "hall", level: 1 }], vipLevel: 1 },
         },
+    ],
+    products: [
+        { id: productId, requires: { vipLevel: 1 }, limit: 2, reward: { resources: { gems: 5 } } },
+        { id: "ordinary", reward: { resources: { food: 1 } } },
     ],
     quests: {
         quests: [
@@ -89,7 +97,10 @@ beforeAll(async () => {
                 writeFile(join(directory, `${name}.json`), JSON.stringify(value))
             )
         );
-        api = await createApp({ ...config, contentPackDir: directory });
+        api = await createApp(
+            { ...config, contentPackDir: directory, receiptsFake: true, maintenanceToken },
+            fakeReceipts
+        );
         withoutVip = await createApp({ ...config, contentPackDir: fixture });
     } finally {
         await rm(directory, { recursive: true, force: true });
@@ -340,4 +351,65 @@ it("unlocks the one-time VIP offer when its last prerequisite finishes", async (
     } finally {
         now = previousNow;
     }
+});
+
+it("lists advisory product gates without refusing paid receipts", async () => {
+    const buyer = await found();
+    const other = await found();
+    const url = `${buyer.root}/products`;
+    const products = async ({ root, headers } = buyer, app = api) => {
+        const result = await app.inject({ url: `${root}/products`, headers });
+        expect(result.statusCode).toBe(200);
+        return result.json().products;
+    };
+    expect((await api.inject({ url })).statusCode).toBe(401);
+    expect((await api.inject({ url, headers: other.headers })).statusCode).toBe(404);
+    expect(await products(await found(withoutVip), withoutVip)).toEqual([]);
+    expect(await products()).toMatchObject([
+        { id: productId, locked: true, soldOut: false, limit: 2 },
+        { id: "ordinary", locked: false, soldOut: false, limit: null },
+    ]);
+
+    const submit = (transactionId: string) =>
+        api.inject({
+            method: "POST",
+            url: `${buyer.root}/receipts`,
+            headers: buyer.headers,
+            payload: { provider: "fake", receipt: { productId, transactionId } },
+        });
+    const first = await submit("vip-sale-1");
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ status: "granted", amounts: { gems: 5 } });
+    const replay = await submit("vip-sale-1");
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(first.json());
+    expect((await products())[0]).toMatchObject({ locked: true, soldOut: false });
+    expect((await submit("vip-sale-2")).statusCode).toBe(200);
+    expect((await products())[0]).toMatchObject({ locked: true, soldOut: true });
+    expect((await products(other))[0]).toMatchObject({ locked: true, soldOut: false });
+
+    const excess = await submit("vip-sale-3");
+    expect(excess.statusCode).toBe(200);
+    expect(excess.json()).toMatchObject({ status: "granted", amounts: { gems: 5 } });
+    expect((await api.inject({ url: buyer.root, headers: buyer.headers })).json()).toMatchObject({
+        resources: { gems: { amount: 45 } },
+    });
+
+    fakeReceipts.void("vip-sale-1", now);
+    fakeReceipts.void("vip-sale-2", now);
+    const refunded = await api.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: `Bearer ${maintenanceToken}` },
+    });
+    expect(refunded.statusCode).toBe(200);
+    expect(refunded.json().refundedReceipts).toBe(2);
+    expect((await products())[0]).toMatchObject({ locked: true, soldOut: false });
+    const upgrade = await api.inject({
+        method: "POST",
+        url: `${buyer.root}/store/premium/purchase`,
+        headers: buyer.headers,
+    });
+    expect(upgrade.statusCode).toBe(200);
+    expect((await products())[0]).toMatchObject({ locked: false, soldOut: false });
 });
