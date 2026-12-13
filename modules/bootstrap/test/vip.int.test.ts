@@ -25,7 +25,7 @@ const files = {
         { id: "food", baseStorage: 100, starting: 30 },
         { id: "gems", premium: true, starting: 30 },
     ],
-    buildings: [],
+    buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: 8 } }],
     vip: {
         dayResetHourUtc: 4,
@@ -35,6 +35,14 @@ const files = {
     store: [
         { id: "starter", currency: "food", price: 1, reward: { items: { "vip-token": 1 } } },
         { id: "premium", currency: "gems", price: 4, reward: { resources: { food: 1 } } },
+        {
+            id: "vip-exclusive",
+            currency: "food",
+            price: 1,
+            reward: { items: { "vip-token": 1 } },
+            limit: 1,
+            requires: { levels: [{ buildingId: "hall", level: 1 }], vipLevel: 1 },
+        },
     ],
     quests: {
         quests: [
@@ -288,5 +296,48 @@ it("requires ownership and a reward on the current level", async () => {
         expect(response.statusCode).toBe(404);
         expect(response.json().error).toBe("NO_VIP_DAILY_REWARD");
         expect((await app.inject({ url: `${root}/vip`, headers })).json().dailyClaimed).toBe(false);
+    }
+});
+
+it("unlocks the one-time VIP offer when its last prerequisite finishes", async () => {
+    const { root, headers } = await found();
+    const purchase = (offerId: string) =>
+        api.inject({ method: "POST", url: `${root}/store/${offerId}/purchase`, headers });
+    const exclusive = async () => {
+        const result = await api.inject({ url: `${root}/store`, headers });
+        expect(result.statusCode).toBe(200);
+        return result
+            .json<{ offers: { id: string }[] }>()
+            .offers.find(({ id }) => id === "vip-exclusive");
+    };
+    expect(await exclusive()).toMatchObject({ locked: true, available: false, remaining: 1 });
+    const denied = await purchase("vip-exclusive");
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error).toBe("OFFER_LOCKED");
+    expect((await purchase("premium")).statusCode).toBe(200);
+    expect(await exclusive()).toMatchObject({ locked: true });
+    const build = await api.inject({
+        method: "POST",
+        url: `${root}/builds`,
+        headers,
+        payload: { buildingId: "hall" },
+    });
+    expect(build.statusCode).toBe(201);
+    const previousNow = now;
+    try {
+        now = new Date("2026-01-01T03:01:00Z");
+        expect(await exclusive()).toMatchObject({ locked: false, available: true });
+        const bought = await purchase("vip-exclusive");
+        expect(bought.statusCode).toBe(200);
+        expect(bought.json()).toMatchObject({
+            resources: { food: { amount: 30 } },
+            items: { "vip-token": 1 },
+        });
+        const soldOut = await purchase("vip-exclusive");
+        expect(soldOut.statusCode).toBe(409);
+        expect(soldOut.json().error).toBe("PURCHASE_LIMIT_REACHED");
+        expect(await exclusive()).toMatchObject({ locked: false, available: false, remaining: 0 });
+    } finally {
+        now = previousNow;
     }
 });

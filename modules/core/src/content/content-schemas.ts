@@ -474,12 +474,18 @@ export const DEFAULT_MAP = {
  * `reward`. `limit` caps how often one colony may buy it; `availableFrom` and `availableUntil`
  * (ISO times, the end exclusive) bound when it can be bought.
  */
+export const PurchaseRequirementsSchema = z.strictObject({
+    levels: levelRequirements,
+    vipLevel: z.number().int().nonnegative().optional(),
+});
+
 export const StoreOfferSchema = z.strictObject({
     id,
     currency: id,
     price: z.number().int().positive(),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
+    requires: PurchaseRequirementsSchema.optional(),
     availableFrom: z.iso
         .datetime({ offset: true })
         .transform((value) => new Date(value))
