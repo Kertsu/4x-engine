@@ -76,7 +76,8 @@ export class GroupService {
 
     /**
      * Puts the colony in `groupId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old group. Throws `NOT_FOUND` for an unknown colony.
+     * before counts for its old group. Throws `NOT_FOUND` for an unknown colony or `NAME_TAKEN`
+     * if its name already exists in the destination group.
      */
     assignGroup(colonyId: string, groupId: string | null): Promise<ColonyGroupView> {
         return this.unitOfWork.run(async (repositories) => {

@@ -7,6 +7,7 @@ import { speedUpQueuedJob } from "../colony/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
+import { unlockCosmetic } from "../profile/colony-profile.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { awardVipPoints } from "../vip/vip-commands.js";
@@ -38,8 +39,9 @@ const QUEUE_FIELDS = {
  * `count` times. A speed-up needs `target`, a running job in its queue, and ends it
  * `count × seconds` sooner.
  *
- * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for a perk),
- * `INSUFFICIENT_ITEMS`, and `INVALID_TARGET` for a speed-up without a running job to target.
+ * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for perks and
+ * unlocks), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for a cosmetic already usable, and
+ * `INVALID_TARGET` for a speed-up without a running job to target.
  */
 export function useItem(
     pack: ContentPack,
@@ -53,14 +55,17 @@ export function useItem(
     if (!isValidCount(count)) {
         throw CombatErrors.INVALID_COUNT();
     }
-    // Re-using a perk restarts it, so more than one at a time would only be wasted.
-    if (item.effect.type === "perk" && count > 1) {
-        throw CombatErrors.INVALID_COUNT("perks are used one at a time");
+    const effect = item.effect;
+    if ((effect.type === "perk" || effect.type === "unlock") && count > 1) {
+        throw CombatErrors.INVALID_COUNT(`${effect.type} items are used one at a time`);
     }
 
     const settled = settle(pack, colony, now);
+    if (effect.type === "unlock") {
+        const profile = unlockCosmetic(pack, settled.profile, effect.slot, effect.id);
+        return { ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) };
+    }
     const spent = { ...settled, items: deductItems(settled.items, { [itemId]: 1 }, count) };
-    const effect = item.effect;
 
     if (effect.type === "speedup") {
         return speedUp(pack, spent, effect, count, target, now);

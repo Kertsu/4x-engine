@@ -4,6 +4,7 @@ import type {
     Amounts,
     BuildHelp,
     CombatModifier,
+    ProfileUnlocks,
     EventContribution,
     EventClaim,
     MarchResult,
@@ -43,6 +44,8 @@ export const accounts = pgTable("accounts", {
     refundCount: integer("refund_count").notNull().default(0),
 });
 
+export const COLONY_NAME_INDEX = "colonies_profile_name_key";
+
 export const colonies = pgTable(
     "colonies",
     {
@@ -51,6 +54,17 @@ export const colonies = pgTable(
             .notNull()
             .unique()
             .references(() => accounts.id),
+        name: text("name").notNull(),
+        avatar: text("avatar"),
+        frame: text("frame"),
+        motto: text("motto"),
+        unlocks: jsonb("unlocks")
+            .$type<ProfileUnlocks>()
+            .notNull()
+            .default({ avatars: [], frames: [] }),
+        renamedAt: timestamp("renamed_at", { withTimezone: true, mode: "date" }),
+        /** Current group projected from the open stint for the profile name index. */
+        profileGroupId: text("profile_group_id"),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -77,7 +91,13 @@ export const colonies = pgTable(
         version: integer("version").notNull(),
     },
     // One colony per tile; two colonies founded at once on the same tile: one fails, retries.
-    (t) => [unique("colonies_position_key").on(t.x, t.y)]
+    (t) => [
+        unique("colonies_position_key").on(t.x, t.y),
+        uniqueIndex(COLONY_NAME_INDEX).on(
+            sql`coalesce(${t.profileGroupId}, '')`,
+            sql`lower(trim(${t.name}) collate pg_c_utf8)`
+        ),
+    ]
 );
 
 export const receipts = pgTable(

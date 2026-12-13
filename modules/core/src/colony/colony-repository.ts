@@ -14,7 +14,8 @@ export type ColonySaveOptions = {
 export type ColonyRepository = {
     /**
      * Fails with COLONY_LIMIT_REACHED if the account already has a colony, and with CONFLICT if
-     * another colony took the same tile at the same moment (the caller may retry).
+     * another colony took the same tile at the same moment (the caller may retry). Throws
+     * NAME_TAKEN when the profile name is already in use in the group.
      */
     insert(colony: Colony): Promise<void>;
     /**
@@ -24,13 +25,15 @@ export type ColonyRepository = {
     findById(id: string): Promise<Colony | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null>;
+    /** Reads profile state and its owner without loading gameplay state. */
+    findProfile(id: string): Promise<Pick<Colony, "id" | "accountId" | "profile"> | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: readonly string[]): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: string[]): Promise<Colony | null>;
-    /** Optimistic save: succeeds only if the stored version equals colony.version, then bumps it. */
+    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in the destination group. */
     update(colony: Colony, options?: ColonySaveOptions): Promise<void>;
     /** Every colony's id and tile. */
     positions(): Promise<ColonyPosition[]>;

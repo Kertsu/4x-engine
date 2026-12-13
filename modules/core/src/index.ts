@@ -45,6 +45,9 @@ export * from "./colony/inventory.js";
 export * from "./colony/modifiers.js";
 export * from "./colony/requirements.js";
 export * from "./colony/reward.js";
+export * from "./profile/colony-profile.js";
+export * from "./profile/profile-commands.js";
+export * from "./profile/profile-errors.js";
 
 export { FACT_KINDS, type Fact, type FactAttributeType, type FactKind } from "./fact/fact.js";
 export { recordFact } from "./fact/record-fact.js";

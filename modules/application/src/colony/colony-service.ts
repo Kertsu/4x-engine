@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import {
     chooseRole,
+    CommonErrors,
     foundColony,
+    foundingProfileName,
+    profileNameCandidate,
     setFormation,
     startHeal,
     startResearch,
@@ -16,6 +19,7 @@ import {
     type UseItemOptions,
 } from "@4x-engine/core";
 
+import { withAvailableProfileName } from "../profile/profile-name-retry.js";
 import type { ColonyCommandRunner } from "./colony-commands.js";
 import { requireOwnedColony, settleColony } from "./colony-settlement.js";
 import { toColonyView, type ColonyView } from "./colony-view.js";
@@ -39,21 +43,32 @@ export class ColonyService {
      * Founds the account's colony on a free tile.
      *
      * Throws `COLONY_LIMIT_REACHED` when the account already has one, and `CONFLICT` when
-     * another colony took the tile at the same moment.
+     * another colony took the tile at the same moment, or `NOT_FOUND` for a missing account.
      */
     foundColony(accountId: string): Promise<ColonyView> {
-        return this.unitOfWork.run(async (repositories) => {
-            const colony = foundColony(
-                this.pack,
-                { id: randomUUID(), accountId },
-                this.clock.now(),
-                await repositories.colonies.positions()
-            );
+        const id = randomUUID();
+        return withAvailableProfileName((attempt) =>
+            this.unitOfWork.run(async (repositories) => {
+                const account = await repositories.accounts.findById(accountId);
+                if (!account) {
+                    throw CommonErrors.NOT_FOUND("account not found");
+                }
+                const name = profileNameCandidate(
+                    foundingProfileName(this.pack, id, account.name),
+                    attempt
+                );
+                const colony = foundColony(
+                    this.pack,
+                    { id, accountId, name },
+                    this.clock.now(),
+                    await repositories.colonies.positions()
+                );
 
-            await repositories.colonies.insert(colony);
+                await repositories.colonies.insert(colony);
 
-            return toColonyView(this.pack, colony);
-        });
+                return toColonyView(this.pack, colony);
+            })
+        );
     }
 
     /** Read-only: state is derived on read and not written back. */
