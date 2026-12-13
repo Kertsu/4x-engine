@@ -15,6 +15,7 @@ import type {
     Receipt,
     ReinforcementDefence,
     ScheduleSlot,
+    ScoutResult,
     TierScope,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
@@ -338,6 +339,29 @@ export const transfers = pgTable(
         index("transfers_from_arrives_at_idx").on(table.fromColonyId, table.arrivesAt),
         index("transfers_to_arrives_at_idx").on(table.toColonyId, table.arrivesAt),
         index("transfers_arrives_at_idx").on(table.arrivesAt),
+    ]
+);
+
+export const scouts = pgTable(
+    "scouts",
+    {
+        id: uuid("id").primaryKey(),
+        senderColonyId: uuid("sender_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        targetColonyId: uuid("target_colony_id")
+            .notNull()
+            .references(() => colonies.id),
+        startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+        arrivesAt: timestamp("arrives_at", { withTimezone: true }).notNull(),
+        returnsAt: timestamp("returns_at", { withTimezone: true }).notNull(),
+        recalledAt: timestamp("recalled_at", { withTimezone: true }),
+        result: jsonb("result").$type<ScoutResult>(),
+    },
+    (table) => [
+        index("scouts_sender_arrives_at_idx").on(table.senderColonyId, table.arrivesAt),
+        index("scouts_target_arrives_at_idx").on(table.targetColonyId, table.arrivesAt),
+        index("scouts_returns_at_idx").on(table.returnsAt),
     ]
 );
 

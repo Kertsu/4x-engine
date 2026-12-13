@@ -149,6 +149,7 @@ describe("alliances", () => {
             earliestNodeArrival: null,
             earliestPendingAttack: null,
             earliestRallyLaunch: null,
+            earliestUnsettledScout: null,
         };
 
         it("keeps every stint that ended within the cooldown", () => {
@@ -168,6 +169,12 @@ describe("alliances", () => {
                     earliestRallyLaunch: at(700),
                 })
             ).toEqual(at(700));
+            expect(
+                membershipPruneBefore(pack, at(2000), {
+                    ...limits,
+                    earliestUnsettledScout: at(600),
+                })
+            ).toEqual(at(600));
         });
     });
 });

@@ -48,7 +48,14 @@ import {
     type ReinforcementRow,
 } from "../mapper/reinforcement-mapper.js";
 import * as schema from "../schema.js";
+import { RetryColonyLocks } from "../unit-of-work/retry-colony-locks.js";
 import { reinforcementsForColony } from "./pg-reinforcement-repository.js";
+import {
+    saveScoutResults,
+    scoutAfterCheckpoint,
+    scoutLockIds,
+    scoutsInvolving,
+} from "./pg-scout-repository.js";
 import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
 /** Two colonies may not share a tile; see the colonies table. */
@@ -116,24 +123,30 @@ export class PgColonyRepository implements ColonyRepository {
             return;
         }
 
+        const required = await scoutLockIds(this.db, ids);
         const { colonies } = schema;
         await this.db
             .select({ id: colonies.id })
             .from(colonies)
-            .where(inArray(colonies.id, ids))
+            .where(inArray(colonies.id, required))
             .orderBy(asc(colonies.id))
             .for("update");
+
+        const locked = new Set(required);
+        if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
+            throw new RetryColonyLocks();
+        }
     }
 
     async findByIdForUpdate(
         id: string,
         includeEventWindows: string[] = []
     ): Promise<Colony | null> {
+        await this.lockByIds([id]);
         const [row] = await this.db
             .select()
             .from(schema.colonies)
-            .where(eq(schema.colonies.id, id))
-            .for("update");
+            .where(eq(schema.colonies.id, id));
 
         if (!row) {
             return null;
@@ -165,6 +178,9 @@ export class PgColonyRepository implements ColonyRepository {
         }
 
         await this.saveChildren(colony, new Set(replaceEventClaimsIn));
+        if (colony.scoutResults) {
+            await saveScoutResults(this.db, colony.scoutResults);
+        }
     }
 
     async pendingSince(target: ArrivalTarget): Promise<Map<string, Date>> {
@@ -181,7 +197,7 @@ export class PgColonyRepository implements ColonyRepository {
     async staleIds(before: Date): Promise<string[]> {
         const marches = schema.marches;
         const attacks = schema.colonyAttacks;
-        const { colonies, reinforcements, transfers } = schema;
+        const { colonies, reinforcements, scouts, transfers } = schema;
 
         const rows = await this.db
             .select({ id: marches.colonyId })
@@ -222,13 +238,25 @@ export class PgColonyRepository implements ColonyRepository {
                             transferAfterCheckpoint(colonies.resourcesAt)
                         )
                     )
+            )
+            .union(
+                this.db
+                    .select({ id: colonies.id })
+                    .from(scouts)
+                    .innerJoin(colonies, scoutsInvolving(colonies.id))
+                    .where(
+                        and(
+                            lt(scouts.arrivesAt, before),
+                            scoutAfterCheckpoint(colonies.resourcesAt)
+                        )
+                    )
             );
 
         return rows.map((row) => row.id);
     }
 
     async unsettledIds(before: Date): Promise<string[]> {
-        const { colonies, marches, queueJobs: jobs, transfers } = schema;
+        const { colonies, marches, queueJobs: jobs, scouts, transfers } = schema;
 
         const rows = await this.db
             .select({ id: colonies.id })
@@ -262,6 +290,18 @@ export class PgColonyRepository implements ColonyRepository {
                                         eq(transfers.fromColonyId, colonies.id),
                                         transferAfterCheckpoint(colonies.resourcesAt),
                                         lt(transfers.arrivesAt, before)
+                                    )
+                                )
+                        ),
+                        exists(
+                            this.db
+                                .select({ id: scouts.id })
+                                .from(scouts)
+                                .where(
+                                    and(
+                                        eq(scouts.senderColonyId, colonies.id),
+                                        scoutAfterCheckpoint(colonies.resourcesAt),
+                                        lt(scouts.arrivesAt, before)
                                     )
                                 )
                         )

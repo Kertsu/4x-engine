@@ -319,9 +319,10 @@ export class EventService {
             ])
         );
 
-        const colonyIds = [...new Set([...personal.keys(), ...allianceOf.keys()])].toSorted();
+        const colonyIds = [...new Set([...personal.keys(), ...allianceOf.keys()])];
+        await repositories.colonies.lockByIds(colonyIds);
         for (const colonyId of colonyIds) {
-            const colony = await repositories.colonies.findByIdForUpdate(colonyId);
+            const colony = await repositories.colonies.findById(colonyId);
             if (!colony) {
                 continue;
             }

@@ -26,7 +26,7 @@ export type ColonyRepository = {
     findIdentity(id: string): Promise<Pick<Colony, "id" | "accountId"> | null>;
     /** The colony's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
-    /** Locks existing rows in ascending id order until the transaction ends, without loading them. */
+    /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: readonly string[]): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: string[]): Promise<Colony | null>;
@@ -42,12 +42,12 @@ export type ColonyRepository = {
     /**
      * Colonies whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement return or transfer landing that hasn't been saved.
+     * reinforcement return, transfer landing or scout landing that hasn't been saved.
      */
     staleIds(before: Date): Promise<string[]>;
     /**
      * Colonies with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, or outgoing transfers landing before then.
+     * started before then, or outgoing transfers or scouts landing before then.
      */
     unsettledIds(before: Date): Promise<string[]>;
     /** Deletes expired quest periods at or before `before` whose colony has saved past the reset. */

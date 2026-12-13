@@ -40,6 +40,7 @@ const sources: SettleSources = {
     colony: async (id) => get(id),
     spawnArrivals: async () => [],
     transferArrivals: async () => [],
+    scouts: { arrivals: async () => [], result: async () => null },
     rallies: async () => [],
     nodeArrivals: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,
