@@ -2,7 +2,7 @@
 
 An alliance member can lead or join a [rally](rallies.md). A rally uses membership at launch to decide who actually fights, not membership at the time it is read.
 
-The roster includes each current member's live [public profile](profiles.md). Pending join requests are not members.
+The roster includes each current member's live [public profile](profiles.md), with the alliance's current tag. Pending join requests are not members.
 
 Membership writes lock the existing alliance before affected colonies, including participants and colony targets of its outbound rallies when the membership change can affect launch or landing. They don't block writes in unrelated alliances that don't share affected colonies. A departure also locks both ends of every active reinforcement it recalls, retrying if a send or recall changed that set while it waited.
 

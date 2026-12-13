@@ -443,3 +443,60 @@ it("charges the acting colony once per change, waits out the cooldown and tells 
     expect(await tagReports(member)).toHaveLength(3);
     expect(await retagScore(leader)).toBe(3);
 });
+
+it("shows the live alliance tag wherever a public profile appears", async () => {
+    const leader = await foundPlayer(tagged);
+    const member = await foundPlayer(tagged);
+    const viewer = await foundPlayer(tagged);
+    const tag = nextTag();
+    const { id: allianceId } = await found(leader, { tag });
+    await member.post("/request", { allianceId });
+    now = addSeconds(now, 1);
+    await leader.post("/approve", { colonyId: member.id });
+    const profile = async (player: Player) =>
+        (
+            await tagged.inject({ url: `/colonies/${player.id}/profile`, headers: viewer.headers })
+        ).json();
+    const marker = async (player: Player) =>
+        (await tagged.inject({ url: "/map", headers: viewer.headers }))
+            .json<{ colonies: { id: string; profile: object }[] }>()
+            .colonies.find((colony) => colony.id === player.id)?.profile;
+    const roster = async () =>
+        (await tagged.inject({ url: `/alliances/${allianceId}`, headers: viewer.headers }))
+            .json<{ members: { profile: object }[] }>()
+            .members.map((entry) => entry.profile);
+
+    expect(await profile(member)).toMatchObject({ colonyId: member.id, allianceTag: tag });
+    expect(await profile(viewer)).toMatchObject({ allianceTag: null });
+    expect(await marker(member)).toEqual(await profile(member));
+    expect(await roster()).toEqual([await profile(leader), await profile(member)]);
+    expect((await member.get()).json().alliance.members[1].profile).toEqual(await profile(member));
+
+    now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
+    const retagged = (await leader.editIdentity({ tag: "live" })).json();
+    expect(retagged.members.map((entry: { profile: object }) => entry.profile)).toMatchObject([
+        { allianceTag: "live" },
+        { allianceTag: "live" },
+    ]);
+    expect(await marker(member)).toMatchObject({ allianceTag: "live" });
+    const patched = await tagged.inject({
+        method: "PATCH",
+        url: `/colonies/${member.id}/profile`,
+        headers: member.headers,
+        payload: { avatar: "basic" },
+    });
+    expect(patched.json()).toEqual(await profile(member));
+
+    expect((await member.post("/leave")).statusCode).toBe(200);
+    expect(await profile(member)).toMatchObject({ allianceTag: null });
+    expect(await marker(member)).toMatchObject({ allianceTag: null });
+
+    // Without tags in the pack, an alliance member's profile carries a null tag.
+    const untagged = await foundPlayer();
+    await found(untagged);
+    expect(
+        (
+            await app.inject({ url: `/colonies/${untagged.id}/profile`, headers: viewer.headers })
+        ).json()
+    ).toMatchObject({ allianceTag: null });
+});

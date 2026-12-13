@@ -519,7 +519,9 @@ export class AllianceService {
         );
         return toAllianceView(
             alliance,
-            new Map(rows.map((colony) => [colony.id, toProfileView(this.pack, colony)]))
+            new Map(
+                rows.map((colony) => [colony.id, toProfileView(this.pack, colony, alliance.tag)])
+            )
         );
     }
 
