@@ -31,10 +31,14 @@ import * as schema from "../schema.js";
 
 type AllianceRow = typeof schema.alliances.$inferSelect;
 
-/** Turns a clash on the alliance's name into NAME_TAKEN. */
+/** Turns a clash on the alliance's name or tag into NAME_TAKEN or TAG_TAKEN. */
 function rethrowIdentityConflict(error: unknown): never {
-    if (uniqueViolation(error) === schema.ALLIANCE_NAME_INDEX) {
+    const constraint = uniqueViolation(error);
+    if (constraint === schema.ALLIANCE_NAME_INDEX) {
         throw AllianceErrors.NAME_TAKEN();
+    }
+    if (constraint === schema.ALLIANCE_TAG_INDEX) {
+        throw AllianceErrors.TAG_TAKEN();
     }
     throw error;
 }
@@ -131,6 +135,7 @@ export class PgAllianceRepository implements AllianceRepository {
             .update(schema.alliances)
             .set({
                 name: alliance.name,
+                tag: alliance.tag,
                 leaderColonyId: alliance.leaderColonyId,
                 description: alliance.description,
             })

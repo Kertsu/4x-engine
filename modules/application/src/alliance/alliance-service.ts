@@ -79,10 +79,15 @@ export class AllianceService {
      * Founds an alliance led by the colony, in the colony's current group (or none).
      *
      * Throws `ALREADY_IN_ALLIANCE` if it is in one, `ALLIANCE_COOLDOWN` while it waits out a past
-     * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, and `NAME_TAKEN`
-     * when an alliance of its group has the name, ignoring case.
+     * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, `INVALID_TAG` or
+     * `TAG_NOT_ALLOWED` for a missing, malformed or banned tag (or any tag without pack tags), and
+     * `NAME_TAKEN` or `TAG_TAKEN` when an alliance of its group has the name or tag, ignoring case.
      */
-    createAlliance(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
+    createAlliance(
+        accountId: string,
+        colonyId: string,
+        identity: { name: string; tag?: string }
+    ): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedColonyId(repositories, accountId, colonyId);
             await repositories.colonies.lockByIds([ownedId]);
@@ -95,7 +100,7 @@ export class AllianceService {
 
             const alliance = createAlliance(
                 this.pack,
-                { id: randomUUID(), name, groupId },
+                { id: randomUUID(), ...identity, groupId },
                 ownedId,
                 now
             );
@@ -346,11 +351,11 @@ export class AllianceService {
     }
 
     /**
-     * The leader, or a rank with `editIdentity`, renames the alliance. An unchanged name is a
-     * no-op.
+     * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
+     * values are a no-op.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `INVALID_NAME`, `NAME_NOT_ALLOWED` and
-     * `NAME_TAKEN`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `INVALID_NAME`, `NAME_NOT_ALLOWED`, `INVALID_TAG`,
+     * `TAG_NOT_ALLOWED`, `NAME_TAKEN` and `TAG_TAKEN`.
      */
     changeIdentity(
         accountId: string,

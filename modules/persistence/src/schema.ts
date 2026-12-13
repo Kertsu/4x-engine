@@ -448,6 +448,7 @@ export const queueJobs = pgTable(
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";
+export const ALLIANCE_TAG_INDEX = "alliances_tag_key";
 
 /** Alliances; members are the open rows of `alliance_memberships`. */
 export const alliances = pgTable(
@@ -457,6 +458,8 @@ export const alliances = pgTable(
         name: text("name").notNull(),
         /** The founder's group at founding; null for an ungrouped alliance. */
         groupId: text("group_id"),
+        /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
+        tag: text("tag"),
         description: text("description").notNull().default(""),
         leaderColonyId: uuid("leader_colony_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -467,6 +470,9 @@ export const alliances = pgTable(
             sql`coalesce(${t.groupId}, '')`,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
+        uniqueIndex(ALLIANCE_TAG_INDEX)
+            .on(sql`coalesce(${t.groupId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .where(sql`${t.tag} is not null`),
     ]
 );
 

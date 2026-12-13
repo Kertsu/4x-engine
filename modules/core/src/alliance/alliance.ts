@@ -26,6 +26,8 @@ export type Alliance = {
     name: string;
     /** The group its founder was in, or null: only colonies in that group (or none) join it. */
     groupId: string | null;
+    /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
+    tag: string | null;
     /** Set by the leader; empty at first. */
     description: string;
     leaderColonyId: string;
@@ -222,17 +224,19 @@ export function allianceTag(pack: ContentPack, tag: string | undefined): string 
  * A new alliance with its founder as the only member and leader, in the founder's group (null
  * when the founder is in none).
  *
- * Throws what allianceName throws.
+ * Throws what allianceName and allianceTag throw.
  */
 export function createAlliance(
     pack: ContentPack,
-    details: { id: string; name: string; groupId: string | null },
+    details: { id: string; name: string; groupId: string | null; tag?: string },
     founderColonyId: string,
     now: Date
 ): Alliance {
     return {
-        ...details,
+        id: details.id,
         name: allianceName(pack, details.name),
+        groupId: details.groupId,
+        tag: allianceTag(pack, details.tag),
         description: "",
         leaderColonyId: founderColonyId,
         members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
@@ -496,14 +500,14 @@ export function requireSameGroup(alliance: Alliance, groupId: string | null): vo
 }
 
 /** What a change of an alliance's identity asks for; a field left out stays as it is. */
-export type AllianceIdentityChanges = { name?: string };
+export type AllianceIdentityChanges = { name?: string; tag?: string };
 
 /**
- * The leader, or a member whose rank has `editIdentity`, renames the alliance. A name equal to
- * the current one after trimming changes nothing and returns `alliance` itself; a case-only
- * change counts.
+ * The leader, or a member whose rank has `editIdentity`, renames the alliance or changes its tag.
+ * A name equal to the current one after trimming, or a tag equal to the current one, changes
+ * nothing; when nothing changes it returns `alliance` itself. A case-only change counts.
  *
- * Throws `NOT_PERMITTED` for anyone else, and what allianceName throws.
+ * Throws `NOT_PERMITTED` for anyone else, and what allianceName and allianceTag throw.
  */
 export function changeAllianceIdentity(
     pack: ContentPack,
@@ -513,11 +517,16 @@ export function changeAllianceIdentity(
 ): Alliance {
     requirePermission(pack, alliance, byColonyId, "editIdentity");
     const name = changes.name === undefined ? alliance.name : allianceName(pack, changes.name);
-    if (name === alliance.name) {
+    // An unchanged tag stays even if the pack's rules have since changed.
+    const tag =
+        changes.tag === undefined || changes.tag === alliance.tag
+            ? alliance.tag
+            : allianceTag(pack, changes.tag);
+    if (name === alliance.name && tag === alliance.tag) {
         return alliance;
     }
 
-    return { ...alliance, name };
+    return { ...alliance, name, tag };
 }
 
 /** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */

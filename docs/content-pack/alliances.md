@@ -31,7 +31,7 @@ A pack opts in to alliance tags, a short code such as `[ABC]` shown with member 
 }
 ```
 
-`minLength` and `maxLength` count code points; `changeCooldownSeconds` and `changeCost` are optional. The pack is rejected at load for a value that isn't a positive whole number, a `minLength` above `maxLength`, an unknown key, or an unknown resource or item. A tag holds Unicode letters and decimal digits only, keeps its case, and must not match the [profile](profiles.md) `bannedNamePatterns` (`INVALID_TAG` and `TAG_NOT_ALLOWED`, 400). Without `allianceTag`, alliances have no tag and asking for one is `INVALID_TAG`.
+`minLength` and `maxLength` count code points; `changeCooldownSeconds` and `changeCost` are optional. The pack is rejected at load for a value that isn't a positive whole number, a `minLength` above `maxLength`, an unknown key, or an unknown resource or item. A tag holds Unicode letters and decimal digits only, keeps its case, and must not match the [profile](profiles.md) `bannedNamePatterns` (`INVALID_TAG` and `TAG_NOT_ALLOWED`, 400). With `allianceTag`, founding an alliance needs a tag; without it, alliances have no tag (null) and asking for one is `INVALID_TAG`. Tags are unique within a group, compared case-insensitively, with ungrouped alliances sharing one namespace (`TAG_TAKEN`, 409); a tag change or a disband frees the old tag at once. The leader, or a member whose rank has `editIdentity`, changes the tag as it renames the alliance (see [Identity](#identity)): an unchanged tag changes nothing, and a case-only change counts. An alliance founded before the pack had tags keeps none until it sets one.
 
 ## Ranks and titles
 

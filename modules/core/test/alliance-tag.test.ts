@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { allianceTag, parseContentPack } from "../src/index.js";
+import {
+    allianceTag,
+    changeAllianceIdentity,
+    createAlliance,
+    parseContentPack,
+} from "../src/index.js";
 
 const files = {
     resources: [{ id: "supply", baseStorage: 100 }],
@@ -79,5 +84,57 @@ describe("alliance tags", () => {
         expect(() => allianceTag(tagged, undefined)).toThrow(invalid);
         expect(allianceTag(untagged, undefined)).toBeNull();
         expect(() => allianceTag(untagged, "AB")).toThrow(invalid);
+    });
+});
+
+describe("unchanged tags", () => {
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    const loose = withTag({ minLength: 2, maxLength: 8 });
+
+    it("pass whatever the pack's rules are now, so a rename still goes through", () => {
+        const long = createAlliance(
+            loose,
+            { id: "x", name: "X", groupId: null, tag: "LONGTAG" },
+            "a",
+            t0
+        );
+        for (const rules of [tagged, untagged]) {
+            expect(
+                changeAllianceIdentity(rules, long, "a", { name: "Y", tag: "LONGTAG" })
+            ).toMatchObject({
+                name: "Y",
+                tag: "LONGTAG",
+            });
+        }
+        expect(() => changeAllianceIdentity(tagged, long, "a", { tag: "longtag" })).toThrow(
+            expect.objectContaining({ code: "INVALID_TAG" })
+        );
+    });
+});
+
+describe("tagged alliances", () => {
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    const found = (tag?: string) =>
+        createAlliance(tagged, { id: "x", name: "X", groupId: null, tag }, "a", t0);
+
+    it("are founded with a valid tag", () => {
+        expect(found("Ab1").tag).toBe("Ab1");
+        expect(() => found()).toThrow(expect.objectContaining({ code: "INVALID_TAG" }));
+        expect(
+            createAlliance(untagged, { id: "x", name: "X", groupId: null }, "a", t0).tag
+        ).toBeNull();
+    });
+
+    it("change their tag, case-only included, and an unchanged tag is a no-op", () => {
+        const founded = found("AB");
+        expect(changeAllianceIdentity(tagged, founded, "a", { tag: "ab" }).tag).toBe("ab");
+        expect(changeAllianceIdentity(tagged, founded, "a", { tag: "AB" })).toBe(founded);
+        expect(changeAllianceIdentity(tagged, founded, "a", { name: "Y" }).tag).toBe("AB");
+        expect(() => changeAllianceIdentity(tagged, founded, "a", { tag: "A" })).toThrow(
+            expect.objectContaining({ code: "INVALID_TAG" })
+        );
+        expect(() => changeAllianceIdentity(tagged, founded, "b", { tag: "CD" })).toThrow(
+            expect.objectContaining({ code: "NOT_PERMITTED" })
+        );
     });
 });
