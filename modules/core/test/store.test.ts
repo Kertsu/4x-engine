@@ -63,6 +63,23 @@ describe("store offers in the pack", () => {
             ])
         ).toThrow(/an offer must end after it starts/);
     });
+
+    it("rejects unknown prerequisite ids and VIP levels outside the pack's ladder", () => {
+        expect(
+            withStore([offer({ requires: { levels: [{ buildingId: "missing", level: 1 }] } })])
+        ).toThrow(/unknown building "missing"/);
+        expect(
+            withStore([offer({ requires: { levels: [{ researchId: "missing", level: 1 }] } })])
+        ).toThrow(/unknown research "missing"/);
+        expect(withStore([offer({ requires: { vipLevel: 1 } })])).toThrow(/configured VIP level/);
+        expect(() =>
+            parseContentPack({
+                ...files,
+                vip: { levels: [{ points: 0 }] },
+                store: [offer({ requires: { vipLevel: 1 } })],
+            })
+        ).toThrow(/configured VIP level/);
+    });
 });
 
 const pack = parseContentPack({
@@ -108,6 +125,37 @@ const ready = (extra: Partial<Colony> = {}): Colony => ({
 });
 
 describe("buying an offer", () => {
+    it("requires every configured building, research and VIP level before buying", () => {
+        const gated = parseContentPack({
+            ...files,
+            research: load("research.json"),
+            vip: { levels: [{ points: 0 }, { points: 5 }] },
+            store: [
+                offer({
+                    requires: {
+                        levels: [
+                            { buildingId: "alpha-producer", level: 1 },
+                            { researchId: "research-a", level: 1 },
+                        ],
+                        vipLevel: 1,
+                    },
+                }),
+            ],
+        });
+        const eligible = ready({
+            buildings: { "alpha-producer": 1 },
+            research: { "research-a": 1 },
+            vipPoints: 5,
+        });
+        for (const unmet of [{ buildings: {} }, { research: {} }, { vipPoints: 4 }]) {
+            const colony = { ...eligible, ...unmet };
+            expect(storeOf(gated, colony, t0)[0]).toMatchObject({ locked: true, available: false });
+            expect(code(() => purchaseOffer(gated, colony, "deal", t0))).toBe("OFFER_LOCKED");
+        }
+        expect(storeOf(gated, eligible, t0)[0]).toMatchObject({ locked: false, available: true });
+        expect(purchaseOffer(gated, eligible, "deal", t0).purchases).toEqual({ deal: 1 });
+    });
+
     it("deducts the price, credits the reward, counts it and files a report", () => {
         const bought = purchaseOffer(pack, ready(), "crate-deal", at(10));
         expect(bought.resources.beta).toBe(400);

@@ -7,7 +7,7 @@ import {
 } from "@4x-engine/core";
 
 import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
 import type { ColonyView } from "../colony/colony-view.js";
 import { toStoreView, type StoreView } from "./store-view.js";
 
@@ -32,7 +32,11 @@ export class StoreService {
                 accountId
             );
 
-            return toStoreView(storeOf(this.pack, colony, this.clock.now()));
+            const now = this.clock.now();
+            const settled = this.pack.store.some(({ requires }) => requires !== undefined)
+                ? await settleColony(this.pack, repositories, colony, now)
+                : colony;
+            return toStoreView(storeOf(this.pack, settled, now));
         });
     }
 

@@ -1,5 +1,6 @@
 import type { Colony } from "../colony/colony.js";
 import { deductItems, deductResources } from "../colony/inventory.js";
+import { isPurchaseLocked } from "../colony/purchase-requirements.js";
 import { creditRewards } from "../colony/reward.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 import { recordColonyFact } from "../fact/record-fact.js";
@@ -15,7 +16,7 @@ import { onSale, remainingPurchases } from "./store.js";
  * `purchase.made` fact at `now`, files a `store.purchased` report and awards configured VIP points.
  *
  * Throws `UNKNOWN_OFFER` for an offer the pack doesn't have, `OFFER_UNAVAILABLE` outside its
- * availability, `PURCHASE_LIMIT_REACHED` once the colony bought it `limit` times, and
+ * availability, `OFFER_LOCKED` for unmet prerequisites, `PURCHASE_LIMIT_REACHED` once the colony bought it `limit` times, and
  * `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS` when it can't pay.
  */
 export function purchaseOffer(
@@ -29,6 +30,9 @@ export function purchaseOffer(
 
     if (!onSale(offer, now)) {
         throw StoreErrors.OFFER_UNAVAILABLE(`offer "${offerId}" is not on sale`);
+    }
+    if (isPurchaseLocked(pack, settled, offer.requires)) {
+        throw StoreErrors.OFFER_LOCKED(`offer "${offerId}" has unmet prerequisites`);
     }
     if (remainingPurchases(settled, offer) === 0) {
         throw StoreErrors.PURCHASE_LIMIT_REACHED();
