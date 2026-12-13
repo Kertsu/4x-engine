@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
-import { addSeconds, assignGroup, createAlliance } from "@4x-engine/core";
+import { addSeconds, assignGroup } from "@4x-engine/core";
 import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
@@ -200,15 +200,47 @@ it("reads membership after waiting for the colony's row, so a founding just befo
         founder.id,
         () => [moveToGroup(founder, "late")],
         async (_colonies, { alliances }) =>
-            alliances.insert(
-                createAlliance(
-                    { id: crypto.randomUUID(), name: allianceName("Racer"), groupId: null },
-                    founder.id,
-                    now
-                )
-            )
+            alliances.insert({
+                id: crypto.randomUUID(),
+                name: allianceName("Racer"),
+                groupId: null,
+                description: "",
+                leaderColonyId: founder.id,
+                members: [{ colonyId: founder.id, joinedAt: now, rankId: null, titleId: null }],
+                createdAt: now,
+            })
     );
 
     expect(moved.statusCode).toBe(409);
     expect(moved.json().error).toBe("IN_ALLIANCE");
+});
+
+it("keeps alliance names unique per group, ignoring case, and frees a disbanded name at once", async () => {
+    const name = allianceName("Wolves");
+    const [first, second, third, grouped] = await Promise.all(
+        [1, 2, 3, 4].map(() => foundPlayer())
+    );
+    expect((await moveToGroup(grouped, "pack")).statusCode).toBe(200);
+    expect((await first.post("", { name: `  ${name}  ` })).json().name).toBe(name);
+
+    const taken = await second.post("", { name: name.toUpperCase() });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toBe("NAME_TAKEN");
+    // Another group is another namespace.
+    expect((await grouped.post("", { name })).statusCode).toBe(201);
+
+    expect((await first.post("/disband")).statusCode).toBe(200);
+    expect((await third.post("", { name: name.toLowerCase() })).statusCode).toBe(201);
+});
+
+it("moderates alliance names with the profile's banned patterns", async () => {
+    const leader = await foundPlayer();
+    for (const [name, error] of [
+        ["Forbidden Few", "NAME_NOT_ALLOWED"],
+        ["   ", "INVALID_NAME"],
+    ]) {
+        const refused = await leader.post("", { name });
+        expect(refused.statusCode).toBe(400);
+        expect(refused.json().error).toBe(error);
+    }
 });

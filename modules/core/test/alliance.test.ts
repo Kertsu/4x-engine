@@ -36,15 +36,33 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
 describe("alliances", () => {
-    const founded = createAlliance({ id: "x", name: "X", groupId: null }, "a", t0);
+    const founded = createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0);
 
     it("starts with its founder as leader", () => {
         expect(founded.leaderColonyId).toBe("a");
         expect(founded.members.map((m) => m.colonyId)).toEqual(["a"]);
     });
 
+    it("trims its name and refuses a blank or banned one", () => {
+        const moderated = parseContentPack({
+            ...files,
+            profile: {
+                avatars: [{ id: "basic", default: true }],
+                bannedNamePatterns: ["forb[i1]dden"],
+            },
+        });
+        const found = (name: string) =>
+            createAlliance(moderated, { id: "n", name, groupId: null }, "a", t0);
+
+        expect(found("  Wolves  ").name).toBe("Wolves");
+        expect(() => found("   ")).toThrow(expect.objectContaining({ code: "INVALID_NAME" }));
+        expect(() => found("The FORB1DDEN ones")).toThrow(
+            expect.objectContaining({ code: "NAME_NOT_ALLOWED" })
+        );
+    });
+
     it("admits only colonies of its own group, the ungrouped among themselves", () => {
-        const grouped = createAlliance({ id: "g", name: "G", groupId: "red" }, "a", t0);
+        const grouped = createAlliance(pack, { id: "g", name: "G", groupId: "red" }, "a", t0);
         expect(grouped.groupId).toBe("red");
         const wrongGroup = expect.objectContaining({ code: "WRONG_GROUP" });
 
@@ -258,7 +276,7 @@ describe("alliance ranks", () => {
     /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
     const four = ["b", "c", "d"].reduce(
         (alliance, colonyId, index) => joinAlliance(ranked, alliance, colonyId, at(index + 1)),
-        createAlliance({ id: "x", name: "X", groupId: null }, "a", t0)
+        createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0)
     );
     const promote = (alliance: Alliance, colonyId: string, rankId: string) =>
         setMemberRank(ranked, alliance, "a", colonyId, rankId);
@@ -290,7 +308,7 @@ describe("alliance ranks", () => {
         });
         const two = joinAlliance(
             tight,
-            createAlliance({ id: "x", name: "X", groupId: null }, "a", t0),
+            createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0),
             "b",
             t0
         );

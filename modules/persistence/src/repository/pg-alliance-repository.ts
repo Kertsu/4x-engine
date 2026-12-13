@@ -30,6 +30,14 @@ import { uniqueViolation } from "../error/postgres-errors.js";
 import * as schema from "../schema.js";
 
 type AllianceRow = typeof schema.alliances.$inferSelect;
+
+/** Turns a clash on the alliance's name into NAME_TAKEN. */
+function rethrowIdentityConflict(error: unknown): never {
+    if (uniqueViolation(error) === schema.ALLIANCE_NAME_INDEX) {
+        throw AllianceErrors.NAME_TAKEN();
+    }
+    throw error;
+}
 type RoleStintRow = typeof schema.allianceRoleStints.$inferSelect;
 type RoleSeat = Pick<RoleStintRow, "colonyId" | "kind" | "roleId">;
 
@@ -43,7 +51,7 @@ export class PgAllianceRepository implements AllianceRepository {
     async insert(alliance: Alliance): Promise<void> {
         const { members, ...row } = alliance;
 
-        await this.db.insert(schema.alliances).values(row);
+        await this.db.insert(schema.alliances).values(row).catch(rethrowIdentityConflict);
         await this.startStints(alliance.id, members);
         await this.saveRoles(alliance, alliance.createdAt, []);
     }

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "alliances_name_key" ON "alliances" USING btree (coalesce("group_id", ''),lower(trim("name") collate pg_c_utf8));

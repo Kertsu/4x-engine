@@ -802,7 +802,7 @@ describe("colony flow against Postgres", () => {
     it("lets allies share a node, and fight again once one has left", async () => {
         const one = await armedColony();
         const two = await armedColony();
-        const allianceId = (await alliance(one, "", { name: "gatherers" })).json().id;
+        const allianceId = (await alliance(one, "", { name: uniqueName("gatherers") })).json().id;
         await join(one, two, allianceId);
         const refused = await one.march({ colonyId: two.id, army: { "unit-a": 1 } });
         expect(refused.statusCode).toBe(409);
@@ -850,7 +850,7 @@ describe("colony flow against Postgres", () => {
     it("turns an attack into no-target when the attacker joins the defender's alliance", async () => {
         const defender = await armedColony();
         const attacker = await armedColony();
-        const allianceId = (await alliance(defender, "", { name: "truce" })).json().id;
+        const allianceId = (await alliance(defender, "", { name: uniqueName("truce") })).json().id;
         const sent = (await attacker.march({ colonyId: defender.id, army: { "unit-a": 3 } }))
             .json()
             .marches.at(-1);
@@ -946,6 +946,9 @@ describe("colony flow against Postgres", () => {
     });
 });
 
+/** `base` with a random suffix: alliance names are unique, and a test database may be reused. */
+const uniqueName = (base: string) => `${base}-${crypto.randomUUID().slice(0, 8)}`;
+
 /** The fixture pack's allianceCooldownSeconds. */
 const COOLDOWN_SECONDS = 172_800;
 
@@ -1007,10 +1010,12 @@ describe("alliances against Postgres", () => {
         const a = await member();
         const b = await member();
         const c = await member();
-        const created = await a.post("", { name: "first" });
+        const created = await a.post("", { name: uniqueName("first") });
         expect(created.statusCode).toBe(201);
         const allianceId: string = created.json().id;
-        expect((await a.post("", { name: "again" })).json().error).toBe("ALREADY_IN_ALLIANCE");
+        expect((await a.post("", { name: uniqueName("again") })).json().error).toBe(
+            "ALREADY_IN_ALLIANCE"
+        );
 
         // Joins a moment apart, so join order is plain.
         clock.advance(1);
@@ -1050,14 +1055,14 @@ describe("alliances against Postgres", () => {
         expect(gone.statusCode).toBe(404);
         // A disbanded alliance frees its members to found or join another, after the cooldown.
         clock.advance(COOLDOWN_SECONDS);
-        expect((await b.post("", { name: "second" })).statusCode).toBe(201);
+        expect((await b.post("", { name: uniqueName("second") })).statusCode).toBe(201);
     });
 
     it("holds a colony out of alliances for the cooldown, through a prune", async () => {
         const a = await member();
         const b = await member();
         const kicked = await member();
-        const allianceId: string = (await a.post("", { name: "cool" })).json().id;
+        const allianceId: string = (await a.post("", { name: uniqueName("cool") })).json().id;
         await kicked.post("/request", { allianceId });
         await a.post("/approve", { colonyId: kicked.id });
         await a.post("/kick", { colonyId: kicked.id });
@@ -1067,16 +1072,20 @@ describe("alliances against Postgres", () => {
         // Past the prune margin but inside the cooldown: the stints it rests on stay.
         clock.advance((COOLDOWN_SECONDS * 3) / 4);
         expect((await prune()).statusCode).toBe(200);
-        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
-        const other: string = (await b.post("", { name: "other" })).json().id;
+        expect((await a.post("", { name: uniqueName("again") })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
+        const other: string = (await b.post("", { name: uniqueName("other") })).json().id;
         expect((await kicked.post("/request", { allianceId: other })).json().error).toBe(
             "ALLIANCE_COOLDOWN"
         );
 
         clock.t = leftAt + COOLDOWN_SECONDS * 1000 - 1000;
-        expect((await a.post("", { name: "again" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        expect((await a.post("", { name: uniqueName("again") })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
         clock.advance(1);
-        expect((await a.post("", { name: "again" })).statusCode).toBe(201);
+        expect((await a.post("", { name: uniqueName("again") })).statusCode).toBe(201);
         expect((await kicked.post("/request", { allianceId: other })).statusCode).toBe(200);
     });
 
@@ -1084,7 +1093,7 @@ describe("alliances against Postgres", () => {
         const a = await member();
         const b = await member();
         const c = await member();
-        const allianceId: string = (await a.post("", { name: "gated" })).json().id;
+        const allianceId: string = (await a.post("", { name: uniqueName("gated") })).json().id;
         const list = (who: typeof a) =>
             app.inject({
                 method: "GET",
@@ -1133,7 +1142,7 @@ describe("alliances against Postgres", () => {
         // Founding an alliance clears a request, and disbanding clears requests to it.
         const d = await member();
         await d.post("/request", { allianceId });
-        await d.post("", { name: "own" });
+        await d.post("", { name: uniqueName("own") });
         expect((await list(a)).json().requests).toHaveLength(1);
         await b.post("/leave");
         await a.post("/leave");
@@ -1150,7 +1159,7 @@ describe("alliances against Postgres", () => {
         const b = await member();
         const c = await member();
         const d = await member();
-        const allianceId: string = (await a.post("", { name: "ranked" })).json().id;
+        const allianceId: string = (await a.post("", { name: uniqueName("ranked") })).json().id;
         clock.advance(1);
         await join(a, b, allianceId);
         clock.advance(1);
@@ -1206,7 +1215,7 @@ describe("alliances against Postgres", () => {
     it("lets the leader describe, hand over and disband, which starts every cooldown", async () => {
         const a = await member();
         const b = await member();
-        const allianceId: string = (await a.post("", { name: "controlled" })).json().id;
+        const allianceId: string = (await a.post("", { name: uniqueName("controlled") })).json().id;
         clock.advance(1);
         await join(a, b, allianceId);
         const setDescription = (who: typeof a, description: string) =>
@@ -1237,8 +1246,12 @@ describe("alliances against Postgres", () => {
             headers: a.headers,
         });
         expect(gone.statusCode).toBe(404);
-        expect((await a.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
-        expect((await b.post("", { name: "next" })).json().error).toBe("ALLIANCE_COOLDOWN");
+        expect((await a.post("", { name: uniqueName("next") })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
+        expect((await b.post("", { name: uniqueName("next") })).json().error).toBe(
+            "ALLIANCE_COOLDOWN"
+        );
     });
 });
 
@@ -1246,7 +1259,8 @@ describe("alliance rewards against Postgres", () => {
     it("lists independent seats and credits a single payout once, then claims the rest after leaving", async () => {
         const leader = await member();
         const holder = await member();
-        const allianceId: string = (await leader.post("", { name: "rewards" })).json().id;
+        const allianceId: string = (await leader.post("", { name: uniqueName("rewards") })).json()
+            .id;
         await join(leader, holder, allianceId);
 
         clock.advance(5);
@@ -1323,7 +1337,8 @@ describe("alliance rewards against Postgres", () => {
     it("pages unexpired payouts, closes seats on succession and prunes them apart from memberships", async () => {
         const leader = await member();
         const holder = await member();
-        const allianceId: string = (await leader.post("", { name: "expiry" })).json().id;
+        const allianceId: string = (await leader.post("", { name: uniqueName("expiry") })).json()
+            .id;
         await join(leader, holder, allianceId);
         expect(
             (await leader.post("/rank", { colonyId: holder.id, rankId: "rank-2" })).statusCode
@@ -1382,7 +1397,7 @@ describe("alliance rewards against Postgres", () => {
         clock.advance(1);
         expect((await prune()).json().roleStints).toBeGreaterThanOrEqual(1);
         expect(await roleRows()).toEqual([]);
-        expect((await leader.post("", { name: "still cooling" })).json().error).toBe(
+        expect((await leader.post("", { name: uniqueName("still cooling") })).json().error).toBe(
             "ALLIANCE_COOLDOWN"
         );
     });
@@ -1392,7 +1407,7 @@ describe("alliance announcements against Postgres", () => {
     it("limits access to current members and posting to the leader or a granted rank", async () => {
         const leader = await member();
         const reader = await member();
-        const founded = await leader.post("", { name: "announcers" });
+        const founded = await leader.post("", { name: uniqueName("announcers") });
         expect(founded.statusCode).toBe(201);
         const allianceId: string = founded.json().id;
         expect((await announcements(leader)).json()).toEqual({ announcements: [], next: null });
@@ -1474,8 +1489,12 @@ describe("alliance announcements against Postgres", () => {
     it("pages newest first, trims only its feed, and deletes it on disband", async () => {
         const leader = await member();
         const otherLeader = await member();
-        const allianceId: string = (await leader.post("", { name: "active feed" })).json().id;
-        expect((await otherLeader.post("", { name: "other feed" })).statusCode).toBe(201);
+        const allianceId: string = (
+            await leader.post("", { name: uniqueName("active feed") })
+        ).json().id;
+        expect((await otherLeader.post("", { name: uniqueName("other feed") })).statusCode).toBe(
+            201
+        );
         const otherPost = await otherLeader.post("/announcements", { text: "Other alliance" });
         expect(otherPost.statusCode).toBe(201);
 
@@ -1604,7 +1623,7 @@ describe("alliance build help against Postgres", () => {
     }
 
     async function foundAlliance(leader: Player): Promise<string> {
-        const response = await leader.post("", { name: "Builders" });
+        const response = await leader.post("", { name: uniqueName("Builders") });
         expect(response.statusCode).toBe(201);
         return response.json().id;
     }
@@ -2279,7 +2298,8 @@ describe("timed events", () => {
         const gatherer = await armedColony();
         const claimer = await armedColony();
         const idle = await armedColony();
-        const allianceId = (await alliance(gatherer, "", { name: "eventers" })).json().id;
+        const allianceId = (await alliance(gatherer, "", { name: uniqueName("eventers") })).json()
+            .id;
         await join(gatherer, claimer, allianceId);
         await join(gatherer, idle, allianceId);
         // A stint covers (joinedAt, leftAt]: membership counts from just after the join.
@@ -2367,7 +2387,8 @@ describe("timed events", () => {
         clock.advance(7200);
         const gatherer = await armedColony();
         const teammate = await armedColony();
-        const allianceId = (await alliance(gatherer, "", { name: "freezers" })).json().id;
+        const allianceId = (await alliance(gatherer, "", { name: uniqueName("freezers") })).json()
+            .id;
         await join(gatherer, teammate, allianceId);
         clock.advance(1);
         const window = (
@@ -2435,7 +2456,7 @@ describe("timed events", () => {
         clock.advance(7200);
         const gatherer = await armedColony();
         const idle = await armedColony();
-        const allianceId = (await alliance(gatherer, "", { name: "idlers" })).json().id;
+        const allianceId = (await alliance(gatherer, "", { name: uniqueName("idlers") })).json().id;
         await join(gatherer, idle, allianceId);
         clock.advance(1);
         const window = (
@@ -2481,7 +2502,7 @@ describe("timed events", () => {
         clock.advance(7200);
         const first = await armedColony();
         const second = await armedColony();
-        const allianceId = (await alliance(first, "", { name: "racers" })).json().id;
+        const allianceId = (await alliance(first, "", { name: uniqueName("racers") })).json().id;
         await join(first, second, allianceId);
         clock.advance(1);
         const window = (
@@ -3815,7 +3836,9 @@ describe("receipts", () => {
                 headers: colony.headers,
                 payload,
             });
-        const foundedAlliance = await request(payer, "POST", "/alliance", { name: "refund tier" });
+        const foundedAlliance = await request(payer, "POST", "/alliance", {
+            name: uniqueName("refund tier"),
+        });
         expect(foundedAlliance.statusCode).toBe(201);
         const allianceId = foundedAlliance.json().id;
         expect(

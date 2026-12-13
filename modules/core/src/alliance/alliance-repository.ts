@@ -9,7 +9,10 @@ export type CurrentMembership = { id: string; allianceId: string };
  * Starting a stint deletes the colony's request, and disbanding deletes the alliance's.
  */
 export type AllianceRepository = {
-    /** Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance. */
+    /**
+     * Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance, and with
+     * NAME_TAKEN if an alliance of the same group has the name, ignoring case.
+     */
     insert(alliance: Alliance): Promise<void>;
     findById(id: string): Promise<Alliance | null>;
     /** Locks the alliance and its open role stints until the surrounding transaction ends. */

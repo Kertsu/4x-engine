@@ -109,7 +109,7 @@ async function allies(leader: Player, joiner: Player) {
         method: "POST",
         url: `${leader.url}/alliance`,
         headers: leader.headers,
-        payload: { name: "rally allies" },
+        payload: { name: `rally allies-${leader.id}` },
     });
     expect(created.statusCode).toBe(201);
     const allianceId: string = created.json().id;
