@@ -447,16 +447,28 @@ export const queueJobs = pgTable(
     (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
 );
 
+export const ALLIANCE_NAME_INDEX = "alliances_name_key";
+
 /** Alliances; members are the open rows of `alliance_memberships`. */
-export const alliances = pgTable("alliances", {
-    id: uuid("id").primaryKey(),
-    name: text("name").notNull(),
-    /** The founder's group at founding; null for an ungrouped alliance. */
-    groupId: text("group_id"),
-    description: text("description").notNull().default(""),
-    leaderColonyId: uuid("leader_colony_id").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-});
+export const alliances = pgTable(
+    "alliances",
+    {
+        id: uuid("id").primaryKey(),
+        name: text("name").notNull(),
+        /** The founder's group at founding; null for an ungrouped alliance. */
+        groupId: text("group_id"),
+        description: text("description").notNull().default(""),
+        leaderColonyId: uuid("leader_colony_id").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    // Ungrouped alliances share one namespace, as ungrouped colony names do.
+    (t) => [
+        uniqueIndex(ALLIANCE_NAME_INDEX).on(
+            sql`coalesce(${t.groupId}, '')`,
+            sql`lower(trim(${t.name}) collate pg_c_utf8)`
+        ),
+    ]
+);
 
 export const allianceAnnouncements = pgTable(
     "alliance_announcements",

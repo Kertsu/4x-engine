@@ -200,7 +200,7 @@ it("embeds live profiles in alliance rosters without changing membership order",
     const leader = await foundPlayer("Roster Lead");
     const member = await foundPlayer("Roster Member");
     const viewer = await foundPlayer("Roster Viewer");
-    const created = await post(leader, "/alliance", { name: "Roster" });
+    const created = await post(leader, "/alliance", { name: `Roster-${leader.id}` });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json();
     const leaderProfile = (await get(leader)).json();

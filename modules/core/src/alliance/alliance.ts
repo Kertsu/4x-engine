@@ -1,4 +1,5 @@
 import type { AlliancePermission, ContentPack } from "../content/content-pack.js";
+import { isProfileTextAllowed } from "../profile/colony-profile.js";
 import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
@@ -162,16 +163,39 @@ export function membershipPruneBefore(
 }
 
 /**
+ * The alliance name `name` asks for, trimmed. Names are unique per group, compared
+ * case-insensitively; the store enforces that.
+ *
+ * Throws `INVALID_NAME` for a blank name and `NAME_NOT_ALLOWED` for one the pack's
+ * `bannedNamePatterns` match.
+ */
+export function allianceName(pack: ContentPack, name: string): string {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+        throw AllianceErrors.INVALID_NAME("blank");
+    }
+    if (!isProfileTextAllowed(pack.profile, trimmed)) {
+        throw AllianceErrors.NAME_NOT_ALLOWED();
+    }
+
+    return trimmed;
+}
+
+/**
  * A new alliance with its founder as the only member and leader, in the founder's group (null
  * when the founder is in none).
+ *
+ * Throws what allianceName throws.
  */
 export function createAlliance(
+    pack: ContentPack,
     details: { id: string; name: string; groupId: string | null },
     founderColonyId: string,
     now: Date
 ): Alliance {
     return {
         ...details,
+        name: allianceName(pack, details.name),
         description: "",
         leaderColonyId: founderColonyId,
         members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],

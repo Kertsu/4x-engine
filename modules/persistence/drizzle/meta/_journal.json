@@ -344,6 +344,13 @@
       "when": 1797155940809,
       "tag": "20261213095900_add_alliance_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797156136121,
+      "tag": "20261213100216_index_alliance_names",
+      "breakpoints": true
     }
   ]
 }

@@ -76,8 +76,9 @@ export class AllianceService {
     /**
      * Founds an alliance led by the colony, in the colony's current group (or none).
      *
-     * Throws `ALREADY_IN_ALLIANCE` if it is in one, and `ALLIANCE_COOLDOWN` while it waits out a
-     * past stint.
+     * Throws `ALREADY_IN_ALLIANCE` if it is in one, `ALLIANCE_COOLDOWN` while it waits out a past
+     * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, and `NAME_TAKEN`
+     * when an alliance of its group has the name, ignoring case.
      */
     createAlliance(accountId: string, colonyId: string, name: string): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
@@ -90,7 +91,12 @@ export class AllianceService {
             await this.requireCooldownOver(repositories, ownedId, now);
             const groupId = await repositories.colonies.currentGroupOf(ownedId);
 
-            const alliance = createAlliance({ id: randomUUID(), name, groupId }, ownedId, now);
+            const alliance = createAlliance(
+                this.pack,
+                { id: randomUUID(), name, groupId },
+                ownedId,
+                now
+            );
             await repositories.alliances.insert(alliance);
 
             return this.allianceView(repositories, alliance);

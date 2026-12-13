@@ -114,7 +114,7 @@ async function ally(leader: Player, ...members: Player[]) {
         method: "POST",
         url: `${leader.url}/alliance`,
         headers: leader.headers,
-        payload: { name: "allies" },
+        payload: { name: `allies-${leader.id}` },
     });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json<{ id: string }>();
