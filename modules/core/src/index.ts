@@ -121,6 +121,8 @@ export * from "./role/role-errors.js";
 export * from "./role/role-commands.js";
 
 export * from "./vip/vip.js";
+export * from "./vip/vip-errors.js";
+export { claimVipDaily } from "./vip/vip-commands.js";
 
 export * from "./item/item-errors.js";
 export * from "./item/perk.js";
