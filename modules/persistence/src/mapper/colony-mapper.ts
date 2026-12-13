@@ -206,7 +206,15 @@ export function fromMarchRow(row: MarchRow): March {
             recalledAt: row.gather.recalledAt ? new Date(row.gather.recalledAt) : null,
         },
         ...(row.rallyId &&
-            row.rallyLaunchAt && { rally: { id: row.rallyId, launchAt: row.rallyLaunchAt } }),
+            row.rallyLaunchAt && {
+                rally: {
+                    id: row.rallyId,
+                    launchAt: row.rallyLaunchAt,
+                    ...(row.rallyParticipantColonyIds && {
+                        participantColonyIds: row.rallyParticipantColonyIds,
+                    }),
+                },
+            }),
         startedAt: row.startedAt,
         arrivesAt: row.arrivesAt,
         returnsAt: row.returnsAt,
@@ -223,6 +231,7 @@ export function toMarchRow(colonyId: string, march: March): MarchRow {
         gather: gather && { ...gather, recalledAt: gather.recalledAt?.toISOString() ?? null },
         rallyId: rally?.id ?? null,
         rallyLaunchAt: rally?.launchAt ?? null,
+        rallyParticipantColonyIds: rally?.participantColonyIds ?? null,
         targetX: target.x,
         targetY: target.y,
         colonyId,
@@ -234,6 +243,9 @@ export function fromReportRow(row: ReportRow): Report {
 }
 
 export function toReportRow(colonyId: string, report: Report): ReportRow {
+    if (report.profileColonyIds) {
+        throw new Error(`Report ${report.id} has unresolved profiles`);
+    }
     return { ...report, colonyId };
 }
 

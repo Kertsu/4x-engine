@@ -7,6 +7,8 @@ import {
     type SettleSources,
 } from "@4x-engine/core";
 
+import { snapshotReportProfiles } from "../report/report-profiles.js";
+
 /** Where settleWith reads other colonies' state: the repositories of the current unit of work. */
 export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
@@ -29,13 +31,14 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
  * Settles a colony to `now`. Its unresolved marches' outcomes depend on other colonies: arrivals
  * at the same spawns, and the state of colonies it attacks (see settleWith).
  */
-export function settleColony(
+export async function settleColony(
     pack: ContentPack,
     repositories: Repositories,
     colony: Colony,
     now: Date
 ): Promise<Colony> {
-    return settleWith(pack, settleSourcesOf(repositories), colony, now);
+    const settled = await settleWith(pack, settleSourcesOf(repositories), colony, now);
+    return snapshotReportProfiles(pack, repositories.colonies, settled);
 }
 
 /**

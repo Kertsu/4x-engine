@@ -8,6 +8,8 @@ export type Report = {
     at: Date;
     payload: Record<string, unknown>;
     read: boolean;
+    /** Transient subjects requested by the report writer; resolved before the report is saved. */
+    profileColonyIds?: string[];
 };
 
 /** Reports kept per colony; once past it, the oldest are dropped. */

@@ -10,6 +10,7 @@ import {
 } from "@4x-engine/core";
 
 import { settleSourcesOf } from "../colony/colony-settlement.js";
+import { toProfileView } from "../profile/profile-view.js";
 import type { MapView, NodeView, SpawnView } from "./map-view.js";
 
 /** Responsible for the shared map. Read-only: each spawn's and node's state is replayed on read. */
@@ -64,7 +65,14 @@ export class MapService {
                 width,
                 height,
                 colonySize,
-                colonies: await repositories.colonies.positions(),
+                colonies: (await repositories.colonies.mapColonies()).map(
+                    ({ id, x, y, profile }) => ({
+                        id,
+                        x,
+                        y,
+                        profile: toProfileView(this.pack, { id, profile }),
+                    })
+                ),
                 spawns: spawnViews,
                 nodes: nodeViews,
             };

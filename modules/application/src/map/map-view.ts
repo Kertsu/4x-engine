@@ -1,4 +1,6 @@
-export type ColonyMarker = { id: string; x: number; y: number };
+import type { ProfileView } from "../profile/profile-view.js";
+
+export type ColonyMarker = { id: string; x: number; y: number; profile: ProfileView };
 
 export type SpawnView = {
     id: string;

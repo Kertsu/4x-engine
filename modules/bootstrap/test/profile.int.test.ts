@@ -32,7 +32,8 @@ beforeAll(async () => {
         const files = {
             resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
             buildings: [],
-            roles: [{ id: "writer", grants: { rename: 1 } }],
+            colony: { scoutSpeed: 3600 },
+            roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
             profile: {
                 avatars: [
                     { id: "basic", default: true },
@@ -159,6 +160,119 @@ it("shows only the public profile to other signed-in players and keeps changes o
     });
     expect((await patch(owner, { motto: "ForBidDen" })).json().error).toBe("NAME_NOT_ALLOWED");
     expect((await patch(owner, { motto: null })).json().motto).toBeNull();
+});
+
+it("shows the current public profile on the colony's map marker", async () => {
+    const owner = await foundPlayer("Map Colony");
+    const viewer = await foundPlayer("Map Viewer");
+    const { position } = (await get(owner, "")).json();
+    const marker = async () => {
+        const response = await app.inject({ url: "/map", headers: viewer.headers });
+        expect(response.statusCode).toBe(200);
+        return response.json().colonies.find((colony: { id: string }) => colony.id === owner.id);
+    };
+
+    expect(await marker()).toEqual({
+        id: owner.id,
+        ...position,
+        profile: {
+            colonyId: owner.id,
+            name: "Map Colony",
+            avatar: "basic",
+            frame: null,
+            motto: null,
+        },
+    });
+    await allowRename(owner);
+    expect(
+        (await patch(owner, { name: "Map Renamed", avatar: "second", motto: "Explore" })).statusCode
+    ).toBe(200);
+    expect((await marker()).profile).toEqual({
+        colonyId: owner.id,
+        name: "Map Renamed",
+        avatar: "second",
+        frame: null,
+        motto: "Explore",
+    });
+});
+
+it("embeds live profiles in alliance rosters without changing membership order", async () => {
+    const leader = await foundPlayer("Roster Lead");
+    const member = await foundPlayer("Roster Member");
+    const viewer = await foundPlayer("Roster Viewer");
+    const created = await post(leader, "/alliance", { name: "Roster" });
+    expect(created.statusCode).toBe(201);
+    const { id: allianceId } = created.json();
+    const leaderProfile = (await get(leader)).json();
+    expect(created.json().members[0].profile).toEqual(leaderProfile);
+    expect((await post(member, "/alliance/request", { allianceId })).statusCode).toBe(200);
+    now = addSeconds(now, 1);
+    const approved = await post(leader, "/alliance/approve", { colonyId: member.id });
+    expect(approved.statusCode).toBe(200);
+    expect(approved.json().members[1].profile).toEqual((await get(member)).json());
+
+    await allowRename(member);
+    const updated = await patch(member, { name: "Roster Renamed", avatar: "second" });
+    expect(updated.statusCode).toBe(200);
+    const roster = await app.inject({ url: `/alliances/${allianceId}`, headers: viewer.headers });
+    expect(roster.statusCode).toBe(200);
+    expect(roster.json().members).toEqual([
+        {
+            colonyId: leader.id,
+            joinedAt: created.json().createdAt,
+            rankId: null,
+            titleId: null,
+            profile: leaderProfile,
+        },
+        {
+            colonyId: member.id,
+            joinedAt: now.toISOString(),
+            rankId: null,
+            titleId: null,
+            profile: updated.json(),
+        },
+    ]);
+    expect((await get(member, "/alliance")).json().alliance).toEqual(roster.json());
+    expect((await post(leader, "/alliance/kick", { colonyId: member.id })).json().members).toEqual(
+        roster.json().members.slice(0, 1)
+    );
+});
+
+it("snapshots scout identities at arrival even when the other inbox settles after a rename", async () => {
+    const sender = await foundPlayer("Scout Sender");
+    const target = await foundPlayer("Scout Target");
+    await allowRename(sender);
+    await allowRename(target);
+    expect((await post(sender, "/scouts", { colonyId: target.id })).statusCode).toBe(201);
+    const {
+        scouts: [scout],
+    } = (await get(sender, "/scouts")).json();
+    expect((await patch(target, { name: "Before Arrival", avatar: "second" })).statusCode).toBe(
+        200
+    );
+
+    now = new Date(scout.arrivesAt);
+    const senderInbox = await get(sender, "/reports");
+    expect(senderInbox.json().reports).toMatchObject([
+        {
+            id: scout.id,
+            type: "scout.report",
+            payload: { profiles: { [target.id]: { name: "Before Arrival", avatar: "second" } } },
+        },
+    ]);
+
+    now = addSeconds(now, 1);
+    expect((await patch(sender, { name: "After Sending", avatar: "second" })).statusCode).toBe(200);
+    expect((await services.profiles.resetProfile(target.id)).name).not.toBe("Before Arrival");
+    expect((await get(sender, "/reports")).json()).toEqual(senderInbox.json());
+    expect((await get(target, "/reports")).json().reports).toMatchObject([
+        { type: "colony.profile.reset" },
+        {
+            id: scout.id,
+            type: "colony.scouted",
+            payload: { profiles: { [sender.id]: { name: "Scout Sender", avatar: "basic" } } },
+        },
+    ]);
 });
 
 it("applies the unique name rule on group moves and frees old names immediately", async () => {
