@@ -23,6 +23,7 @@ export const FACT_KINDS = {
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
     "vip.levelUp": { previousLevel: "number", level: "number", points: "number" },
     "vip.dailyClaimed": { level: "number" },
+    "signIn.claimed": { streak: "number" },
     "receipt.granted": { provider: "string", productId: "string", amounts: "amounts" },
     "receipt.voided": { productId: "string" },
     /** A march won its fight at a spawn holding an encounter at `level`. */
