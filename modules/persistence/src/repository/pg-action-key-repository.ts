@@ -4,7 +4,7 @@ import {
     type PlayerAction,
     type SavedAction,
 } from "@4x-engine/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, lt, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { actionKeys } from "../schema.js";
@@ -38,6 +38,21 @@ export class PgActionKeyRepository implements ActionKeyRepository {
 
     async saveResult(action: PlayerAction, result: unknown): Promise<void> {
         await this.db.update(actionKeys).set({ result }).where(sameKey(action));
+    }
+
+    /** Passes over keys that another server is deleting instead of waiting for them. */
+    async prune(before: Date, limit: number): Promise<number> {
+        const old = this.db
+            .select({ ctid: sql`ctid` })
+            .from(actionKeys)
+            .where(lt(actionKeys.createdAt, before))
+            .orderBy(asc(actionKeys.createdAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        // As an array the query runs once. After `in` it could run again, and pass the limit.
+        const { rowCount } = await this.db.delete(actionKeys).where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
     }
 }
 

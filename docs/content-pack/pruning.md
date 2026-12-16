@@ -35,3 +35,7 @@ The pass settles any unsaved [scout](scouting.md) arrivals older than the margin
 ## Reports
 
 The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter, so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
+
+## Action keys
+
+The pass deletes the [keys of actions](../getting-started.md#sending-a-request-twice) older than 24 hours (`ACTION_KEY_LIFETIME_MS`) by the server's clock, so the margin doesn't apply. `actionKeys` in the result counts them. No replay reads a key, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 keys at a time, each batch in a transaction of its own, and leaves a key that is locked for the next pass. Until a key is deleted, a repeat still gets the first result. Without maintenance, keys stay in the database.

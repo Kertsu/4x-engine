@@ -1,4 +1,5 @@
 import {
+    ACTION_KEY_LIFETIME_MS,
     allianceRewardCutoff,
     alliesAt,
     membershipPruneBefore,
@@ -15,6 +16,9 @@ import {
 
 import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
 
+/** How many keys one unit of work deletes, so that none holds many locks or runs long. */
+const ACTION_KEY_BATCH_SIZE = 1000;
+
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
@@ -29,6 +33,7 @@ export type PruneCounts = {
     memberships: number;
     roleStints: number;
     questProgress: number;
+    actionKeys: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -42,7 +47,7 @@ type PrunePass = {
 };
 
 /**
- * Responsible for deleting arrival rows no replay can need again (see
+ * Responsible for deleting arrival rows no replay can need again, and keys of old actions (see
  * docs/content-pack/pruning.md). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
  * limited to `margin` before now and to the earliest arrival of any saved march that has no
  * result yet; an attack goes once both sides have saved past it. Each step (one target, or the
@@ -90,6 +95,7 @@ export class PruneService {
             bases.pruneQuestProgress(horizon)
         );
         await this.pruneReports(pass);
+        const actionKeys = await this.pruneActionKeys(pass);
 
         return {
             settledBases,
@@ -102,6 +108,7 @@ export class PruneService {
             memberships,
             roleStints,
             questProgress,
+            actionKeys,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -204,6 +211,26 @@ export class PruneService {
     private async pruneReports({ signal }: PrunePass): Promise<void> {
         signal?.throwIfAborted();
         await this.unitOfWork.runLong(({ reports }) => reports.pruneHidden());
+    }
+
+    /**
+     * Deletes the keys of actions too old to be repeated. The margin doesn't apply: no replay
+     * reads a key. Runs beside requests, a batch at a time.
+     */
+    private async pruneActionKeys({ signal }: PrunePass): Promise<number> {
+        const before = new Date(this.clock.now().getTime() - ACTION_KEY_LIFETIME_MS);
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ actionKeys }) =>
+                actionKeys.prune(before, ACTION_KEY_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < ACTION_KEY_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
     }
 
     /** No row from the earliest arrival of a target's saved marches without a result may go. */

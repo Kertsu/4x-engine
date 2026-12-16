@@ -24,6 +24,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const start = new Date("2026-01-01T00:00:00Z");
+const DAY_SECONDS = 24 * 60 * 60;
 
 /** Longer than a test, so that only a lock it lets go of ends a wait. */
 const PATIENT = { lockMs: 50_000, transactionMs: 50_000, queryMs: 50_000 };
@@ -737,6 +738,72 @@ describe("a route that would change something without its key fails", () => {
 
         expect(answer.statusCode).toBe(500);
         expect(await owner.read()).toMatchObject({ items: { "crate-alpha": 2 } });
+    });
+});
+
+const prune = async (app: FastifyInstance) => {
+    const answer = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(answer.statusCode).toBe(200);
+
+    return answer.json();
+};
+
+describe("maintenance", () => {
+    it("deletes a key that is older than 24 hours by the engine's clock", async () => {
+        const app = await startApp();
+        const owner = await player(app);
+        await prune(app);
+        await database.execute("delete from action_keys");
+        const key = crypto.randomUUID();
+        await send(app, owner.headers, crate(owner), key);
+
+        now = addSeconds(start, DAY_SECONDS);
+        expect(await prune(app)).toMatchObject({ actionKeys: 0 });
+        expect(isRepeat(await send(app, owner.headers, crate(owner), key))).toBe(true);
+
+        now = addSeconds(start, DAY_SECONDS + 1);
+        expect(await prune(app)).toMatchObject({ actionKeys: 1 });
+        expect(await keyRows(key)).toEqual([]);
+        const again = await send(app, owner.headers, crate(owner), key);
+        expect(again.statusCode).toBe(200);
+        expect(isRepeat(again)).toBe(false);
+    });
+
+    it("deletes in batches, beside a request in progress and past a key in use", async () => {
+        const app = await startApp({ databaseLimits: { lockMs: 200 } });
+        const { accountId } = await signUp(app);
+        await database.execute(`
+            insert into action_keys (account_id, key, request_hash, created_at)
+            select '${accountId}', gen_random_uuid(), '', timestamptz '2025-12-01' + n * interval '1 s'
+            from generate_series(1, 2500) n;
+            create table batches (transaction bigint, size int);
+            create function record_batch() returns trigger language plpgsql as $$ begin
+                insert into batches select txid_current(), count(*) from deleted;
+                return null;
+            end $$;
+            create trigger record_batch after delete on action_keys
+                referencing old table as deleted
+                for each statement execute function record_batch();
+        `);
+        const request = await database.$client.connect();
+        onTestFinished(() => request.release());
+        await request.query("begin; select pg_advisory_xact_lock_shared(4000000001)");
+        await request.query("select * from action_keys order by created_at limit 1 for key share");
+
+        const counts = await prune(app);
+        await request.query("rollback");
+
+        expect(counts).toMatchObject({ actionKeys: 2499 });
+        // Every step that waits for requests to finish gave way to this one.
+        expect(counts.skippedSteps).toBeGreaterThan(0);
+        const { rows } = await database.execute<{ size: number }>(
+            "select sum(size)::int as size from batches group by transaction order by size desc"
+        );
+        expect(rows.map(({ size }) => size)).toEqual([1000, 1000, 499]);
     });
 });
 
