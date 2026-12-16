@@ -1,4 +1,11 @@
-import type { Clock, Base, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
+import {
+    RetryWork,
+    type Clock,
+    type Base,
+    type ContentPack,
+    type Repositories,
+    type UnitOfWork,
+} from "@4x-engine/core";
 
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
@@ -81,37 +88,31 @@ export class BaseCommandRunner {
     }
 
     /** Locks the current alliance, if any, before the base set. Retries changed membership. */
-    async runWithCurrentAlliance(
+    runWithCurrentAlliance(
         accountId: string,
         baseId: string,
         command: AllianceBaseCommand,
         locks: CommandLocks
     ): Promise<BaseView> {
-        const retry = Symbol();
-        for (;;) {
-            const outcome = await this.unitOfWork.run(async (repositories) => {
-                const { alliances, bases } = repositories;
-                const { id } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
-                const initial = await alliances.allianceOf(id);
-                const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
-                const base = await this.lockAndLoad(repositories, id, locks);
-                if ((await alliances.allianceOf(id)) !== allianceId) {
-                    return retry;
-                }
-
-                return this.execute(
-                    repositories,
-                    accountId,
-                    base,
-                    this.returningView((settled, now) =>
-                        command(settled, now, repositories, allianceId)
-                    )
-                );
-            });
-            if (outcome !== retry) {
-                return outcome;
+        return this.unitOfWork.run(async (repositories) => {
+            const { alliances, bases } = repositories;
+            const { id } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            const initial = await alliances.allianceOf(id);
+            const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
+            const base = await this.lockAndLoad(repositories, id, locks);
+            if ((await alliances.allianceOf(id)) !== allianceId) {
+                throw new RetryWork();
             }
-        }
+
+            return this.execute(
+                repositories,
+                accountId,
+                base,
+                this.returningView((settled, now) =>
+                    command(settled, now, repositories, allianceId)
+                )
+            );
+        });
     }
 
     /** Runs a command in the caller's transaction, after it has locked all affected bases. */

@@ -13,6 +13,7 @@ import {
     requireLeader,
     requireRequestTo,
     requireSameGroup,
+    RetryWork,
     setDescription,
     setMemberRank,
     setMemberTitle,
@@ -416,67 +417,55 @@ export class AllianceService {
         );
     }
 
-    private async removeMembers<Remaining extends Alliance | null, Result>(
+    private removeMembers<Remaining extends Alliance | null, Result>(
         accountId: string,
         baseId: string,
         change: (alliance: Alliance) => Remaining,
         result: (repositories: Repositories, remaining: Remaining) => Result | Promise<Result>
     ): Promise<Result> {
-        const retry = Symbol();
-        for (;;) {
-            const outcome = await this.unitOfWork.run(async (repositories) => {
-                const { bases, reinforcements, alliances } = repositories;
-                const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-                const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-                const remaining = change(alliance);
-                const kept = new Set(remaining?.members.map((member) => member.baseId));
-                const departed = alliance.members
-                    .map((member) => member.baseId)
-                    .filter((id) => !kept.has(id));
-                const replayIds = await membershipRallyBaseIds(
-                    repositories.rallies,
-                    alliance.id,
-                    departed,
-                    this.clock.now()
-                );
-                const planned = await reinforcements.activeInvolving(departed);
-                await bases.lockByIds([
-                    ownedId,
-                    ...departed,
-                    ...replayIds,
-                    ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
-                        ? [remaining.leaderBaseId]
-                        : []),
-                    ...planned.flatMap(({ senderBaseId, hostBaseId }) => [
-                        senderBaseId,
-                        hostBaseId,
-                    ]),
-                ]);
+        return this.unitOfWork.run(async (repositories) => {
+            const { bases, reinforcements, alliances } = repositories;
+            const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const remaining = change(alliance);
+            const kept = new Set(remaining?.members.map((member) => member.baseId));
+            const departed = alliance.members
+                .map((member) => member.baseId)
+                .filter((id) => !kept.has(id));
+            const replayIds = await membershipRallyBaseIds(
+                repositories.rallies,
+                alliance.id,
+                departed,
+                this.clock.now()
+            );
+            const planned = await reinforcements.activeInvolving(departed);
+            await bases.lockByIds([
+                ownedId,
+                ...departed,
+                ...replayIds,
+                ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
+                    ? [remaining.leaderBaseId]
+                    : []),
+                ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
+            ]);
 
-                const active = await reinforcements.activeInvolving(departed);
-                const plannedIds = new Set(planned.map(({ id }) => id));
-                if (
-                    active.length !== plannedIds.size ||
-                    active.some(({ id }) => !plannedIds.has(id))
-                ) {
-                    return retry;
-                }
-
-                const now = this.clock.now();
-                for (const row of active) {
-                    await reinforcements.recall(recallReinforcement(row, now));
-                }
-                if (remaining) {
-                    await alliances.update(remaining, now);
-                } else {
-                    await alliances.remove(alliance.id, now);
-                }
-                return result(repositories, remaining);
-            });
-            if (outcome !== retry) {
-                return outcome;
+            const active = await reinforcements.activeInvolving(departed);
+            const plannedIds = new Set(planned.map(({ id }) => id));
+            if (active.length !== plannedIds.size || active.some(({ id }) => !plannedIds.has(id))) {
+                throw new RetryWork();
             }
-        }
+
+            const now = this.clock.now();
+            for (const row of active) {
+                await reinforcements.recall(recallReinforcement(row, now));
+            }
+            if (remaining) {
+                await alliances.update(remaining, now);
+            } else {
+                await alliances.remove(alliance.id, now);
+            }
+            return result(repositories, remaining);
+        });
     }
 
     /** Applies `change` to the base's locked alliance and saves it. */

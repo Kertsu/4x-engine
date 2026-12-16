@@ -39,13 +39,20 @@ export type Repositories = {
 export type Work<T> = (repositories: Repositories) => Promise<T>;
 
 /**
+ * Thrown by work that has to start over, such as when it finds, once it has its locks, that it
+ * needs others. The unit of work saves nothing, gives the locks back and runs the work again.
+ */
+export class RetryWork extends Error {}
+
+/**
  * Runs a use case's reads and writes in one database transaction: all of its writes commit
  * together or none do. Repositories are only reachable through it, so no write can bypass it.
  *
  * Every method holds one database connection until it ends, so never start one inside another.
  * Each throws `SERVER_BUSY` when the work hits a time limit or the database can't be reached;
  * nothing was saved then. A connection lost while committing is thrown as it is, because the
- * commit may have gone through. Nothing here tries again after either.
+ * commit may have gone through. Nothing here tries again after either. Only RetryWork, thrown by
+ * the work itself, runs it again in a fresh transaction.
  */
 export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;

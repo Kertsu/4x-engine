@@ -1,4 +1,10 @@
-import { MS_PER_SECOND, type Repositories, type UnitOfWork, type Work } from "@4x-engine/core";
+import {
+    MS_PER_SECOND,
+    RetryWork,
+    type Repositories,
+    type UnitOfWork,
+    type Work,
+} from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 
 import { WORK_LOCK } from "../config/advisory-locks.js";
@@ -23,7 +29,6 @@ import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { inTransaction, setLockLimit } from "./pg-transaction.js";
-import { RetryBaseLocks } from "./retry-base-locks.js";
 
 type WorkOptions = {
     lock: "shared" | "exclusive";
@@ -108,7 +113,7 @@ export class PgUnitOfWork implements UnitOfWork {
                     return work(repositoriesOf(executor));
                 });
             } catch (error) {
-                if (!(error instanceof RetryBaseLocks)) {
+                if (!(error instanceof RetryWork)) {
                     throw error;
                 }
             }
