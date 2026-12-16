@@ -5,6 +5,13 @@ import type { Kind, KindSource, PackFile } from "./pack-files.js";
 /** A kind in the form of its one file, and the file each entry came from when it is a folder. */
 export type MergedKind = { contents: unknown; entryFiles?: ReadonlyArray<string> };
 
+/** Lists inside the one object of a kind. Two of them may use the same id for different things. */
+const INNER_LISTS: Partial<Record<Kind, ReadonlyArray<string>>> = {
+    base: ["allianceRanks", "allianceTitles"],
+    map: ["spawns", "nodes"],
+    profile: ["avatars", "frames"],
+};
+
 /** `quests.json`: the quests and the settings for all of them. */
 type QuestFile = { quests: unknown; reset?: unknown };
 
@@ -26,6 +33,22 @@ export function mergeKind({ kind, folder, files }: KindSource): MergedKind {
         contents: kind === "quests" ? { ...questSettings(files), quests: entries } : entries,
         entryFiles: files.flatMap(({ path, json }) => entriesOf(kind, json).map(() => path)),
     };
+}
+
+/**
+ * The ids one file of a kind defines, in its order. An id from a list inside the file has the list's
+ * name in front: `spawns.north-camp`.
+ */
+export function definedIds(kind: Kind, json: unknown): Array<string> {
+    const lists = INNER_LISTS[kind];
+    if (!lists) {
+        return idsOf(entriesOf(kind, json));
+    }
+
+    return lists.flatMap((list) => {
+        const entries = isRecord(json) ? json[list] : undefined;
+        return Array.isArray(entries) ? idsOf(entries).map((id) => `${list}.${id}`) : [];
+    });
 }
 
 /** The entries of one file: a list of them, a single one, or the quests in a `quests.json`. */

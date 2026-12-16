@@ -42,3 +42,11 @@ content/my-game/
 - In a `quests/` folder, the [reset times](quests.md) go in one file of their own, in the form of `quests.json`: `{ "reset": { "offsetSeconds": 3600 }, "quests": [] }`.
 
 Everywhere else these docs say `units.json`, a `units/` folder works too. The other files, such as `resources.json` and `map.json`, can't be folders.
+
+## Hashes
+
+At boot the server works out a SHA-256 hash of every file, and one of the whole pack from the hashes and paths of its files, `pack.json` included. So any change that matters gives the pack another hash: a number, the order of a list, a new `version`, or an entry that moves to another file.
+
+A hash covers what the JSON says, not how it is written. Key order, whitespace, line endings, and `1.0` or `1` make no difference, so reformatting a file or checking it out on another system keeps its hash. Text has to be exactly the same: an `é` stored as one character differs from an `é` stored as two.
+
+The server also lists the ids each file defines. Ids in the lists of `base.json`, `map.json` and `profile.json` carry the name of their list, such as `spawns.north-camp`.

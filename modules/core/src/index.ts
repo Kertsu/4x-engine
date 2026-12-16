@@ -29,6 +29,7 @@ export {
 } from "./content/content-schemas.js";
 export * from "./content/content-pack.js";
 export * from "./content/pack-info.js";
+export * from "./content/pack-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
