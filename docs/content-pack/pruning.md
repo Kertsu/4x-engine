@@ -1,4 +1,4 @@
-# Pruning arrival rows
+# Pruning
 
 Shared state is replayed from append-only rows, so without pruning every march ever sent stays in the database and busy targets get slower to read. Pruning deletes rows no reader can need again, and changes no result. `POST /maintenance/prune` and the `PRUNE_INTERVAL_MINUTES` timer run the same pass: [reconcile receipt voids](receipts.md#refunds), [finalise due event windows](events.md#leaderboards-and-finalisation), then prune. A failed reconciliation stops the pass before finalisation; the next pass retries it. Runs from several servers at once are safe.
 
@@ -31,6 +31,26 @@ The pass settles any base still waiting on its side of a [transfer](transfers.md
 ## Scouting
 
 The pass settles any unsaved [scout](scouting.md) arrivals older than the margin. These arrivals also limit the alliance history cut. A scout goes once its return is older than the margin and both bases have saved through the landing. A recalled scout has no landing to save and goes after the return margin alone.
+
+## Events
+
+Nothing of an [event window](events.md#leaderboards-and-finalisation) is deleted before it is finalised, and the pass finalises the windows that are due first. Then:
+
+- **What a base did in it** (`event_progress`, with its points and claims) goes once the claim period ended more than the margin ago and that base has received what it was owed: its tiers are marked delivered, and it was saved at or past the end of the claim period. Both are read from what is stored, however long ago the event was. A base whose player is away keeps its rows until a settle after they return has paid them.
+- **Personal and group rankings** go once the [history](events.md#history) (`EVENT_HISTORY_DAYS`) ended. A short step that runs alone first closes the window's leaderboards for good, so no read is part-way through them; the rows then go beside requests. The groups' totals of a window that a [match](groups.md#matches) counts stay, as its standings are worked out from them on every read.
+- **Alliance totals** stay forever, a few small rows per window: they pay a member who returns years later, also one without points. So does the row that says the window was finalised.
+
+Both deletes work in batches of 1,000 rows, each in a transaction of its own. The pass returns `eventProgress` (one per base and window) and `eventRankings` (ranks).
+
+Who is owed what after a window ends, and what it is paid from:
+
+| Owed                                 | Paid from                                              | Kept until                              |
+| ------------------------------------ | ------------------------------------------------------ | --------------------------------------- |
+| Personal tiers                       | The base's progress and claims                         | Delivered, and settled past the claims  |
+| Alliance tiers, window not finalised | Every member's `event_alliance_points`                 | The window is finalised                 |
+| Alliance tiers, window finalised     | The alliance's frozen total, and the base's own stints | Forever; stints until settled past them |
+| Rank rewards                         | The rankings, in the transaction that freezes them     | Paid at once                            |
+| A refund's retraction                | Progress, claims and points of unfinalised windows     | The window is finalised                 |
 
 ## Reports
 

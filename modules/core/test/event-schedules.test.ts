@@ -10,6 +10,7 @@ import {
     scheduledWindows,
     settle,
     stopSchedule,
+    type Base,
     type EventSchedule,
     type ScheduleRequest,
 } from "../src/index.js";
@@ -189,5 +190,29 @@ describe("scheduled windows at settle", () => {
         expect(again.events.filter((p) => p.window.id === `mon:${hours(2).toISOString()}`)).toEqual(
             [expect.objectContaining({ points: 1 })]
         );
+    });
+
+    it("give a window the times it was saved with, whatever the pack says now", () => {
+        const base = foundBase(pack, { id: "a", accountId: "a" }, monday);
+        const id = `mon:${hours(2).toISOString()}`;
+        const computed = settle(pack, base, hours(2.5), { schedules: calendar }).events.find(
+            ({ window }) => window.id === id
+        )!.window;
+        const saved = { ...computed, endsAt: hours(4) };
+        const savedWindows = new Map([[id, saved]]);
+        const endOf = (settled: Base) =>
+            settled.events.find(({ window }) => window.id === id)?.window.endsAt;
+
+        const settled = settle(pack, base, hours(2.5), { schedules: calendar, savedWindows });
+        expect(endOf(settled)).toEqual(hours(4));
+        // Also for a window the base already has.
+        const known = settle(pack, base, hours(2.5), { schedules: calendar });
+        expect(endOf(settle(pack, known, hours(2.75), { savedWindows }))).toEqual(hours(4));
+        // One that had ended by the last settle isn't opened again by a longer template.
+        const past = { ...base, resourcesAt: hours(2.5) };
+        const ended = new Map([[id, { ...computed, endsAt: hours(2.25) }]]);
+        expect(
+            endOf(settle(pack, past, hours(2.75), { schedules: calendar, savedWindows: ended }))
+        ).toBeUndefined();
     });
 });

@@ -1,11 +1,46 @@
-import type { EventResult, TimedStanding } from "./event-ranking.js";
+import type { EventResult, RankedStanding, RankingCursor } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
 import type { AlliancePoints, EventScope, EventWindow } from "./event.js";
+
+/** Which alliance totals to read; see EventRepository.alliancePoints. */
+export type AlliancePointsQuery = {
+    allianceIds: Array<string>;
+    /** Leaves out windows that ended before this and are not finalised. */
+    endedSince: Date;
+    /** Leaves out finalised windows whose claim period ended before this. */
+    claimableSince: Date;
+    /** Left out of the totals of windows that are not finalised. */
+    exceptBaseId: string;
+};
+
+/** Which part of a window's ranking in one scope to read. */
+export type RankingQuery = {
+    windowId: string;
+    scope: EventScope;
+    /** The frozen ranking, or the live one of what bases have saved. */
+    final: boolean;
+    /** Starts after this place. */
+    after?: RankingCursor;
+    /** Left out: to the end. */
+    limit?: number;
+    /** Whose own entry to add, wherever it ranks. */
+    ownId?: string | null;
+};
+
+export type RankingPage = {
+    entries: Array<RankedStanding & RankingCursor>;
+    /** The entry of `ownId`, or null when it has no place. */
+    own: RankedStanding | null;
+};
+
+/** One base's progress in one window. */
+export type ProgressKey = { baseId: string; windowId: string };
 
 /** The event schedule. A base's progress is loaded and saved with the base. */
 export type EventRepository = {
     insertWindow(window: EventWindow): Promise<void>;
-    findWindow(id: string): Promise<EventWindow | null>;
+    /** The one-off windows among `ids`. */
+    windowsByIds(ids: Array<string>): Promise<Array<EventWindow>>;
     /** Every window, soonest start first. */
     windows(): Promise<Array<EventWindow>>;
     /** Windows that end after `after`, soonest start first. */
@@ -20,15 +55,14 @@ export type EventRepository = {
     deleteSchedule(id: string): Promise<void>;
     /** Adds a choice for one of the schedule's selective slots; its choices are otherwise kept. */
     insertChoice(scheduleId: string, choice: SlotChoice): Promise<void>;
+    /** Those of `ids` that have fixed times; see SavedWindows. */
+    savedWindows(ids: Array<string>): Promise<Array<EventWindow>>;
     /**
-     * What bases other than `exceptBaseId` gave each of `allianceIds`, per window, in windows
-     * ending after `endedAfter`.
+     * The alliances' points per window: frozen totals of finalised windows, and for the others what
+     * every base but `exceptBaseId` has saved. One read of the database, so a window finalised
+     * meanwhile is in it once, either way.
      */
-    alliancePoints(
-        allianceIds: Array<string>,
-        endedAfter: Date,
-        exceptBaseId: string
-    ): Promise<Array<AlliancePoints>>;
+    alliancePoints(query: AlliancePointsQuery): Promise<Array<AlliancePoints>>;
     alliancePointsInWindow(
         windowId: string,
         allianceId: string,
@@ -37,18 +71,39 @@ export type EventRepository = {
     /** Holders of paid tiers for this alliance, including former members. */
     allianceTierClaimants(windowId: string, allianceId: string): Promise<Array<string>>;
     /**
-     * Every base's, alliance's and group's saved points in the window: provisional until each
-     * base has settled past its end.
+     * A page of a ranking. The live one is provisional until each base has settled past the
+     * window's end.
      */
-    standings(windowId: string): Promise<Record<EventScope, Array<TimedStanding>>>;
+    ranking(query: RankingQuery): Promise<RankingPage>;
     findResult(windowId: string): Promise<EventResult | null>;
-    /** The results of those of `windowIds` that are finalised. */
-    results(windowIds: Array<string>): Promise<Array<EventResult>>;
-    /**
-     * Saves the window's result unless it has one; returns whether this call saved it. Of several
-     * transactions saving one window's result, exactly one succeeds.
-     */
-    insertResult(result: EventResult): Promise<boolean>;
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;
+    /**
+     * Saves the window's result and freezes its rankings, unless it has a result; returns whether
+     * this call did. Of several transactions finalising one window, exactly one succeeds. `window`
+     * carries its claimEndsAt.
+     */
+    finalize(window: Required<EventWindow>, at: Date): Promise<boolean>;
+    /** Windows with saved progress and no result. */
+    unfinalizedWindowIds(): Promise<Array<string>>;
+    /**
+     * Up to `limit` progresses nothing needs any more: their window is finalised, its claim period
+     * ended before `before`, and the base was saved past that end with its tiers delivered. None
+     * of that can change back.
+     */
+    finishedProgress(before: Date, limit: number): Promise<Array<ProgressKey>>;
+    /** Deletes progresses with their points and claims. Returns how many. */
+    deleteProgress(keys: Array<ProgressKey>): Promise<number>;
+    /** Results of windows that ended by `endedBy` whose leaderboards can still be read. */
+    resultsWithRankings(endedBy: Date): Promise<Array<EventResult>>;
+    /** Closes the leaderboards of these windows for good, so their rankings can go. */
+    closeRankings(windowIds: Array<string>): Promise<void>;
+    /** Windows whose leaderboards are closed and whose rankings aren't all gone. */
+    closedRankingIds(): Promise<Array<string>>;
+    /**
+     * Deletes up to `limit` ranks of a window whose leaderboards are closed, and returns how many.
+     * Alliance totals stay: they pay members who return later. So do the group totals of a window
+     * that a match counts, as a match and its season are worked out from them when they are read.
+     */
+    deleteRanks(windowId: string, limit: number): Promise<number>;
 };

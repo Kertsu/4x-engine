@@ -28,6 +28,11 @@ export type EventWindow = {
     startsAt: Date;
     endsAt: Date;
     createdAt: Date;
+    /**
+     * Set once the window is finalised: claiming then ends at this moment, whatever the pack says
+     * later. Until then it follows the template (see claimEndsAt).
+     */
+    claimEndsAt?: Date;
 };
 
 /** Whose tiers: the base's own, or its copy of its alliance's. */
@@ -84,7 +89,7 @@ export type EventProgress = {
  * What every other base has given one alliance in one window, as saved. Totals span bases
  * that may not be settled yet, so they are provisional until those settle. Once the window is
  * finalised, `final` is set and `points` is the alliance's frozen total instead, the base's own
- * points included (see withFrozenTotals).
+ * points included.
  */
 export type AlliancePoints = {
     window: EventWindow;
@@ -142,7 +147,7 @@ export function templateOf(pack: ContentPack, window: EventWindow): EventTemplat
 
 /** When the claim period ends and unclaimed tiers are delivered instead. */
 export function claimEndsAt(template: EventTemplate, window: EventWindow): Date {
-    return addSeconds(window.endsAt, template.claimSeconds);
+    return window.claimEndsAt ?? addSeconds(window.endsAt, template.claimSeconds);
 }
 
 /** The window's state at `now`; a window whose template is gone is closed. */
@@ -314,8 +319,9 @@ function give(given: Given, contribution: ScopedEventPoints | undefined, at: Dat
 }
 
 /**
- * An alliance's points in `window`: its frozen total once the window is finalised, else what
- * `others` (every other base) gave it plus what the base's own facts gave it.
+ * An alliance's points in `window`: its frozen total once the window is finalised (0 for one its
+ * ranking leaves out), else what `others` (every other base) gave it plus what the base's own
+ * facts gave it.
  */
 export function alliancePointsIn(
     base: Base,
@@ -329,6 +335,9 @@ export function alliancePointsIn(
     const frozen = entries.find((entry) => entry.final);
     if (frozen) {
         return frozen.points;
+    }
+    if (window.claimEndsAt) {
+        return 0;
     }
 
     const theirs = entries.reduce((total, entry) => total + entry.points, 0);

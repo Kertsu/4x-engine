@@ -60,10 +60,13 @@ const FILLER_ROWS = {
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at`,
     event_progress: `(base_id, window_id, points, delivered) select id, other_id, 1, true`,
     event_claims: `(base_id, window_id, tier) select id, other_id, 0`,
-    event_alliance_points: `(base_id, window_id, alliance_id, points)
-        select id, other_id, alliance_id, 1`,
+    event_alliance_points: `(base_id, window_id, alliance_id, window_ends_at, points)
+        select id, other_id, alliance_id, ended_at, 1`,
     event_group_points: `(base_id, window_id, group_id, points) select id, other_id, 'group', 1`,
-    event_results: `(window_id, finalized_at, personal, alliance) select other_id, at, '[]', '[]'`,
+    event_results: `(window_id, template_id, starts_at, ends_at, created_at, claim_ends_at, finalized_at)
+        select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
+    event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
+        select other_id, 'alliance', 1, alliance_id, 1, at`,
 };
 
 /** The tables a base load reads in full, with or without an index. */
@@ -71,10 +74,13 @@ const READ_IN_FULL = [
     // Every settle needs all schedules with all their choices. Operators make only a few.
     "event_schedules",
     "event_slot_choices",
-    // The conditions combine a window's end with the progress rows, which no index can do. Remove
-    // this once finished events cost a load nothing (#252).
-    "event_windows",
 ];
+
+/**
+ * Indexes a load may read a stretch of. Events that haven't ended count for every base, so it needs
+ * every row it finds there; finished ones, which only ever grow in number, come before them.
+ */
+const READ_BY_TIME = ["event_windows_ends_at_idx"];
 
 type PlanNode = {
     "Node Type": string;
@@ -121,6 +127,7 @@ it("loads a base without reading a table in full", async () => {
     const readInFull = nodes
         .filter(readsInFull)
         .map((node) => node["Relation Name"] ?? node["Index Name"]);
+    expect(nodes.map((node) => node["Index Name"])).toEqual(expect.arrayContaining(READ_BY_TIME));
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
 }, 120_000);
 
@@ -136,7 +143,12 @@ function readsInFull(node: PlanNode): boolean {
     const type = node["Node Type"];
     const usesIndex = type.startsWith("Index") || type === "Bitmap Index Scan";
 
-    return type === "Seq Scan" || (usesIndex && !node["Index Cond"]?.includes(" = "));
+    return (
+        type === "Seq Scan" ||
+        (usesIndex &&
+            !READ_BY_TIME.includes(node["Index Name"]!) &&
+            !node["Index Cond"]?.includes(" = "))
+    );
 }
 
 /** Every later connection gets the plan Postgres used for each of its queries as a notice. */
@@ -340,14 +352,25 @@ async function insertEvents(
     await database
         .insert(schema.eventProgress)
         .values(scores.map((score) => ({ ...score, delivered: false })));
+    await database.insert(schema.eventAlliancePoints).values(
+        scores.map((score) => ({
+            ...score,
+            allianceId,
+            windowEndsAt: score.windowId === running.id ? running.endsAt : finished.endsAt,
+        }))
+    );
+    const { id: windowId, ...times } = finished;
+    const claimEndsAt = after(3500);
     await database
-        .insert(schema.eventAlliancePoints)
-        .values(scores.map((score) => ({ ...score, allianceId })));
-    await database.insert(schema.eventResults).values({
-        windowId: finished.id,
-        finalizedAt: finished.endsAt,
-        personal: [],
-        alliance: [{ id: allianceId, points: 40, rank: 1 }],
+        .insert(schema.eventResults)
+        .values({ windowId, ...times, claimEndsAt, finalizedAt: finished.endsAt });
+    await database.insert(schema.eventRankings).values({
+        windowId,
+        scope: "alliance",
+        rank: 1,
+        id: allianceId,
+        points: 40,
+        claimEndsAt,
     });
     await database.insert(schema.eventSchedules).values({
         ...event,

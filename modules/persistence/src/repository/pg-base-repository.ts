@@ -133,6 +133,15 @@ export class PgBaseRepository implements BaseRepository {
         return identity ?? null;
     }
 
+    async findIdByAccount(accountId: string): Promise<string | null> {
+        const { bases } = schema;
+        const [base] = await this.db
+            .select({ id: bases.id })
+            .from(bases)
+            .where(eq(bases.accountId, accountId));
+        return base?.id ?? null;
+    }
+
     async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
         const { bases } = schema;
         const [found] = await this.db
@@ -535,60 +544,60 @@ export class PgBaseRepository implements BaseRepository {
         includeEventWindows: Array<string>
     ): Promise<Array<EventProgress>> {
         const { eventWindows: windows, eventProgress: progress } = schema;
-        const explicitlyIncluded =
-            includeEventWindows.length > 0
-                ? inArray(progress.windowId, includeEventWindows)
-                : undefined;
-        const oneOff = await this.db
-            .select({
-                window: windows,
-                points: progress.points,
-                reachedAt: progress.reachedAt,
-                delivered: progress.delivered,
-            })
-            .from(windows)
-            .leftJoin(
-                progress,
-                and(eq(progress.windowId, sql`${windows.id}::text`), eq(progress.baseId, baseId))
-            )
-            .where(
-                or(
-                    gt(windows.endsAt, resourcesAt),
-                    eq(progress.delivered, false),
-                    explicitlyIncluded
-                )
-            )
-            .orderBy(asc(windows.startsAt), asc(windows.id));
-        const scheduled = await this.db
+        const own = await this.db
             .select()
             .from(progress)
             .where(
                 and(
                     eq(progress.baseId, baseId),
-                    or(eq(progress.delivered, false), explicitlyIncluded),
-                    isNotNull(progress.windowTemplateId)
+                    or(
+                        eq(progress.delivered, false),
+                        includeEventWindows.length > 0
+                            ? inArray(progress.windowId, includeEventWindows)
+                            : undefined
+                    )
                 )
             )
             .orderBy(asc(progress.windowStartsAt), asc(progress.windowId));
+        const ownOneOffIds = own
+            .map((row) => row.windowId)
+            .filter((windowId) => scheduleIdOf(windowId) === null);
+        // The windows are looked up by id, not joined: a join would read every window ever held.
+        const oneOff = await this.db
+            .select()
+            .from(windows)
+            .where(
+                or(
+                    gt(windows.endsAt, resourcesAt),
+                    ownOneOffIds.length > 0 ? inArray(windows.id, ownOneOffIds) : undefined
+                )
+            )
+            .orderBy(asc(windows.startsAt), asc(windows.id));
+        const ownByWindowId = new Map(own.map((row) => [row.windowId, row]));
         const rows = [
-            ...oneOff.map((row) => ({
-                window: row.window,
-                points: row.points ?? 0,
-                reachedAt: row.reachedAt,
-                delivered: row.delivered ?? false,
-            })),
-            ...scheduled.map((row) => ({
-                window: {
-                    id: row.windowId,
-                    templateId: row.windowTemplateId!,
-                    startsAt: row.windowStartsAt!,
-                    endsAt: row.windowEndsAt!,
-                    createdAt: row.windowCreatedAt!,
-                },
-                points: row.points,
-                reachedAt: row.reachedAt,
-                delivered: row.delivered,
-            })),
+            ...oneOff.map((window) => {
+                const row = ownByWindowId.get(window.id);
+                return {
+                    window,
+                    points: row?.points ?? 0,
+                    reachedAt: row?.reachedAt ?? null,
+                    delivered: row?.delivered ?? false,
+                };
+            }),
+            ...own
+                .filter((row) => row.windowTemplateId !== null)
+                .map((row) => ({
+                    window: {
+                        id: row.windowId,
+                        templateId: row.windowTemplateId!,
+                        startsAt: row.windowStartsAt!,
+                        endsAt: row.windowEndsAt!,
+                        createdAt: row.windowCreatedAt!,
+                    },
+                    points: row.points,
+                    reachedAt: row.reachedAt,
+                    delivered: row.delivered,
+                })),
         ];
         if (rows.length === 0) {
             return [];
@@ -653,7 +662,8 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Saves progress where the base scored or claimed, even if a refund removed all points.
+     * Saves progress where the base scored or claimed, even if a refund removed all points. Such
+     * a row is still marked delivered, so it is not loaded forever and cleanup can take it.
      */
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
         for (const progress of base.events) {
@@ -666,7 +676,7 @@ export class PgBaseRepository implements BaseRepository {
                 alliancePoints.length === 0 &&
                 groupPoints.length === 0
             ) {
-                if (replaceEventClaimsIn.has(progress.window.id)) {
+                if (progress.delivered || replaceEventClaimsIn.has(progress.window.id)) {
                     await this.db
                         .update(schema.eventProgress)
                         .set({
@@ -707,6 +717,7 @@ export class PgBaseRepository implements BaseRepository {
                         points: progress.points,
                         reachedAt: progress.reachedAt,
                         delivered: progress.delivered,
+                        windowEndsAt: scheduled ? window.endsAt : null,
                     },
                 });
 
@@ -714,14 +725,21 @@ export class PgBaseRepository implements BaseRepository {
                 const reachedAt = progress.allianceReachedAt[allianceId] ?? null;
                 await this.db
                     .insert(schema.eventAlliancePoints)
-                    .values({ baseId: base.id, windowId, allianceId, points, reachedAt })
+                    .values({
+                        baseId: base.id,
+                        windowId,
+                        allianceId,
+                        windowEndsAt: window.endsAt,
+                        points,
+                        reachedAt,
+                    })
                     .onConflictDoUpdate({
                         target: [
                             schema.eventAlliancePoints.baseId,
                             schema.eventAlliancePoints.windowId,
                             schema.eventAlliancePoints.allianceId,
                         ],
-                        set: { points, reachedAt },
+                        set: { windowEndsAt: window.endsAt, points, reachedAt },
                     });
             }
 

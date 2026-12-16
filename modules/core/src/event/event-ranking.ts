@@ -2,33 +2,54 @@ import type { Base } from "../base/base.js";
 import { creditRewards } from "../base/reward.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
-import { addSeconds } from "../shared/time.js";
-import { templateOf, type AlliancePoints, type EventWindow, type TierScope } from "./event.js";
+import { addMilliseconds, addSeconds } from "../shared/time.js";
+import { templateOf, type EventWindow, type TierScope } from "./event.js";
 
 /** A base's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };
 
 /**
- * A standing with when it reached its points: the moment of its last scoring fact (for an
- * alliance or group, the latest of its bases'). Null for points saved before that was kept.
+ * A standing with its place on the leaderboard, 1 first. Most points come first, then whoever
+ * reached them first (see RankingCursor), then the lower id, so every reader ranks the same
+ * standings the same way and no two share a rank. Standings without points have no place.
  */
-export type TimedStanding = Standing & { reachedAt: Date | null };
-
-/** A standing with its place on the leaderboard, 1 first. */
 export type RankedStanding = Standing & { rank: number };
 
-/** A window's frozen leaderboards, saved once when it is finalised. */
+/**
+ * A place in a ranking's order, between two entries. It names what the order goes by, not a rank:
+ * ranks move while others score, but an entry whose points stay the same never changes sides.
+ *
+ * `reachedAt` is when the points were reached: the moment of the last fact that scored (for an
+ * alliance or group, the latest of its bases'). Null for points saved before that was kept, which
+ * come last among equal points.
+ */
+export type RankingCursor = Standing & { reachedAt: Date | null };
+
+/**
+ * A finalised window, saved once and for good, so a window is never finalised a second time from
+ * the rows cleanup has left.
+ */
 export type EventResult = {
-    windowId: string;
+    /** As it was when it was finalised, with its claimEndsAt. */
+    window: EventWindow;
     finalizedAt: Date;
-    personal: Array<RankedStanding>;
-    alliance: Array<RankedStanding>;
-    group: Array<RankedStanding>;
+    /** Whether its leaderboards can still be read. Set to false for good before any of it goes. */
+    hasRankings: boolean;
 };
 
 /** When the window can be finalised: `settleSeconds` after it ends. */
 export function finalizesAt(template: EventTemplate, window: EventWindow): Date {
     return addSeconds(window.endsAt, template.settleSeconds);
+}
+
+/**
+ * When the window's leaderboards stop being readable: `historyMs` after it can be finalised. A
+ * window whose template is gone from the pack has no settle time, so then it counts from its end.
+ */
+export function historyEndsAt(pack: ContentPack, window: EventWindow, historyMs: number): Date {
+    const template = templateOf(pack, window);
+
+    return addMilliseconds(template ? finalizesAt(template, window) : window.endsAt, historyMs);
 }
 
 /** Whether the window's template is in the pack and its finalisation time has come. */
@@ -43,27 +64,9 @@ export function hasRankRewards(template: EventTemplate): boolean {
     return template.rankRewards.personal.length + template.rankRewards.alliance.length > 0;
 }
 
-/** Where a standing with no reached time sorts among those with one: after all of them. */
-const UNKNOWN_REACHED_TIME = Number.MAX_SAFE_INTEGER;
-
-/**
- * Ranks standings with points, most points first. Ties go to whoever reached its points first
- * (a standing with no time after those with one), then to the lower id (base, alliance or
- * group id), so every reader ranks the same standings the same way and no two share a rank.
- */
-export function rankStandings(standings: Array<TimedStanding>): Array<RankedStanding> {
-    const reachedTime = (standing: TimedStanding) =>
-        standing.reachedAt?.getTime() ?? UNKNOWN_REACHED_TIME;
-
-    return standings
-        .filter((standing) => standing.points > 0)
-        .toSorted(
-            (left, right) =>
-                right.points - left.points ||
-                reachedTime(left) - reachedTime(right) ||
-                (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-        )
-        .map(({ id, points }, index) => ({ id, points, rank: index + 1 }));
+/** The last rank that `ranges` reward, or 0 when they are empty. */
+export function lastRewardedRank(ranges: Array<RankReward>): number {
+    return Math.max(0, ...ranges.map((range) => range.to));
 }
 
 /** The reward for `rank`, or null when no range covers it. */
@@ -124,25 +127,4 @@ export function rewardRanking(
     });
 
     return { ...credited.base, reports };
-}
-
-/**
- * `others` with the frozen alliance totals of the windows in `results`: once a window is
- * finalised, alliance tiers are claimed and delivered by its frozen ranking (an alliance it left
- * out scored nothing), not by what bases have saved since.
- */
-export function withFrozenTotals(
-    others: Array<AlliancePoints>,
-    results: Array<EventResult>
-): Array<AlliancePoints> {
-    return others.map((entry) => {
-        const result = results.find((candidate) => candidate.windowId === entry.window.id);
-        if (!result) {
-            return entry;
-        }
-
-        const standing = result.alliance.find((candidate) => candidate.id === entry.allianceId);
-
-        return { ...entry, points: standing?.points ?? 0, final: true };
-    });
 }

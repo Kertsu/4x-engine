@@ -1,4 +1,4 @@
-import { MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
+import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { AppConfig } from "./app-config.js";
@@ -22,6 +22,9 @@ const MAX_LIMIT_SECONDS = 1_814_400;
 
 /** A century, far inside what a date can hold. */
 const MAX_MARGIN_HOURS = 876_000;
+
+/** As long as MAX_MARGIN_HOURS. */
+const MAX_HISTORY_DAYS = 36_500;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
@@ -130,6 +133,11 @@ export function appConfigFromEnvironment(): AppConfig {
         max: MAX_MARGIN_HOURS,
         unit: "hours",
     });
+    const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
+        min: 1,
+        max: MAX_HISTORY_DAYS,
+        unit: "days",
+    });
 
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
@@ -153,6 +161,7 @@ export function appConfigFromEnvironment(): AppConfig {
         pruneIntervalMs:
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
+        eventHistoryMs: eventHistoryDays === undefined ? undefined : eventHistoryDays * MS_PER_DAY,
     };
 }
 

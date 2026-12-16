@@ -47,7 +47,7 @@ const sources: SettleSources = {
     memberships: async () => [],
     eventSchedules: async () => [],
     alliancePoints: async () => [],
-    eventResults: async () => [],
+    savedWindows: async () => [],
 };
 
 // 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.

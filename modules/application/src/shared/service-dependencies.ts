@@ -15,5 +15,7 @@ export type ServiceDependencies = {
     clock: Clock;
     unitOfWork: UnitOfWork;
     authenticator: Authenticator;
+    /** How long leaderboards can be read after their window could be finalised; default 30 days. */
+    eventHistoryMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
 };

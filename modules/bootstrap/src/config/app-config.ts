@@ -23,8 +23,10 @@ export type AppConfig = {
     receiptsFake?: boolean;
     /** Enables Google Play verification and void polling for this Android package. */
     googlePlay?: GooglePlayConfig;
-    /** If set, the server prunes arrival rows itself this often. */
+    /** If set, the server runs maintenance itself this often. */
     pruneIntervalMs?: number;
     /** Kept this long past the point they are unneeded; default 24 h. */
     pruneMarginMs?: number;
+    /** How long leaderboards can be read after their window could be finalised; default 30 days. */
+    eventHistoryMs?: number;
 };

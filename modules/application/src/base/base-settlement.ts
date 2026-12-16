@@ -21,9 +21,8 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
         scouts: repositories.scouts,
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
         eventSchedules: () => repositories.events.schedules(),
-        alliancePoints: (allianceIds, endedAfter, exceptBaseId) =>
-            repositories.events.alliancePoints(allianceIds, endedAfter, exceptBaseId),
-        eventResults: (windowIds) => repositories.events.results(windowIds),
+        savedWindows: (ids) => repositories.events.savedWindows(ids),
+        alliancePoints: (query) => repositories.events.alliancePoints(query),
     };
 }
 

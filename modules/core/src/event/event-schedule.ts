@@ -39,6 +39,13 @@ export type EventSchedule = {
     choices: Array<SlotChoice>;
 };
 
+/**
+ * Windows as they were saved, by id. A scheduled window is computed from the pack, and a new pack
+ * can change its template's length. So its times are fixed once a base has saved points in it, and
+ * those of any window, with its claim period, once it is finalised. These go before computed ones.
+ */
+export type SavedWindows = ReadonlyMap<string, EventWindow>;
+
 /** What an operator asks for when creating a schedule. */
 export type ScheduleRequest = Omit<EventSchedule, "id" | "untilAt" | "createdAt" | "choices"> & {
     untilAt?: Date;
@@ -220,19 +227,36 @@ export function findScheduledWindow(
 }
 
 /**
- * Adds to the base the schedules' windows that can take its facts up to `now` (ending after its
- * last settle, started by `now`) and that it doesn't already have, with no points yet.
+ * The schedules' windows that can take the base's facts up to `now` (ending after its last settle,
+ * started by `now`) and that it doesn't already have.
  */
-export function withScheduledWindows(
+export function missingScheduledWindows(
     pack: ContentPack,
     base: Base,
     schedules: Array<EventSchedule>,
     now: Date
-): Base {
+): Array<EventWindow> {
     const known = new Set(base.events.map((progress) => progress.window.id));
-    const added = schedules
+
+    return schedules
         .flatMap((schedule) => scheduledWindows(pack, schedule, base.resourcesAt, now))
-        .filter((window) => !known.has(window.id))
+        .filter((window) => !known.has(window.id));
+}
+
+/**
+ * Adds missingScheduledWindows to the base, with no points yet. One that `savedWindows` has goes by
+ * its times there, and is left out when it ended by the base's last settle: a pack that makes its
+ * template longer doesn't open it again.
+ */
+export function withScheduledWindows(
+    pack: ContentPack,
+    base: Base,
+    { schedules, savedWindows }: { schedules: Array<EventSchedule>; savedWindows: SavedWindows },
+    now: Date
+): Base {
+    const added = missingScheduledWindows(pack, base, schedules, now)
+        .map((window) => savedWindows.get(window.id) ?? window)
+        .filter((window) => window.endsAt > base.resourcesAt)
         .map(emptyProgress);
 
     return added.length > 0 ? { ...base, events: [...base.events, ...added] } : base;

@@ -6,9 +6,10 @@ import {
     claimEventTier,
     emptyProgress,
     finalizesAt,
+    historyEndsAt,
     isFinalizable,
+    lastRewardedRank,
     rankRewardOf,
-    rankStandings,
     rewardRanking,
     eventState,
     eventStatus,
@@ -18,6 +19,7 @@ import {
     recordFact,
     scoreFact,
     settle,
+    settleWith,
     startGather,
     startAttack,
     startMarch,
@@ -27,7 +29,7 @@ import {
     type EventWindow,
     type Fact,
     type NodeArrival,
-    withFrozenTotals,
+    type SettleSources,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -480,20 +482,8 @@ describe("alliance scope", () => {
     });
 
     it("claims and delivers by the frozen totals once the window is finalised", () => {
-        const result = {
-            windowId: "w",
-            finalizedAt: at(3600),
-            personal: [],
-            alliance: [{ id: "x", points: 45, rank: 1 }],
-            group: [],
-        };
-        const frozen = withFrozenTotals([...others(20), ...others(20, "y")], [result]);
-        // An alliance the ranking left out scored nothing.
-        expect(frozen.map((entry) => [entry.allianceId, entry.points, entry.final])).toEqual([
-            ["x", 45, true],
-            ["y", 0, true],
-        ]);
-        expect(withFrozenTotals(others(20), [])).toEqual(others(20));
+        const frozenWindow = { ...w, claimEndsAt: at(4200) };
+        const frozen = [{ window: frozenWindow, allianceId: "x", points: 45, final: true }];
 
         // Saved, the gatherer's 40 and others' 20 would reach tier 1; frozen, 45 reaches tier 0.
         const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
@@ -509,6 +499,62 @@ describe("alliance scope", () => {
         expect(done.reports.at(-1)).toMatchObject({
             payload: { allianceId: "x", alliancePoints: 45, allianceTiers: [0] },
         });
+
+        // An alliance the ranking left out scored nothing, whatever this base saved since.
+        const unranked = withWindows(member("x"), frozenWindow);
+        expect(
+            eventStatus(pack, recordFact(pack, unranked, fact("x")), frozenWindow, at(3700))
+                .alliance
+        ).toMatchObject({ points: 0 });
+    });
+
+    it("delivers the frozen total of a window finalised while the base is being settled", async () => {
+        const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
+        const frozenWindow = { ...w, claimEndsAt: at(4200) };
+        // Another server finalises the window right after the first of the two reads.
+        let reads = 0;
+        const isFinal = () => ++reads > 1;
+        const sources: SettleSources = {
+            base: async () => null,
+            spawnArrivals: async () => [],
+            transferArrivals: async () => [],
+            scouts: { arrivals: async () => [], result: async () => null },
+            rallies: async () => [],
+            nodeArrivals: async () => [],
+            attackResult: async () => null,
+            memberships: async () => [],
+            eventSchedules: async () => [],
+            savedWindows: async () => (isFinal() ? [frozenWindow] : []),
+            alliancePoints: async () =>
+                isFinal()
+                    ? [{ window: frozenWindow, allianceId: "x", points: 60, final: true }]
+                    : others(20),
+        };
+
+        const done = await settleWith(pack, sources, c, at(4200));
+        expect(done.reports.at(-1)).toMatchObject({
+            payload: { allianceId: "x", alliancePoints: 60, allianceTiers: [0, 1] },
+        });
+    });
+
+    it("keeps a finalised window's claim period when a new pack changes it", () => {
+        const points = [{ ...others(70)[0], final: true }];
+        const longer = {
+            ...pack,
+            events: pack.events.map((event) => ({ ...event, claimSeconds: 9000 })),
+        };
+        const frozenWindow = { ...w, claimEndsAt: at(4200) };
+        const frozen = points.map((entry) => ({ ...entry, window: frozenWindow }));
+
+        // Delivered under the old pack, then settled under the new one while its claims would run.
+        const done = settle(pack, member("x"), at(4200), { alliancePoints: frozen });
+        const later = settle(longer, { ...done, events: [] }, at(14_000), {
+            alliancePoints: frozen,
+        });
+        expect(later.reports).toEqual(done.reports);
+        expect(() => claimEventTier(longer, done, frozenWindow, 0, at(5000))).toThrow(
+            "EVENT_CLOSED"
+        );
     });
 });
 
@@ -539,32 +585,10 @@ describe("rankings", () => {
         expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
     });
 
-    it("ranks by points, ties to the earlier time reached, leaving out standings without points", () => {
-        expect(
-            rankStandings([
-                { id: "c", points: 5, reachedAt: at(10) },
-                { id: "b", points: 9, reachedAt: at(30) },
-                { id: "a", points: 5, reachedAt: at(20) },
-                { id: "e", points: 5, reachedAt: null },
-                { id: "d", points: 0, reachedAt: null },
-            ])
-        ).toEqual([
-            { id: "b", points: 9, rank: 1 },
-            { id: "c", points: 5, rank: 2 },
-            { id: "a", points: 5, rank: 3 },
-            { id: "e", points: 5, rank: 4 },
-        ]);
-    });
-
-    it("breaks ties of the same time, or none, by the lower id", () => {
-        expect(
-            rankStandings([
-                { id: "c", points: 5, reachedAt: at(10) },
-                { id: "a", points: 5, reachedAt: at(10) },
-                { id: "e", points: 5, reachedAt: null },
-                { id: "b", points: 5, reachedAt: null },
-            ]).map((standing) => standing.id)
-        ).toEqual(["a", "c", "b", "e"]);
+    it("ends the history that long after the window can be finalised", () => {
+        expect(historyEndsAt(pack, w, 10_000)).toEqual(at(3670));
+        // Without its template, the window can't be finalised.
+        expect(historyEndsAt(pack, { ...w, templateId: "gone" }, 10_000)).toEqual(at(3610));
     });
 
     it("finds the reward for a rank among the ranges", () => {
@@ -572,6 +596,8 @@ describe("rankings", () => {
         expect(rankRewardOf(ranges, 1)).toEqual(ranges[0].reward);
         expect(rankRewardOf(ranges, 3)).toEqual(ranges[1].reward);
         expect(rankRewardOf(ranges, 4)).toBeNull();
+        expect(lastRewardedRank(ranges)).toBe(3);
+        expect(lastRewardedRank([])).toBe(0);
     });
 
     it("credits personal and alliance rank rewards with one report", () => {
