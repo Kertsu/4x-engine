@@ -6,7 +6,7 @@
         "test": "tsc -b && pnpm -r test",
         "lint": "oxlint --type-aware --deny-warnings",
         "fmt": "oxfmt",
-        "check": "oxfmt --check && oxlint --type-aware --deny-warnings && tsc -b"
+        "check": "oxfmt --check && tsc -b && pnpm lint"
     },
     "devDependencies": {
         "@types/node": "^24.19.4",
