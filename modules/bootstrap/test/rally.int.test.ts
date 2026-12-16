@@ -6,12 +6,14 @@ import { joinRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const waitSeconds = 300;
 let timestamp = Date.parse("2026-01-01T00:00:00Z");

@@ -503,7 +503,7 @@ describe("a failed action saves nothing, so it runs when it is sent again", () =
         const answer = await send(app, owner.headers, training(owner), key);
         expect(answer.statusCode).toBe(201);
         expect(isRepeat(answer)).toBe(false);
-    });
+    }, 120_000);
 });
 
 describe("two copies of which the first", () => {

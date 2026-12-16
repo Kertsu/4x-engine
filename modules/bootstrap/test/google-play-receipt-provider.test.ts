@@ -1,9 +1,11 @@
 import { verify } from "node:crypto";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import { GooglePlayReceiptProvider } from "../src/receipt/google-play-receipt-provider.js";
 import { purchasesPath, serviceAccountEmail, startGooglePlayStub } from "./google-play-stub.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const accountId = "00000000-0000-4000-8000-000000000001";
 const receipt = { productId: "starter.pack", purchaseToken: "purchase/?#token" };

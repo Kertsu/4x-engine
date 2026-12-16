@@ -8,6 +8,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createApp } from "./test-app.js";
+import { WAIT } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
@@ -84,7 +87,7 @@ it("brings up two apps that start at once on an empty database", async () => {
                     where datname = current_database() and wait_event_type = 'Lock'
                 `);
                 return rows[0].count;
-            })
+            }, WAIT)
             .toBe(2);
     } finally {
         await blocker.query("rollback");

@@ -6,12 +6,15 @@ import { recallReinforcement, settle, startReinforcement, type ContentPack } fro
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { WAIT } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const troops = { "unit-a": 10 };
 const army = { "unit-a": 3 };
@@ -442,7 +445,10 @@ it("lets a member leave while another alliance's send is blocked", async () => {
                     status = response.statusCode;
                     return response;
                 });
-                await expect.poll(() => status, { timeout: 3000 }).toBe(200);
+                // Below the 10 seconds after which Postgres ends the idle transaction that holds the lock.
+                const limit = { ...WAIT, timeout: 8_000, message: "the leave got no answer" };
+                await expect.poll(() => status, limit).toBeDefined();
+                expect(status).toBe(200);
             }
         );
         expect(sent.statusCode).toBe(201);

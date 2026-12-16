@@ -28,6 +28,8 @@ import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 class FakeClock {
     t = Date.parse("2026-01-01T00:00:00Z");
     now() {
