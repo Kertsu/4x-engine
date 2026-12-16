@@ -127,8 +127,9 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
 }
 
 /**
- * Table ids are unique, and entry ids within their table; rewards name known ids; the weights of a
- * table add up to no more than a random source can roll; and no chance that players see rounds to 0.
+ * Table ids are unique, and entry ids within their table; rewards name known ids; a guarantee names
+ * entries of its table; the weights of a table add up to no more than a random source can roll; and
+ * no chance that players see rounds to 0.
  */
 function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
     const tableIds = new Set<string>();
@@ -144,6 +145,7 @@ function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue
             validateReward(entry.reward, known, [...entryPath, "reward"], report);
             requireSafeAmounts(entry.reward, [...entryPath, "reward"], report);
         });
+        validateGuarantee(table, entryIds, path, report);
 
         // The schema has reported a weight that isn't a whole number from 1 already.
         if (!table.entries.every(({ weight }) => Number.isSafeInteger(weight) && weight >= 1)) {
@@ -167,6 +169,26 @@ function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     });
 
     return tableIds;
+}
+
+/** A guarantee names entries of its own table, each once. */
+function validateGuarantee(
+    table: DropTable,
+    entryIds: Set<string>,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const named = new Set<string>();
+    table.guarantee?.entries.forEach((entryId, index) => {
+        const entryPath = [...path, "guarantee", "entries", index];
+        if (!entryIds.has(entryId)) {
+            report(entryPath, `"${table.id}" has no entry "${entryId}"`);
+        }
+        if (named.has(entryId)) {
+            report(entryPath, `"${entryId}" is named twice`);
+        }
+        named.add(entryId);
+    });
 }
 
 /** A drop item rolls on a table the pack has. */

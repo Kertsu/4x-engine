@@ -519,11 +519,28 @@ export const DropEntrySchema = z.strictObject({
     }),
 });
 
+/**
+ * The most rolls a guarantee may wait for: a base's count of rolls without one of its entries is
+ * stored as a 32-bit integer.
+ */
+export const MAX_GUARANTEE_WITHIN = 2 ** 31 - 1;
+
+/**
+ * At least one of `entries` within `within` rolls in a row. Whose rolls count together: each
+ * item's on their own (`"separate"`), or all that roll on the table (`"shared"`).
+ */
+export const DropGuaranteeSchema = z.strictObject({
+    within: z.number().int().min(2).max(MAX_GUARANTEE_WITHIN),
+    entries: z.array(id).min(1, "a guarantee names at least one entry"),
+    count: z.enum(["separate", "shared"]).default("separate"),
+});
+
 /** A named list of rewards with their chances. `showOdds: false` keeps its chances from players. */
 export const DropTableSchema = z.strictObject({
     id,
     showOdds: z.boolean().default(true),
     entries: z.array(DropEntrySchema).min(1, "a drop table needs at least one entry"),
+    guarantee: DropGuaranteeSchema.optional(),
 });
 
 const VipLevelSchema = z.strictObject({

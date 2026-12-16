@@ -69,6 +69,7 @@ export function toBaseRow(base: Base): BaseRow {
             ])
         ),
         // jsonb has no dates, so perk times are stored as ISO strings.
+        dropCounts: base.dropCounts,
         perks: base.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: perk.startedAt.toISOString(),
@@ -114,6 +115,7 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
                 { since: new Date(since), count, lastAt: new Date(lastAt) },
             ])
         ),
+        dropCounts: row.dropCounts,
         perks: row.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: new Date(perk.startedAt),

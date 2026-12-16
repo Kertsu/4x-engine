@@ -143,7 +143,7 @@ export function createServices({
         quests: new QuestService(pack, clock, unitOfWork, actions),
         worlds: new WorldService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
-        drops: new DropService(pack),
+        drops: new DropService(pack, unitOfWork),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
