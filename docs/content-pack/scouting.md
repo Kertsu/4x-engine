@@ -29,6 +29,8 @@ The garrison is the same force that would defend an attack: units in defending f
 
 The sender gets a `scout.report` with intel and effective `level`, or `scout.blocked` with a reason. The target gets `base.scouted` with the sender's base id in either case, never the intel. All reports are dated `arrivesAt`, not `returnsAt`. Only a successful scout records the `base.scouted` fact for the sender's events and quests.
 
+At level 3, `buildings` is `{ buildingId: [level, …] }` with the level of every instance, as in the [base view](../getting-started.md#api), and `research` is `{ researchId: level }`. A report shows what was saved at landing, so `buildings` in an older one can still be `{ buildingId: level }`.
+
 ## Settlement
 
 Each report's `profiles` contains the other side's [name and avatar at landing](profiles.md#public-display). A blocked scout still captures only public identity, not intel.

@@ -195,7 +195,7 @@ describe("scoring a fact", () => {
         expect(scored.events.map((e) => e.points)).toEqual([0, 25, 0]);
         const built = recordFact(
             pack,
-            { ...c, buildings: { ...c.buildings, storehouse: 1 } },
+            { ...c, buildings: { ...c.buildings, storehouse: [1] } },
             gathered(200)
         );
         expect(built.events.map((e) => e.points)).toEqual([0, 25, 1]);

@@ -235,6 +235,12 @@ it.each(["target", "sender"])(
                     targetBaseId: target.id,
                     resources: { alpha: expect.any(Number), beta: 200 },
                     level: 3,
+                    buildings: {
+                        "alpha-producer": [1],
+                        storehouse: [0],
+                        processor: [0],
+                        hospital: [0],
+                    },
                 }),
             }),
         ]);
@@ -244,6 +250,28 @@ it.each(["target", "sender"])(
         expect(savedSender?.questProgress).toMatchObject([{ questId: "visits", points: { 0: 1 } }]);
     }
 );
+
+it("delivers a result saved when a building had one level and no array", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const scout = await seedScout(sender, target);
+    now = scout.arrivesAt;
+    expect((await read(target, "/reports")).json().reports).toHaveLength(1);
+    const { rowCount } = await database.db.execute(`
+        update scouts set result = jsonb_set(result, '{intel,buildings}', '{"storehouse": 1}')
+        where id = '${scout.id}' and result #> '{intel,buildings,storehouse}' = '[0]'
+    `);
+    expect(rowCount).toBe(1);
+
+    // The first read settles the sender and files the report, the second only reads it.
+    for (let reads = 0; reads < 2; reads++) {
+        const inbox = await read(sender, "/reports");
+        expect(inbox.statusCode).toBe(200);
+        expect(inbox.json().reports).toMatchObject([
+            { id: scout.id, payload: { level: 3, buildings: { storehouse: 1 } } },
+        ]);
+    }
+});
 
 it("waits for a target write before capturing its arrival state", async () => {
     const sender = await player("scout");

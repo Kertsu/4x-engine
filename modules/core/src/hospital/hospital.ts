@@ -12,7 +12,7 @@ export type Hospital = { capacity: number; woundedPercent: number };
 export type Admission = { base: Base; admitted: Army };
 
 /** The base's hospital from its current building levels: summed capacity and wounded percent. */
-export function hospitalFor(pack: ContentPack, buildings: Record<string, number>): Hospital {
+export function hospitalFor(pack: ContentPack, buildings: Base["buildings"]): Hospital {
     let capacity = 0;
     let woundedPercent = 0;
 

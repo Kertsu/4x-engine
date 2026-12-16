@@ -73,8 +73,8 @@ const code = (fn: () => unknown) => {
 describe("hospitals", () => {
     it("sums every building's capacity and caps the percent at 100", () => {
         const pack = packWith(7, 60);
-        expect(hospitalFor(pack, { hospital: 1 })).toEqual({ capacity: 7, woundedPercent: 60 });
-        expect(hospitalFor(pack, { hospital: 0 })).toEqual({ capacity: 0, woundedPercent: 0 });
+        expect(hospitalFor(pack, { hospital: [1] })).toEqual({ capacity: 7, woundedPercent: 60 });
+        expect(hospitalFor(pack, { hospital: [0] })).toEqual({ capacity: 0, woundedPercent: 0 });
     });
 
     it("admits each owner's rally losses when they reach their own hospital", () => {

@@ -51,7 +51,7 @@ it("adds scout grants from every active source, including extras", () => {
     const base = {
         ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
         role: "lookout",
-        buildings: { tower: 1 },
+        buildings: { tower: [1] },
         research: { intel: 1 },
         perks: [{ itemId: "permit", startedAt: now, endsAt: new Date(1) }],
     };

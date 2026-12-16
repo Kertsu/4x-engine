@@ -81,7 +81,8 @@ export type BaseView = {
     role: string | null;
     resources: Record<string, ResourceView>;
     debt: Record<string, number>;
-    buildings: Record<string, number>;
+    /** Every instance's level by building id, in slot order; 0 means not built. */
+    buildings: Record<string, Array<number>>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
     buildQueue: Array<BuildJobView>;
     units: Record<string, number>;

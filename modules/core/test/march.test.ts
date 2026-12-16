@@ -161,7 +161,7 @@ describe("marches", () => {
 
         const sentBefore = marchWith(combatPack, upgrading, army);
         const landed = settle(combatPack, sentBefore, at(60));
-        expect(landed.buildings.armory).toBe(2);
+        expect(landed.buildings.armory).toEqual([2]);
         expect(foughtResult(landed.marches[0].result).winner).toBe("attacker");
 
         const sentAfter = startMarch(
@@ -228,7 +228,7 @@ describe("marches", () => {
         expect(code(() => march(one, 1, { "unit-a": 1 }, t0))).toBe("MARCH_LIMIT_REACHED");
 
         // alpha-producer level 3 grants 2 more: 1 default + 2.
-        const big = { ...c, buildings: { ...c.buildings, "alpha-producer": 3 } };
+        const big = { ...c, buildings: { ...c.buildings, "alpha-producer": [3] } };
         expect(grantsFor(pack, big).marches).toBe(3);
         const a = march(big, 1, { "unit-a": 4 }, t0);
         const b = march(a, 1, { "unit-a": 3 }, at(30));
@@ -325,7 +325,7 @@ describe("marches", () => {
             const withoutStorehouse = withUnits({ "unit-a": 6 });
             const c = {
                 ...withoutStorehouse,
-                buildings: { ...withoutStorehouse.buildings, storehouse: 1 },
+                buildings: { ...withoutStorehouse.buildings, storehouse: [1] },
             };
             expect(grantsFor(pack, c).marchSize).toBe(3);
             expect(grantsFor(capped, c).marchSize).toBe(5);

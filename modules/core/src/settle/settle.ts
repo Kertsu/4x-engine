@@ -1,5 +1,5 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
-import { getMarch, replaceMarch, type Base } from "../base/base.js";
+import { getMarch, replaceMarch, type Base, type BuildJob } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
@@ -196,7 +196,7 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
                 recorded(
                     {
                         ...current,
-                        buildings: { ...current.buildings, [build.buildingId]: build.targetLevel },
+                        buildings: withUpgrade(current.buildings, build),
                         buildQueue: current.buildQueue.filter((job) => job !== build),
                     },
                     build.endsAt,
@@ -263,6 +263,17 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     }
 
     return due;
+}
+
+/** `buildings` with slot 0, the only one that builds upgrade, at the level `build` reached. */
+function withUpgrade(
+    buildings: Base["buildings"],
+    { buildingId, targetLevel }: BuildJob
+): Base["buildings"] {
+    return {
+        ...buildings,
+        [buildingId]: (buildings[buildingId] ?? []).toSpliced(0, 1, targetLevel),
+    };
 }
 
 /** Marches that arrive, leave their node or come home by `now`. */

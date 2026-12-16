@@ -55,7 +55,7 @@ function requireFreeTrainingQueue(pack: ContentPack, base: Base, unit: UnitDef, 
 }
 
 function requireTrainingBuilding(pack: ContentPack, base: Base, unit: UnitDef, count: number) {
-    const buildingLevel = base.buildings[unit.trainedIn] ?? 0;
+    const buildingLevel = Math.max(0, ...(base.buildings[unit.trainedIn] ?? []));
     if (buildingLevel < 1) {
         throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${unit.trainedIn}`);
     }

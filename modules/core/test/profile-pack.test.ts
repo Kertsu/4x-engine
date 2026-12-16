@@ -50,7 +50,7 @@ it("enables renaming from any active grant without stacking", () => {
     const base = foundBase(pack, { id: "base", accountId: "account" }, now);
 
     for (const source of [
-        { buildings: { tower: 1 } },
+        { buildings: { tower: [1] } },
         { research: { letters: 1 } },
         { role: "writer" },
         { perks: [{ itemId: "permit", startedAt: now, endsAt: new Date(1) }] },

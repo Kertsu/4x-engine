@@ -69,7 +69,11 @@ export type Base = {
     resources: Amounts;
     debt: Amounts;
     resourcesAt: Date;
-    buildings: Record<string, number>;
+    /**
+     * The level of each instance of a building by building id, in slot order: 0 means not built.
+     * A building the pack gained since the base was saved has no entry.
+     */
+    buildings: Record<string, Array<number>>;
     /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
     buildQueue: Array<BuildJob>;
     units: Record<string, number>;
@@ -141,7 +145,7 @@ export function foundBase(
         debt: {},
         resourcesAt: now,
         buildings: Object.fromEntries(
-            pack.buildings.map((building) => [building.id, building.startingLevel])
+            pack.buildings.map((building) => [building.id, [building.startingLevel]])
         ),
         buildQueue: [],
         units: {},

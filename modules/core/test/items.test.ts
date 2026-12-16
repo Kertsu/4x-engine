@@ -52,7 +52,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 const ready = (extra: Partial<Base> = {}): Base => ({
     ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
     resources: { alpha: 1000, beta: 1000 },
-    buildings: { "alpha-producer": 1, processor: 0, storehouse: 1 },
+    buildings: { "alpha-producer": [1], processor: [0], storehouse: [1] },
     ...extra,
 });
 
@@ -133,7 +133,7 @@ describe("speed-ups", () => {
         expect(sped.items["speedup-1m"]).toBe(1);
         // 60 s sooner than 60 s is now, so it is done at once.
         expect(sped.buildQueue).toEqual([]);
-        expect(sped.buildings["alpha-producer"]).toBe(2);
+        expect(sped.buildings["alpha-producer"]).toEqual([2]);
 
         // 5 × 30 s of training ends at 150 s; 60 s sooner is 90 s, picked up lazily.
         const long = startTraining(pack, c, "unit-a", 5, t0);
@@ -168,7 +168,7 @@ describe("speed-ups", () => {
         });
         expect(sped.buildQueue).toEqual([]);
         expect(sped.resourcesAt).toEqual(at(30));
-        expect(sped.buildings["alpha-producer"]).toBe(2);
+        expect(sped.buildings["alpha-producer"]).toEqual([2]);
     });
     it("needs a running job in its queue", () => {
         const c = building();
@@ -230,8 +230,8 @@ describe("perks", () => {
         expect(after.buildQueue).toHaveLength(2);
         expect(code(() => startUpgrade(slow, after, "storehouse", h(1.5)))).toBe("QUEUE_BUSY");
         expect(settle(slow, after, h(2)).buildings).toMatchObject({
-            "alpha-producer": 2,
-            processor: 1,
+            "alpha-producer": [2],
+            processor: [1],
         });
     });
 

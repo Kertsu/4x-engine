@@ -14,7 +14,7 @@ export function targetOf(requirement: LevelRequirement): {
 
 /**
  * Throws `PREREQUISITE_NOT_MET` unless the base meets every entry in `requirements` with its
- * settled building and research levels.
+ * settled building and research levels. Any one instance of a building can meet an entry.
  */
 export function requireLevels(
     base: Pick<Base, "buildings" | "research">,
@@ -40,9 +40,9 @@ function isMet(base: Pick<Base, "buildings" | "research">, requirement: Requirem
     }
 
     const { kind, id } = targetOf(requirement);
-    const levels = kind === "building" ? base.buildings : base.research;
+    const levels = kind === "building" ? (base.buildings[id] ?? []) : [base.research[id] ?? 0];
 
-    return (levels[id] ?? 0) >= requirement.level;
+    return levels.some((level) => level >= requirement.level);
 }
 
 function describe(requirement: Requirement): string {

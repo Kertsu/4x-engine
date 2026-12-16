@@ -15,19 +15,23 @@ export type Economy = { ratePerSecond: Amounts; caps: Amounts };
 
 export type ResourceCredit = { base: Base; added: Amounts; debtPaid: Amounts };
 
-/** The current level of every built building. */
+/**
+ * The current level of every built instance, in pack order and then slot order. Whatever is summed
+ * over these counts each instance.
+ */
 export function currentBuildingLevels(
     pack: ContentPack,
-    buildings: Record<string, number>
+    buildings: Base["buildings"]
 ): Array<BuildingLevel> {
-    return pack.buildings.flatMap((building) => {
-        const level = buildings[building.id] ?? 0;
-        return level === 0 ? [] : [building.levels[level - 1]];
-    });
+    return pack.buildings.flatMap((building) =>
+        (buildings[building.id] ?? [])
+            .filter((level) => level > 0)
+            .map((level) => building.levels[level - 1])
+    );
 }
 
 /** Storage caps implied by the current building levels. */
-export function capsFor(pack: ContentPack, buildings: Record<string, number>): Amounts {
+export function capsFor(pack: ContentPack, buildings: Base["buildings"]): Amounts {
     const caps: Amounts = Object.fromEntries(
         pack.resources.map((resource) => [
             resource.id,
@@ -45,7 +49,7 @@ export function capsFor(pack: ContentPack, buildings: Record<string, number>): A
 }
 
 /** Amounts an attacker can't take, from the current building levels. */
-export function protectedFor(pack: ContentPack, buildings: Record<string, number>): Amounts {
+export function protectedFor(pack: ContentPack, buildings: Base["buildings"]): Amounts {
     const protectedAmounts: Amounts = {};
 
     for (const level of currentBuildingLevels(pack, buildings)) {
@@ -64,11 +68,11 @@ export function protectedFor(pack: ContentPack, buildings: Record<string, number
  * keep falling, or when every resource it produces is at its cap and would keep rising. A stopped
  * processor neither consumes nor produces, so a full store never wastes inputs. Stopping one
  * building only raises the net rate of its inputs, so the loop deactivates at most once per
- * building.
+ * building. Each instance of a building runs and stops on its own.
  */
 export function economy(
     pack: ContentPack,
-    buildings: Record<string, number>,
+    buildings: Base["buildings"],
     resources: Amounts,
     debt: Amounts = {}
 ): Economy {

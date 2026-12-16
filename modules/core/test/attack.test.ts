@@ -207,9 +207,9 @@ describe("base rally settlement", () => {
     it("returns distinct losses and admits wounds only at the base that owns them", async () => {
         rallyOnBase(4, 2, 5);
         const leader = get("leader");
-        save({ ...leader, buildings: { ...leader.buildings, hospital: 1 } });
+        save({ ...leader, buildings: { ...leader.buildings, hospital: [1] } });
         const defender = get("target");
-        save({ ...defender, buildings: { ...defender.buildings, hospital: 1 } });
+        save({ ...defender, buildings: { ...defender.buildings, hospital: [1] } });
 
         expect((await read("leader", 179)).wounded).toEqual({});
         const leaderHome = await read("leader", 180);
@@ -338,7 +338,7 @@ describe("attacking a base", () => {
         // A storehouse protects 200 alpha.
         world.set("b", {
             ...base("b", 6),
-            buildings: { ...get("b").buildings, storehouse: 1 },
+            buildings: { ...get("b").buildings, storehouse: [1] },
             resources: { alpha: 300, beta: 50 },
         });
         await attack("a", "b", { "unit-a": 20 }, 0);

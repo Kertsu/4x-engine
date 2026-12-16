@@ -507,11 +507,11 @@ it("replays a joiner's building modifiers from join, not launch", async () => {
     advance(1);
     const joined = await requestRally(joiner, `/${rallyId}/join`, { army });
     expect(joined.statusCode).toBe(201);
-    expect(joined.json().buildings.armory).toBe(1);
+    expect(joined.json().buildings.armory).toEqual([1]);
 
     expect((await upgrade()).statusCode).toBe(201);
     timestamp = Date.parse(launchAt) - 1000;
-    expect((await getBase(joiner)).buildings.armory).toBe(2);
+    expect((await getBase(joiner)).buildings.armory).toEqual([2]);
 
     timestamp = Date.parse(arrivesAt);
     expect((await getBase(joiner)).marches[0].result).toMatchObject({
