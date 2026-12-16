@@ -10,6 +10,30 @@ export const amounts = z.record(id, z.number().nonnegative());
 const itemCost = z.record(id, z.number().int().positive()).default({});
 const buildHelpBonusSeconds = z.number().int().positive().optional();
 
+/**
+ * Checks an object with `key` against `withKey` and anything else against `withoutKey`. A union
+ * would report a problem deep inside either one only as "invalid input" at the whole value.
+ */
+function eitherByKey<WithKey extends z.ZodType, WithoutKey extends z.ZodType>(
+    key: string,
+    withKey: WithKey,
+    withoutKey: WithoutKey
+) {
+    return z.unknown().transform((value, ctx): z.infer<WithKey> | z.infer<WithoutKey> => {
+        const hasKey = typeof value === "object" && value !== null && key in value;
+        const result = (hasKey ? withKey : withoutKey).safeParse(value);
+
+        if (!result.success) {
+            for (const { path, message } of result.error.issues) {
+                ctx.addIssue({ code: "custom", path: [...path], message });
+            }
+            return z.NEVER;
+        }
+
+        return result.data;
+    });
+}
+
 const resourceFields = {
     id,
     starting: z.number().nonnegative().default(0),
@@ -29,10 +53,6 @@ export const ResourceDefSchema = z.discriminatedUnion("premium", [
             .optional(),
     }),
 ]);
-
-const requires = z
-    .array(z.object({ buildingId: id, level: z.number().int().positive() }))
-    .default([]);
 
 /**
  * Capacities the engine understands, granted by the base settings and by building levels and
@@ -113,12 +133,24 @@ export const CombatModifierSchema = z.strictObject({
     when: z.enum(["always", "attacking", "defending", "rallying", "garrisoning"]).optional(),
 });
 
-const RequirementSchema = z.union([
-    z.strictObject({ buildingId: id, level: z.number().int().positive() }),
-    z.strictObject({ researchId: id, level: z.number().int().positive() }),
-]);
+export const LevelRequirementSchema = z.union(
+    [
+        z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+        z.strictObject({ researchId: id, level: z.number().int().positive() }),
+    ],
+    { error: "expected { buildingId, level } or { researchId, level }" }
+);
 
-const levelRequirements = z.array(RequirementSchema).default([]);
+const AnyOfRequirementSchema = z.strictObject({ anyOf: z.array(LevelRequirementSchema).min(2) });
+
+/** One entry of any list of requirements: a level, or alternatives of which one is enough. */
+export const RequirementSchema = eitherByKey(
+    "anyOf",
+    AnyOfRequirementSchema,
+    LevelRequirementSchema
+);
+
+const requires = z.array(RequirementSchema).default([]);
 
 /** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
 export const ResearchLevelSchema = z.object({
@@ -126,7 +158,7 @@ export const ResearchLevelSchema = z.object({
     itemCost,
     researchSeconds: z.number().int().nonnegative(),
     storage: z.never({ error: "research cannot grant resource storage" }).optional(),
-    requires: levelRequirements,
+    requires,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the base's marches while this is the current level. */
@@ -149,7 +181,7 @@ export const BuildingLevelSchema = z.object({
     productionPerHour: amounts.default({}),
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
     consumptionPerHour: amounts.default({}),
-    /** Settled building levels the base must have before this level can be started. */
+    /** Settled levels the base must have before this level can be started. */
     requires,
     storage: amounts.default({}),
     /** Amounts an attacking base can't take while this is the building's current level. */
@@ -300,7 +332,7 @@ export const UnitDefSchema = z.object({
     trainSeconds: z.number().int().positive(),
     /** Building that must be at level 1 or higher to train this unit. */
     trainedIn: id,
-    /** Settled building levels the base must have before training can start. */
+    /** Settled levels the base must have before training can start. */
     requires,
     /** Opaque combat class id, used by the pack's `classDamage` table and by modifiers. */
     class: id.optional(),
@@ -520,7 +552,7 @@ export const DEFAULT_MAP = {
  * (ISO times, the end exclusive) bound when it can be bought.
  */
 export const PurchaseRequirementsSchema = z.strictObject({
-    levels: levelRequirements,
+    levels: requires,
     vipLevel: z.number().int().nonnegative().optional(),
 });
 
@@ -631,7 +663,7 @@ export const EventTemplateSchema = z.strictObject({
      */
     settleSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a base needs, when a fact happens, for it to score. */
-    requires: levelRequirements,
+    requires,
     /** Each scope's coefficient for every rule that doesn't set its own. */
     scopes: EventScopesSchema.default({}),
     rules: z.array(EventRuleSchema).min(1),
@@ -669,15 +701,16 @@ const QuestResetSchema = z.strictObject({
 
 const stepReward = { reward: RewardSchema, activity: z.number().int().nonnegative().default(0) };
 
-const QuestStepSchema = z.union([
-    z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() }),
+const QuestStepSchema = eitherByKey(
+    "reach",
     z.strictObject({ ...stepReward, reach: z.array(RequirementSchema).min(1) }),
-]);
+    z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() })
+);
 
 const QuestDefSchema = z.strictObject({
     id,
     reset: z.enum(["daily", "weekly", "none"]),
-    requires: levelRequirements,
+    requires,
     after: id.optional(),
     steps: z.array(QuestStepSchema).min(1),
 });

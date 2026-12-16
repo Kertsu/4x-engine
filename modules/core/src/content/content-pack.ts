@@ -29,7 +29,9 @@ import {
     MapDefSchema,
     ProductSchema,
     ProfileSchema,
+    type LevelRequirementSchema,
     type PurchaseRequirementsSchema,
+    type RequirementSchema,
     QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
@@ -119,6 +121,8 @@ export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type Product = z.infer<typeof ProductSchema>;
+export type LevelRequirement = z.infer<typeof LevelRequirementSchema>;
+export type Requirement = z.infer<typeof RequirementSchema>;
 export type PurchaseRequirements = z.infer<typeof PurchaseRequirementsSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 

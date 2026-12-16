@@ -26,7 +26,7 @@ A pack's optional `store.json` lists the offers a base can buy. Purchases are de
 - `price`: how much of `currency` one purchase costs, a positive integer.
 - `reward`: `{ resources?, items? }`, the same shape as event tier rewards.
 - `limit` (optional): how many times one base may buy the offer. Without it there is no limit.
-- `requires` (optional): all prerequisites the base must meet. `levels` uses quest-style entries (`{ "buildingId": "storehouse", "level": 1 }` or `{ "researchId": "research-a", "level": 1 }`). `vipLevel` is the minimum VIP level and must exist in `vip.json` if set. A one-time VIP offer uses `"requires": { "vipLevel": 1 }` with `"limit": 1`.
+- `requires` (optional): all prerequisites the base must meet. `levels` lists [requirements](README.md#requirements), such as `{ "buildingId": "storehouse", "level": 1 }`. `vipLevel` is the minimum VIP level and must exist in `vip.json` if set. A one-time VIP offer uses `"requires": { "vipLevel": 1 }` with `"limit": 1`.
 - `availableFrom` / `availableUntil` (optional): ISO times bounding when the offer can be bought; the end is exclusive.
 
 Boot fails for a duplicate offer id, a currency that is no resource or item (or is both), unknown reward or prerequisite ids, an invalid VIP level, a price or limit that isn't a positive integer, or an availability that ends before it starts.

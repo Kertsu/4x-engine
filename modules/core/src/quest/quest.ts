@@ -1,7 +1,13 @@
 import type { Base } from "../base/base.js";
-import { unmetRequirements, type Requirement } from "../base/requirements.js";
+import { unmetRequirements } from "../base/requirements.js";
 import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../base/reward.js";
-import type { ContentPack, QuestDef, QuestPack, QuestStep } from "../content/content-pack.js";
+import type {
+    ContentPack,
+    QuestDef,
+    QuestPack,
+    QuestStep,
+    Requirement,
+} from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
 
