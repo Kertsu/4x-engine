@@ -8,13 +8,13 @@ import type {
     ProfileUnlocks,
     EventContribution,
     EventClaim,
+    EventScope,
     MarchResult,
     PackVersion,
     QuestContribution,
     QuestProgress,
     RallyDeployment,
     RallyTarget,
-    RankedStanding,
     Receipt,
     ReinforcementDefence,
     ScheduleSlot,
@@ -722,6 +722,8 @@ export const eventProgress = pgTable(
         index("event_progress_undelivered_idx")
             .on(t.baseId)
             .where(sql`${t.delivered} = false`),
+        // Finds a window's rows, and the latest end among them.
+        index("event_progress_window_idx").on(t.windowId, t.windowEndsAt),
     ]
 );
 
@@ -777,7 +779,8 @@ export const questProgress = pgTable(
 /**
  * What a base's facts gave an alliance in a window, counted at settle. An alliance's points are
  * the sum over bases. The base's `event_progress` row for the window always exists alongside,
- * and holds a scheduled window's template and times.
+ * and holds a scheduled window's template and times. `windowEndsAt` is the window's end, so a
+ * settle finds an alliance's recent windows by index.
  */
 export const eventAlliancePoints = pgTable(
     "event_alliance_points",
@@ -787,12 +790,14 @@ export const eventAlliancePoints = pgTable(
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
+        windowEndsAt: timestamp("window_ends_at", { withTimezone: true, mode: "date" }).notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.baseId, t.windowId, t.allianceId] }),
-        index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowId),
+        index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowEndsAt),
+        index("event_alliance_points_window_idx").on(t.windowId, t.allianceId),
     ]
 );
 
@@ -848,16 +853,45 @@ export const seasons = pgTable("seasons", {
 });
 
 /**
- * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
- * one finalisation save it, and that one pays the rank rewards in the same transaction.
+ * A finalised window: the primary key lets exactly one finalisation save it, and that one freezes
+ * the rankings and pays the rank rewards in the same transaction.
+ *
+ * It keeps the window as it was then, also one from `event_windows`, and when claiming ends.
  */
 export const eventResults = pgTable("event_results", {
     windowId: text("window_id").primaryKey(),
+    templateId: text("template_id").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
     finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
-    personal: jsonb("personal").$type<Array<RankedStanding>>().notNull(),
-    alliance: jsonb("alliance").$type<Array<RankedStanding>>().notNull(),
-    group: jsonb("group").$type<Array<RankedStanding>>().notNull().default([]),
 });
+
+/**
+ * A finalised window's frozen rankings: one row per base, alliance or group with points.
+ * `claimEndsAt` (the window's) lets a settle find by index the alliance totals it can still pay.
+ */
+export const eventRankings = pgTable(
+    "event_rankings",
+    {
+        windowId: text("window_id").notNull(),
+        scope: text("scope").$type<EventScope>().notNull(),
+        rank: integer("rank").notNull(),
+        /** A base, alliance or group id. */
+        id: text("id").notNull(),
+        points: bigint("points", { mode: "number" }).notNull(),
+        reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
+        claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.windowId, t.scope, t.rank] }),
+        uniqueIndex("event_rankings_id_key").on(t.windowId, t.scope, t.id),
+        index("event_rankings_alliance_idx")
+            .on(t.id, t.claimEndsAt)
+            .where(sql`${t.scope} = 'alliance'`),
+    ]
+);
 
 /**
  * Every content pack this database has run. `firstBootedAt` orders them: no two are the same, and

@@ -7,7 +7,6 @@ import {
     chooseSlotTemplate,
     createSchedule,
     findScheduledWindow,
-    frozenAlliancePoints,
     scheduledWindows,
     scheduleIdOf,
     stopSchedule,
@@ -18,10 +17,9 @@ import {
     EventErrors,
     hasRankRewards,
     isFinalizable,
+    lastRewardedRank,
     rankRewardOf,
-    rankStandings,
     rewardRanking,
-    type EventResult,
     type RankedStanding,
     maxClaimSeconds,
     requireUpcoming,
@@ -42,7 +40,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
-import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import {
     toBaseEventView,
     toEventScheduleView,
@@ -63,8 +61,8 @@ const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
 export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
 
 /**
- * A window's leaderboard in one scope: ranked base (or alliance) ids and points. Provisional
- * (`final: false`) until the window is finalised.
+ * A window's leaderboard in one scope: ranked base, alliance or group ids and points.
+ * Provisional (`final: false`) until the window is finalised.
  */
 export type LeaderboardView = {
     eventId: string;
@@ -115,9 +113,11 @@ export class EventService {
             const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const now = this.clock.now();
             const settled = await settleBase(this.pack, repositories, base, now);
+            // Before the alliance's points: a window finalised in between then still has them.
+            const windows = await this.openWindows(repositories, now);
             const others = await this.othersInAlliance(repositories, settled, now);
 
-            return (await this.openWindows(repositories, now)).map((window) =>
+            return windows.map((window) =>
                 toBaseEventView(eventStatus(this.pack, settled, window, now, others))
             );
         });
@@ -158,37 +158,29 @@ export class EventService {
 
     /**
      * The window's leaderboard in `scope`. Once the window can be finalised (`settleSeconds` after
-     * it ends), finalises it if nothing has yet and returns the frozen result; before that, the
+     * it ends), finalises it if nothing has yet and returns the frozen ranking; before that, the
      * live ranking of what bases have saved. Throws `UNKNOWN_EVENT` for an unknown window.
      */
     async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
         const window = await this.unitOfWork.run((repositories) =>
             this.getWindow(repositories, eventId)
         );
-
         if (isFinalizable(this.pack, window, this.clock.now())) {
-            const { result } = await this.finalizeWindow(window);
+            await this.finalizeWindow(window);
+        }
+
+        return this.unitOfWork.run(async ({ events }) => {
+            const result = await events.findResult(eventId);
+            const final = result !== null;
 
             return {
                 eventId,
                 scope,
-                final: true,
-                finalizedAt: result.finalizedAt.toISOString(),
-                entries: result[scope],
+                final,
+                finalizedAt: result?.finalizedAt.toISOString() ?? null,
+                entries: await events.ranking({ windowId: eventId, scope, final }),
             };
-        }
-
-        const standings = await this.unitOfWork.run((repositories) =>
-            repositories.events.standings(window.id)
-        );
-
-        return {
-            eventId,
-            scope,
-            final: false,
-            finalizedAt: null,
-            entries: rankStandings(standings[scope]),
-        };
+        });
     }
 
     /**
@@ -202,13 +194,7 @@ export class EventService {
         const now = this.clock.now();
         const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
         const due = await this.unitOfWork.runLong(async (repositories) => {
-            const scheduled = (await repositories.events.schedules()).flatMap((schedule) =>
-                scheduledWindows(this.pack, schedule, since, now)
-            );
-            const windows = [
-                ...(await repositories.events.windowsEndingAfter(since)),
-                ...scheduled,
-            ].filter(
+            const windows = (await this.windowsBetween(repositories, since, now)).filter(
                 (window) =>
                     isFinalizable(this.pack, window, now) &&
                     hasRankRewards(templateOf(this.pack, window)!)
@@ -222,7 +208,7 @@ export class EventService {
 
         let finalizedCount = 0;
         for (const window of due) {
-            finalizedCount += (await this.finalizeWindow(window, signal)).finalized ? 1 : 0;
+            finalizedCount += (await this.finalizeWindow(window, signal)) ? 1 : 0;
         }
 
         return finalizedCount;
@@ -230,20 +216,17 @@ export class EventService {
 
     /**
      * Finalises a window once: settles every base whose work may still score in it, freezes
-     * every ranking and pays the rank rewards. Of several concurrent calls (on any server), only
-     * the one that saves the result pays; the rest return it. Runs under the longer transaction
-     * limit, also when a leaderboard read starts it.
+     * every ranking and pays the rank rewards. Returns whether this call did: of several
+     * concurrent calls (on any server), only the one that saves the result pays. Runs under the
+     * longer transaction limit, also when a leaderboard read starts it.
      */
-    private async finalizeWindow(
-        window: EventWindow,
-        signal?: AbortSignal
-    ): Promise<{ result: EventResult; finalized: boolean }> {
+    private async finalizeWindow(window: EventWindow, signal?: AbortSignal): Promise<boolean> {
         signal?.throwIfAborted();
         const existing = await this.unitOfWork.run((repositories) =>
             repositories.events.findResult(window.id)
         );
         if (existing) {
-            return { result: existing, finalized: false };
+            return false;
         }
 
         await this.settleUnsettled(window.endsAt, signal);
@@ -251,24 +234,15 @@ export class EventService {
 
         return this.unitOfWork.runLong(async (repositories) => {
             const now = this.clock.now();
-            const standings = await repositories.events.standings(window.id);
-            const result: EventResult = {
-                windowId: window.id,
-                finalizedAt: now,
-                personal: rankStandings(standings.personal),
-                alliance: rankStandings(standings.alliance),
-                group: rankStandings(standings.group),
-            };
-            if (!(await repositories.events.insertResult(result))) {
-                return {
-                    result: (await repositories.events.findResult(window.id))!,
-                    finalized: false,
-                };
+            const finalized = await repositories.events.finalize(
+                { ...window, claimEndsAt: claimEndsAt(templateOf(this.pack, window)!, window) },
+                now
+            );
+            if (finalized) {
+                await this.payRankRewards(repositories, window, now);
             }
 
-            await this.payRankRewards(repositories, window, result);
-
-            return { result, finalized: true };
+            return finalized;
         });
     }
 
@@ -303,15 +277,24 @@ export class EventService {
     private async payRankRewards(
         repositories: Repositories,
         window: EventWindow,
-        result: EventResult
+        finalizedAt: Date
     ) {
         const { rankRewards } = templateOf(this.pack, window)!;
-        const paid = (ranges: typeof rankRewards.personal, standings: Array<RankedStanding>) =>
-            standings.filter((standing) => rankRewardOf(ranges, standing.rank) !== null);
+        const paidIn = async (scope: TierScope): Promise<Array<RankedStanding>> => {
+            const ranges = rankRewards[scope];
+            const entries = await repositories.events.ranking({
+                windowId: window.id,
+                scope,
+                final: true,
+                limit: lastRewardedRank(ranges),
+            });
+
+            return entries.filter((standing) => rankRewardOf(ranges, standing.rank) !== null);
+        };
         const personal = new Map(
-            paid(rankRewards.personal, result.personal).map((standing) => [standing.id, standing])
+            (await paidIn("personal")).map((standing) => [standing.id, standing])
         );
-        const alliances = paid(rankRewards.alliance, result.alliance);
+        const alliances = await paidIn("alliance");
         const members = await repositories.alliances.membersAt(
             alliances.map((alliance) => alliance.id),
             window.endsAt
@@ -331,13 +314,13 @@ export class EventService {
                 continue;
             }
 
-            const settled = await settleBase(this.pack, repositories, base, result.finalizedAt);
+            const settled = await settleBase(this.pack, repositories, base, finalizedAt);
             const placing = {
                 personal: personal.get(baseId) ?? null,
                 alliance: allianceOf.get(baseId) ?? null,
             };
             await repositories.bases.update(
-                rewardRanking(this.pack, settled, window, placing, result.finalizedAt)
+                rewardRanking(this.pack, settled, window, placing, finalizedAt)
             );
         }
     }
@@ -358,12 +341,9 @@ export class EventService {
      */
     findWindows(ids: Array<string>): Promise<Array<EventWindow | null>> {
         return this.unitOfWork.run(async (repositories) => {
-            const windows: Array<EventWindow | null> = [];
-            for (const id of ids) {
-                windows.push(await this.findWindow(repositories, id));
-            }
+            const windows = await this.windowsIn(repositories, ids);
 
-            return windows;
+            return ids.map((id) => windows.get(id) ?? null);
         });
     }
 
@@ -472,16 +452,15 @@ export class EventService {
         now: Date
     ): Promise<Array<AlliancePoints>> {
         const allianceId = allianceAt(base.memberships, base.id, now);
-        const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
 
         return allianceId === null
             ? Promise.resolve([])
-            : frozenAlliancePoints(
-                  settleSourcesOf(repositories),
-                  [allianceId],
-                  endedSince,
-                  base.id
-              );
+            : repositories.events.alliancePoints({
+                  allianceIds: [allianceId],
+                  endedSince: addSeconds(now, -maxClaimSeconds(this.pack)),
+                  claimableSince: now,
+                  exceptBaseId: base.id,
+              });
     }
 
     private async getSchedule(repositories: Repositories, id: string): Promise<EventSchedule> {
@@ -493,9 +472,9 @@ export class EventService {
         return schedule;
     }
 
-    /** Throws `UNKNOWN_EVENT` for an unknown window; see findWindow. */
+    /** Throws `UNKNOWN_EVENT` for an unknown window. */
     private async getWindow(repositories: Repositories, id: string): Promise<EventWindow> {
-        const window = await this.findWindow(repositories, id);
+        const window = (await this.windowsIn(repositories, [id])).get(id);
         if (!window) {
             throw EventErrors.UNKNOWN_EVENT();
         }
@@ -503,30 +482,59 @@ export class EventService {
         return window;
     }
 
-    /** A one-off window by id, or a schedule's window by `<scheduleId>:<startsAt>`; else null. */
-    private async findWindow(repositories: Repositories, id: string): Promise<EventWindow | null> {
-        const scheduleId = scheduleIdOf(id);
-        if (!scheduleId) {
-            return repositories.events.findWindow(id);
+    /**
+     * The windows among `ids` that exist, by id: a one-off window's, or a schedule's as
+     * `<scheduleId>:<startsAt>`. One with fixed times (see core's SavedWindows) has those.
+     */
+    private async windowsIn(
+        { events }: Repositories,
+        ids: Array<string>
+    ): Promise<Map<string, EventWindow>> {
+        const windows = [...(await events.savedWindows(ids))];
+        const saved = new Set(windows.map((window) => window.id));
+        const others = ids.filter((id) => !saved.has(id));
+        windows.push(
+            ...(await events.windowsByIds(others.filter((id) => scheduleIdOf(id) === null)))
+        );
+        for (const id of others) {
+            const scheduleId = scheduleIdOf(id);
+            const schedule = scheduleId && (await events.findSchedule(scheduleId));
+            const window = schedule && findScheduledWindow(this.pack, schedule, id);
+            if (window) {
+                windows.push(window);
+            }
         }
 
-        const schedule = await repositories.events.findSchedule(scheduleId);
+        return new Map(windows.map((window) => [window.id, window]));
+    }
 
-        return schedule && findScheduledWindow(this.pack, schedule, id);
+    /** Windows that end after `from` and, if a schedule's, start by `to`, with fixed times. */
+    private async windowsBetween(
+        { events }: Repositories,
+        from: Date,
+        to: Date
+    ): Promise<Array<EventWindow>> {
+        const windows = [
+            ...(await events.windowsEndingAfter(from)),
+            ...(await events.schedules()).flatMap((schedule) =>
+                scheduledWindows(this.pack, schedule, from, to)
+            ),
+        ];
+        const saved = new Map(
+            (await events.savedWindows(windows.map((window) => window.id))).map((window) => [
+                window.id,
+                window,
+            ])
+        );
+
+        return windows.map((window) => saved.get(window.id) ?? window);
     }
 
     private async openWindows(repositories: Repositories, now: Date): Promise<Array<EventWindow>> {
         const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
         const lookahead = addSeconds(now, SCHEDULE_LOOKAHEAD_SECONDS);
-        const scheduled = (await repositories.events.schedules()).flatMap((schedule) =>
-            scheduledWindows(this.pack, schedule, endedSince, lookahead)
-        );
-        const windows = [
-            ...(await repositories.events.windowsEndingAfter(endedSince)),
-            ...scheduled,
-        ];
 
-        return windows
+        return (await this.windowsBetween(repositories, endedSince, lookahead))
             .filter((window) => eventState(this.pack, window, now) !== "closed")
             .toSorted(
                 (left, right) =>

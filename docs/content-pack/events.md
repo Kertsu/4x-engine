@@ -85,13 +85,18 @@ Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `p
 
 A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an operator through `/admin/event-windows` (see [Getting started](../getting-started.md)). It may not start in the past, and can be deleted only while upcoming. Windows may overlap; a fact scores in every window that contains it.
 
-Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
+Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. Finalising a window fixes the end of its claim period, so a pack that changes `claimSeconds` later neither reopens nor shortens it. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
 
 ## Schedules
 
 A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
 
 Nothing is generated ahead of time: a settle adds the windows that end after the base's last settle and start by now, and the event lists compute the rest. A schedule may not start in the past; slot offsets lie within the period and differ from each other. It can be deleted only before `anchorAt`; after that, stopping it sets `untilAt` to now, so windows already started still run.
+
+A window's end is computed from its slot or template until a base saves points in it, and its end with them. What a new pack with another `durationSeconds` does to a window that has points depends on the direction:
+
+- **Longer:** nothing. Every base goes by the saved end.
+- **Shorter:** bases with points in it still score, claim and are paid by the saved end. A base without points no longer finds the window once it was settled after the new, earlier end, so what it does from then on scores nothing there. The event lists leave the window out for everyone once the pack's longest claim period has passed since the new end.
 
 An event calendar of themed 1-hour windows, in an 8-slot pattern that repeats every 8 hours and differs per weekday, is one schedule per weekday: `anchorAt` that weekday at 00:00, `periodSeconds` 604800 (a week), and 24 slots at offsets 0, 3600, … 82800, whose `templateId`s repeat the day's 8 themes three times:
 
@@ -148,11 +153,11 @@ Tier payments, manual or delivered, keep the point target and the exact reward c
 
 A refund retracts the receipt's saved personal, alliance and group points in unfinalised windows, even after delivery. It recovers tiers that fall below their saved targets, including copies paid to former alliance members. A revoked tier can be earned again while claims are open. Old claims without a credit snapshot stay paid; the engine does not guess from today's pack. A point reduction retains the last recorded increase time for any remaining points.
 
-A base loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in are rebuilt from their schedule.
+A base loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in come from its own rows. How many events have finished makes no difference to what a settle reads: it finds its own undelivered rows, the windows still open and its alliances' totals by index, each by the time from which it can still matter.
 
 ## Alliance scope
 
-A fact of a base in an alliance also scores, with the `alliance` coefficients, for the alliance recorded on the fact (the base's alliance when it landed). The base keeps what it gave each alliance (`event_alliance_points`), so points stay with the old alliance after a transfer, and the new one starts from what the base scores after joining. An alliance's points in a window are the sum over every base that gave it any.
+A fact of a base in an alliance also scores, with the `alliance` coefficients, for the alliance recorded on the fact (the base's alliance when it landed). The base keeps what it gave each alliance (`event_alliance_points`, with the window's end), so points stay with the old alliance after a transfer, and the new one starts from what the base scores after joining. An alliance's points in a window are the sum over every base that gave it any.
 
 Alliance tiers are per member, like interval rewards: each base in the alliance claims its own copy of a reached tier (`scope: "alliance"` on the claim), by the points of its alliance at the moment it claims (`NOT_IN_ALLIANCE` outside one). A base claims each alliance tier at most once per window, even across alliances. At `endsAt + claimSeconds`, the base's next settle delivers the reached, unclaimed alliance tiers of its alliance at that moment alongside its personal ones, in the same `event.rewarded` report (`allianceId`, `alliancePoints`, `allianceTiers` in the payload). A member with no points of its own gets them too: its settle looks up the windows its alliances scored in.
 
@@ -169,7 +174,7 @@ Set a nonzero `settleSeconds` for spending leaderboards (for example, `172800` f
 From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass finalises the window, once:
 
 1. Every base last settled before `endsAt` with a march out, a queue job started before then, or an unsaved outgoing transfer or scout arrival before then is settled and saved, as its player's next request would, so every fact that landed in the window is counted.
-2. Every ranking is frozen in `event_results`, one row per window. Its primary key lets exactly one finalisation save it, even from several servers at once; the others return the saved result.
+2. The window is saved in `event_results`, one row per window, and its rankings are frozen in `event_rankings`, one row per rank and scope. The first one's primary key lets exactly one finalisation save them, even from several servers at once; the others return the saved result.
 3. In the same transaction, each ranked base whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to their [storage caps](README.md#resources)), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 
 After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.

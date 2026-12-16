@@ -3,9 +3,19 @@ import { attackResultFor, type AttackResult } from "../attack/incoming-attack.js
 import type { Base } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
-import type { EventSchedule } from "../event/event-schedule.js";
-import { maxClaimSeconds, type AlliancePoints } from "../event/event.js";
+import type { AlliancePointsQuery } from "../event/event-repository.js";
+import {
+    missingScheduledWindows,
+    type EventSchedule,
+    type SavedWindows,
+} from "../event/event-schedule.js";
+import {
+    claimEndsAt,
+    maxClaimSeconds,
+    templateOf,
+    type AlliancePoints,
+    type EventWindow,
+} from "../event/event.js";
 import type { NodeArrival } from "../gather/node.js";
 import type { SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -42,14 +52,10 @@ export type SettleSources = {
     memberships(baseIds: Array<string>): Promise<Array<Membership>>;
     /** Every recurring event schedule, so facts can score in their windows. */
     eventSchedules(): Promise<Array<EventSchedule>>;
-    /** Other bases' event points for `allianceIds` in windows ending after `endedAfter`. */
-    alliancePoints(
-        allianceIds: Array<string>,
-        endedAfter: Date,
-        exceptBaseId: string
-    ): Promise<Array<AlliancePoints>>;
-    /** The results of those of `windowIds` that are finalised. */
-    eventResults(windowIds: Array<string>): Promise<Array<EventResult>>;
+    /** The windows among `ids` whose times are fixed; see SavedWindows. */
+    savedWindows(ids: Array<string>): Promise<Array<EventWindow>>;
+    /** Alliances' event points, per window; see EventRepository.alliancePoints. */
+    alliancePoints(query: AlliancePointsQuery): Promise<Array<AlliancePoints>>;
 };
 
 /**
@@ -152,7 +158,9 @@ async function replay(
     ]);
 
     const schedules = await sources.eventSchedules();
-    const alliancePoints = await alliancePointsFor(pack, sources, base);
+    // In this order: a window finalised between the two reads then still counts its frozen totals.
+    const savedWindows = await savedWindowsFor(pack, sources, base, schedules, now);
+    const alliancePoints = await alliancePointsFor(pack, sources, base, savedWindows);
     const transfers =
         base.resourcesAt < now
             ? await sources.transferArrivals(base.id, base.resourcesAt, now)
@@ -184,6 +192,7 @@ async function replay(
         nodeArrivals,
         allied,
         schedules,
+        savedWindows,
         alliancePoints,
     });
     return scoutResults.size > 0 ? { ...settled, scoutResults } : settled;
@@ -258,47 +267,55 @@ export function rallyMemberships(
     return bases.size > 0 ? sources.memberships([...bases]) : Promise.resolve([]);
 }
 
+/** The fixed times of every window the base has, or gains from `schedules` by `now`. */
+async function savedWindowsFor(
+    pack: ContentPack,
+    sources: Pick<SettleSources, "savedWindows">,
+    base: Base,
+    schedules: Array<EventSchedule>,
+    now: Date
+): Promise<SavedWindows> {
+    const ids = [
+        ...base.events.map((progress) => progress.window),
+        ...missingScheduledWindows(pack, base, schedules, now),
+    ].map((window) => window.id);
+    const saved = ids.length > 0 ? await sources.savedWindows(ids) : [];
+
+    return new Map(saved.map((window) => [window.id, window]));
+}
+
 /**
- * Other bases' points for every alliance the base was in since its last settle, in windows
- * whose claim period can end after it: those it may deliver alliance tiers for. A finalised
- * window's are its frozen totals.
+ * Points of every alliance the base was in since its last settle, in windows whose claim period
+ * can end after it: those it may deliver alliance tiers for. A window the base has still to be
+ * paid for counts from its own claim period's end, even when that was before the last settle (a
+ * new pack can end claiming earlier, or bring a template back).
  */
 function alliancePointsFor(
     pack: ContentPack,
-    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    base: Base
+    sources: Pick<SettleSources, "alliancePoints">,
+    base: Base,
+    savedWindows: SavedWindows
 ): Promise<Array<AlliancePoints>> {
+    const owedSince = base.events
+        .filter((progress) => !progress.delivered)
+        .flatMap(({ window }) => {
+            const template = templateOf(pack, window);
+            return template ? [claimEndsAt(template, savedWindows.get(window.id) ?? window)] : [];
+        });
+    const since = new Date(Math.min(...[base.resourcesAt, ...owedSince].map(Number)));
     const allianceIds = base.memberships
-        .filter((stint) => stint.leftAt === null || stint.leftAt > base.resourcesAt)
+        .filter((stint) => stint.leftAt === null || stint.leftAt > since)
         .map((stint) => stint.allianceId);
     if (allianceIds.length === 0) {
         return Promise.resolve([]);
     }
 
-    const endedAfter = addSeconds(base.resourcesAt, -maxClaimSeconds(pack));
-
-    return frozenAlliancePoints(sources, [...new Set(allianceIds)], endedAfter, base.id);
-}
-
-/**
- * Other bases' points for `allianceIds` in windows ending after `endedAfter` (see
- * SettleSources.alliancePoints), with the frozen totals of finalised windows (see
- * withFrozenTotals).
- */
-export async function frozenAlliancePoints(
-    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    allianceIds: Array<string>,
-    endedAfter: Date,
-    exceptBaseId: string
-): Promise<Array<AlliancePoints>> {
-    const others = await sources.alliancePoints(allianceIds, endedAfter, exceptBaseId);
-    if (others.length === 0) {
-        return others;
-    }
-
-    const windowIds = [...new Set(others.map((entry) => entry.window.id))];
-
-    return withFrozenTotals(others, await sources.eventResults(windowIds));
+    return sources.alliancePoints({
+        allianceIds: [...new Set(allianceIds)],
+        endedSince: addSeconds(since, -maxClaimSeconds(pack)),
+        claimableSince: since,
+        exceptBaseId: base.id,
+    });
 }
 
 /** Who is allied at each of `arrivals`: the history of every base that sent one. */

@@ -1,23 +1,108 @@
 import type {
     AlliancePoints,
-    EventScope,
+    AlliancePointsQuery,
     EventRepository,
     EventResult,
     EventSchedule,
+    EventScope,
     EventWindow,
+    RankedStanding,
+    RankingQuery,
     SlotChoice,
-    TimedStanding,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, max, ne, sql, sum } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, ne, sql, sum, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
 
-/** Standings from rows whose points are a SQL sum and reached time a SQL max. */
-const summed = (
-    rows: Array<{ id: string; points: string | null; reachedAt: Date | null }>
-): Array<TimedStanding> =>
-    rows.map((row) => ({ id: row.id, points: Number(row.points), reachedAt: row.reachedAt }));
+const {
+    eventAlliancePoints,
+    eventGroupPoints,
+    eventProgress,
+    eventRankings,
+    eventResults,
+    eventWindows,
+} = schema;
+
+/** A window in the result of a hand-written query, which returns times as text. */
+type WindowRow = {
+    id: string;
+    templateId: string;
+    startsAt: string;
+    endsAt: string;
+    createdAt: string;
+    claimEndsAt: string | null;
+};
+
+/** The columns of a finalised window's row, as a WindowRow. */
+const resultWindow = sql`
+    ${eventResults.windowId} as "id", ${eventResults.templateId} as "templateId",
+    ${eventResults.startsAt} as "startsAt", ${eventResults.endsAt} as "endsAt",
+    ${eventResults.createdAt} as "createdAt", ${eventResults.claimEndsAt} as "claimEndsAt"`;
+
+/**
+ * A scheduled window as its bases' rows keep it: the one that ends last, should servers with
+ * different packs have saved the first points at the same moment.
+ */
+const progressWindow = (windowId: SQL) => sql`
+    select ${eventProgress.windowTemplateId} as template_id,
+        ${eventProgress.windowStartsAt} as starts_at, ${eventProgress.windowEndsAt} as ends_at,
+        ${eventProgress.windowCreatedAt} as created_at
+    from ${eventProgress}
+    where ${eventProgress.windowId} = ${windowId} and ${eventProgress.windowEndsAt} is not null
+    order by ${eventProgress.windowEndsAt} desc
+    limit 1`;
+
+/** What bases have saved in a window, per base, alliance or group with points. */
+const liveStandings = (windowId: string): Record<EventScope, SQL> => ({
+    personal: sql`
+        select ${eventProgress.baseId}::text as id, ${eventProgress.points} as points,
+            ${eventProgress.reachedAt} as reached_at
+        from ${eventProgress}
+        where ${eventProgress.windowId} = ${windowId} and ${eventProgress.points} > 0`,
+    alliance: sql`
+        select ${eventAlliancePoints.allianceId}::text as id,
+            sum(${eventAlliancePoints.points})::bigint as points,
+            max(${eventAlliancePoints.reachedAt}) as reached_at
+        from ${eventAlliancePoints}
+        where ${eventAlliancePoints.windowId} = ${windowId} and ${eventAlliancePoints.points} > 0
+        group by ${eventAlliancePoints.allianceId}`,
+    group: sql`
+        select ${eventGroupPoints.groupId} as id,
+            sum(${eventGroupPoints.points})::bigint as points,
+            max(${eventGroupPoints.reachedAt}) as reached_at
+        from ${eventGroupPoints}
+        where ${eventGroupPoints.windowId} = ${windowId} and ${eventGroupPoints.points} > 0
+        group by ${eventGroupPoints.groupId}`,
+});
+
+/** The standings with their ranks; see core's RankedStanding for the order. */
+const ranked = (standings: SQL) => sql`
+    select row_number() over (
+        order by points desc, reached_at asc nulls last, id collate "C"
+    )::integer as rank, id, points, reached_at
+    from (${standings}) as standings`;
+
+const toWindow = ({ claimEndsAt, ...row }: WindowRow): EventWindow => ({
+    id: row.id,
+    templateId: row.templateId,
+    startsAt: new Date(row.startsAt),
+    endsAt: new Date(row.endsAt),
+    createdAt: new Date(row.createdAt),
+    ...(claimEndsAt !== null && { claimEndsAt: new Date(claimEndsAt) }),
+});
+
+const toResult = (row: typeof eventResults.$inferSelect): EventResult => ({
+    window: {
+        id: row.windowId,
+        templateId: row.templateId,
+        startsAt: row.startsAt,
+        endsAt: row.endsAt,
+        createdAt: row.createdAt,
+        claimEndsAt: row.claimEndsAt,
+    },
+    finalizedAt: row.finalizedAt,
+});
 
 /** Event windows and schedules; base progress is stored by PgBaseRepository. */
 export class PgEventRepository implements EventRepository {
@@ -27,13 +112,12 @@ export class PgEventRepository implements EventRepository {
         await this.db.insert(schema.eventWindows).values(window);
     }
 
-    async findWindow(id: string): Promise<EventWindow | null> {
-        const [row] = await this.db
-            .select()
-            .from(schema.eventWindows)
-            .where(eq(schema.eventWindows.id, id));
+    async windowsByIds(ids: Array<string>): Promise<Array<EventWindow>> {
+        if (ids.length === 0) {
+            return [];
+        }
 
-        return row ?? null;
+        return this.db.select().from(eventWindows).where(inArray(eventWindows.id, ids));
     }
 
     windows(): Promise<Array<EventWindow>> {
@@ -124,99 +208,81 @@ export class PgEventRepository implements EventRepository {
         return byScheduleId;
     }
 
-    async alliancePoints(
-        allianceIds: Array<string>,
-        endedAfter: Date,
-        exceptBaseId: string
-    ): Promise<Array<AlliancePoints>> {
+    async savedWindows(ids: Array<string>): Promise<Array<EventWindow>> {
+        if (ids.length === 0) {
+            return [];
+        }
+
+        const { rows } = await this.db.execute<WindowRow>(sql`
+            select ${resultWindow} from ${eventResults}
+            where ${eventResults.windowId} = any(${sql.param(ids)}::text[])
+            union all
+            select wanted.id, saved.template_id, saved.starts_at, saved.ends_at, saved.created_at,
+                null
+            from unnest(${sql.param(ids)}::text[]) as wanted(id)
+            cross join lateral (${progressWindow(sql`wanted.id`)}) as saved
+            where not exists (
+                select 1 from ${eventResults} where ${eventResults.windowId} = wanted.id
+            )
+        `);
+
+        return rows.map(toWindow);
+    }
+
+    async alliancePoints({
+        allianceIds,
+        endedSince,
+        claimableSince,
+        exceptBaseId,
+    }: AlliancePointsQuery): Promise<Array<AlliancePoints>> {
         if (allianceIds.length === 0) {
             return [];
         }
 
-        const {
-            eventAlliancePoints: given,
-            eventProgress: progress,
-            eventWindows: windows,
-        } = schema;
         // A one-off window is in event_windows; a scheduled one only on progress rows.
-        const window = {
-            id: given.windowId,
-            templateId: sql<string>`coalesce(${windows.templateId}, ${progress.windowTemplateId})`,
-            startsAt: sql<Date>`coalesce(${windows.startsAt}, ${progress.windowStartsAt})`,
-            endsAt: sql<Date>`coalesce(${windows.endsAt}, ${progress.windowEndsAt})`,
-            createdAt: sql<Date>`coalesce(${windows.createdAt}, ${progress.windowCreatedAt})`,
-        };
-        const rows = await this.db
-            .select({ ...window, allianceId: given.allianceId, points: sum(given.points) })
-            .from(given)
-            .innerJoin(
-                progress,
-                and(eq(progress.baseId, given.baseId), eq(progress.windowId, given.windowId))
+        const { rows } = await this.db.execute<
+            WindowRow & { allianceId: string; points: string; final: boolean }
+        >(sql`
+            with live as (
+                select ${eventAlliancePoints.windowId} as window_id,
+                    ${eventAlliancePoints.allianceId} as alliance_id,
+                    sum(${eventAlliancePoints.points}) as points
+                from ${eventAlliancePoints}
+                where ${eventAlliancePoints.allianceId} = any(${sql.param(allianceIds)}::uuid[])
+                    and ${eventAlliancePoints.windowEndsAt} >= ${endedSince.toISOString()}
+                    and ${eventAlliancePoints.baseId} <> ${exceptBaseId}
+                    and not exists (
+                        select 1 from ${eventResults}
+                        where ${eventResults.windowId} = ${eventAlliancePoints.windowId}
+                    )
+                group by ${eventAlliancePoints.windowId}, ${eventAlliancePoints.allianceId}
             )
-            .leftJoin(windows, eq(sql`${windows.id}::text`, given.windowId))
-            .where(
-                and(
-                    inArray(given.allianceId, allianceIds),
-                    ne(given.baseId, exceptBaseId),
-                    gt(window.endsAt, endedAfter)
-                )
-            )
-            .groupBy(
-                given.windowId,
-                given.allianceId,
-                window.templateId,
-                window.startsAt,
-                window.endsAt,
-                window.createdAt
-            );
+            select ${resultWindow}, ${eventRankings.id} as "allianceId",
+                ${eventRankings.points} as "points", true as "final"
+            from ${eventRankings}
+            join ${eventResults} on ${eventResults.windowId} = ${eventRankings.windowId}
+            where ${eventRankings.scope} = 'alliance'
+                and ${eventRankings.id} = any(${sql.param(allianceIds)}::text[])
+                and ${eventRankings.claimEndsAt} >= ${claimableSince.toISOString()}
+            union all
+            select live.window_id,
+                coalesce(${eventWindows.templateId}, scheduled.template_id),
+                coalesce(${eventWindows.startsAt}, scheduled.starts_at),
+                coalesce(${eventWindows.endsAt}, scheduled.ends_at),
+                coalesce(${eventWindows.createdAt}, scheduled.created_at),
+                null, live.alliance_id::text, live.points, false
+            from live
+            left join ${eventWindows} on ${eventWindows.id} =
+                case when position(':' in live.window_id) = 0 then live.window_id::uuid end
+            left join lateral (${progressWindow(sql`live.window_id`)}) as scheduled on true
+        `);
 
-        return rows.map(({ allianceId, points, ...row }) => ({
-            window: {
-                ...row,
-                startsAt: new Date(row.startsAt),
-                endsAt: new Date(row.endsAt),
-                createdAt: new Date(row.createdAt),
-            },
+        return rows.map(({ allianceId, points, final, ...window }) => ({
+            window: toWindow(window),
             allianceId,
             points: Number(points),
+            final,
         }));
-    }
-
-    async standings(windowId: string): Promise<Record<EventScope, Array<TimedStanding>>> {
-        const {
-            eventProgress: progress,
-            eventAlliancePoints: given,
-            eventGroupPoints: givenToGroups,
-        } = schema;
-
-        const personal = await this.db
-            .select({
-                id: progress.baseId,
-                points: progress.points,
-                reachedAt: progress.reachedAt,
-            })
-            .from(progress)
-            .where(and(eq(progress.windowId, windowId), gt(progress.points, 0)));
-        const alliance = await this.db
-            .select({
-                id: given.allianceId,
-                points: sum(given.points),
-                reachedAt: max(given.reachedAt),
-            })
-            .from(given)
-            .where(and(eq(given.windowId, windowId), gt(given.points, 0)))
-            .groupBy(given.allianceId);
-        const group = await this.db
-            .select({
-                id: givenToGroups.groupId,
-                points: sum(givenToGroups.points),
-                reachedAt: max(givenToGroups.reachedAt),
-            })
-            .from(givenToGroups)
-            .where(and(eq(givenToGroups.windowId, windowId), gt(givenToGroups.points, 0)))
-            .groupBy(givenToGroups.groupId);
-
-        return { personal, alliance: summed(alliance), group: summed(group) };
     }
 
     async alliancePointsInWindow(
@@ -248,34 +314,29 @@ export class PgEventRepository implements EventRepository {
         return rows.map(({ baseId }) => baseId);
     }
 
+    async ranking({ windowId, scope, final, limit }: RankingQuery): Promise<Array<RankedStanding>> {
+        const ranking = final
+            ? sql`
+                select ${eventRankings.rank} as rank, ${eventRankings.id} as id,
+                    ${eventRankings.points} as points
+                from ${eventRankings}
+                where ${eventRankings.windowId} = ${windowId} and ${eventRankings.scope} = ${scope}`
+            : ranked(liveStandings(windowId)[scope]);
+        const { rows } = await this.db.execute<{ rank: number; id: string; points: string }>(sql`
+            select rank, id, points from (${ranking}) as ranking
+            order by rank limit ${limit ?? null}
+        `);
+
+        return rows.map(({ rank, id, points }) => ({ rank, id, points: Number(points) }));
+    }
+
     async findResult(windowId: string): Promise<EventResult | null> {
         const [row] = await this.db
             .select()
-            .from(schema.eventResults)
-            .where(eq(schema.eventResults.windowId, windowId));
+            .from(eventResults)
+            .where(eq(eventResults.windowId, windowId));
 
-        return row ?? null;
-    }
-
-    async results(windowIds: Array<string>): Promise<Array<EventResult>> {
-        if (windowIds.length === 0) {
-            return [];
-        }
-
-        return this.db
-            .select()
-            .from(schema.eventResults)
-            .where(inArray(schema.eventResults.windowId, windowIds));
-    }
-
-    async insertResult(result: EventResult): Promise<boolean> {
-        const inserted = await this.db
-            .insert(schema.eventResults)
-            .values(result)
-            .onConflictDoNothing()
-            .returning({ windowId: schema.eventResults.windowId });
-
-        return inserted.length > 0;
+        return row ? toResult(row) : null;
     }
 
     async finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>> {
@@ -284,10 +345,38 @@ export class PgEventRepository implements EventRepository {
         }
 
         const rows = await this.db
-            .select({ windowId: schema.eventResults.windowId })
-            .from(schema.eventResults)
-            .where(inArray(schema.eventResults.windowId, windowIds));
+            .select({ windowId: eventResults.windowId })
+            .from(eventResults)
+            .where(inArray(eventResults.windowId, windowIds));
 
         return rows.map((row) => row.windowId);
+    }
+
+    async finalize(window: Required<EventWindow>, at: Date): Promise<boolean> {
+        const { id: windowId, ...times } = window;
+        const saved = await this.db
+            .insert(eventResults)
+            .values({ windowId, ...times, finalizedAt: at })
+            .onConflictDoNothing()
+            .returning({ windowId: eventResults.windowId });
+        if (saved.length === 0) {
+            return false;
+        }
+
+        const standings = liveStandings(windowId);
+        const rankingOf = (scope: EventScope) => sql`
+            select ${windowId}, ${scope}, rank, id, points, reached_at,
+                ${window.claimEndsAt.toISOString()}::timestamptz
+            from (${ranked(standings[scope])}) as ranking`;
+        await this.db.execute(sql`
+            insert into ${eventRankings}
+                (window_id, scope, rank, id, points, reached_at, claim_ends_at)
+            ${sql.join(
+                [rankingOf("personal"), rankingOf("alliance"), rankingOf("group")],
+                sql` union all `
+            )}
+        `);
+
+        return true;
     }
 }
