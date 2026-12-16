@@ -112,7 +112,7 @@ describe("a base with several instances of a building", () => {
             marchSize: 14,
             buildQueues: 1,
         });
-        expect(hospitalFor(pack, twoMines).capacity).toBe(7);
+        expect(hospitalFor(pack, baseWith(twoMines)).capacity).toBe(7);
     });
 
     it("sums combat modifiers", () => {

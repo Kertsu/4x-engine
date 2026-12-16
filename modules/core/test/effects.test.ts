@@ -99,7 +99,14 @@ const withDepotEffect = (effect: unknown) =>
         ],
     });
 
-const EFFECT_TYPES = ["load", "gatherSpeed", "transferTax", "transferSpeed", "scoutSpeed"];
+const EFFECT_TYPES = [
+    "load",
+    "gatherSpeed",
+    "transferTax",
+    "transferSpeed",
+    "scoutSpeed",
+    "hospitalCapacity",
+];
 /** The pack with one `effect` on a building level, research level, role or VIP level. */
 const withEffect = (source: "building" | "research" | "role" | "vip", effect: unknown) =>
     parseContentPack({

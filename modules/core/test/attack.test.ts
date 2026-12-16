@@ -38,6 +38,10 @@ const pack = parseContentPack({
             ],
         },
         {
+            id: "ward",
+            levels: [{ buildSeconds: 60, effects: [{ type: "hospitalCapacity", percent: -100 }] }],
+        },
+        {
             id: "garrison-hall",
             levels: [
                 {
@@ -229,6 +233,20 @@ describe("base rally settlement", () => {
         expect(joinerHome.wounded).toEqual({});
         expect(joinerHome.marches[0].result).toMatchObject({ attackerLosses: { "unit-a": 1 } });
         expect((await read("target", 120)).wounded).toEqual({ "unit-a": 2 });
+    });
+
+    it("sizes each owner's hospital when its troops get home, with levels finished meanwhile", async () => {
+        rallyOnBase(4, 2, 5);
+        const leader = get("leader");
+        save({ ...leader, buildings: { ...leader.buildings, hospital: [1] } });
+        // The ward finishes at 120, while the rally is out, and leaves no room by the return.
+        save(
+            startUpgrade(pack, await read("leader", 60), { id: "job", buildingId: "ward" }, at(60))
+        );
+
+        const leaderHome = await read("leader", 180);
+        expect(leaderHome.marches[0].result).toMatchObject({ attackerLosses: { "unit-a": 2 } });
+        expect(leaderHome.wounded).toEqual({});
     });
 
     it.each(["alliance", "shield"])("rechecks the defender's %s at landing", async (protection) => {
