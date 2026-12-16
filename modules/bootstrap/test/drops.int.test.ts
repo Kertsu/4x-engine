@@ -2,7 +2,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices } from "@4x-engine/application";
+import { createServices, DomainEventBus } from "@4x-engine/application";
 import { RetryWork, type ActionKeyRepository, type UnitOfWork } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -242,6 +242,7 @@ describe("using drop items", () => {
             clock: { now: () => now },
             random,
             unitOfWork,
+            domainEvents: new DomainEventBus(() => {}),
             authenticator: new DevAuthenticator("test"),
         });
         const app = withActionKeys(buildApi(services));

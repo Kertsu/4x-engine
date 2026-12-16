@@ -25,3 +25,7 @@ The graph is acyclic.
 ```
 
 `core` declares interfaces (repositories, clock, random source). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.
+
+## Domain events
+
+Features that react to what another one did, such as notifications, chat messages or live updates, don't make it import them. The action publishes a domain event; `DomainEventBus` in `application` delivers it, in-process and synchronously, to the listeners registered for it, inside the action's transaction and before its commit. A listener can also ask for work that runs only once the transaction has committed, for what happens outside the database. `domain-events.ts` lists every event. The rules for publishing and listening are in [conventions](conventions.md). Analytics is not to use it: it records many more events, starting in `core`, which has no bus.

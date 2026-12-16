@@ -1,5 +1,5 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
-import { createServices } from "@4x-engine/application";
+import { createServices, DomainEventBus } from "@4x-engine/application";
 import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
 import {
     activatePack,
@@ -29,9 +29,10 @@ export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
  * Composition root: validates the pack, migrates the database, opens its first world if it has
  * none, makes the pack its active one and wires every layer.
  *
- * Closing the app finishes the requests in progress, then stops the background work, then closes
- * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of
- * `loadPack` for a broken pack, and those of `activatePack` for one that this database refuses.
+ * Closing the app finishes the requests in progress, then stops the background work, then lets the
+ * after-commit work of domain events finish, then closes the connection pool. Throws
+ * `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a broken
+ * pack, and those of `activatePack` for one that this database refuses.
  */
 export async function createApp(
     config: AppConfig,
@@ -68,6 +69,12 @@ export async function createApp(
         throw error;
     }
 
+    const domainEvents =
+        config.domainEvents ??
+        new DomainEventBus((error, type) =>
+            app?.log.error({ err: error, type }, "after-commit work failed")
+        );
+
     const { packId, version, hash } = pack.version;
     const services = createServices({
         pack: pack.content,
@@ -75,6 +82,7 @@ export async function createApp(
         clock,
         random: config.random ?? cryptoRandom,
         unitOfWork: new PgUnitOfWork(db, limits),
+        domainEvents,
         authenticator: new DevAuthenticator(config.authSecret),
         eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
@@ -103,6 +111,8 @@ export async function createApp(
     app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
     app.addHook("onClose", async () => {
         await stopPruning?.();
+        // It needs no connection, but may want the time the shutdown gives.
+        await domainEvents.idle();
         await close();
     });
 
