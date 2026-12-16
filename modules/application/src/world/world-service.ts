@@ -1,18 +1,18 @@
 import { randomUUID } from "node:crypto";
 
 import {
-    assignGroup,
+    assignWorld,
     closeSeason,
     CommonErrors,
     createMatch,
     createSeason,
-    GroupErrors,
+    WorldErrors,
     matchStandings,
     seasonStandings,
     REMOVED_WINDOW_BOARD,
     type Clock,
     type ContentPack,
-    type GroupBoard,
+    type WorldBoard,
     type Match,
     type MatchRequest,
     type MatchWindowStanding,
@@ -26,16 +26,16 @@ import {
 import { settleBase } from "../base/base-settlement.js";
 import type { EventService } from "../event/event-service.js";
 
-/** A base's group now, as an operator sees it. */
-export type BaseGroupView = { baseId: string; groupId: string | null };
+/** A base's world now, as an operator sees it. */
+export type BaseWorldView = { baseId: string; worldId: string | null };
 
 /** A match as a client (or operator) sees it. */
 export type MatchView = Omit<Match, "createdAt"> & { createdAt: string };
 
-/** A match and where it stands: per window, and each group's victory points. */
+/** A match and where it stands: per window, and each world's victory points. */
 export type MatchStandingsView = MatchView & {
     windows: Array<MatchWindowStanding>;
-    groups: Array<{ groupId: string; victoryPoints: number }>;
+    worlds: Array<{ worldId: string; victoryPoints: number }>;
 };
 
 /** A season as a client (or operator) sees it. */
@@ -45,7 +45,7 @@ export type SeasonView = Omit<Season, "phases" | "createdAt" | "closedAt"> & {
     closedAt: string | null;
 };
 
-/** A season and its standings now: per tier, its groups by victory points. */
+/** A season and its standings now: per tier, its worlds by victory points. */
 export type SeasonStandingsView = SeasonView & { standings: SeasonStandings["tiers"] };
 
 function toSeasonView(season: Season): SeasonView {
@@ -65,8 +65,8 @@ function toMatchView(match: Match): MatchView {
     return { ...match, createdAt: match.createdAt.toISOString() };
 }
 
-/** Groups and the matches between them: assignment and matches for operators, standings for all. */
-export class GroupService {
+/** Worlds and the matches between them: assignment and matches for operators, standings for all. */
+export class WorldService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
@@ -75,13 +75,13 @@ export class GroupService {
     ) {}
 
     /**
-     * Puts the base in `groupId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old group. A move drops its request to join an alliance, which can only
-     * be one of its old group. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
-     * for a move out of its group while it is in an alliance, or `NAME_TAKEN` if its name already
-     * exists in the destination group.
+     * Puts the base in `worldId` (null: in none) from now on, settling it first so what landed
+     * before counts for its old world. A move drops its request to join an alliance, which can only
+     * be one of its old world. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
+     * for a move out of its world while it is in an alliance, or `NAME_TAKEN` if its name already
+     * exists in the destination world.
      */
-    assignGroup(baseId: string, groupId: string | null): Promise<BaseGroupView> {
+    assignWorld(baseId: string, worldId: string | null): Promise<BaseWorldView> {
         return this.unitOfWork.run(async (repositories) => {
             const base = await repositories.bases.findByIdForUpdate(baseId);
             if (!base) {
@@ -90,17 +90,17 @@ export class GroupService {
             const now = this.clock.now();
 
             const settled = await settleBase(this.pack, repositories, base, now);
-            const moved = assignGroup(settled, groupId, now);
+            const moved = assignWorld(settled, worldId, now);
             if (moved !== settled) {
                 // Under the base's lock: joining, founding and asking to join lock it too.
                 if (await repositories.alliances.allianceOf(baseId)) {
-                    throw GroupErrors.IN_ALLIANCE("leave the alliance first");
+                    throw WorldErrors.IN_ALLIANCE("leave the alliance first");
                 }
                 await repositories.alliances.deleteRequest(baseId);
             }
             await repositories.bases.update(moved);
 
-            return { baseId, groupId };
+            return { baseId, worldId };
         });
     }
 
@@ -109,7 +109,7 @@ export class GroupService {
      * history, and what createMatch throws.
      */
     createMatch(request: MatchRequest): Promise<MatchView> {
-        // The windows are checked with the insert: cleanup keeps the groups' points of a window
+        // The windows are checked with the insert: cleanup keeps the worlds' points of a window
         // only if it sees the match.
         return this.unitOfWork.run(async (repositories) => {
             const windows = await this.events.getWindows(repositories, request.windowIds);
@@ -128,7 +128,7 @@ export class GroupService {
     }
 
     /**
-     * The match's standings. Reads each window's group ranking, which finalises a window that
+     * The match's standings. Reads each window's world ranking, which finalises a window that
      * is due; a window that no longer exists has an empty, final board. Throws `UNKNOWN_MATCH`
      * for an unknown match.
      */
@@ -136,9 +136,9 @@ export class GroupService {
         const match = await this.getMatch(matchId);
         const windows = await this.events.findWindows(match.windowIds);
 
-        const boards: Array<GroupBoard> = [];
+        const boards: Array<WorldBoard> = [];
         for (const window of windows) {
-            boards.push(window ? await this.events.groupBoard(window) : REMOVED_WINDOW_BOARD);
+            boards.push(window ? await this.events.worldBoard(window) : REMOVED_WINDOW_BOARD);
         }
 
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };
@@ -149,7 +149,7 @@ export class GroupService {
         return this.unitOfWork.run(async (repositories) => {
             for (const matchId of request.matchIds) {
                 if (!(await repositories.matches.find(matchId))) {
-                    throw GroupErrors.UNKNOWN_MATCH();
+                    throw WorldErrors.UNKNOWN_MATCH();
                 }
             }
             const season = createSeason(randomUUID(), request, this.clock.now());
@@ -177,7 +177,7 @@ export class GroupService {
     }
 
     /**
-     * Closes the season by its standings now, moving groups between tiers. Throws
+     * Closes the season by its standings now, moving worlds between tiers. Throws
      * `UNKNOWN_SEASON` for an unknown season and `SEASON_CLOSED` for a closed one.
      */
     async closeSeason(seasonId: string): Promise<SeasonStandingsView> {
@@ -186,7 +186,7 @@ export class GroupService {
         return this.unitOfWork.run(async (repositories) => {
             const season = await repositories.seasons.findForUpdate(seasonId);
             if (!season) {
-                throw GroupErrors.UNKNOWN_SEASON();
+                throw WorldErrors.UNKNOWN_SEASON();
             }
             const closed = closeSeason(season, standings, this.clock.now());
             await repositories.seasons.close(closed);
@@ -219,7 +219,7 @@ export class GroupService {
             repositories.matches.find(matchId)
         );
         if (!match) {
-            throw GroupErrors.UNKNOWN_MATCH();
+            throw WorldErrors.UNKNOWN_MATCH();
         }
 
         return match;
@@ -230,7 +230,7 @@ export class GroupService {
             repositories.seasons.find(seasonId)
         );
         if (!season) {
-            throw GroupErrors.UNKNOWN_SEASON();
+            throw WorldErrors.UNKNOWN_SEASON();
         }
 
         return season;

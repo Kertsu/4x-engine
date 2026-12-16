@@ -121,12 +121,12 @@ const patch = (player: Player, payload: ProfileChanges) =>
     app.inject({ method: "PATCH", url: `${player.url}/profile`, headers: player.headers, payload });
 const post = (player: Player, path: string, payload?: object) =>
     app.inject({ method: "POST", url: `${player.url}${path}`, headers: player.headers, payload });
-const group = (player: Player, groupId: string | null) =>
+const world = (player: Player, worldId: string | null) =>
     app.inject({
         method: "PUT",
-        url: `/admin${player.url}/group`,
+        url: `/admin${player.url}/world`,
         headers: { authorization: "Bearer admin" },
-        payload: { groupId },
+        payload: { worldId },
     });
 
 async function allowRename(player: Player) {
@@ -278,17 +278,17 @@ it("snapshots scout identities at arrival even when the other inbox settles afte
     ]);
 });
 
-it("applies the unique name rule on group moves and frees old names immediately", async () => {
+it("applies the unique name rule on world moves and frees old names immediately", async () => {
     const left = await foundPlayer("Pioneer");
-    expect((await group(left, "red")).statusCode).toBe(200);
+    expect((await world(left, "red")).statusCode).toBe(200);
     const right = await foundPlayer("pIoNeEr");
     expect((await get(right)).json().name).toBe("pIoNeEr");
-    expect((await group(right, "blue")).statusCode).toBe(200);
-    expect((await group(right, "red")).json().error).toBe("NAME_TAKEN");
+    expect((await world(right, "blue")).statusCode).toBe(200);
+    expect((await world(right, "red")).json().error).toBe("NAME_TAKEN");
     await allowRename(left);
     expect((await patch(left, { name: "Explorer" })).statusCode).toBe(200);
     now = addSeconds(now, 1);
-    expect((await group(right, "red")).statusCode).toBe(200);
+    expect((await world(right, "red")).statusCode).toBe(200);
 });
 
 it.each(["forbidden label", "🏰 Castle", "me@home", "A label much too long", "Ab"])(

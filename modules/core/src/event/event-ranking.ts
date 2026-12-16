@@ -5,7 +5,7 @@ import { fileReport } from "../report/report.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
 import { templateOf, type EventWindow, type TierScope } from "./event.js";
 
-/** A base's (alliance's or group's) points in one window. */
+/** A base's (alliance's or world's) points in one window. */
 export type Standing = { id: string; points: number };
 
 /**
@@ -20,7 +20,7 @@ export type RankedStanding = Standing & { rank: number };
  * ranks move while others score, but an entry whose points stay the same never changes sides.
  *
  * `reachedAt` is when the points were reached: the moment of the last fact that scored (for an
- * alliance or group, the latest of its bases'). Null for points saved before that was kept, which
+ * alliance or world, the latest of its bases'). Null for points saved before that was kept, which
  * come last among equal points.
  */
 export type RankingCursor = Standing & { reachedAt: Date | null };

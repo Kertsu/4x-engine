@@ -411,7 +411,7 @@ describe("the item.used fact", () => {
         points: 0,
         claims: [],
         alliancePoints: {},
-        groupPoints: {},
+        worldPoints: {},
         delivered: false,
     };
 

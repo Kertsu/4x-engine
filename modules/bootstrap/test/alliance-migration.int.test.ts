@@ -8,7 +8,7 @@ import { expect, it, onTestFinished } from "vitest";
 
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
 
-it("puts each existing alliance in its leader's current group", async () => {
+it("puts each existing alliance in its leader's current world", async () => {
     const container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const { db, close } = connect(container.getConnectionUri());
     onTestFinished(async () => {
@@ -46,5 +46,5 @@ it("puts each existing alliance in its leader's current group", async () => {
             )
         )
     );
-    expect(migrated.map((alliance) => alliance?.groupId)).toEqual(["red", null]);
+    expect(migrated.map((alliance) => alliance?.worldId)).toEqual(["red", null]);
 }, 120_000);

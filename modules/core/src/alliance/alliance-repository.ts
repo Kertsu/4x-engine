@@ -12,7 +12,7 @@ export type CurrentMembership = { id: string; allianceId: string };
 export type AllianceRepository = {
     /**
      * Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance, and with
-     * NAME_TAKEN or TAG_TAKEN if an alliance of the same group has the name or tag, ignoring case.
+     * NAME_TAKEN or TAG_TAKEN if an alliance of the same world has the name or tag, ignoring case.
      */
     insert(alliance: Alliance): Promise<void>;
     findById(id: string): Promise<Alliance | null>;

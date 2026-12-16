@@ -110,8 +110,11 @@ it("brings up two apps that start at once on an empty database", async () => {
 
 it("refuses a database that skipped a migration until it is applied by hand", async () => {
     await (await startApp()).close();
-    const skipped = (await readJournal()).find(({ tag }) => tag.endsWith("_index_alliance_names"))!;
-    await database.db.execute("drop index alliances_name_key");
+    // A migration whose statement still fits the schema: later ones renamed the columns of some.
+    const skipped = (await readJournal()).find(({ tag }) =>
+        tag.endsWith("_add_membership_base_index")
+    )!;
+    await database.db.execute("drop index alliance_memberships_base_id_joined_at_idx");
     await database.db.execute(
         `delete from drizzle.__drizzle_migrations where created_at = ${skipped.when}`
     );

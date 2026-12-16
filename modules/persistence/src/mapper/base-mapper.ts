@@ -20,7 +20,7 @@ export type BaseChildren =
     | "events"
     | "questProgress"
     | "memberships"
-    | "groups";
+    | "worlds";
 
 export type BaseQueues = Pick<Base, "buildQueue" | "trainingQueue" | "healQueue" | "researchQueue">;
 
@@ -43,7 +43,7 @@ export function toBaseRow(base: Base): BaseRow {
         motto: base.profile.motto,
         unlocks: base.profile.unlocks,
         renamedAt: base.profile.renamedAt,
-        profileGroupId: base.groups.find((stint) => stint.leftAt === null)?.groupId ?? null,
+        profileWorldId: base.worlds.find((stint) => stint.leftAt === null)?.worldId ?? null,
         x: base.position.x,
         y: base.position.y,
         role: base.role,

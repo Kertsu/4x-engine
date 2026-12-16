@@ -5,7 +5,6 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { EventProgress } from "../event/event.js";
 import type { PeriodCount } from "../game-time/period-count.js";
-import type { GroupStint } from "../group/group.js";
 import { placeBase } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
@@ -16,6 +15,7 @@ import type { Report } from "../report/report.js";
 import type { ScoutResult } from "../scout/scout-landing.js";
 import type { Amounts } from "../shared/amounts.js";
 import type { SignInProgress } from "../sign-in/sign-in.js";
+import type { WorldStint } from "../world/world.js";
 
 /** A job that runs from `startedAt` and finishes at `endsAt`. */
 export type TimedJob = {
@@ -118,8 +118,8 @@ export type Base = {
     questProgress: Array<QuestProgress>;
     /** The base's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Array<Membership>;
-    /** The base's group stints, so a fact records the group it was in at that moment. */
-    groups: Array<GroupStint>;
+    /** The base's world stints, so a fact records the world it was in at that moment. */
+    worlds: Array<WorldStint>;
     version: number;
 };
 
@@ -173,7 +173,7 @@ export function foundBase(
         events: [],
         questProgress: [],
         memberships: [],
-        groups: [],
+        worlds: [],
         version: 0,
     };
 }

@@ -68,12 +68,12 @@ const base = (units: Record<string, number> = { "unit-a": 2 }): Base => ({
 });
 const rows = (c: Base): Array<NodeArrival> =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
-/** `amount` of `resourceId` gathered at 100 by a base in no alliance and no group. */
+/** `amount` of `resourceId` gathered at 100 by a base in no alliance and no world. */
 const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
-    groupId: null,
+    worldId: null,
     attributes: { resourceId, amount, nodeLevel },
 });
 /** 200 beta gathered at 100 by a base in `allianceId`. */
@@ -208,12 +208,12 @@ describe("scoring a fact", () => {
         const scored = recordFact(pack, withWindows(base(), w), {
             ...gathered(200),
             allianceId: "x",
-            groupId: "red",
+            worldId: "red",
         });
         expect(scored.events[0]).toMatchObject({
             reachedAt: at(100),
             allianceReachedAt: { x: at(100) },
-            groupReachedAt: { red: at(100) },
+            worldReachedAt: { red: at(100) },
         });
 
         // A later fact moves the time only in the scopes it scores in: nodeLevel 1 alone is
@@ -222,13 +222,13 @@ describe("scoring a fact", () => {
             ...gathered(5),
             occurredAt: at(200),
             allianceId: "x",
-            groupId: "red",
+            worldId: "red",
         });
         expect(later.events[0]).toMatchObject({
             points: 30,
             reachedAt: at(200),
             allianceReachedAt: { x: at(100) },
-            groupReachedAt: { red: at(200) },
+            worldReachedAt: { red: at(200) },
         });
     });
 });
@@ -407,9 +407,9 @@ describe("alliance scope", () => {
             (current, next) => recordFact(pack, current, next),
             c
         );
-        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; no group.
+        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; no world.
         expect(scored.events[0]).toMatchObject({ points: 75, alliancePoints: { x: 40, y: 40 } });
-        expect(scored.events[0].groupPoints).toEqual({});
+        expect(scored.events[0].worldPoints).toEqual({});
     });
 
     it("lets each member claim its own copy of a tier its alliance reached", () => {

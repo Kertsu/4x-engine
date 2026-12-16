@@ -1,32 +1,32 @@
 import type { ContentPack, MatchFormat } from "../content/content-pack.js";
 import type { Standing } from "../event/event-ranking.js";
 import type { EventWindow } from "../event/event.js";
-import { GroupErrors } from "./group-errors.js";
+import { WorldErrors } from "./world-errors.js";
 
-/** The fewest groups a match pairs. */
-export const MIN_MATCH_GROUPS = 2;
+/** The fewest worlds a match pairs. */
+export const MIN_MATCH_WORLDS = 2;
 
 /**
- * Groups pitted against each other over event windows, one per entry of the pack format's
+ * Worlds pitted against each other over event windows, one per entry of the pack format's
  * `victoryPoints`: each window's winner gets that entry's victory points.
  */
 export type Match = {
     id: string;
     formatId: string;
-    groupIds: Array<string>;
+    worldIds: Array<string>;
     /** In the format's order: the window at index i pays `victoryPoints[i]`. */
     windowIds: Array<string>;
     createdAt: Date;
 };
 
 /** What an operator asks for when creating a match. */
-export type MatchRequest = { formatId: string; groupIds: Array<string>; windowIds: Array<string> };
+export type MatchRequest = { formatId: string; worldIds: Array<string>; windowIds: Array<string> };
 
 /**
  * A new match. `windows` are the request's windows, already found.
  *
  * Throws `UNKNOWN_MATCH_FORMAT` for a format the pack doesn't have, and `INVALID_MATCH` for fewer
- * than two groups, a repeated group or window, or not one window per victory-point entry.
+ * than two worlds, a repeated world or window, or not one window per victory-point entry.
  */
 export function createMatch(
     pack: ContentPack,
@@ -37,19 +37,19 @@ export function createMatch(
 ): Match {
     const format = matchFormatOf(pack, request.formatId);
     if (!format) {
-        throw GroupErrors.UNKNOWN_MATCH_FORMAT(`unknown match format "${request.formatId}"`);
+        throw WorldErrors.UNKNOWN_MATCH_FORMAT(`unknown match format "${request.formatId}"`);
     }
-    if (new Set(request.groupIds).size !== request.groupIds.length) {
-        throw GroupErrors.INVALID_MATCH("a group can't be in a match twice");
+    if (new Set(request.worldIds).size !== request.worldIds.length) {
+        throw WorldErrors.INVALID_MATCH("a world can't be in a match twice");
     }
-    if (request.groupIds.length < MIN_MATCH_GROUPS) {
-        throw GroupErrors.INVALID_MATCH(`a match needs at least ${MIN_MATCH_GROUPS} groups`);
+    if (request.worldIds.length < MIN_MATCH_WORLDS) {
+        throw WorldErrors.INVALID_MATCH(`a match needs at least ${MIN_MATCH_WORLDS} worlds`);
     }
     if (new Set(windows.map((window) => window.id)).size !== windows.length) {
-        throw GroupErrors.INVALID_MATCH("a window can't be in a match twice");
+        throw WorldErrors.INVALID_MATCH("a window can't be in a match twice");
     }
     if (windows.length !== format.victoryPoints.length) {
-        throw GroupErrors.INVALID_MATCH(
+        throw WorldErrors.INVALID_MATCH(
             `format "${format.id}" needs ${format.victoryPoints.length} windows`
         );
     }
@@ -57,7 +57,7 @@ export function createMatch(
     return {
         id,
         formatId: format.id,
-        groupIds: request.groupIds,
+        worldIds: request.worldIds,
         windowIds: windows.map((window) => window.id),
         createdAt: now,
     };
@@ -68,50 +68,50 @@ export function matchFormatOf(pack: ContentPack, formatId: string): MatchFormat 
     return pack.matches.find((format) => format.id === formatId);
 }
 
-/** A window's group standings: frozen once it is finalised, live before. */
-export type GroupBoard = { final: boolean; entries: Array<Standing> };
+/** A window's world standings: frozen once it is finalised, live before. */
+export type WorldBoard = { final: boolean; entries: Array<Standing> };
 
 /**
  * The board of a match window that no longer exists (deleted while upcoming, or past the end of
  * a stopped schedule): nobody scores in it, so it is final and won by nobody.
  */
-export const REMOVED_WINDOW_BOARD: GroupBoard = { final: true, entries: [] };
+export const REMOVED_WINDOW_BOARD: WorldBoard = { final: true, entries: [] };
 
-/** One window of a match: each match group's points, and the winner once it is final. */
+/** One window of a match: each match world's points, and the winner once it is final. */
 export type MatchWindowStanding = {
     windowId: string;
     victoryPoints: number;
     final: boolean;
-    /** Points by group id, for every group in the match. */
+    /** Points by world id, for every world in the match. */
     points: Record<string, number>;
-    /** Null until the window is final, and when no group leads alone with points. */
-    winnerGroupId: string | null;
+    /** Null until the window is final, and when no world leads alone with points. */
+    winnerWorldId: string | null;
 };
 
-/** Where a match stands: its windows, and each group's victory points, most first. */
+/** Where a match stands: its windows, and each world's victory points, most first. */
 export type MatchStandings = {
     windows: Array<MatchWindowStanding>;
-    groups: Array<{ groupId: string; victoryPoints: number }>;
+    worlds: Array<{ worldId: string; victoryPoints: number }>;
 };
 
 /**
- * The match's standings from each window's group board, in the match's window order. A final
- * window's victory points go to the match group with the most points; groups outside the match
- * don't count, and a tie at the top wins nothing. Groups are listed by victory points, ties to
- * the lower group id.
+ * The match's standings from each window's world board, in the match's window order. A final
+ * window's victory points go to the match world with the most points; worlds outside the match
+ * don't count, and a tie at the top wins nothing. Worlds are listed by victory points, ties to
+ * the lower world id.
  */
 export function matchStandings(
     pack: ContentPack,
     match: Match,
-    boards: Array<GroupBoard>
+    boards: Array<WorldBoard>
 ): MatchStandings {
     const victoryPoints = matchFormatOf(pack, match.formatId)?.victoryPoints ?? [];
     const windows = match.windowIds.map((windowId, index) => {
         const board = boards[index];
         const points = Object.fromEntries(
-            match.groupIds.map((groupId) => [
-                groupId,
-                board.entries.find((entry) => entry.id === groupId)?.points ?? 0,
+            match.worldIds.map((worldId) => [
+                worldId,
+                board.entries.find((entry) => entry.id === worldId)?.points ?? 0,
             ])
         );
 
@@ -120,22 +120,22 @@ export function matchStandings(
             victoryPoints: victoryPoints[index] ?? 0,
             final: board.final,
             points,
-            winnerGroupId: board.final ? leaderOf(points) : null,
+            winnerWorldId: board.final ? leaderOf(points) : null,
         };
     });
-    const groups = match.groupIds
-        .map((groupId) => ({
-            groupId,
+    const worlds = match.worldIds
+        .map((worldId) => ({
+            worldId,
             victoryPoints: windows
-                .filter((window) => window.winnerGroupId === groupId)
+                .filter((window) => window.winnerWorldId === worldId)
                 .reduce((total, window) => total + window.victoryPoints, 0),
         }))
         .toSorted(
             (left, right) =>
-                right.victoryPoints - left.victoryPoints || (left.groupId < right.groupId ? -1 : 1)
+                right.victoryPoints - left.victoryPoints || (left.worldId < right.worldId ? -1 : 1)
         );
 
-    return { windows, groups };
+    return { windows, worlds };
 }
 
 /** The id with the most points, if it has some and leads alone. */

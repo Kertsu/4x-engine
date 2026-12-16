@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-    assignGroup,
+    assignWorld,
     emptyProgress,
     foundBase,
-    groupAt,
+    worldAt,
     parseContentPack,
     recordFact,
     scoreFact,
@@ -41,51 +41,51 @@ const w: EventWindow = {
     createdAt: t0,
 };
 const base = (): Base => foundBase(pack, { id: "a", accountId: "a" }, t0);
-/** 200 beta gathered at 100 by a base in `groupId`. */
-const fact = (groupId: string | null) => ({
+/** 200 beta gathered at 100 by a base in `worldId`. */
+const fact = (worldId: string | null) => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
-    groupId,
+    worldId,
     attributes: { resourceId: "beta", amount: 200, nodeLevel: 1 },
 });
 
-describe("groups", () => {
+describe("worlds", () => {
     it("closes the base's stint and opens the next when it is assigned", () => {
-        const first = assignGroup(base(), "g1", at(10));
-        expect(first.groups).toEqual([{ groupId: "g1", joinedAt: at(10), leftAt: null }]);
-        expect(assignGroup(first, "g1", at(20))).toBe(first);
+        const first = assignWorld(base(), "g1", at(10));
+        expect(first.worlds).toEqual([{ worldId: "g1", joinedAt: at(10), leftAt: null }]);
+        expect(assignWorld(first, "g1", at(20))).toBe(first);
 
-        const moved = assignGroup(first, "g2", at(20));
-        expect(moved.groups).toEqual([
-            { groupId: "g1", joinedAt: at(10), leftAt: at(20) },
-            { groupId: "g2", joinedAt: at(20), leftAt: null },
+        const moved = assignWorld(first, "g2", at(20));
+        expect(moved.worlds).toEqual([
+            { worldId: "g1", joinedAt: at(10), leftAt: at(20) },
+            { worldId: "g2", joinedAt: at(20), leftAt: null },
         ]);
-        expect(assignGroup(moved, null, at(30)).groups.at(-1)).toEqual({
-            groupId: "g2",
+        expect(assignWorld(moved, null, at(30)).worlds.at(-1)).toEqual({
+            worldId: "g2",
             joinedAt: at(20),
             leftAt: at(30),
         });
     });
 
-    it("finds the group at a moment: a stint covers (joinedAt, leftAt]", () => {
-        const { groups } = assignGroup(assignGroup(base(), "g1", at(10)), "g2", at(20));
-        expect(groupAt(groups, at(10))).toBeNull();
-        expect(groupAt(groups, at(11))).toBe("g1");
-        expect(groupAt(groups, at(20))).toBe("g1");
-        expect(groupAt(groups, at(21))).toBe("g2");
-        expect(groupAt([], at(21))).toBeNull();
+    it("finds the world at a moment: a stint covers (joinedAt, leftAt]", () => {
+        const { worlds } = assignWorld(assignWorld(base(), "g1", at(10)), "g2", at(20));
+        expect(worldAt(worlds, at(10))).toBeNull();
+        expect(worldAt(worlds, at(11))).toBe("g1");
+        expect(worldAt(worlds, at(20))).toBe("g1");
+        expect(worldAt(worlds, at(21))).toBe("g2");
+        expect(worldAt([], at(21))).toBeNull();
     });
 
-    it("weights group points by the group coefficient, the rule's over the template's", () => {
+    it("weights world points by the world coefficient, the rule's over the template's", () => {
         const template = pack.events.find((t) => t.id === "gather-sprint")!;
-        const weighted: EventTemplate = { ...template, scopes: { group: 3 } };
+        const weighted: EventTemplate = { ...template, scopes: { world: 3 } };
         // 20 per 200 beta and 5 per gather, each × 3.
-        expect(scoreFact(weighted, fact("g"), "group")).toBe(75);
-        expect(scoreFact({ ...weighted, scopes: {} }, fact("g"), "group")).toBe(25);
+        expect(scoreFact(weighted, fact("g"), "world")).toBe(75);
+        expect(scoreFact({ ...weighted, scopes: {} }, fact("g"), "world")).toBe(25);
     });
 
-    it("validates group coefficients at boot", () => {
+    it("validates world coefficients at boot", () => {
         expect(() =>
             parseContentPack({
                 ...files,
@@ -93,7 +93,7 @@ describe("groups", () => {
                     {
                         id: "x",
                         durationSeconds: 60,
-                        scopes: { group: -1 },
+                        scopes: { world: -1 },
                         rules: [{ on: "resource.gathered", points: 1 }],
                     },
                 ],
@@ -101,16 +101,16 @@ describe("groups", () => {
         ).toThrow(/scopes/);
     });
 
-    it("gives group points to the group recorded on the fact", () => {
+    it("gives world points to the world recorded on the fact", () => {
         const c = { ...base(), events: [emptyProgress(w)] };
         const scored = [fact("g1"), fact("g2"), fact(null)].reduce(
             (current, next) => recordFact(pack, current, next),
             c
         );
-        expect(scored.events[0]).toMatchObject({ points: 75, groupPoints: { g1: 25, g2: 25 } });
+        expect(scored.events[0]).toMatchObject({ points: 75, worldPoints: { g1: 25, g2: 25 } });
     });
 
-    it("records the base's group at the moment a fact lands", () => {
+    it("records the base's world at the moment a fact lands", () => {
         const sprint = parseContentPack({
             ...files,
             events: [
@@ -121,9 +121,9 @@ describe("groups", () => {
                 },
             ],
         });
-        const grouped = assignGroup(assignGroup(base(), "g1", at(-10)), "g2", at(100));
+        const moved = assignWorld(assignWorld(base(), "g1", at(-10)), "g2", at(100));
         const c: Base = {
-            ...grouped,
+            ...moved,
             buildQueue: [
                 {
                     id: "job",
@@ -135,6 +135,6 @@ describe("groups", () => {
             ],
             events: [emptyProgress({ ...w, templateId: "growth" })],
         };
-        expect(settle(sprint, c, at(400)).events[0].groupPoints).toEqual({ g1: 1 });
+        expect(settle(sprint, c, at(400)).events[0].worldPoints).toEqual({ g1: 1 });
     });
 });

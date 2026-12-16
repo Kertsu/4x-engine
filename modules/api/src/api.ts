@@ -12,7 +12,6 @@ import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
-import { registerGroupAdminRoutes, registerGroupRoutes } from "./group/group-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -33,6 +32,7 @@ import { registerSignInRoutes } from "./sign-in/sign-in-routes.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
 import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 import { registerVipRoutes } from "./vip/vip-routes.js";
+import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-routes.js";
 
 export type ApiOptions = {
     logger?: boolean;
@@ -44,7 +44,7 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, groups, matches, seasons) for callers that send it
+     * Enables the `/admin` routes (event windows and schedules, worlds, matches, seasons) for callers that send it
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
@@ -77,7 +77,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerMapRoutes(context);
     registerEventRoutes(context);
     registerQuestRoutes(context);
-    registerGroupRoutes(context);
+    registerWorldRoutes(context);
     registerStoreRoutes(context);
     registerDropRoutes(context);
     registerVipRoutes(context);
@@ -92,7 +92,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
             }
         };
         registerEventAdminRoutes(context, requireAdmin);
-        registerGroupAdminRoutes(context, requireAdmin);
+        registerWorldAdminRoutes(context, requireAdmin);
     }
 
     if (options.maintenanceToken) {
