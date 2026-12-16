@@ -24,7 +24,7 @@ const CHANGE_COOLDOWN_SECONDS = 60;
 const CHANGE_COST = 5;
 
 const files = {
-    resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
+    resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
     buildings: [],
     colony: {
         allianceRanks: [{ id: "member" }, { id: "editor", permissions: ["editIdentity"] }],
@@ -133,7 +133,7 @@ const moveToGroup = (player: Player, groupId: string | null, api = app) =>
     });
 
 /** A distinct alliance name, so tests never share one. */
-const allianceName = (base: string) => `${base} ${crypto.randomUUID().slice(0, 8)}`;
+const allianceName = (prefix: string) => `${prefix} ${crypto.randomUUID().slice(0, 8)}`;
 
 let tagCount = 0;
 /** A distinct tag of letters and digits: T1, T2, … */

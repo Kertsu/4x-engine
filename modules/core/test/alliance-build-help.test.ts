@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "resource", starting: 0, baseStorage: 1000 }],
+    resources: [{ id: "resource", starting: 0, defaultStorage: 1000 }],
     buildings: [
         {
             id: "producer",

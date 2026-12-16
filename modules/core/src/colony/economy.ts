@@ -31,7 +31,7 @@ export function capsFor(pack: ContentPack, buildings: Record<string, number>): A
     const caps: Amounts = Object.fromEntries(
         pack.resources.map((resource) => [
             resource.id,
-            resource.premium ? Infinity : resource.baseStorage,
+            resource.premium ? Infinity : resource.defaultStorage,
         ])
     );
 

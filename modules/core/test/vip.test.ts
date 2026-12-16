@@ -16,7 +16,7 @@ import {
 const start = new Date("2026-01-01T00:00:00Z");
 const files = {
     resources: [
-        { id: "food", baseStorage: 100, starting: 50 },
+        { id: "food", defaultStorage: 100, starting: 50 },
         { id: "gems", premium: true, starting: 50 },
     ],
     buildings: [],

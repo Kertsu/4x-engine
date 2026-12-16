@@ -38,18 +38,18 @@ export function scoutIntel(
     const level = Math.max(0, Math.min(MAX_SCOUT_DETAIL, scoutDetail - antiScout));
     const own = garrison(pack, target, at);
     const allies = stationedGarrisons(target, at);
-    const base = {
+    const commonIntel = {
         resources: { ...target.resources },
         hasGarrison: !isEmpty(own) || allies.length > 0,
     };
 
     if (level === 0) {
-        return { ...base, level };
+        return { ...commonIntel, level };
     }
     if (level === 1) {
         const combined = allies.reduce((army, ally) => addAmounts(army, ally.army), own);
         return {
-            ...base,
+            ...commonIntel,
             level,
             garrison: mapValues(combined, (count) => ({
                 min: Math.floor(withBonus(count, -GARRISON_RANGE_PERCENT)),
@@ -63,10 +63,10 @@ export function scoutIntel(
         allies: Object.fromEntries(allies.map(({ row, army }) => [row.senderColonyId, army])),
     };
     if (level === 2) {
-        return { ...base, level, garrison: breakdown };
+        return { ...commonIntel, level, garrison: breakdown };
     }
     return {
-        ...base,
+        ...commonIntel,
         level: MAX_SCOUT_DETAIL,
         garrison: breakdown,
         buildings: { ...target.buildings },

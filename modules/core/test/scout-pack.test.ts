@@ -4,7 +4,7 @@ import { colonyEffectPercent, foundColony, grantsAt, parseContentPack } from "..
 
 const files = {
     resources: [
-        { id: "wood", baseStorage: 100 },
+        { id: "wood", defaultStorage: 100 },
         { id: "gems", premium: true },
     ],
     buildings: [],

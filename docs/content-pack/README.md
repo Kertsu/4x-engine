@@ -11,14 +11,14 @@ content/<game>/
 
 ```json
 [
-    { "id": "food", "starting": 500, "baseStorage": 1000 },
+    { "id": "food", "starting": 500, "defaultStorage": 1000 },
     { "id": "gems", "premium": true }
 ]
 ```
 
-`resources.json` lists resources and their starting amounts (`starting` defaults to 0). Regular resources (`premium` omitted or `false`) require `baseStorage`; each building's current level adds its `storage` to that cap.
+`resources.json` lists resources and their starting amounts (`starting` defaults to 0). Regular resources (`premium` omitted or `false`) require `defaultStorage`; each building's current level adds its `storage` to that cap.
 
-`premium: true` means uncapped, never plundered, and never produced by buildings. Boot rejects `baseStorage`, building `storage`, and building `productionPerHour` for a premium resource, even at zero. Research levels cannot grant `storage`. Premium resources otherwise work like regular resources: they can be spent, gathered, or awarded.
+`premium: true` means uncapped, never plundered, and never produced by buildings. Boot rejects `defaultStorage`, building `storage`, and building `productionPerHour` for a premium resource, even at zero. Research levels cannot grant `storage`. Premium resources otherwise work like regular resources: they can be spent, gathered, or awarded.
 
 Every resource gain, including positive net production, first repays any debt for that resource. The remainder fills storage for a regular resource or is credited in full for a premium resource. Debt is separate from the spendable balance, which never goes negative.
 

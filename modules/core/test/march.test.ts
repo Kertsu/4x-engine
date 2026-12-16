@@ -228,7 +228,7 @@ describe("marches", () => {
         const one = march(c, 1, { "unit-a": 5 }, t0);
         expect(code(() => march(one, 1, { "unit-a": 1 }, t0))).toBe("MARCH_LIMIT_REACHED");
 
-        // alpha-producer level 3 grants 2 more: 1 base + 2.
+        // alpha-producer level 3 grants 2 more: 1 default + 2.
         const big = { ...c, buildings: { ...c.buildings, "alpha-producer": 3 } };
         expect(grantsFor(pack, big).marches).toBe(3);
         const a = march(big, 1, { "unit-a": 4 }, t0);
@@ -304,7 +304,7 @@ describe("marches", () => {
             expect(marchWith(pack, c, { "unit-a": 10 }).units["unit-a"]).toBe(0);
         });
 
-        it("caps from the colony base: at the cap passes, one over is rejected", () => {
+        it("uses the default cap: at the cap passes, one over is rejected", () => {
             const capped = parseContentPack({
                 ...files,
                 colony: { grants: { marches: 1, marchSize: 4 } },
@@ -317,14 +317,17 @@ describe("marches", () => {
             );
         });
 
-        it("adds building grants to the base", () => {
+        it("adds building grants to the default cap", () => {
             // storehouse level 1 grants marchSize 3 in the fixture.
             const capped = parseContentPack({
                 ...files,
                 colony: { grants: { marches: 1, marchSize: 2 } },
             });
-            const base = withUnits({ "unit-a": 6 });
-            const c = { ...base, buildings: { ...base.buildings, storehouse: 1 } };
+            const withoutStorehouse = withUnits({ "unit-a": 6 });
+            const c = {
+                ...withoutStorehouse,
+                buildings: { ...withoutStorehouse.buildings, storehouse: 1 },
+            };
             expect(grantsFor(pack, c).marchSize).toBe(3);
             expect(grantsFor(capped, c).marchSize).toBe(5);
             expect(marchWith(capped, c, { "unit-a": 5 }).units["unit-a"]).toBe(1);

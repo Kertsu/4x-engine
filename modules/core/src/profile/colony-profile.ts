@@ -43,8 +43,8 @@ export function foundingProfileName(
 }
 
 /** The unsuffixed name first, then #2, #3, and so on. */
-export function profileNameCandidate(base: string, attempt: number): string {
-    return attempt === 1 ? base : `${base}#${attempt}`;
+export function profileNameCandidate(requestedName: string, attempt: number): string {
+    return attempt === 1 ? requestedName : `${requestedName}#${attempt}`;
 }
 
 export function newColonyProfile(name: string): ColonyProfile {

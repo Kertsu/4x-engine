@@ -8,7 +8,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "resource", baseStorage: 100 }],
+    resources: [{ id: "resource", defaultStorage: 100 }],
     buildings: [],
     items: [{ id: "item", effect: { type: "resources", amounts: { resource: 1 } } }],
 };

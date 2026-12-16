@@ -26,7 +26,7 @@ const maintenanceToken = "test-maintenance";
 const fakeReceipts = new FakeReceiptProvider();
 const files = {
     resources: [
-        { id: "food", baseStorage: 100, starting: 30 },
+        { id: "food", defaultStorage: 100, starting: 30 },
         { id: "gems", premium: true, starting: 30 },
     ],
     buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],

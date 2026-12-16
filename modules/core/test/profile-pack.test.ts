@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { foundColony, grantsAt, parseContentPack } from "../src/index.js";
 
-const files = { resources: [{ id: "supply", baseStorage: 100 }], buildings: [] };
+const files = { resources: [{ id: "supply", defaultStorage: 100 }], buildings: [] };
 const defaults = { avatars: [{ id: "basic", default: true }] };
 const now = new Date(0);
 

@@ -27,7 +27,7 @@ type TransferOrder = {
  * `TOO_MANY_TRANSFERS` at the slot limit, `INVALID_TRANSFER_RESOURCES` for an empty or invalid
  * load, `RESOURCE_NOT_TRANSFERABLE` for an unknown or premium resource, `TRANSFER_TOO_LARGE`
  * above the load cap, `INSUFFICIENT_RESOURCES` if the sender cannot pay, or `INVALID_CONTENT_PACK`
- * if runtime grants enable transfers without a base speed.
+ * if runtime grants enable transfers without a default speed.
  */
 export function startTransfer(
     pack: ContentPack,
@@ -68,11 +68,11 @@ export function startTransfer(
     );
     const delivered = cargoAfterTax(sent, tax);
 
-    const baseSpeed = pack.colony.transferSpeed;
-    if (baseSpeed === undefined) {
+    const defaultSpeed = pack.colony.transferSpeed;
+    if (defaultSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send transfers");
     }
-    const speed = colonyTravelSpeed(pack, sender, "transferSpeed", baseSpeed);
+    const speed = colonyTravelSpeed(pack, sender, "transferSpeed", defaultSpeed);
     const travel = travelSecondsAtRate(
         colonyCentre(pack, sender.position),
         colonyCentre(pack, receiver.position),

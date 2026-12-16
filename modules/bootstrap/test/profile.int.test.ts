@@ -30,7 +30,7 @@ beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), "4x-profiles-"));
     try {
         const files = {
-            resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
+            resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
             buildings: [],
             colony: { scoutSpeed: 3600 },
             roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],

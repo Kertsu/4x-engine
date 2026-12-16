@@ -50,7 +50,7 @@ describe("content pack", () => {
         expect(
             code(() =>
                 parseContentPack({
-                    resources: [{ id: "a", baseStorage: 1 }],
+                    resources: [{ id: "a", defaultStorage: 1 }],
                     buildings: [{ id: "b", levels: [{ buildSeconds: 1, cost: { nope: 1 } }] }],
                 })
             )
@@ -61,8 +61,8 @@ describe("content pack", () => {
             code(() =>
                 parseContentPack({
                     resources: [
-                        { id: "a", baseStorage: 1 },
-                        { id: "a", baseStorage: 1 },
+                        { id: "a", defaultStorage: 1 },
+                        { id: "a", defaultStorage: 1 },
                     ],
                     buildings: [],
                 })
@@ -78,7 +78,7 @@ describe("content pack", () => {
         expect(
             code(() =>
                 parseContentPack({
-                    resources: [{ id: "alpha", baseStorage: 1 }],
+                    resources: [{ id: "alpha", defaultStorage: 1 }],
                     buildings: [
                         {
                             id: "hall",
@@ -179,7 +179,7 @@ describe("colony rules", () => {
 
 const withRequires = (requires: unknown) => () =>
     parseContentPack({
-        resources: [{ id: "a", baseStorage: 1 }],
+        resources: [{ id: "a", defaultStorage: 1 }],
         buildings: [{ id: "b", levels: [{ buildSeconds: 1 }, { buildSeconds: 1, requires }] }],
     });
 
@@ -323,20 +323,20 @@ describe("training", () => {
     });
 
     it("rejects units that reference unknown ids", () => {
-        const base = {
-            resources: [{ id: "a", baseStorage: 1 }],
+        const requiredFiles = {
+            resources: [{ id: "a", defaultStorage: 1 }],
             buildings: [{ id: "b", levels: [{ buildSeconds: 1 }] }],
         };
         const unit = { id: "u", trainSeconds: 1, trainedIn: "b" };
         const parse = (u: object) => () =>
-            parseContentPack({ ...base, units: [{ ...unit, ...u }] });
+            parseContentPack({ ...requiredFiles, units: [{ ...unit, ...u }] });
         expect(code(parse({}))).toBeUndefined();
         expect(code(parse({ trainedIn: "nope" }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({ trainCost: { nope: 1 } }))).toBe("INVALID_CONTENT_PACK");
         expect(code(parse({ requires: [{ buildingId: "nope", level: 1 }] }))).toBe(
             "INVALID_CONTENT_PACK"
         );
-        expect(parseContentPack(base).units).toEqual([]);
+        expect(parseContentPack(requiredFiles).units).toEqual([]);
     });
 });
 

@@ -18,8 +18,8 @@ import {
 
 const files = {
     resources: [
-        { id: "wood", baseStorage: 100, starting: 100 },
-        { id: "food", baseStorage: 100, starting: 100 },
+        { id: "wood", defaultStorage: 100, starting: 100 },
+        { id: "food", defaultStorage: 100, starting: 100 },
         { id: "gems", premium: true, starting: 100 },
     ],
     buildings: [

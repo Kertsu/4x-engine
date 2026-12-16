@@ -76,13 +76,13 @@ const MIN_GATHERABLE = 1;
 
 /** What an army can carry: Σ count × the unit's `load`, × (1 + percent / 100). */
 export function carryCapacity(pack: ContentPack, army: Army, percent = 0): number {
-    const base = Object.entries(army).reduce(
+    const unmodifiedCapacity = Object.entries(army).reduce(
         (sum, [unitId, count]) =>
             sum + count * (pack.units.find((unit) => unit.id === unitId)?.stats?.load ?? 0),
         0
     );
 
-    return Math.max(0, withBonus(base, percent));
+    return Math.max(0, withBonus(unmodifiedCapacity, percent));
 }
 
 /** `army` without `losses`, leaving out units with none left. */

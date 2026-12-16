@@ -10,7 +10,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "food", baseStorage: 100, starting: 50 }],
+    resources: [{ id: "food", defaultStorage: 100, starting: 50 }],
     buildings: [],
     vip: { levels: [{ points: 0 }, { points: 5 }], dayResetHourUtc: 4 },
 };

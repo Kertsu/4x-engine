@@ -24,7 +24,7 @@ type ScoutOrder = {
  * Throws `UNKNOWN_COLONY` for a missing target or self, `SCOUTING_NOT_ALLOWED` at zero slots,
  * `ALLIED_TARGET` for an ally, `TARGET_SHIELDED` under a shield, `SCOUT_LIMIT_REACHED` at the slot
  * limit, `INSUFFICIENT_RESOURCES` if cost cannot be paid, or `INVALID_CONTENT_PACK` if runtime
- * grants enable scouts without a base speed.
+ * grants enable scouts without a default speed.
  */
 export function startScout(
     pack: ContentPack,
@@ -53,11 +53,11 @@ export function startScout(
     }
 
     const resources = deductResources(sender.resources, pack.colony.scoutCost);
-    const baseSpeed = pack.colony.scoutSpeed;
-    if (baseSpeed === undefined) {
+    const defaultSpeed = pack.colony.scoutSpeed;
+    if (defaultSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send scouts");
     }
-    const speed = colonyTravelSpeed(pack, sender, "scoutSpeed", baseSpeed);
+    const speed = colonyTravelSpeed(pack, sender, "scoutSpeed", defaultSpeed);
     const leg = travelSecondsAtRate(
         colonyCentre(pack, sender.position),
         colonyCentre(pack, target.position),

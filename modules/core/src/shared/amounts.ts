@@ -7,9 +7,9 @@ export function total(amounts: Amounts): number {
     return sum(Object.values(amounts));
 }
 
-/** `times` × `amounts` added to `base`, returned as a new record. */
-export function addAmounts(base: Amounts, amounts: Amounts, times = 1): Amounts {
-    const result = { ...base };
+/** `times` × `amounts` added to `originalAmounts`, returned as a new record. */
+export function addAmounts(originalAmounts: Amounts, amounts: Amounts, times = 1): Amounts {
+    const result = { ...originalAmounts };
 
     for (const [id, count] of Object.entries(amounts)) {
         result[id] = (result[id] ?? 0) + count * times;

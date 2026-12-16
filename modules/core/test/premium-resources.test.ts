@@ -6,12 +6,12 @@ const premium = { id: "gems", premium: true };
 const files = { resources: [premium], buildings: [] } satisfies ContentPackFiles;
 
 describe("premium resources in the pack", () => {
-    it("founds a colony with premium balances without base storage", () => {
+    it("founds a colony with premium balances without default storage", () => {
         const pack = parseContentPack({
             ...files,
             resources: [
                 { ...premium, starting: 5000 },
-                { id: "supply", premium: false, baseStorage: 0 },
+                { id: "supply", premium: false, defaultStorage: 0 },
             ],
         });
         const colony = foundColony(pack, { id: "colony", accountId: "account" }, new Date(0));
@@ -19,15 +19,15 @@ describe("premium resources in the pack", () => {
         expect(colony.resources).toEqual({ gems: 5000, supply: 0 });
     });
 
-    it("rejects base storage for a premium resource even when the cap is zero", () => {
+    it("rejects default storage for a premium resource even when the cap is zero", () => {
         expect(() =>
-            parseContentPack({ ...files, resources: [{ ...premium, baseStorage: 0 }] })
-        ).toThrow(/resources\[0\]\.baseStorage/);
+            parseContentPack({ ...files, resources: [{ ...premium, defaultStorage: 0 }] })
+        ).toThrow(/resources\[0\]\.defaultStorage/);
     });
 
-    it("requires base storage for a non-premium resource", () => {
+    it("requires default storage for a non-premium resource", () => {
         expect(() => parseContentPack({ ...files, resources: [{ id: "supply" }] })).toThrow(
-            /resources\[0\]\.baseStorage/
+            /resources\[0\]\.defaultStorage/
         );
     });
 

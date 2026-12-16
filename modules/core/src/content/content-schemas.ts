@@ -19,12 +19,14 @@ export const ResourceDefSchema = z.discriminatedUnion("premium", [
     z.object({
         ...resourceFields,
         premium: z.literal(false).optional(),
-        baseStorage: z.number().nonnegative(),
+        defaultStorage: z.number().nonnegative(),
     }),
     z.object({
         ...resourceFields,
         premium: z.literal(true),
-        baseStorage: z.never({ error: "premium resources cannot set baseStorage" }).optional(),
+        defaultStorage: z
+            .never({ error: "premium resources cannot set defaultStorage" })
+            .optional(),
     }),
 ]);
 
@@ -226,7 +228,7 @@ export const AllianceTitleSchema = z.object({
 
 /** Settings for every colony in the game. */
 export const ColonySettingsSchema = z.object({
-    /** Base capacities before any building. Queue counts default to 1 each. */
+    /** Default capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
     rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
     transferTaxPercent: z.number().min(0).max(PERCENT).default(0),

@@ -960,7 +960,7 @@ describe("colony flow against Postgres", () => {
 });
 
 /** `base` with a random suffix: alliance names are unique, and a test database may be reused. */
-const uniqueName = (base: string) => `${base}-${crypto.randomUUID().slice(0, 8)}`;
+const uniqueName = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 /** The fixture pack's allianceCooldownSeconds. */
 const COOLDOWN_SECONDS = 172_800;
@@ -3301,7 +3301,7 @@ describe("store", () => {
                 joinPath(directory, "resources.json"),
                 JSON.stringify([
                     { id: "gems", premium: true },
-                    { id: "supply", starting: 5, baseStorage: 10 },
+                    { id: "supply", starting: 5, defaultStorage: 10 },
                 ])
             );
             await writeFile(joinPath(directory, "buildings.json"), "[]");
@@ -3372,8 +3372,8 @@ it("persists quest progress and claims, pruning old periods only after a saved s
     const step = { count, target: 1, reward };
     const pack = parseContentPack({
         resources: [
-            { id: "alpha", baseStorage: 1000 },
-            { id: "beta", baseStorage: 1000 },
+            { id: "alpha", defaultStorage: 1000 },
+            { id: "beta", defaultStorage: 1000 },
         ],
         buildings: [],
         quests: {

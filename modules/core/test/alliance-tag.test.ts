@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "supply", baseStorage: 100 }],
+    resources: [{ id: "supply", defaultStorage: 100 }],
     buildings: [],
     items: [{ id: "token", effect: { type: "unlock", avatar: "basic" } }],
     profile: { avatars: [{ id: "basic", default: true }], bannedNamePatterns: ["bad"] },
@@ -148,7 +148,7 @@ describe("alliance identity changes", () => {
     const later = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
     const costly = parseContentPack({
         ...files,
-        resources: [{ id: "supply", starting: 12, baseStorage: 100 }],
+        resources: [{ id: "supply", starting: 12, defaultStorage: 100 }],
         colony: {
             allianceTag: {
                 minLength: 2,

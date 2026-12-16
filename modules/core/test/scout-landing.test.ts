@@ -21,7 +21,7 @@ import {
 const countScout = { on: "colony.scouted", points: 1 };
 const pack = parseContentPack({
     resources: [
-        { id: "wood", starting: 20, baseStorage: 100 },
+        { id: "wood", starting: 20, defaultStorage: 100 },
         { id: "gems", starting: 3, premium: true },
     ],
     buildings: [

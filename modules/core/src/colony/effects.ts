@@ -24,8 +24,8 @@ export function colonyTravelSpeed(
     pack: ContentPack,
     colony: EffectHolder,
     type: "transferSpeed" | "scoutSpeed",
-    baseSpeed: number
+    defaultSpeed: number
 ): number {
     const speedPercent = PERCENT + colonyEffectPercent(pack, colony, type);
-    return percentOf(baseSpeed, Math.max(MIN_TRAVEL_SPEED_PERCENT, speedPercent));
+    return percentOf(defaultSpeed, Math.max(MIN_TRAVEL_SPEED_PERCENT, speedPercent));
 }

@@ -17,7 +17,7 @@ import {
 
 const files = {
     resources: [
-        { id: "alpha", baseStorage: 100 },
+        { id: "alpha", defaultStorage: 100 },
         { id: "premium", premium: true },
     ],
     buildings: [],

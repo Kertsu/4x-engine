@@ -11,7 +11,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "wood", starting: 100, baseStorage: 100 }],
+    resources: [{ id: "wood", starting: 100, defaultStorage: 100 }],
     buildings: [],
     items: [
         { id: "ward", effect: { type: "perk", seconds: 3600, grants: { shield: 1 } } },

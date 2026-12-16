@@ -12,7 +12,7 @@ import { createApp } from "../src/app.js";
 import { behindColonyLock } from "./postgres-locks.js";
 
 const files = {
-    resources: [{ id: "food", baseStorage: 100, starting: 30 }],
+    resources: [{ id: "food", defaultStorage: 100, starting: 30 }],
     buildings: [],
     items: [{ id: "food-crate", effect: { type: "resources", amounts: { food: 10 } } }],
     vip: { dayResetHourUtc: 4, levels: [{ points: 0 }, { points: 5 }] },
@@ -52,9 +52,9 @@ beforeAll(async () => {
     connection = connect(databaseUrl);
     const directory = await mkdtemp(join(tmpdir(), "4x-sign-in-"));
     try {
-        const { signIn, ...baseFiles } = files;
+        const { signIn, ...filesWithoutSignIn } = files;
         await Promise.all(
-            Object.entries(baseFiles).map(([name, value]) =>
+            Object.entries(filesWithoutSignIn).map(([name, value]) =>
                 writeFile(join(directory, `${name}.json`), JSON.stringify(value))
             )
         );

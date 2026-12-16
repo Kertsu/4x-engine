@@ -1,4 +1,4 @@
 [
-    { "id": "alpha", "starting": 500, "baseStorage": 1000 },
-    { "id": "beta", "starting": 200, "baseStorage": 1000 }
+    { "id": "alpha", "starting": 500, "defaultStorage": 1000 },
+    { "id": "beta", "starting": 200, "defaultStorage": 1000 }
 ]

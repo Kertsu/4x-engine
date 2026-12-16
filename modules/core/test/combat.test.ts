@@ -153,13 +153,13 @@ describe("resolveCombat", () => {
     });
 
     it("applies attack-only and defend-only modifiers only in that role", () => {
-        const base = resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 });
+        const unmodified = resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 });
         const atk = { stat: "atk", percent: 50, when: "attacking" } as const;
         const def = { stat: "def", percent: 50, when: "defending" } as const;
         // Wrong role: no effect.
         expect(
             resolveCombat(pack, { "unit-a": 10 }, { "unit-a": 10 }, { defender: [atk] })
-        ).toEqual(base);
+        ).toEqual(unmodified);
         expect(resolveCombat(pack, { "unit-b": 5 }, { "unit-b": 5 }, { attacker: [def] })).toEqual(
             resolveCombat(pack, { "unit-b": 5 }, { "unit-b": 5 })
         );

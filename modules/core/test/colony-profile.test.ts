@@ -13,7 +13,7 @@ import {
 
 const now = new Date(0);
 const files = {
-    resources: [{ id: "supply", baseStorage: 100, starting: 10 }],
+    resources: [{ id: "supply", defaultStorage: 100, starting: 10 }],
     buildings: [],
     items: [
         { id: "badge", effect: { type: "unlock", avatar: "badge" } },

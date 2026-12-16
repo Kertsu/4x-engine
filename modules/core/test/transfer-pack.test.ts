@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import { foundColony, grantsFor, parseContentPack } from "../src/index.js";
 
-const files = { resources: [{ id: "wood", baseStorage: 100 }], buildings: [] };
+const files = { resources: [{ id: "wood", defaultStorage: 100 }], buildings: [] };
 const grants = { transfers: 1, transferLoad: 10 };
 const sources = {
     colony: { colony: { grants } },
