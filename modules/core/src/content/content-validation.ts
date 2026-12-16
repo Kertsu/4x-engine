@@ -122,14 +122,14 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
-    validateDrops(pack, known, report);
+    validateDropItems(pack, validateDrops(pack, known, report), report);
 }
 
 /**
  * Table ids are unique, and entry ids within their table; rewards name known ids; the weights of a
  * table add up to no more than a random source can roll; and no chance that players see rounds to 0.
  */
-function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
     const tableIds = new Set<string>();
 
     pack.drops.forEach((table, tableIndex) => {
@@ -162,6 +162,17 @@ function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue
                     );
                 }
             });
+        }
+    });
+
+    return tableIds;
+}
+
+/** A drop item rolls on a table the pack has. */
+function validateDropItems(pack: UncheckedPack, tableIds: Set<string>, report: ReportIssue) {
+    pack.items.forEach(({ effect }, itemIndex) => {
+        if (effect.type === "drop" && !tableIds.has(effect.drop)) {
+            report(["items", itemIndex, "effect", "drop"], `unknown drop table "${effect.drop}"`);
         }
     });
 }

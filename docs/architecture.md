@@ -24,4 +24,4 @@ The graph is acyclic.
      core <- persistence
 ```
 
-`core` declares interfaces (repositories, clock). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.
+`core` declares interfaces (repositories, clock, random source). `persistence` and `bootstrap` provide the implementations. Every rule in `core` can be tested without a database.

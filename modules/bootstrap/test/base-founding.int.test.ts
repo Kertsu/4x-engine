@@ -9,7 +9,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
 import { withActionKeys } from "./test-app.js";
 
@@ -62,6 +62,7 @@ beforeAll(async () => {
                 pack,
                 packIdentity: unbootedPack,
                 clock,
+                random: cryptoRandom,
                 unitOfWork,
                 authenticator: new DevAuthenticator("test"),
             })

@@ -3,10 +3,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    DomainError,
     dropChances,
+    foundBase,
+    MAX_DROP_ROLLS,
     MAX_RANDOM_LIMIT,
     parseContentPack,
     rollDrop,
+    useItem,
+    type Base,
     type DropTable,
 } from "../src/index.js";
 import { everyValueBelow, fixedRandom } from "./fixed-random.js";
@@ -26,6 +31,18 @@ const egg = {
         { id: "some", weight: 27, reward: { resources: { alpha: 10, gems: 1 } } },
         { id: "many", weight: 70, reward: { resources: { alpha: 5 }, items: { "speedup-1m": 2 } } },
     ],
+};
+
+const code = (use: () => unknown) => {
+    try {
+        use();
+    } catch (error) {
+        if (error instanceof DomainError) {
+            return error.code;
+        }
+        throw error;
+    }
+    return undefined;
 };
 
 const withDrops = (drops: unknown) => () => parseContentPack({ ...files, drops });
@@ -266,5 +283,173 @@ describe("the chances of a table", () => {
         expect(chances).toEqual(expected);
         const total = chances.reduce((sum, chance) => sum + chance, 0);
         expect(Math.abs(total - 100)).toBeLessThanOrEqual(0.00005 * weights.length);
+    });
+});
+
+describe("drop items", () => {
+    const pack = parseContentPack({
+        ...files,
+        items: [
+            ...files.items,
+            { id: "egg", effect: { type: "drop", drop: "egg" } },
+            { id: "nest", effect: { type: "drop", drop: "nest" } },
+        ],
+        drops: [
+            egg,
+            {
+                id: "nest",
+                entries: [
+                    { id: "eggs", weight: 1, reward: { items: { egg: 2, nest: 1 } } },
+                    { id: "nothing", weight: 1, reward: {} },
+                ],
+            },
+        ],
+        events: [
+            {
+                id: "hatching",
+                durationSeconds: 60,
+                rules: [
+                    {
+                        on: "item.used",
+                        where: { itemId: "egg" },
+                        points: { per: "count", points: 1 },
+                    },
+                ],
+            },
+        ],
+    });
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    const ready = (extra: Partial<Base> = {}): Base => ({
+        ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+        resources: { alpha: 0, beta: 0, gems: 0 },
+        resourcesAt: t0,
+        buildings: {},
+        ...extra,
+    });
+
+    it("roll once for each item used, in one use", () => {
+        const random = fixedRandom([0, 3, 30, 31, 32, 33, 34, 35, 36, 99]);
+
+        const { base, opened } = useItem(pack, ready({ items: { egg: 12 } }), "egg", t0, {
+            count: 10,
+            random,
+        });
+
+        expect(random.asked).toBe(10);
+        expect(base.items.egg).toBe(2);
+        expect(opened).toEqual({
+            drop: "egg",
+            entries: [
+                { entryId: "rare", times: 1 },
+                { entryId: "some", times: 1 },
+                { entryId: "many", times: 8 },
+            ],
+            reward: {
+                resources: { alpha: 50, gems: 1 },
+                items: { "builder-8h": 1, "speedup-1m": 16 },
+                debtPaid: {},
+            },
+        });
+        expect(base.resources).toMatchObject({ alpha: 50, gems: 1 });
+        expect(base.items).toMatchObject({ "builder-8h": 1, "speedup-1m": 16 });
+    });
+
+    it("roll nothing without enough items", () => {
+        const random = fixedRandom([]);
+
+        expect(
+            code(() => useItem(pack, ready({ items: { egg: 2 } }), "egg", t0, { count: 3, random }))
+        ).toBe("INSUFFICIENT_ITEMS");
+        expect(random.asked).toBe(0);
+    });
+
+    it(`roll at most ${MAX_DROP_ROLLS} times in one use`, () => {
+        const items = { egg: MAX_DROP_ROLLS + 1 };
+        const random = fixedRandom(Array.from({ length: MAX_DROP_ROLLS }, () => 99));
+
+        expect(
+            code(() =>
+                useItem(pack, ready({ items }), "egg", t0, { count: MAX_DROP_ROLLS + 1, random })
+            )
+        ).toBe("INVALID_COUNT");
+        expect(random.asked).toBe(0);
+        const { base, opened } = useItem(pack, ready({ items }), "egg", t0, {
+            count: MAX_DROP_ROLLS,
+            random,
+        });
+        expect(base.items.egg).toBe(1);
+        expect(opened?.entries).toEqual([{ entryId: "many", times: MAX_DROP_ROLLS }]);
+    });
+
+    it("show what was really credited, after storage caps and debt", () => {
+        const base = ready({
+            resources: { alpha: 995, beta: 0, gems: 0 },
+            debt: { gems: 3 },
+            items: { egg: 4 },
+        });
+
+        const { base: opened, opened: result } = useItem(pack, base, "egg", t0, {
+            count: 4,
+            random: fixedRandom([3, 4, 5, 50]),
+        });
+
+        // 35 alpha and 3 gems came up: 5 alpha fit below the cap of 1000, and the gems paid the debt.
+        expect(result?.reward).toEqual({
+            resources: { alpha: 5 },
+            items: { "speedup-1m": 2 },
+            debtPaid: { gems: 3 },
+        });
+        expect(opened.resources).toMatchObject({ alpha: 1000, gems: 0 });
+        expect(opened.debt).toEqual({});
+    });
+
+    it("leave a drop item they give unopened", () => {
+        const { base, opened } = useItem(pack, ready({ items: { nest: 1 } }), "nest", t0, {
+            random: fixedRandom([0]),
+        });
+
+        expect(base.items).toEqual({ nest: 1, egg: 2 });
+        expect(opened?.reward.items).toEqual({ egg: 2, nest: 1 });
+    });
+
+    it("give nothing for an empty reward, and still count as used", () => {
+        const window = {
+            id: "w1",
+            templateId: "hatching",
+            startsAt: t0,
+            endsAt: new Date(t0.getTime() + 60_000),
+            createdAt: t0,
+        };
+        const progress = {
+            window,
+            points: 0,
+            claims: [],
+            alliancePoints: {},
+            groupPoints: {},
+            delivered: false,
+        };
+        const before = ready({ items: { nest: 1, egg: 3 }, events: [progress] });
+
+        const empty = useItem(pack, before, "nest", t0, { random: fixedRandom([1]) });
+        expect(empty.opened).toEqual({
+            drop: "nest",
+            entries: [{ entryId: "nothing", times: 1 }],
+            reward: { resources: {}, items: {}, debtPaid: {} },
+        });
+        expect(empty.base.items).toEqual({ nest: 0, egg: 3 });
+
+        const hatched = useItem(pack, empty.base, "egg", t0, {
+            count: 3,
+            random: fixedRandom([99, 99, 99]),
+        });
+        expect(hatched.base.events[0].points).toBe(3);
+    });
+
+    it("must roll on a table the pack has", () => {
+        const items = [...files.items, { id: "egg", effect: { type: "drop", drop: "golden-egg" } }];
+
+        expect(() => parseContentPack({ ...files, items, drops: [egg] })).toThrow(
+            /unknown drop table "golden-egg"/
+        );
     });
 });

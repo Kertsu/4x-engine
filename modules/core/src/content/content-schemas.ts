@@ -408,6 +408,8 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
     z.strictObject({ type: z.literal("vipPoints"), amount: z.number().int().positive() }),
+    /** Rolls once on the drop table `drop` for each item used. */
+    z.strictObject({ type: z.literal("drop"), drop: id }),
     /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
     z.strictObject({
         type: z.literal("speedup"),

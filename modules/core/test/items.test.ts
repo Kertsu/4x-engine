@@ -84,17 +84,19 @@ describe("items in the pack", () => {
 describe("using items", () => {
     it("adds a resource item's amounts up to the caps and spends one", () => {
         const c = ready({ resources: { alpha: 1900, beta: 0 }, items: { "crate-alpha": 2 } });
-        const used = useItem(pack, c, "crate-alpha", t0);
+        const used = useItem(pack, c, "crate-alpha", t0).base;
         expect(used.resources.alpha).toBe(2000);
         expect(used.items["crate-alpha"]).toBe(1);
     });
     it("uses several at once, spending every one asked for", () => {
         const c = ready({ resources: { alpha: 0, beta: 0 }, items: { "crate-alpha": 20 } });
-        const used = useItem(pack, c, "crate-alpha", t0, { count: 3 });
+        const used = useItem(pack, c, "crate-alpha", t0, { count: 3 }).base;
         expect(used.resources.alpha).toBe(600);
         expect(used.items["crate-alpha"]).toBe(17);
         // Past the cap the rest is lost, but every item is still spent.
-        expect(useItem(pack, c, "crate-alpha", t0, { count: 20 }).items["crate-alpha"]).toBe(0);
+        expect(useItem(pack, c, "crate-alpha", t0, { count: 20 }).base.items["crate-alpha"]).toBe(
+            0
+        );
         expect(code(() => useItem(pack, c, "crate-alpha", t0, { count: 21 }))).toBe(
             "INSUFFICIENT_ITEMS"
         );
@@ -129,7 +131,7 @@ describe("speed-ups", () => {
         expect(c.buildQueue[0].endsAt).toEqual(at(60));
         const sped = useItem(pack, c, "speedup-1m", at(10), {
             target: { queue: "build", jobId: "job" },
-        });
+        }).base;
         expect(sped.items["speedup-1m"]).toBe(1);
         // 60 s sooner than 60 s is now, so it is done at once.
         expect(sped.buildQueue).toEqual([]);
@@ -139,7 +141,7 @@ describe("speed-ups", () => {
         const long = startTraining(pack, c, { id: "job", unitId: "unit-a", count: 5 }, t0);
         const shorter = useItem(pack, long, "speedup-1m", t0, {
             target: { queue: "training", jobId: "job" },
-        });
+        }).base;
         expect(shorter.trainingQueue[0].endsAt).toEqual(at(90));
         expect(settle(pack, shorter, at(89)).units["unit-a"]).toBeUndefined();
         expect(settle(pack, shorter, at(90)).units["unit-a"]).toBe(5);
@@ -150,14 +152,14 @@ describe("speed-ups", () => {
         const two = useItem(pack, c, "speedup-1m", t0, {
             count: 2,
             target: { queue: "training", jobId: "job" },
-        });
+        }).base;
         expect(two.trainingQueue[0].endsAt).toEqual(at(30));
         expect(two.items["speedup-1m"]).toBe(0);
         const rich = { ...c, items: { "speedup-1m": 300 } };
         const all = useItem(pack, rich, "speedup-1m", t0, {
             count: 300,
             target: { queue: "training", jobId: "job" },
-        });
+        }).base;
         expect(all.items["speedup-1m"]).toBe(0);
         expect(all.units["unit-a"]).toBe(5);
     });
@@ -165,7 +167,7 @@ describe("speed-ups", () => {
         const c = building();
         const sped = useItem(pack, c, "speedup-build-1h", at(30), {
             target: { queue: "build", jobId: "job" },
-        });
+        }).base;
         expect(sped.buildQueue).toEqual([]);
         expect(sped.resourcesAt).toEqual(at(30));
         expect(sped.buildings["alpha-producer"]).toEqual([2]);
@@ -200,7 +202,9 @@ describe("speed-ups", () => {
             useItem(pack, c, "speedup-1m", at(40), { target: { queue: "training", jobId } });
 
         expect(code(use("first"))).toBe("INVALID_TARGET");
-        expect(use("second")().trainingQueue).toMatchObject([{ id: "second", endsAt: at(540) }]);
+        expect(use("second")().base.trainingQueue).toMatchObject([
+            { id: "second", endsAt: at(540) },
+        ]);
     });
 });
 
@@ -214,7 +218,7 @@ describe("perks", () => {
             code(() => startUpgrade(pack, one, { id: "job", buildingId: "processor" }, t0))
         ).toBe("QUEUE_BUSY");
 
-        const perked = useItem(pack, one, "builder-1h", t0);
+        const perked = useItem(pack, one, "builder-1h", t0).base;
         expect(perked.perks).toEqual([{ itemId: "builder-1h", startedAt: t0, endsAt: h(1) }]);
         expect(grantsFor(pack, perked, perkGrants(pack, perked, t0)).buildQueues).toBe(2);
         const two = startUpgrade(pack, perked, { id: "job", buildingId: "processor" }, t0);
@@ -228,7 +232,7 @@ describe("perks", () => {
 
     it("lets jobs started under a lost grant finish, but refuses new ones", () => {
         const c = ready({ items: { "builder-1h": 1 }, research: { "research-a": 2 } });
-        const perked = useItem(pack, c, "builder-1h", t0);
+        const perked = useItem(pack, c, "builder-1h", t0).base;
         // storehouse level 2 doesn't exist, so queue two builds that outlast the perk instead.
         const slow = {
             ...pack,
@@ -257,12 +261,12 @@ describe("perks", () => {
     it("restart when re-used while active, by group, instead of stacking or extending", () => {
         const c = ready({ items: { "builder-8h": 2, "builder-1h": 1 } });
         // An 8-hour perk used at 04:00 ends at 12:00; used again at 09:00, it ends at 17:00.
-        const first = useItem(pack, c, "builder-8h", h(4));
-        const again = useItem(pack, first, "builder-8h", h(9));
+        const first = useItem(pack, c, "builder-8h", h(4)).base;
+        const again = useItem(pack, first, "builder-8h", h(9)).base;
         expect(again.perks).toEqual([{ itemId: "builder-8h", startedAt: h(9), endsAt: h(17) }]);
         expect(grantsFor(pack, again, perkGrants(pack, again, h(9))).buildQueues).toBe(2);
         // A smaller perk of the same group replaces it too.
-        const smaller = useItem(pack, again, "builder-1h", h(10));
+        const smaller = useItem(pack, again, "builder-1h", h(10)).base;
         expect(smaller.perks).toEqual([{ itemId: "builder-1h", startedAt: h(10), endsAt: h(11) }]);
         expect(code(() => useItem(pack, again, "builder-8h", h(9), { count: 2 }))).toBe(
             "INVALID_COUNT"
@@ -273,7 +277,7 @@ describe("perks", () => {
             { ...smaller, items: { "war-banner": 1 } },
             "war-banner",
             h(10)
-        );
+        ).base;
         expect(banner.perks.map((p) => p.itemId)).toEqual(["builder-1h", "war-banner"]);
     });
 });
@@ -288,7 +292,7 @@ const armed = (id: string, items: Record<string, number>) => {
         id,
         accountId: id,
     };
-    return items["war-banner"] ? useItem(pack, c, "war-banner", t0) : c;
+    return items["war-banner"] ? useItem(pack, c, "war-banner", t0).base : c;
 };
 const send = (c: Base, marchId: string, now = t0) =>
     startMarch(pack, c, { id: marchId, spawnId: "spawn-2" }, { "unit-a": 3 }, now);
@@ -425,11 +429,11 @@ describe("the item.used fact", () => {
         const sped = useItem(scoring, c, "speedup-1m", at(10), {
             count: 3,
             target: { queue: "build", jobId: "job" },
-        });
+        }).base;
         expect(pointsAfter(sped)).toBe(31);
-        const opened = useItem(scoring, sped, "crate-alpha", at(20));
+        const opened = useItem(scoring, sped, "crate-alpha", at(20)).base;
         expect(pointsAfter(opened)).toBe(32);
-        const perked = useItem(scoring, opened, "builder-1h", at(30));
+        const perked = useItem(scoring, opened, "builder-1h", at(30)).base;
         expect(pointsAfter(perked)).toBe(33);
     });
 

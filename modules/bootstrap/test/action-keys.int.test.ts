@@ -7,7 +7,7 @@ import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, loadContentPack, type AppConfig } from "../src/app.js";
+import { createApp, cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
@@ -697,6 +697,7 @@ async function startWithMistake(
         pack: loadContentPack(contentPackDir),
         packIdentity: unbootedPack,
         clock: { now: () => now },
+        random: cryptoRandom,
         unitOfWork,
         authenticator,
     });

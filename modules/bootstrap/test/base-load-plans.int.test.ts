@@ -7,7 +7,7 @@ import { addSeconds } from "@4x-engine/core";
 import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
 import { connectForTest, startPostgres } from "./test-database.js";
 
@@ -112,6 +112,7 @@ it("loads a base without reading a table in full", async () => {
         pack: loadContentPack(contentPackDir),
         packIdentity: unbootedPack,
         clock: { now: () => now },
+        random: cryptoRandom,
         unitOfWork,
         authenticator: new DevAuthenticator("test"),
         receiptProviders: new Map(),

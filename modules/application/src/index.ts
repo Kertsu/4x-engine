@@ -104,6 +104,7 @@ export type Services = {
 export function createServices({
     pack,
     clock,
+    random,
     unitOfWork: anyWork,
     authenticator,
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
@@ -117,7 +118,7 @@ export function createServices({
     return {
         actions,
         accounts: new AccountService(clock, unitOfWork, authenticator),
-        bases: new BaseService(pack, clock, unitOfWork, actions, commands),
+        bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, unitOfWork, commands),
         marches: new MarchService(pack, commands),
         rallies: new RallyService(pack, clock, unitOfWork, actions, commands),
