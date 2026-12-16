@@ -17,6 +17,7 @@ import {
     MS_PER_HOUR,
     scheduleIdOf,
     type ContentPack,
+    type EventScope,
     type EventTemplate,
     type EventWindow,
     type TierScope,
@@ -272,7 +273,7 @@ const leaderboardOf = (
     player: Player,
     window: EventWindow,
     scope: "personal" | "alliance" | "world" = "personal"
-) => server.events.leaderboard(player.accountId, window.id, { scope });
+) => server.events.leaderboard(player.accountId, window.id, { scope, baseId: player.id });
 
 /** Holds a lock in a transaction of its own until `release`. */
 async function holdLock(statement: string) {
@@ -807,7 +808,7 @@ async function getPage(player: Player, window: EventWindow, request: Record<stri
     const answer = await api.inject({
         method: "GET",
         url: `/events/${window.id}/leaderboard`,
-        query: request,
+        query: { baseId: player.id, ...request },
         headers: { authorization: `Bearer ${token}` },
     });
     await api.close();
@@ -935,6 +936,36 @@ describe("the leaderboard", () => {
             expect(read.filter((entry) => entry === id)).toHaveLength(1);
         }
         expect(pages.at(-1)?.me).toEqual({ rank: 119, id: last.id, points: 20 });
+    });
+
+    it("shows the entry of the caller's base it names, in whichever world", async () => {
+        const server = startServer();
+        const window = await insertWindow();
+        const [home, rival] = await insertPlayers(2);
+        // The same account's base in another world.
+        const away = { ...home, id: randomUUID(), homeWorldId: await insertWorld() };
+        await database.insert(schema.bases).values({
+            ...away,
+            name: "away",
+            resources: {},
+            resourcesAt: start,
+            buildings: {},
+            x: 100,
+            y: 100,
+            version: 1,
+        });
+        await score(home, window, { points: 1, world: { id: home.homeWorldId, points: 1 } });
+        await score(away, window, { points: 3, world: { id: away.homeWorldId, points: 4 } });
+        await score(rival, window, { points: 2, world: { id: rival.homeWorldId, points: 2 } });
+        const meOf = async (baseId: string | undefined, scope: EventScope = "personal") =>
+            (await server.events.leaderboard(home.accountId, window.id, { scope, baseId })).me;
+
+        expect(await meOf(home.id)).toEqual({ rank: 3, id: home.id, points: 1 });
+        expect(await meOf(away.id)).toEqual({ rank: 1, id: away.id, points: 3 });
+        expect(await meOf(home.id, "world")).toEqual({ rank: 2, id: home.homeWorldId, points: 3 });
+        expect(await meOf(away.id, "world")).toEqual({ rank: 1, id: away.homeWorldId, points: 4 });
+        expect(await meOf(undefined)).toBeNull();
+        await expect(meOf(rival.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
 
     it("shows the caller's alliance and world, and nobody without points", async () => {

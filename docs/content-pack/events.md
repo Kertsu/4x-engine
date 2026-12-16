@@ -182,7 +182,7 @@ After that the leaderboard returns the frozen ranking (`final: true`, `finalized
 
 ### Pages
 
-The leaderboard comes in pages of 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last page. Every page also has `me`: the entry of the caller's base, or of its alliance or world now, wherever it ranks, and null without one or without points.
+The leaderboard comes in pages of 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last page. Every page also has `me`: the entry of the caller's base named by `baseId` (an account has a base in each world it plays), or of its alliance now or its home world, wherever it ranks, and null without `baseId`, without an alliance or without points.
 
 The order has no ties (see above), and the cursor names a place in it, not a rank. So a client that follows `next` gets every entry whose points stay the same exactly once, also when others score or the window is finalised between two pages. An entry that scores in between can move to a page the client already has, and is then missed until the client reads from the start again. Ranks, and `me`, are those at each read.
 

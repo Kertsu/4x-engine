@@ -71,8 +71,11 @@ const LEADERBOARD_PAGE_SIZE = 50;
 /** How long leaderboards can be read after their window could be finalised, unless configured. */
 export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
 
-/** Which page of a leaderboard to read: the one after `after`, or the first. */
-export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor };
+/**
+ * Which page of a leaderboard to read: the one after `after`, or the first. `baseId` is the
+ * caller's base whose entry is `me`, as an account may have one in each world.
+ */
+export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor; baseId?: string };
 
 /**
  * A page of a window's leaderboard in one scope: ranked base, alliance or world ids and points.
@@ -189,12 +192,13 @@ export class EventService {
      * those at each read.
      *
      * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt), which it never finalises.
+     * (historyEndsAt), which it never finalises; `NOT_FOUND` for a `baseId` the account doesn't
+     * own.
      */
     async leaderboard(
         accountId: string,
         eventId: string,
-        { scope, after }: LeaderboardRequest
+        { scope, after, baseId }: LeaderboardRequest
     ): Promise<LeaderboardView> {
         const { window, result } = await this.unitOfWork.run((repositories) =>
             this.getReadableWindow(repositories, eventId)
@@ -212,7 +216,7 @@ export class EventService {
                 after,
                 // One more, to know whether another page follows.
                 limit: LEADERBOARD_PAGE_SIZE + 1,
-                ownId: await rankedIdOf(repositories, accountId, scope),
+                ownId: baseId ? await rankedIdOf(repositories, accountId, baseId, scope) : null,
             });
             const page = entries.slice(0, LEADERBOARD_PAGE_SIZE);
 
@@ -660,20 +664,22 @@ export class EventService {
     }
 }
 
-/** Whose entry on a leaderboard is the account's: its base, its alliance now, or its home world. */
+/**
+ * Whose entry on a leaderboard is the account's base's: its own, its alliance's now, or its home
+ * world's. Throws `NOT_FOUND` for a base the account doesn't own.
+ */
 async function rankedIdOf(
     { bases, alliances }: Repositories,
     accountId: string,
+    baseId: string,
     scope: EventScope
 ): Promise<string | null> {
-    const baseId = await bases.findIdByAccount(accountId);
-    if (baseId === null || scope === "personal") {
-        return baseId;
+    const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+    if (scope === "personal") {
+        return base.id;
     }
 
-    return scope === "alliance"
-        ? alliances.allianceOf(baseId)
-        : ((await bases.findIdentity(baseId))?.homeWorldId ?? null);
+    return scope === "alliance" ? alliances.allianceOf(base.id) : base.homeWorldId;
 }
 
 /** The text form of an entry's place: `<points>/<reachedAt ISO, or nothing>/<id>`. */

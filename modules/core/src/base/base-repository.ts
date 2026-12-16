@@ -19,7 +19,7 @@ export type BaseSaveOptions = {
 
 export type BaseRepository = {
     /**
-     * Throws `BASE_LIMIT_REACHED` if the account already has a base, `BaseBlockTaken` if
+     * Throws `BASE_LIMIT_REACHED` if the account has a base in that world, `BaseBlockTaken` if
      * another base took the block first, or `NAME_TAKEN` if the profile name is in use in the
      * world. A retry must start a fresh transaction.
      */
@@ -31,8 +31,6 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
-    /** The account's base, without loading it. */
-    findIdByAccount(accountId: string): Promise<string | null>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */

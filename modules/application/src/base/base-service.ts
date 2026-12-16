@@ -54,7 +54,7 @@ export class BaseService {
      * A repeat gets the base that the first request founded, as it is now.
      * Throws `CONFLICT` after ten lost blocks or when no name a rename accepts is left,
      * `MAP_FULL` when no block is free, `BASE_LIMIT_REACHED` when the account already has a
-     * base, or `NOT_FOUND` for a missing account.
+     * base in that world, or `NOT_FOUND` for a missing account.
      */
     foundBase(accountId: string): Promise<BaseView> {
         const id = randomUUID();

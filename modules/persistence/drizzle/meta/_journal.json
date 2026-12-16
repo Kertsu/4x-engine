@@ -456,6 +456,13 @@
       "when": 1797448740357,
       "tag": "20261216191900_add_worlds",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797448762831,
+      "tag": "20261216191922_one_base_per_world",
+      "breakpoints": true
     }
   ]
 }
