@@ -469,6 +469,20 @@ it("doesn't turn other errors into SERVER_BUSY", async () => {
     await expect(refused).rejects.toMatchObject({ code: "28P01" });
 });
 
+it("fails work that caught a failed query, whose commit then saves nothing", async () => {
+    await database.execute("create table saved (name text)");
+    const transactions = new PgUnitOfWork(database);
+
+    const swallowed = transactions.run(async (repositories) => {
+        await running("insert into saved values ('lost')")(repositories);
+        await running("select 1 / 0")(repositories).catch(() => []);
+        return "saved";
+    });
+
+    await expect(swallowed).rejects.toThrow("its commit rolled it back");
+    expect((await database.execute("select name from saved")).rows).toEqual([]);
+});
+
 it("leaves the founding retry loops at once", async () => {
     const app = await startApp({ queryMs: 1000 });
     const { token } = (await signUp(app, "founder")).json();

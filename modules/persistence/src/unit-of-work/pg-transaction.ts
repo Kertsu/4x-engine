@@ -16,6 +16,16 @@ export type TransactionLimits = {
     idleTransactionMs: number;
 };
 
+/**
+ * Postgres answered the commit with a rollback, without an error: a query of the transaction had
+ * failed, and the work went on as if it hadn't. Nothing was saved.
+ */
+export class RolledBackAtCommit extends Error {
+    constructor() {
+        super("the transaction had failed, so its commit rolled it back");
+    }
+}
+
 /** How much longer than Postgres we wait, so that normally its precise answer comes first. */
 const SILENCE_MARGIN_MS = 5 * MS_PER_SECOND;
 
@@ -32,7 +42,8 @@ const SILENCE_MARGIN_MS = 5 * MS_PER_SECOND;
  *
  * Throws `SERVER_BUSY` when a limit is hit, or when there is no connection to the database before
  * the commit is sent. Throws the plain error when the connection is lost during the commit: only
- * the database knows whether that went through.
+ * the database knows whether that went through. Throws RolledBackAtCommit when the work caught the
+ * error of a failed query and returned all the same: Postgres then rolls the commit back.
  */
 export async function inTransaction<T>(
     pool: Pool,
@@ -59,7 +70,10 @@ export async function inTransaction<T>(
         const result = await work(executor);
 
         committing = true;
-        await executor.execute(sql`commit`);
+        const { command } = await executor.execute(sql`commit`);
+        if (command !== "COMMIT") {
+            throw new RolledBackAtCommit();
+        }
 
         return result;
     } catch (error) {
