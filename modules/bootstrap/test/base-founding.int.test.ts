@@ -1,0 +1,213 @@
+import * as nodeCrypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { createServices, type BaseView, type MapView } from "@4x-engine/application";
+import { CommonErrors, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
+import { connect, PgUnitOfWork, runMigrations, schema } from "@4x-engine/persistence";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+
+import { loadContentPack } from "../src/app.js";
+
+vi.mock("node:crypto", async (importOriginal) => {
+    const original = await importOriginal<typeof nodeCrypto>();
+    return { ...original, randomUUID: vi.fn(original.randomUUID) };
+});
+
+type PlayerHeaders = { authorization: string };
+
+const pack = loadContentPack(fileURLToPath(new URL("../../../content/fixture", import.meta.url)));
+const clock = { now: () => new Date("2026-01-01T00:00:00Z") };
+const COLLIDING_IDS = [
+    "00000000-0000-4000-8000-000000000019",
+    "00000000-0000-4000-8000-000000000046",
+] as const;
+
+let container: StartedPostgreSqlContainer | undefined;
+let database: ReturnType<typeof connect>;
+let transactions: PgUnitOfWork;
+let app: FastifyInstance;
+let beforeInsert: (base: Base) => Promise<void>;
+
+beforeAll(async () => {
+    container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    database = connect(container.getConnectionUri());
+    await runMigrations(database.db);
+    transactions = new PgUnitOfWork(database.db);
+    const unitOfWork: UnitOfWork = {
+        run: (work) =>
+            transactions.run((repositories) => {
+                const insert = repositories.bases.insert.bind(repositories.bases);
+                repositories.bases.insert = async (base) => {
+                    await beforeInsert(base);
+                    await insert(base);
+                };
+                return work(repositories);
+            }),
+        runAlone: (work) => transactions.runAlone(work),
+    };
+    app = buildApi(
+        createServices({ pack, clock, unitOfWork, authenticator: new DevAuthenticator("test") })
+    );
+}, 120_000);
+
+beforeEach(async () => {
+    await database.db.delete(schema.bases);
+    await database.db.delete(schema.accounts);
+    vi.mocked(nodeCrypto.randomUUID).mockReset();
+    beforeInsert = async () => {};
+});
+
+afterAll(async () => {
+    await app?.close();
+    await database?.close();
+    await container?.stop();
+});
+
+async function signUp(name: string): Promise<PlayerHeaders> {
+    const response = await app.inject({ method: "POST", url: "/accounts", payload: { name } });
+    expect(response.statusCode).toBe(201);
+    return { authorization: `Bearer ${response.json<{ token: string }>().token}` };
+}
+
+function found(headers: PlayerHeaders) {
+    return app.inject({ method: "POST", url: "/bases", headers });
+}
+
+async function basesOnMap(headers: PlayerHeaders) {
+    const response = await app.inject({ method: "GET", url: "/map", headers });
+    expect(response.statusCode).toBe(200);
+    return response.json<MapView>().bases;
+}
+
+/** Both transactions pick a block before either is allowed to write. */
+async function raceFoundings(first: PlayerHeaders, second: PlayerHeaders) {
+    const attempts: Array<Base> = [];
+    const ready = Promise.withResolvers<void>();
+    beforeInsert = async (base) => {
+        attempts.push(base);
+        if (attempts.length === 2) {
+            ready.resolve();
+        }
+        await ready.promise;
+    };
+    vi.mocked(nodeCrypto.randomUUID)
+        .mockReturnValueOnce(COLLIDING_IDS[0])
+        .mockReturnValueOnce(COLLIDING_IDS[1]);
+    const responses = await Promise.all([found(first), found(second)]);
+    expect(attempts[0].position).toEqual(attempts[1].position);
+    return responses;
+}
+
+/** Commits a rival on the proposed block, or with the proposed name on a different block. */
+function claimBeforeInsert(base: Base, take: "block" | "name") {
+    return transactions.run(async ({ accounts, bases }) => {
+        const id = crypto.randomUUID();
+        const accountId = crypto.randomUUID();
+        const name = take === "name" ? base.profile.name : `rival-${id}`;
+        const position =
+            take === "block"
+                ? base.position
+                : placeBase(pack, id, [...(await bases.positions()), base.position]);
+        await accounts.create({ id: accountId, name, createdAt: clock.now() });
+        await bases.insert({
+            ...base,
+            id,
+            accountId,
+            position,
+            profile: { ...base.profile, name },
+        });
+    });
+}
+
+it("founds both bases on different blocks when they first pick the same block", async () => {
+    const [first, second] = await Promise.all([signUp("First"), signUp("Second")]);
+    const responses = await raceFoundings(first, second);
+
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+    const [left, right] = responses.map((response) => response.json<BaseView>());
+    expect([left.id, right.id]).toEqual(expect.arrayContaining(COLLIDING_IDS));
+    expect(left.position).not.toEqual(right.position);
+    expect(await basesOnMap(first)).toHaveLength(2);
+});
+
+it("keeps the one-base limit when two foundings for the same account race", async () => {
+    const player = await signUp("Player");
+    const responses = await raceFoundings(player, player);
+
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual(
+        expect.arrayContaining([201, 409])
+    );
+    expect(responses.find(({ statusCode }) => statusCode === 409)?.json().error).toBe(
+        "BASE_LIMIT_REACHED"
+    );
+    expect(await basesOnMap(player)).toHaveLength(1);
+});
+
+it("returns CONFLICT after ten lost blocks even across a name retry, leaving no base behind", async () => {
+    const player = await signUp("Player");
+    const attempts: Array<Base> = [];
+    beforeInsert = async (base) => {
+        attempts.push(base);
+        await claimBeforeInsert(base, attempts.length === 6 ? "name" : "block");
+    };
+
+    const response = await found(player);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+        error: "CONFLICT",
+        message: "another base took this tile; try again",
+    });
+    expect(attempts).toHaveLength(11);
+    const map = await basesOnMap(player);
+    expect(map).toHaveLength(11);
+    expect(map.map(({ id }) => id)).not.toContain(attempts[0].id);
+});
+
+it("keeps the chosen name across lost blocks before and after a name collision", async () => {
+    const player = await signUp("Player");
+    const attempts: Array<Base> = [];
+    beforeInsert = async (base) => {
+        attempts.push(base);
+        if (attempts.length < 4) {
+            await claimBeforeInsert(base, attempts.length === 2 ? "name" : "block");
+        }
+    };
+
+    const response = await found(player);
+
+    expect(response.statusCode).toBe(201);
+    const { id, position } = response.json<BaseView>();
+    expect(attempts.map((base) => base.id)).toEqual([id, id, id, id]);
+    expect(attempts.map((base) => base.profile.name)).toEqual([
+        "Player",
+        "Player",
+        "Player#2",
+        "Player#2",
+    ]);
+    expect(await basesOnMap(player)).toContainEqual(
+        expect.objectContaining({
+            id,
+            ...position,
+            profile: expect.objectContaining({ name: "Player#2" }),
+        })
+    );
+});
+
+it("does not retry an unrelated CONFLICT", async () => {
+    const player = await signUp("Player");
+    const rejectInsert = vi.fn(async () => {
+        throw CommonErrors.CONFLICT("unrelated conflict");
+    });
+    beforeInsert = rejectInsert;
+
+    const response = await found(player);
+
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: "CONFLICT", message: "unrelated conflict" });
+    expect(rejectInsert).toHaveBeenCalledTimes(1);
+    expect(await basesOnMap(player)).toEqual([]);
+});

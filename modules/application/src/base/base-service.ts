@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+    BaseBlockTaken,
     chooseRole,
     CommonErrors,
     foundBase,
@@ -24,6 +25,8 @@ import type { BaseCommandRunner } from "./base-commands.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
 
+const MAX_FOUNDING_BLOCK_ATTEMPTS = 10;
+
 /**
  * Responsible for a player's base: founding it, reading it, and the commands that change it at
  * home (builds, training, healing, research, items, role and formations).
@@ -42,33 +45,51 @@ export class BaseService {
     /**
      * Founds the account's base on a free tile.
      *
-     * Throws `BASE_LIMIT_REACHED` when the account already has one, and `CONFLICT` when
-     * another base took the tile at the same moment, or `NOT_FOUND` for a missing account.
+     * Retries a lost block in a fresh transaction, without changing the profile name candidate.
+     * Throws `CONFLICT` after ten lost blocks, `MAP_FULL` when no block is free,
+     * `BASE_LIMIT_REACHED` when the account already has a base, or `NOT_FOUND` for a missing account.
      */
     foundBase(accountId: string): Promise<BaseView> {
         const id = randomUUID();
-        return withAvailableProfileName((attempt) =>
-            this.unitOfWork.run(async (repositories) => {
-                const account = await repositories.accounts.findById(accountId);
-                if (!account) {
-                    throw CommonErrors.NOT_FOUND("account not found");
+        let lostBlocks = 0;
+        return withAvailableProfileName(async (nameAttempt) => {
+            for (;;) {
+                try {
+                    return await this.foundBaseOnce(accountId, id, nameAttempt);
+                } catch (error) {
+                    if (!(error instanceof BaseBlockTaken)) {
+                        throw error;
+                    }
+                    lostBlocks += 1;
+                    if (lostBlocks >= MAX_FOUNDING_BLOCK_ATTEMPTS) {
+                        throw CommonErrors.CONFLICT("another base took this tile; try again");
+                    }
                 }
-                const name = profileNameCandidate(
-                    foundingProfileName(this.pack, id, account.name),
-                    attempt
-                );
-                const base = foundBase(
-                    this.pack,
-                    { id, accountId, name },
-                    this.clock.now(),
-                    await repositories.bases.positions()
-                );
+            }
+        });
+    }
 
-                await repositories.bases.insert(base);
+    private foundBaseOnce(accountId: string, id: string, nameAttempt: number): Promise<BaseView> {
+        return this.unitOfWork.run(async (repositories) => {
+            const account = await repositories.accounts.findById(accountId);
+            if (!account) {
+                throw CommonErrors.NOT_FOUND("account not found");
+            }
+            const name = profileNameCandidate(
+                foundingProfileName(this.pack, id, account.name),
+                nameAttempt
+            );
+            const base = foundBase(
+                this.pack,
+                { id, accountId, name },
+                this.clock.now(),
+                await repositories.bases.positions()
+            );
 
-                return toBaseView(this.pack, base);
-            })
-        );
+            await repositories.bases.insert(base);
+
+            return toBaseView(this.pack, base);
+        });
     }
 
     /** Read-only: state is derived on read and not written back. */

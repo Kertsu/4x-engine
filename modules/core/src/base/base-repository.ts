@@ -19,9 +19,9 @@ export type BaseSaveOptions = {
 
 export type BaseRepository = {
     /**
-     * Fails with BASE_LIMIT_REACHED if the account already has a base, and with CONFLICT if
-     * another base took the same tile at the same moment (the caller may retry). Throws
-     * NAME_TAKEN when the profile name is already in use in the group.
+     * Throws `BASE_LIMIT_REACHED` if the account already has a base, `BaseBlockTaken` if
+     * another base took the block first, or `NAME_TAKEN` if the profile name is in use in the
+     * group. A retry must start a fresh transaction.
      */
     insert(base: Base): Promise<void>;
     /**

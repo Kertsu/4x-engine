@@ -1,4 +1,5 @@
 import {
+    BaseBlockTaken,
     BaseErrors,
     CommonErrors,
     ProfileErrors,
@@ -95,7 +96,7 @@ export class PgBaseRepository implements BaseRepository {
             const constraint = uniqueViolation(error);
 
             if (constraint === POSITION_CONSTRAINT) {
-                throw CommonErrors.CONFLICT("another base took this tile; try again");
+                throw new BaseBlockTaken();
             }
             if (constraint === schema.BASE_NAME_INDEX) {
                 throw ProfileErrors.NAME_TAKEN();
