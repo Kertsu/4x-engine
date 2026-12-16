@@ -27,6 +27,7 @@ import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
 import { PgReinforcementRepository } from "../repository/pg-reinforcement-repository.js";
@@ -163,6 +164,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),
+        prizes: new PgPrizeRepository(executor),
         receipts: new PgReceiptRepository(executor),
         reports: new PgReportRepository(executor),
         actionKeys: new PgActionKeyRepository(executor),

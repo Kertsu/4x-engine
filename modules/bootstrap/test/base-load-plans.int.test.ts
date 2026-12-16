@@ -77,6 +77,8 @@ const FILLER_ROWS = {
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
     event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
         select other_id, 'alliance', 1, alliance_id, 1, at`,
+    prizes: `(id, base_id, kind, source_id, details, reward, created_at, expires_at)
+        select other_id, id, 'event.ranked', other_id, '{}', '{}', at, at`,
 };
 
 /** The tables a base load reads in full, with or without an index. */

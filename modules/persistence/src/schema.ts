@@ -9,11 +9,14 @@ import type {
     CombatModifier,
     DropCount,
     ProfileUnlocks,
+    Reward,
     EventContribution,
     EventClaim,
     EventScope,
     MarchResult,
     PackVersion,
+    PrizeDetails,
+    PrizeKind,
     QuestContribution,
     QuestProgress,
     RallyDeployment,
@@ -1081,6 +1084,39 @@ export const eventRankings = pgTable(
         index("event_rankings_alliance_idx")
             .on(t.id, t.claimEndsAt)
             .where(sql`${t.scope} = 'alliance'`),
+    ]
+);
+
+/**
+ * Prizes waiting for their base to collect them (see core's Prize), one per base, kind and
+ * source. `base_id` has no foreign key: adding a prize must not wait for the base's lock, and bases
+ * are never deleted.
+ */
+export const prizes = pgTable(
+    "prizes",
+    {
+        id: uuid("id").primaryKey(),
+        baseId: uuid("base_id").notNull(),
+        kind: text("kind").$type<PrizeKind>().notNull(),
+        sourceId: text("source_id").notNull(),
+        details: jsonb("details").$type<PrizeDetails>().notNull(),
+        reward: jsonb("reward").$type<Reward>().notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
+        claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [
+        uniqueIndex("prizes_source_key").on(t.baseId, t.kind, t.sourceId),
+        // A base's prizes to collect, newest first.
+        index("prizes_unclaimed_idx")
+            .on(t.baseId, t.createdAt.desc(), t.id.desc())
+            .where(sql`${t.claimedAt} is null`),
+        index("prizes_claimed_at_idx")
+            .on(t.claimedAt)
+            .where(sql`${t.claimedAt} is not null`),
+        index("prizes_expires_at_idx")
+            .on(t.expiresAt)
+            .where(sql`${t.expiresAt} is not null`),
     ]
 );
 

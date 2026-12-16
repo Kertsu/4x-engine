@@ -122,12 +122,15 @@ export type BaseView = {
     garrison: Array<ReinforcementView>;
     /** The base's troops sent to allies, until they are home. */
     reinforcing: Array<OutboundReinforcementView>;
+    /** How many prizes wait for the player to claim them; see GET /bases/:id/prizes. */
+    unclaimedPrizes: number;
 };
 
 /** The base after an item was used, and for a drop item what its rolls gave. */
 export type ItemUseView = BaseView & { opened?: DropOpening };
 
-export function toBaseView(pack: ContentPack, base: Base): BaseView {
+/** The base as its player sees it, with the number of prizes it can claim now. */
+export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: number): BaseView {
     const asOf = base.resourcesAt;
     const { ratePerSecond, caps } = economy(pack, base.buildings, base.resources, base.debt);
     const grants = grantsFor(pack, base, perkGrants(pack, base, asOf));
@@ -198,6 +201,7 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         marchSize: grants.marchSize,
         garrison: toGarrisonView(base, asOf),
         reinforcing: toReinforcingView(base, asOf),
+        unclaimedPrizes,
     };
 }
 

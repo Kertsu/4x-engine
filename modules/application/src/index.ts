@@ -17,6 +17,7 @@ import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
+import { PrizeService } from "./prize/prize-service.js";
 import { ProfileService } from "./profile/profile-service.js";
 import { QuestService } from "./quest/quest-service.js";
 import { RallyService } from "./rally/rally-service.js";
@@ -61,6 +62,8 @@ export * from "./game-time/game-time-view.js";
 export * from "./world/world-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
+export * from "./prize/prize-service.js";
+export * from "./prize/prize-view.js";
 export * from "./profile/profile-service.js";
 export * from "./profile/profile-view.js";
 export * from "./map/map-service.js";
@@ -115,6 +118,7 @@ export type Services = {
     allianceRewards: AllianceRewardService;
     chat: ChatService;
     events: EventService;
+    prizes: PrizeService;
     quests: QuestService;
     worlds: WorldService;
     store: StoreService;
@@ -165,6 +169,7 @@ export function createServices({
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         chat: new ChatService(pack, clock, unitOfWork, actions),
         events,
+        prizes: new PrizeService(pack, clock, unitOfWork, actions),
         quests: new QuestService(pack, clock, unitOfWork, actions),
         worlds: new WorldService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
