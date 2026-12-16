@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     alliedBy,
-    foundColony,
+    foundBase,
     nodeArrivalOf,
     nodePruneBefore,
     parseContentPack,
@@ -14,7 +14,7 @@ import {
     spawnPruneBefore,
     startGather,
     startMarch,
-    type Colony,
+    type Base,
     type Membership,
     type NodeArrival,
     type SpawnArrival,
@@ -29,7 +29,7 @@ const files = {
     encounters: load("encounters.json"),
     items: load("items.json"),
     roles: load("roles.json"),
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 };
 // spawn-1: 2 × unit-a, back 300 s after a win.
 const pack = parseContentPack(files);
@@ -59,7 +59,7 @@ const spawnRows = (seed: number): Array<SpawnArrival> => {
     }));
 };
 
-const rowsOf = (...cs: Array<Colony>): Array<SpawnArrival> =>
+const rowsOf = (...cs: Array<Base>): Array<SpawnArrival> =>
     cs.flatMap((x) =>
         x.marches.map((m) => ({
             spawnId: "spawn-1",
@@ -125,19 +125,19 @@ describe("pruning spawn arrivals", () => {
         expect(spawnPruneBefore(pack, "spawn-1", rows, at(400))).toEqual(at(400));
     });
 
-    it("settles every colony the same with or without the pruned rows, whichever is read first", () => {
+    it("settles every base the same with or without the pruned rows, whichever is read first", () => {
         // 6 tiles from spawn-1: 60 s each way. a1 wins at 60 and depletes the spawn until 360; b1
         // arrives at 120 and finds nothing; c1 arrives at 420 and a2 at 520, after the respawn.
-        const colony = (id: string): Colony => ({
-            ...foundColony(pack, { id, accountId: id }, t0),
+        const base = (id: string): Base => ({
+            ...foundBase(pack, { id, accountId: id }, t0),
             position: { x: 10, y: 4 },
             units: { "unit-a": 20 },
         });
-        const send = (c: Colony, id: string, now: Date) =>
+        const send = (c: Base, id: string, now: Date) =>
             startMarch(pack, c, { id, spawnId: "spawn-1" }, { "unit-a": 5 }, now);
-        let a = send(colony("a"), "a1", at(0));
-        let b = send(colony("b"), "b1", at(60));
-        let c = colony("c");
+        let a = send(base("a"), "a1", at(0));
+        let b = send(base("b"), "b1", at(60));
+        let c = base("c");
         const rows = () => rowsOf(a, b, c);
 
         // a and b save results for a1 and b1; c sends c1, then a sends a2.
@@ -178,8 +178,8 @@ const nodeRows = (seed: number): Array<NodeArrival> => {
         return {
             nodeId: "node-1",
             marchId: `m${String(i).padStart(2, "0")}`,
-            // Three colonies, so some arrivals fight and some find the node occupied.
-            colonyId: `c${r(3)}`,
+            // Three bases, so some arrivals fight and some find the node occupied.
+            baseId: `c${r(3)}`,
             arrivesAt,
             army: { "unit-a": 1 + r(3) },
             modifiers: [],
@@ -189,10 +189,10 @@ const nodeRows = (seed: number): Array<NodeArrival> => {
         };
     });
 };
-const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
+const nodeRow = (marchId: string, s: number, baseId = "c1"): NodeArrival => ({
     nodeId: "node-1",
     marchId,
-    colonyId,
+    baseId,
     arrivesAt: at(s),
     army: { "unit-a": 1 },
     modifiers: [],
@@ -200,18 +200,18 @@ const nodeRow = (marchId: string, s: number, colonyId = "c1"): NodeArrival => ({
     speedPercent: 0,
     recalledAt: null,
 });
-const nodeRowsOf = (...cs: Array<Colony>) =>
+const nodeRowsOf = (...cs: Array<Base>) =>
     cs.flatMap((x) => x.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(x.id, m)));
 
-/** Colonies c0–c2 joining and leaving alliances x and y at random moments. */
+/** Bases c0–c2 joining and leaving alliances x and y at random moments. */
 const histories = (seed: number): Array<Membership> => {
     const r = rng(seed * 7919);
-    return ["c0", "c1", "c2"].flatMap((colonyId) => {
+    return ["c0", "c1", "c2"].flatMap((baseId) => {
         const out: Array<Membership> = [];
         for (let t = r(1000); t < 8000; t += 1 + r(3000)) {
             const end = t + 1 + r(3000);
             out.push({
-                colonyId,
+                baseId,
                 allianceId: r(2) === 0 ? "x" : "y",
                 joinedAt: at(t),
                 leftAt: end < 8000 ? at(end) : null,
@@ -269,26 +269,26 @@ describe("pruning node arrivals", () => {
     });
 
     it("never cuts while the node is held or not yet full again", () => {
-        // a holds the node from 0 until it carries 100, at 100 (b, of the same colony, finds it
+        // a holds the node from 0 until it carries 100, at 100 (b, of the same base, finds it
         // occupied); the pool then holds 200, and c takes 100 more, so it is never full again.
         const rows = [nodeRow("a", 0), nodeRow("b", 50), nodeRow("c", 150), nodeRow("d", 2000)];
         expect(nodePruneBefore(pack, "node-1", rows, at(150))).toEqual(at(0));
         expect(nodePruneBefore(pack, "node-1", rows, at(2000))).toEqual(at(0));
     });
 
-    it("settles every colony the same with or without the pruned rows, whichever is read first", () => {
-        const colony = (id: string): Colony => ({
-            ...foundColony(pack, { id, accountId: id }, t0),
+    it("settles every base the same with or without the pruned rows, whichever is read first", () => {
+        const base = (id: string): Base => ({
+            ...foundBase(pack, { id, accountId: id }, t0),
             position: { x: 6, y: 4 },
             units: { "unit-a": 5 },
         });
-        const gather = (c: Colony, id: string, units: number, now: Date) =>
+        const gather = (c: Base, id: string, units: number, now: Date) =>
             startGather(pack, c, { id, nodeId: "node-1" }, { "unit-a": units }, now);
         // 6 tiles away: 60 s each way. a's 3 units empty the node (300) at 360, home at 420; it
         // refills at 960. b arrives at 1060 and c at 1100, after the refill.
-        let a = gather(colony("a"), "a1", 3, at(0));
-        let b = colony("b");
-        let c = colony("c");
+        let a = gather(base("a"), "a1", 3, at(0));
+        let b = base("b");
+        let c = base("c");
         a = settle(pack, a, at(500), { nodeArrivals: nodeRowsOf(a, b, c) });
         expect(a.marches[0].result).toMatchObject({ outcome: "gathered", gathered: { beta: 300 } });
         b = gather(b, "b1", 1, at(1000));

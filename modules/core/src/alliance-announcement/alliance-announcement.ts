@@ -11,7 +11,7 @@ const ANNOUNCEMENT_INTERVAL_SECONDS = 60;
 export type AllianceAnnouncement = {
     id: string;
     allianceId: string;
-    authorColonyId: string;
+    authorBaseId: string;
     text: string;
     postedAt: Date;
 };
@@ -22,13 +22,13 @@ export type AllianceAnnouncementCursor = Pick<AllianceAnnouncement, "postedAt" |
 export function requireAnnouncementPosting(
     pack: ContentPack,
     alliance: Alliance | null,
-    colonyId: string
+    baseId: string
 ): asserts alliance is Alliance {
-    if (!alliance?.members.some((member) => member.colonyId === colonyId)) {
+    if (!alliance?.members.some((member) => member.baseId === baseId)) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
 
-    requirePermission(pack, alliance, colonyId, "postAnnouncements");
+    requirePermission(pack, alliance, baseId, "postAnnouncements");
 }
 
 /**

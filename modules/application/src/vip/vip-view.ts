@@ -1,7 +1,7 @@
 import {
     hasClaimedVipDaily,
     vipStatus,
-    type Colony,
+    type Base,
     type CombatModifier,
     type ContentPack,
     type GrantSource,
@@ -16,17 +16,17 @@ export type VipView = {
     dailyClaimed: boolean;
 };
 
-export function toVipView(pack: ContentPack, colony: Colony, now: Date): VipView {
-    const { level, current, next } = vipStatus(pack, colony);
+export function toVipView(pack: ContentPack, base: Base, now: Date): VipView {
+    const { level, current, next } = vipStatus(pack, base);
     return {
         level,
-        points: colony.vipPoints,
+        points: base.vipPoints,
         nextLevelPoints: next?.points ?? null,
         bonuses: {
             grants: current?.grants ?? {},
             modifiers: current?.modifiers ?? [],
             effects: current?.effects ?? [],
         },
-        dailyClaimed: hasClaimedVipDaily(pack, colony, now),
+        dailyClaimed: hasClaimedVipDaily(pack, base, now),
     };
 }

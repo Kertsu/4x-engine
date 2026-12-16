@@ -3,8 +3,8 @@ import { AllianceAnnouncementService } from "./alliance-announcement/alliance-an
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
-import { ColonyCommandRunner } from "./colony/colony-commands.js";
-import { ColonyService } from "./colony/colony-service.js";
+import { BaseCommandRunner } from "./base/base-commands.js";
+import { BaseService } from "./base/base-service.js";
 import { EventService } from "./event/event-service.js";
 import { GroupService } from "./group/group-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
@@ -32,9 +32,9 @@ export * from "./alliance-build-help/alliance-build-help-service.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
-export * from "./colony/colony-commands.js";
-export * from "./colony/colony-service.js";
-export * from "./colony/colony-view.js";
+export * from "./base/base-commands.js";
+export * from "./base/base-service.js";
+export * from "./base/base-view.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./group/group-service.js";
@@ -69,7 +69,7 @@ export * from "./vip/vip-view.js";
 /** Every service the API calls, one per feature. */
 export type Services = {
     accounts: AccountService;
-    colonies: ColonyService;
+    bases: BaseService;
     profiles: ProfileService;
     marches: MarchService;
     rallies: RallyService;
@@ -100,12 +100,12 @@ export function createServices({
     authenticator,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
-    const commands = new ColonyCommandRunner(pack, clock, unitOfWork);
+    const commands = new BaseCommandRunner(pack, clock, unitOfWork);
     const events = new EventService(pack, clock, unitOfWork);
 
     return {
         accounts: new AccountService(clock, unitOfWork, authenticator),
-        colonies: new ColonyService(pack, clock, unitOfWork, commands),
+        bases: new BaseService(pack, clock, unitOfWork, commands),
         profiles: new ProfileService(pack, clock, unitOfWork, commands),
         marches: new MarchService(pack, commands),
         rallies: new RallyService(pack, clock, unitOfWork, commands),

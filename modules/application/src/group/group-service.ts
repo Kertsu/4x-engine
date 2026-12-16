@@ -23,11 +23,11 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { settleColony } from "../colony/colony-settlement.js";
+import { settleBase } from "../base/base-settlement.js";
 import type { EventService } from "../event/event-service.js";
 
-/** A colony's group now, as an operator sees it. */
-export type ColonyGroupView = { colonyId: string; groupId: string | null };
+/** A base's group now, as an operator sees it. */
+export type BaseGroupView = { baseId: string; groupId: string | null };
 
 /** A match as a client (or operator) sees it. */
 export type MatchView = Omit<Match, "createdAt"> & { createdAt: string };
@@ -75,28 +75,28 @@ export class GroupService {
     ) {}
 
     /**
-     * Puts the colony in `groupId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old group. Throws `NOT_FOUND` for an unknown colony, `IN_ALLIANCE`
+     * Puts the base in `groupId` (null: in none) from now on, settling it first so what landed
+     * before counts for its old group. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
      * for a move out of its group while it is in an alliance, or `NAME_TAKEN` if its name already
      * exists in the destination group.
      */
-    assignGroup(colonyId: string, groupId: string | null): Promise<ColonyGroupView> {
+    assignGroup(baseId: string, groupId: string | null): Promise<BaseGroupView> {
         return this.unitOfWork.run(async (repositories) => {
-            const colony = await repositories.colonies.findByIdForUpdate(colonyId);
-            if (!colony) {
-                throw CommonErrors.NOT_FOUND("colony not found");
+            const base = await repositories.bases.findByIdForUpdate(baseId);
+            if (!base) {
+                throw CommonErrors.NOT_FOUND("base not found");
             }
             const now = this.clock.now();
 
-            const settled = await settleColony(this.pack, repositories, colony, now);
+            const settled = await settleBase(this.pack, repositories, base, now);
             const moved = assignGroup(settled, groupId, now);
-            // Read under the colony's lock: joining and founding lock it too.
-            if (moved !== settled && (await repositories.alliances.allianceOf(colonyId))) {
+            // Read under the base's lock: joining and founding lock it too.
+            if (moved !== settled && (await repositories.alliances.allianceOf(baseId))) {
                 throw GroupErrors.IN_ALLIANCE("leave the alliance first");
             }
-            await repositories.colonies.update(moved);
+            await repositories.bases.update(moved);
 
-            return { colonyId, groupId };
+            return { baseId, groupId };
         });
     }
 

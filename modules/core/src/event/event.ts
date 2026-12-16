@@ -1,14 +1,14 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
-import type { Colony } from "../colony/colony.js";
-import { unmetRequirements, type Requirement } from "../colony/requirements.js";
+import type { Base } from "../base/base.js";
+import { unmetRequirements, type Requirement } from "../base/requirements.js";
 import {
     clawBackRewards,
     creditRewards,
     type CountRewardCredit,
     type RewardClawback,
     type RewardCredit,
-} from "../colony/reward.js";
+} from "../base/reward.js";
 import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
@@ -25,12 +25,12 @@ export type EventWindow = {
     createdAt: Date;
 };
 
-/** Whose tiers: the colony's own, or its copy of its alliance's. */
+/** Whose tiers: the base's own, or its copy of its alliance's. */
 export type TierScope = "personal" | "alliance";
 
 /**
- * Whose points: the colony's own, its alliance's or its group's. An alliance's (or group's) points
- * are the sum of what its colonies' facts scored while they were in it.
+ * Whose points: the base's own, its alliance's or its group's. An alliance's (or group's) points
+ * are the sum of what its bases' facts scored while they were in it.
  */
 export type EventScope = TierScope | "group";
 
@@ -51,7 +51,7 @@ export type EventClaim = {
 };
 
 /**
- * A colony's standing in one window: its points, the tiers it has (claimed or been delivered),
+ * A base's standing in one window: its points, the tiers it has (claimed or been delivered),
  * and whether the delivery after the claim period has run.
  */
 export type EventProgress = {
@@ -63,22 +63,22 @@ export type EventProgress = {
     claims: Array<EventClaim>;
     delivered: boolean;
     /**
-     * What this colony's facts gave each alliance it was in when they landed, by alliance id, so
+     * What this base's facts gave each alliance it was in when they landed, by alliance id, so
      * points stay with the old alliance after a transfer.
      */
     alliancePoints: Record<string, number>;
-    /** When this colony's facts last gave each alliance points, by alliance id. */
+    /** When this base's facts last gave each alliance points, by alliance id. */
     allianceReachedAt: Record<string, Date>;
-    /** What this colony's facts gave each group it was in when they landed, by group id. */
+    /** What this base's facts gave each group it was in when they landed, by group id. */
     groupPoints: Record<string, number>;
-    /** When this colony's facts last gave each group points, by group id. */
+    /** When this base's facts last gave each group points, by group id. */
     groupReachedAt: Record<string, Date>;
 };
 
 /**
- * What every other colony has given one alliance in one window, as saved. Totals span colonies
+ * What every other base has given one alliance in one window, as saved. Totals span bases
  * that may not be settled yet, so they are provisional until those settle. Once the window is
- * finalised, `final` is set and `points` is the alliance's frozen total instead, the colony's own
+ * finalised, `final` is set and `points` is the alliance's frozen total instead, the base's own
  * points included (see withFrozenTotals).
  */
 export type AlliancePoints = {
@@ -88,7 +88,7 @@ export type AlliancePoints = {
     final?: boolean;
 };
 
-/** A colony's progress in a window it has no points in yet. */
+/** A base's progress in a window it has no points in yet. */
 export function emptyProgress(window: EventWindow): EventProgress {
     return {
         window,
@@ -113,7 +113,7 @@ type TierStatus = {
 /** upcoming → active (`startsAt`..`endsAt`) → ended (until `endsAt + claimSeconds`) → closed. */
 export type EventState = "upcoming" | "active" | "ended" | "closed";
 
-/** What a colony sees of one window. */
+/** What a base sees of one window. */
 export type EventStatus = {
     eventId: string;
     templateId: string;
@@ -122,11 +122,11 @@ export type EventStatus = {
     claimEndsAt: Date;
     state: EventState;
     points: number;
-    /** Whether the colony meets the template's `requires` now; facts score only while it does. */
+    /** Whether the base meets the template's `requires` now; facts score only while it does. */
     eligible: boolean;
     unmet: Array<Requirement>;
     tiers: Array<TierStatus>;
-    /** The colony's current alliance's points and tiers; null outside an alliance. */
+    /** The base's current alliance's points and tiers; null outside an alliance. */
     alliance: { allianceId: string; points: number; tiers: Array<TierStatus> } | null;
 };
 
@@ -170,18 +170,18 @@ export function scoreFact(
 }
 
 /**
- * Scores a fact into every window of the colony that contains `occurredAt` and whose template's
- * `requires` the colony meets as it is now: settle calls this at the fact's moment, with every
- * earlier completion applied. A fact of a colony in an alliance (or group) also scores for it.
+ * Scores a fact into every window of the base that contains `occurredAt` and whose template's
+ * `requires` the base meets as it is now: settle calls this at the fact's moment, with every
+ * earlier completion applied. A fact of a base in an alliance (or group) also scores for it.
  */
-export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact) {
+export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
     const contributions: Array<EventContribution> = [];
-    const events = colony.events.map((progress) => {
+    const events = base.events.map((progress) => {
         const { window } = progress;
         const template = templateOf(pack, window);
         const inWindow = fact.occurredAt >= window.startsAt && fact.occurredAt < window.endsAt;
 
-        if (!template || !inWindow || unmetRequirements(colony, template.requires).length > 0) {
+        if (!template || !inWindow || unmetRequirements(base, template.requires).length > 0) {
             return progress;
         }
 
@@ -215,16 +215,13 @@ export function recordEventFact(pack: ContentPack, colony: Colony, fact: Fact) {
         };
     });
 
-    return { colony: { ...colony, events }, contributions };
+    return { base: { ...base, events }, contributions };
 }
 
 /** Removes saved contributions. The caller supplies only unfinalised windows. */
-export function retractEventPoints(
-    colony: Colony,
-    contributions: Array<EventContribution>
-): Colony {
+export function retractEventPoints(base: Base, contributions: Array<EventContribution>): Base {
     const byWindow = new Map(contributions.map((entry) => [entry.windowId, entry]));
-    const events = colony.events.map((progress) => {
+    const events = base.events.map((progress) => {
         const contribution = byWindow.get(progress.window.id);
         return contribution
             ? {
@@ -235,7 +232,7 @@ export function retractEventPoints(
               }
             : progress;
     });
-    return { ...colony, events };
+    return { ...base, events };
 }
 
 function subtractGiven(points: Amounts, contribution: ScopedEventPoints | undefined): Amounts {
@@ -252,9 +249,9 @@ export type EventTierScore = { windowId: string; points: number } & (
 );
 
 /** Recovers only tiers invalidated by the lowered scores, using the original targets and credits. */
-export function clawBackEventTiers(colony: Colony, scores: Array<EventTierScore>): RewardClawback {
+export function clawBackEventTiers(base: Base, scores: Array<EventTierScore>): RewardClawback {
     const credits: Array<CountRewardCredit> = [];
-    const events = colony.events.map((progress) => {
+    const events = base.events.map((progress) => {
         const relevant = scores.filter((score) => score.windowId === progress.window.id);
         if (relevant.length === 0) {
             return progress;
@@ -278,8 +275,8 @@ export function clawBackEventTiers(colony: Colony, scores: Array<EventTierScore>
         return { ...progress, claims };
     });
     return credits.length > 0
-        ? clawBackRewards({ ...colony, events }, credits)
-        : { colony, unrecoveredItems: {} };
+        ? clawBackRewards({ ...base, events }, credits)
+        : { base, unrecoveredItems: {} };
 }
 
 function scoreScope(
@@ -313,10 +310,10 @@ function give(given: Given, contribution: ScopedEventPoints | undefined, at: Dat
 
 /**
  * An alliance's points in `window`: its frozen total once the window is finalised, else what
- * `others` (every other colony) gave it plus what the colony's own facts gave it.
+ * `others` (every other base) gave it plus what the base's own facts gave it.
  */
 export function alliancePointsIn(
-    colony: Colony,
+    base: Base,
     window: EventWindow,
     allianceId: string,
     others: Array<AlliancePoints>
@@ -331,16 +328,16 @@ export function alliancePointsIn(
 
     const theirs = entries.reduce((total, entry) => total + entry.points, 0);
 
-    return theirs + (progressOf(colony, window).alliancePoints[allianceId] ?? 0);
+    return theirs + (progressOf(base, window).alliancePoints[allianceId] ?? 0);
 }
 
 /**
- * What a colony sees of `window` at `now`. `others` are other colonies' alliance points (see
- * alliancePointsIn); the alliance part is for the colony's alliance now.
+ * What a base sees of `window` at `now`. `others` are other bases' alliance points (see
+ * alliancePointsIn); the alliance part is for the base's alliance now.
  */
 export function eventStatus(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     window: EventWindow,
     now: Date,
     others: Array<AlliancePoints> = []
@@ -350,8 +347,8 @@ export function eventStatus(
         throw EventErrors.UNKNOWN_EVENT(`event ${window.id} has no template`);
     }
 
-    const progress = progressOf(colony, window);
-    const unmet = unmetRequirements(colony, template.requires);
+    const progress = progressOf(base, window);
+    const unmet = unmetRequirements(base, template.requires);
 
     return {
         eventId: window.id,
@@ -364,24 +361,24 @@ export function eventStatus(
         eligible: unmet.length === 0,
         unmet,
         tiers: tierStatuses(template.tiers, progress.points, claimedIn(progress, "personal")),
-        alliance: allianceStatus(colony, template, window, now, others),
+        alliance: allianceStatus(base, template, window, now, others),
     };
 }
 
 function allianceStatus(
-    colony: Colony,
+    base: Base,
     template: EventTemplate,
     window: EventWindow,
     now: Date,
     others: Array<AlliancePoints>
 ): EventStatus["alliance"] {
-    const allianceId = allianceAt(colony.memberships, colony.id, now);
+    const allianceId = allianceAt(base.memberships, base.id, now);
     if (allianceId === null) {
         return null;
     }
 
-    const points = alliancePointsIn(colony, window, allianceId, others);
-    const claimed = claimedIn(progressOf(colony, window), "alliance");
+    const points = alliancePointsIn(base, window, allianceId, others);
+    const claimed = claimedIn(progressOf(base, window), "alliance");
 
     return { allianceId, points, tiers: tierStatuses(template.allianceTiers, points, claimed) };
 }
@@ -399,25 +396,25 @@ function tierStatuses(
     }));
 }
 
-/** The result of crediting tiers: the colony and what was actually added (resources capped). */
+/** The result of crediting tiers: the base and what was actually added (resources capped). */
 export type TierCredit = RewardCredit;
 
-/** Which tier list a claim is for, and other colonies' alliance points for an alliance claim. */
+/** Which tier list a claim is for, and other bases' alliance points for an alliance claim. */
 export type ClaimOptions = { scope?: TierScope; others?: Array<AlliancePoints> };
 
 /**
- * Claims one reached tier of `window` for a colony already settled to `now`, crediting its reward
- * (resources up to the storage caps). An alliance tier is reached by the points of the colony's
+ * Claims one reached tier of `window` for a base already settled to `now`, crediting its reward
+ * (resources up to the storage caps). An alliance tier is reached by the points of the base's
  * alliance now, and each member claims its own copy.
  *
  * Throws `EVENT_NOT_STARTED` before the window starts, `EVENT_CLOSED` after its claim period,
  * `NOT_IN_ALLIANCE` for an alliance tier outside an alliance, `UNKNOWN_TIER` for a tier the
  * template doesn't have, `TIER_NOT_REACHED` below its points and `ALREADY_CLAIMED` for a tier the
- * colony has.
+ * base has.
  */
 export function claimEventTier(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     window: EventWindow,
     tier: number,
     now: Date,
@@ -432,17 +429,15 @@ export function claimEventTier(
     }
 
     const template = templateOf(pack, window)!;
-    const progress = progressOf(colony, window);
-    const allianceId = scope === "alliance" ? allianceAt(colony.memberships, colony.id, now) : null;
+    const progress = progressOf(base, window);
+    const allianceId = scope === "alliance" ? allianceAt(base.memberships, base.id, now) : null;
     if (scope === "alliance" && allianceId === null) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
 
     const tiers = scope === "alliance" ? template.allianceTiers : template.tiers;
     const points =
-        allianceId === null
-            ? progress.points
-            : alliancePointsIn(colony, window, allianceId, others);
+        allianceId === null ? progress.points : alliancePointsIn(base, window, allianceId, others);
     if (!Number.isInteger(tier) || tier < 0 || tier >= tiers.length) {
         throw EventErrors.UNKNOWN_TIER(`event ${window.templateId} has no tier ${tier}`);
     }
@@ -453,7 +448,7 @@ export function claimEventTier(
         throw EventErrors.ALREADY_CLAIMED();
     }
 
-    return creditTiers(pack, colony, progress, [
+    return creditTiers(pack, base, progress, [
         { scope, tier, allianceId, definition: tiers[tier] },
     ]);
 }
@@ -472,31 +467,31 @@ function dueTiers(tiers: Array<EventTier>, points: number, claimed: Array<number
 /**
  * At `endsAt + claimSeconds`, credits every reached tier not yet claimed (resources up to the
  * caps) and files an `event.rewarded` report, id `event:<windowId>`, when there was any. Alliance
- * tiers are those of the colony's alliance at that moment, by its points in `others` plus the
- * colony's own. Runs once: the progress is marked delivered.
+ * tiers are those of the base's alliance at that moment, by its points in `others` plus the
+ * base's own. Runs once: the progress is marked delivered.
  */
 export function deliverEvent(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     windowId: string,
     others: Array<AlliancePoints> = []
-): Colony {
-    const progress = colony.events.find((entry) => entry.window.id === windowId)!;
+): Base {
+    const progress = base.events.find((entry) => entry.window.id === windowId)!;
     const template = templateOf(pack, progress.window);
     if (progress.delivered || !template) {
-        return colony;
+        return base;
     }
 
     const at = claimEndsAt(template, progress.window);
-    const allianceId = allianceAt(colony.memberships, colony.id, at);
+    const allianceId = allianceAt(base.memberships, base.id, at);
     const alliancePoints =
-        allianceId === null ? 0 : alliancePointsIn(colony, progress.window, allianceId, others);
+        allianceId === null ? 0 : alliancePointsIn(base, progress.window, allianceId, others);
     const due = dueTiers(template.tiers, progress.points, claimedIn(progress, "personal"));
     const allianceDue =
         allianceId === null
             ? []
             : dueTiers(template.allianceTiers, alliancePoints, claimedIn(progress, "alliance"));
-    const credited = creditTiers(pack, colony, { ...progress, delivered: true }, [
+    const credited = creditTiers(pack, base, { ...progress, delivered: true }, [
         ...due.map((tier) => ({
             scope: "personal" as const,
             tier,
@@ -511,10 +506,10 @@ export function deliverEvent(
         })),
     ]);
     if (due.length === 0 && allianceDue.length === 0) {
-        return credited.colony;
+        return credited.base;
     }
 
-    const reports = fileReport(credited.colony.reports, {
+    const reports = fileReport(credited.base.reports, {
         id: `event:${progress.window.id}`,
         type: "event.rewarded",
         at,
@@ -530,31 +525,29 @@ export function deliverEvent(
         },
     });
 
-    return { ...credited.colony, reports };
+    return { ...credited.base, reports };
 }
 
-/** The colony's progress in `window`, or none yet. */
-function progressOf(colony: Colony, window: EventWindow): EventProgress {
-    return colony.events.find((entry) => entry.window.id === window.id) ?? emptyProgress(window);
+/** The base's progress in `window`, or none yet. */
+function progressOf(base: Base, window: EventWindow): EventProgress {
+    return base.events.find((entry) => entry.window.id === window.id) ?? emptyProgress(window);
 }
 
 type TierAward = Omit<EventClaim, "credit"> & { definition: EventTier };
 
 function creditTiers(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     progress: EventProgress,
     awards: Array<TierAward>
 ): TierCredit {
     const claims = [...progress.claims];
-    let credit: RewardCredit = { colony, resources: {}, debtPaid: {}, items: {} };
+    let credit: RewardCredit = { base, resources: {}, debtPaid: {}, items: {} };
     for (const { definition, ...claim } of awards) {
-        const { colony: paid, ...applied } = creditRewards(pack, credit.colony, [
-            definition.reward,
-        ]);
+        const { base: paid, ...applied } = creditRewards(pack, credit.base, [definition.reward]);
         claims.push({ ...claim, credit: { ...applied, target: definition.points } });
         credit = {
-            colony: paid,
+            base: paid,
             resources: addAmounts(credit.resources, applied.resources),
             debtPaid: addAmounts(credit.debtPaid, applied.debtPaid),
             items: addAmounts(credit.items, applied.items),
@@ -562,19 +555,19 @@ function creditTiers(
     }
 
     const updated = { ...progress, claims };
-    const known = colony.events.some((entry) => entry.window.id === progress.window.id);
+    const known = base.events.some((entry) => entry.window.id === progress.window.id);
     const events = known
-        ? colony.events.map((entry) => (entry.window.id === progress.window.id ? updated : entry))
-        : [...colony.events, updated];
+        ? base.events.map((entry) => (entry.window.id === progress.window.id ? updated : entry))
+        : [...base.events, updated];
 
-    return { ...credit, colony: { ...credit.colony, events } };
+    return { ...credit, base: { ...credit.base, events } };
 }
 
 /** What an operator asks for when scheduling a window; `endsAt` defaults to start + duration. */
 export type WindowRequest = { templateId: string; startsAt: Date; endsAt?: Date };
 
 /**
- * A new one-off window of a pack template. It may not start in the past: a colony settled past
+ * A new one-off window of a pack template. It may not start in the past: a base settled past
  * `startsAt` before the window existed could no longer score facts from then.
  *
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template the pack doesn't have, and `INVALID_EVENT_WINDOW`

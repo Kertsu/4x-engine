@@ -17,19 +17,19 @@ import {
 } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { colonies, scouts } from "../schema.js";
+import { bases, scouts } from "../schema.js";
 
 const { result, ...trip } = getTableColumns(scouts);
 
-export function scoutsInvolving(colonyId: string | SQLWrapper) {
-    return or(eq(scouts.senderColonyId, colonyId), eq(scouts.targetColonyId, colonyId));
+export function scoutsInvolving(baseId: string | SQLWrapper) {
+    return or(eq(scouts.senderBaseId, baseId), eq(scouts.targetBaseId, baseId));
 }
 
 export function scoutAfterCheckpoint(checkpoint: Date | SQLWrapper) {
     return and(isNull(scouts.recalledAt), gt(scouts.arrivesAt, checkpoint));
 }
 
-/** Includes every unresolved scout whose snapshot can depend on these colonies, or vice versa. */
+/** Includes every unresolved scout whose snapshot can depend on these bases, or vice versa. */
 export async function scoutLockIds(
     db: Executor,
     ids: ReadonlyArray<string>
@@ -42,8 +42,8 @@ export async function scoutLockIds(
         with recursive scout_locks(id) as (
             values ${seeds}
             union
-            select case when scout_locks.id = ${scouts.senderColonyId}
-                then ${scouts.targetColonyId} else ${scouts.senderColonyId} end
+            select case when scout_locks.id = ${scouts.senderBaseId}
+                then ${scouts.targetBaseId} else ${scouts.senderBaseId} end
             from scout_locks
             join ${scouts} on ${scoutsInvolving(sql`scout_locks.id`)}
             where ${scouts.recalledAt} is null and ${result} is null
@@ -78,13 +78,13 @@ export class PgScoutRepository implements ScoutRepository {
         await this.db.update(scouts).set({ recalledAt, returnsAt }).where(eq(scouts.id, id));
     }
 
-    outgoing(colonyId: string, now: Date): Promise<Array<Scout>> {
+    outgoing(baseId: string, now: Date): Promise<Array<Scout>> {
         return this.db
             .select(trip)
             .from(scouts)
             .where(
                 and(
-                    eq(scouts.senderColonyId, colonyId),
+                    eq(scouts.senderBaseId, baseId),
                     lte(scouts.startedAt, now),
                     gt(scouts.returnsAt, now)
                 )
@@ -92,13 +92,13 @@ export class PgScoutRepository implements ScoutRepository {
             .orderBy(asc(scouts.startedAt), asc(scouts.id));
     }
 
-    arrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>> {
+    arrivals(baseId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>> {
         return this.db
             .select({ scout: trip, result })
             .from(scouts)
             .where(
                 and(
-                    scoutsInvolving(colonyId),
+                    scoutsInvolving(baseId),
                     scoutAfterCheckpoint(after),
                     lte(scouts.arrivesAt, upTo)
                 )
@@ -115,19 +115,17 @@ export class PgScoutRepository implements ScoutRepository {
         const [row] = await this.db
             .select({ earliest: min(scouts.arrivesAt) })
             .from(scouts)
-            .innerJoin(colonies, scoutsInvolving(colonies.id))
-            .where(scoutAfterCheckpoint(colonies.resourcesAt));
+            .innerJoin(bases, scoutsInvolving(bases.id))
+            .where(scoutAfterCheckpoint(bases.resourcesAt));
         return row.earliest;
     }
 
     async prune(before: Date): Promise<number> {
-        const savedArrival = (
-            colonyId: typeof scouts.senderColonyId | typeof scouts.targetColonyId
-        ) =>
+        const savedArrival = (baseId: typeof scouts.senderBaseId | typeof scouts.targetBaseId) =>
             this.db
-                .select({ id: colonies.id })
-                .from(colonies)
-                .where(and(eq(colonies.id, colonyId), gte(colonies.resourcesAt, scouts.arrivesAt)));
+                .select({ id: bases.id })
+                .from(bases)
+                .where(and(eq(bases.id, baseId), gte(bases.resourcesAt, scouts.arrivesAt)));
         const removed = await this.db
             .delete(scouts)
             .where(
@@ -136,8 +134,8 @@ export class PgScoutRepository implements ScoutRepository {
                     or(
                         sql`${scouts.recalledAt} is not null`,
                         and(
-                            exists(savedArrival(scouts.senderColonyId)),
-                            exists(savedArrival(scouts.targetColonyId))
+                            exists(savedArrival(scouts.senderBaseId)),
+                            exists(savedArrival(scouts.targetBaseId))
                         )
                     )
                 )

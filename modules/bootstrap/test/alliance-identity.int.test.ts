@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -26,7 +26,7 @@ const CHANGE_COST = 5;
 const files = {
     resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
     buildings: [],
-    colony: {
+    base: {
         allianceRanks: [{ id: "member" }, { id: "editor", permissions: ["editIdentity"] }],
         // A tile a minute: every scout takes at least a minute, longer than the steps before it lands.
         scoutSpeed: 60,
@@ -62,8 +62,8 @@ beforeAll(async () => {
     await runMigrations(database.db);
     app = await appWith();
     tagged = await appWith({
-        colony: {
-            ...files.colony,
+        base: {
+            ...files.base,
             allianceTag: {
                 minLength: 2,
                 maxLength: 4,
@@ -103,13 +103,13 @@ async function foundPlayer(api = app) {
         payload: { name: `player-${crypto.randomUUID().slice(0, 8)}` },
     });
     const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
-    const colony = await api.inject({ method: "POST", url: "/colonies", headers });
-    expect(colony.statusCode).toBe(201);
-    const { id } = colony.json<{ id: string }>();
+    const base = await api.inject({ method: "POST", url: "/bases", headers });
+    expect(base.statusCode).toBe(201);
+    const { id } = base.json<{ id: string }>();
     const request = (method: "GET" | "POST" | "PATCH" | "DELETE", path = "", payload?: object) =>
         api.inject({
             method,
-            url: `/colonies/${id}/alliance${path}`,
+            url: `/bases/${id}/alliance${path}`,
             headers,
             ...(payload ? { payload } : {}),
         });
@@ -127,7 +127,7 @@ type Player = Awaited<ReturnType<typeof foundPlayer>>;
 const moveToGroup = (player: Player, groupId: string | null, api = app) =>
     api.inject({
         method: "PUT",
-        url: `/admin/colonies/${player.id}/group`,
+        url: `/admin/bases/${player.id}/group`,
         headers: { authorization: "Bearer admin" },
         payload: { groupId },
     });
@@ -145,7 +145,7 @@ async function found(leader: Player, payload: object = {}) {
     return created.json<{ id: string; name: string; tag: string | null }>();
 }
 
-it("founds alliances in the founder's group and admits only colonies of that group", async () => {
+it("founds alliances in the founder's group and admits only bases of that group", async () => {
     const leader = await foundPlayer();
     const sameGroup = await foundPlayer();
     const otherGroup = await foundPlayer();
@@ -163,7 +163,7 @@ it("founds alliances in the founder's group and admits only colonies of that gro
         expect(refused.json().error).toBe("WRONG_GROUP");
     }
 
-    // Ungrouped founders found ungrouped alliances, which only ungrouped colonies join.
+    // Ungrouped founders found ungrouped alliances, which only ungrouped bases join.
     const ungroupedLeader = await foundPlayer();
     const { id: ungroupedAlliance } = await found(ungroupedLeader);
     expect((await ungrouped.post("/request", { allianceId: ungroupedAlliance })).statusCode).toBe(
@@ -174,22 +174,22 @@ it("founds alliances in the founder's group and admits only colonies of that gro
     ).toBe("WRONG_GROUP");
 });
 
-it("re-checks the group at approval and drops a request from a colony that moved", async () => {
+it("re-checks the group at approval and drops a request from a base that moved", async () => {
     const leader = await foundPlayer();
     const mover = await foundPlayer();
     const { id: allianceId } = await found(leader);
     expect((await mover.post("/request", { allianceId })).statusCode).toBe(200);
-    // A colony with only a pending request is in no alliance, so the operator may move it.
+    // A base with only a pending request is in no alliance, so the operator may move it.
     expect((await moveToGroup(mover, "green")).statusCode).toBe(200);
 
-    const approved = await leader.post("/approve", { colonyId: mover.id });
+    const approved = await leader.post("/approve", { baseId: mover.id });
     expect(approved.statusCode).toBe(409);
     expect(approved.json().error).toBe("WRONG_GROUP");
     expect((await mover.get()).json()).toEqual({ alliance: null, request: null });
     expect((await leader.get("/requests")).json()).toEqual({ requests: [] });
 });
 
-it("refuses to move a colony in an alliance to another group", async () => {
+it("refuses to move a base in an alliance to another group", async () => {
     const leader = await foundPlayer();
     const member = await foundPlayer();
     for (const player of [leader, member]) {
@@ -197,7 +197,7 @@ it("refuses to move a colony in an alliance to another group", async () => {
     }
     const { id: allianceId } = await found(leader);
     await member.post("/request", { allianceId });
-    expect((await leader.post("/approve", { colonyId: member.id })).statusCode).toBe(200);
+    expect((await leader.post("/approve", { baseId: member.id })).statusCode).toBe(200);
 
     for (const groupId of ["violet", null]) {
         const moved = await moveToGroup(member, groupId);
@@ -205,7 +205,7 @@ it("refuses to move a colony in an alliance to another group", async () => {
         expect(moved.json().error).toBe("IN_ALLIANCE");
     }
     expect((await moveToGroup(member, "amber")).json()).toEqual({
-        colonyId: member.id,
+        baseId: member.id,
         groupId: "amber",
     });
 
@@ -220,13 +220,13 @@ it("reads the requester's group after waiting for its row, so a move just before
     const { id: allianceId } = await found(leader);
     await requester.post("/request", { allianceId });
 
-    const [approved] = await behindColonyLock(
+    const [approved] = await behindBaseLock(
         database.db,
         requester.id,
-        () => [leader.post("/approve", { colonyId: requester.id })],
-        async (colonies) => {
-            const colony = (await colonies.findById(requester.id))!;
-            await colonies.update(assignGroup(colony, "late", now));
+        () => [leader.post("/approve", { baseId: requester.id })],
+        async (bases) => {
+            const base = (await bases.findById(requester.id))!;
+            await bases.update(assignGroup(base, "late", now));
         }
     );
 
@@ -234,14 +234,14 @@ it("reads the requester's group after waiting for its row, so a move just before
     expect((await requester.get()).json()).toEqual({ alliance: null, request: null });
 });
 
-it("reads membership after waiting for the colony's row, so a founding just before a move wins", async () => {
+it("reads membership after waiting for the base's row, so a founding just before a move wins", async () => {
     const founder = await foundPlayer();
 
-    const [moved] = await behindColonyLock(
+    const [moved] = await behindBaseLock(
         database.db,
         founder.id,
         () => [moveToGroup(founder, "late")],
-        async (_colonies, { alliances }) =>
+        async (_bases, { alliances }) =>
             alliances.insert({
                 id: crypto.randomUUID(),
                 name: allianceName("Racer"),
@@ -249,8 +249,8 @@ it("reads membership after waiting for the colony's row, so a founding just befo
                 tag: null,
                 identityChangedAt: null,
                 description: "",
-                leaderColonyId: founder.id,
-                members: [{ colonyId: founder.id, joinedAt: now, rankId: null, titleId: null }],
+                leaderBaseId: founder.id,
+                members: [{ baseId: founder.id, joinedAt: now, rankId: null, titleId: null }],
                 createdAt: now,
             })
     );
@@ -297,7 +297,7 @@ it("lets the leader or an editIdentity rank rename, freeing the old name at once
     const { name: rivalName } = await found(rival);
     await member.post("/request", { allianceId });
     now = addSeconds(now, 1);
-    await leader.post("/approve", { colonyId: member.id });
+    await leader.post("/approve", { baseId: member.id });
 
     const newName = allianceName("Ravens");
     const renamed = await leader.editIdentity({ name: ` ${newName} ` });
@@ -309,7 +309,7 @@ it("lets the leader or an editIdentity rank rename, freeing the old name at once
     const denied = await member.editIdentity({ name: allianceName("Mine") });
     expect(denied.statusCode).toBe(409);
     expect(denied.json().error).toBe("NOT_PERMITTED");
-    await leader.post("/rank", { colonyId: member.id, rankId: "editor" });
+    await leader.post("/rank", { baseId: member.id, rankId: "editor" });
     expect((await member.editIdentity({ name: newName.toUpperCase() })).json().name).toBe(
         newName.toUpperCase()
     );
@@ -366,12 +366,12 @@ it("lets the leader or an editIdentity rank change the tag, case-only changes in
     const { tag: rivalTag } = await found(await foundPlayer(tagged), { tag: nextTag() });
     await member.post("/request", { allianceId });
     now = addSeconds(now, 1);
-    await leader.post("/approve", { colonyId: member.id });
+    await leader.post("/approve", { baseId: member.id });
 
     expect((await member.editIdentity({ tag: nextTag() })).json().error).toBe("NOT_PERMITTED");
     const changed = await leader.editIdentity({ tag: "wolf" });
     expect(changed.json()).toMatchObject({ id: allianceId, tag: "wolf" });
-    await leader.post("/rank", { colonyId: member.id, rankId: "editor" });
+    await leader.post("/rank", { baseId: member.id, rankId: "editor" });
     now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
     expect((await member.editIdentity({ tag: "WOLF" })).json().tag).toBe("WOLF");
     now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
@@ -384,22 +384,22 @@ it("lets the leader or an editIdentity rank change the tag, case-only changes in
     ).toBe("WOLF");
 });
 
-it("charges the acting colony once per change, waits out the cooldown and tells every member", async () => {
+it("charges the acting base once per change, waits out the cooldown and tells every member", async () => {
     const leader = await foundPlayer(tagged);
     const member = await foundPlayer(tagged);
     const { id: allianceId, tag: oldTag } = await found(leader, { tag: nextTag() });
     await member.post("/request", { allianceId });
     now = addSeconds(now, 1);
-    await leader.post("/approve", { colonyId: member.id });
-    const colony = (player: Player, path = "") =>
-        tagged.inject({ url: `/colonies/${player.id}${path}`, headers: player.headers });
-    const supply = async (player: Player) => (await colony(player)).json().resources.supply.amount;
+    await leader.post("/approve", { baseId: member.id });
+    const base = (player: Player, path = "") =>
+        tagged.inject({ url: `/bases/${player.id}${path}`, headers: player.headers });
+    const supply = async (player: Player) => (await base(player)).json().resources.supply.amount;
     const tagReports = async (player: Player) =>
-        (await colony(player, "/reports"))
+        (await base(player, "/reports"))
             .json<{ reports: Array<{ type: string }> }>()
             .reports.filter((report) => report.type === "alliance.tagChanged");
     const retagScore = async (player: Player) =>
-        (await colony(player, "/quests")).json().quests[0].steps[0].points;
+        (await base(player, "/quests")).json().quests[0].steps[0].points;
 
     const newTag = nextTag();
     const both = await leader.editIdentity({ name: allianceName("Both"), tag: newTag });
@@ -414,7 +414,7 @@ it("charges the acting colony once per change, waits out the cooldown and tells 
                 type: "alliance.tagChanged",
                 at: now.toISOString(),
                 read: false,
-                payload: { allianceId, oldTag, newTag, byColonyId: leader.id },
+                payload: { allianceId, oldTag, newTag, byBaseId: leader.id },
             },
         ]);
     }
@@ -431,7 +431,7 @@ it("charges the acting colony once per change, waits out the cooldown and tells 
     expect(await tagReports(member)).toHaveLength(1);
     expect(await retagScore(leader)).toBe(1);
 
-    // A colony that can't pay changes nothing.
+    // A base that can't pay changes nothing.
     let lastTag = newTag;
     for (const spent of [3, 4]) {
         now = addSeconds(now, CHANGE_COOLDOWN_SECONDS);
@@ -455,21 +455,21 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
     const { id: allianceId } = await found(leader, { tag });
     await member.post("/request", { allianceId });
     now = addSeconds(now, 1);
-    await leader.post("/approve", { colonyId: member.id });
+    await leader.post("/approve", { baseId: member.id });
     const profile = async (player: Player) =>
         (
-            await tagged.inject({ url: `/colonies/${player.id}/profile`, headers: viewer.headers })
+            await tagged.inject({ url: `/bases/${player.id}/profile`, headers: viewer.headers })
         ).json();
     const marker = async (player: Player) =>
         (await tagged.inject({ url: "/map", headers: viewer.headers }))
-            .json<{ colonies: Array<{ id: string; profile: object }> }>()
-            .colonies.find((colony) => colony.id === player.id)?.profile;
+            .json<{ bases: Array<{ id: string; profile: object }> }>()
+            .bases.find((base) => base.id === player.id)?.profile;
     const roster = async () =>
         (await tagged.inject({ url: `/alliances/${allianceId}`, headers: viewer.headers }))
             .json<{ members: Array<{ profile: object }> }>()
             .members.map((entry) => entry.profile);
 
-    expect(await profile(member)).toMatchObject({ colonyId: member.id, allianceTag: tag });
+    expect(await profile(member)).toMatchObject({ baseId: member.id, allianceTag: tag });
     expect(await profile(viewer)).toMatchObject({ allianceTag: null });
     expect(await marker(member)).toEqual(await profile(member));
     expect(await roster()).toEqual([await profile(leader), await profile(member)]);
@@ -484,7 +484,7 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
     expect(await marker(member)).toMatchObject({ allianceTag: "live" });
     const patched = await tagged.inject({
         method: "PATCH",
-        url: `/colonies/${member.id}/profile`,
+        url: `/bases/${member.id}/profile`,
         headers: member.headers,
         payload: { avatar: "basic" },
     });
@@ -498,9 +498,7 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
     const untagged = await foundPlayer();
     await found(untagged);
     expect(
-        (
-            await app.inject({ url: `/colonies/${untagged.id}/profile`, headers: viewer.headers })
-        ).json()
+        (await app.inject({ url: `/bases/${untagged.id}/profile`, headers: viewer.headers })).json()
     ).toMatchObject({ allianceTag: null });
 });
 
@@ -521,48 +519,43 @@ it("keeps every replaced tag, so the tag at any past moment of a stint can be re
     const moments = [0, 1, 10, 11, 20 + CHANGE_COOLDOWN_SECONDS, 21 + CHANGE_COOLDOWN_SECONDS];
     const tags = await new PgUnitOfWork(database.db).run(({ alliances }) =>
         alliances.tagsAt([
-            ...moments.map((seconds) => ({ colonyId: leader.id, at: at(seconds) })),
-            { colonyId: loner.id, at: at(1) },
+            ...moments.map((seconds) => ({ baseId: leader.id, at: at(seconds) })),
+            { baseId: loner.id, at: at(1) },
         ])
     );
     // A stint covers (joinedAt, leftAt]; a change at a moment still shows the earlier tag then.
     expect(tags.map(({ tag }) => tag)).toEqual([null, first, first, second, second, null, null]);
-    expect(tags[1]).toEqual({ colonyId: leader.id, at: at(1), tag: first });
+    expect(tags[1]).toEqual({ baseId: leader.id, at: at(1), tag: first });
 });
 
-it("snapshots each colony's alliance tag at the report's time, even when its inbox settles late", async () => {
+it("snapshots each base's alliance tag at the report's time, even when its inbox settles late", async () => {
     const sender = await foundPlayer(tagged);
     const target = await foundPlayer(tagged);
     const loner = await foundPlayer(tagged);
     const [senderTag, targetTag, targetRetag, senderRetag] = [1, 2, 3, 4].map(nextTag);
     await found(sender, { tag: senderTag });
     await found(target, { tag: targetTag });
-    const colony = (
-        player: Player,
-        path: string,
-        method: "GET" | "POST" = "GET",
-        payload?: object
-    ) =>
+    const base = (player: Player, path: string, method: "GET" | "POST" = "GET", payload?: object) =>
         tagged.inject({
             method,
-            url: `/colonies/${player.id}${path}`,
+            url: `/bases/${player.id}${path}`,
             headers: player.headers,
             payload,
         });
     const scoutProfiles = async (player: Player) =>
-        (await colony(player, "/reports"))
+        (await base(player, "/reports"))
             .json<{ reports: Array<{ type: string; payload: { profiles: object } }> }>()
             .reports.filter(
-                (report) => report.type.startsWith("scout") || report.type === "colony.scouted"
+                (report) => report.type.startsWith("scout") || report.type === "base.scouted"
             )
             .map((report) => report.payload.profiles);
     for (const scout of [sender, loner]) {
-        expect((await colony(scout, "/role", "POST", { roleId: "scout" })).statusCode).toBe(200);
+        expect((await base(scout, "/role", "POST", { roleId: "scout" })).statusCode).toBe(200);
     }
-    expect((await colony(sender, "/scouts", "POST", { colonyId: target.id })).statusCode).toBe(201);
-    expect((await colony(loner, "/scouts", "POST", { colonyId: target.id })).statusCode).toBe(201);
-    const { arrivesAt } = (await colony(sender, "/scouts")).json().scouts[0];
-    const lonerArrivesAt = (await colony(loner, "/scouts")).json().scouts[0].arrivesAt;
+    expect((await base(sender, "/scouts", "POST", { baseId: target.id })).statusCode).toBe(201);
+    expect((await base(loner, "/scouts", "POST", { baseId: target.id })).statusCode).toBe(201);
+    const { arrivesAt } = (await base(sender, "/scouts")).json().scouts[0];
+    const lonerArrivesAt = (await base(loner, "/scouts")).json().scouts[0].arrivesAt;
 
     // Before arrival the target's tag changes; at arrival exactly, the sender's does too, and
     // the prior tag wins the tie.
@@ -576,7 +569,7 @@ it("snapshots each colony's alliance tag at the report's time, even when its inb
     now = new Date(Math.max(now.getTime(), Date.parse(lonerArrivesAt)));
 
     const identity = async (player: Player) => {
-        const { name, avatar } = (await colony(player, "/profile")).json();
+        const { name, avatar } = (await base(player, "/profile")).json();
         return { name, avatar };
     };
     expect(await scoutProfiles(sender)).toEqual([

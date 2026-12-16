@@ -1,0 +1,1 @@
+ALTER TABLE "bases" ADD COLUMN "role" text;

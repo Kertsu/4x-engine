@@ -1,8 +1,8 @@
 import type { Allied } from "../alliance/alliance.js";
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
 import type { ContentPack, GrantSource } from "../content/content-pack.js";
-import { recordColonyFact } from "../fact/record-fact.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
 import { scoutIntel, type ScoutIntel } from "./scout-intel.js";
 import type { Scout } from "./scout.js";
@@ -24,30 +24,30 @@ type ScoutLandingInputs = {
  */
 export function landScout(
     pack: ContentPack,
-    target: Colony,
+    target: Base,
     scout: Scout,
     inputs: ScoutLandingInputs
-): { colony: Colony; result: ScoutResult } | null {
+): { base: Base; result: ScoutResult } | null {
     if (scout.recalledAt) {
         return null;
     }
 
     return {
-        colony: recordScoutVisit(target, scout),
+        base: recordScoutVisit(target, scout),
         result: scoutResultAtArrival(pack, target, scout, inputs),
     };
 }
 
-/** Captures an unrecalled scout's result without changing either colony. */
+/** Captures an unrecalled scout's result without changing either base. */
 export function scoutResultAtArrival(
     pack: ContentPack,
-    target: Colony,
-    scout: Pick<Scout, "senderColonyId" | "targetColonyId" | "arrivesAt">,
+    target: Base,
+    scout: Pick<Scout, "senderBaseId" | "targetBaseId" | "arrivesAt">,
     { allied, senderScoutDetail, targetExtraGrants }: ScoutLandingInputs
 ): ScoutResult {
-    const { senderColonyId, targetColonyId, arrivesAt } = scout;
+    const { senderBaseId, targetBaseId, arrivesAt } = scout;
     const { shield, antiScout } = grantsAt(pack, target, arrivesAt, targetExtraGrants);
-    return allied(senderColonyId, targetColonyId, arrivesAt)
+    return allied(senderBaseId, targetBaseId, arrivesAt)
         ? { outcome: "blocked", reason: "allied" }
         : shield > 0
           ? { outcome: "blocked", reason: "shielded" }
@@ -58,13 +58,13 @@ export function scoutResultAtArrival(
 }
 
 /** Notifies the target identically for a successful or blocked arrival. */
-export function recordScoutVisit(target: Colony, { id, senderColonyId, arrivesAt }: Scout): Colony {
+export function recordScoutVisit(target: Base, { id, senderBaseId, arrivesAt }: Scout): Base {
     const reports = fileReport(target.reports, {
         id,
-        type: "colony.scouted",
+        type: "base.scouted",
         at: arrivesAt,
-        profileColonyIds: [senderColonyId],
-        payload: { scoutId: id, senderColonyId },
+        profileBaseIds: [senderBaseId],
+        payload: { scoutId: id, senderBaseId },
     });
     return { ...target, reports };
 }
@@ -72,25 +72,25 @@ export function recordScoutVisit(target: Colony, { id, senderColonyId, arrivesAt
 /** Applies the matching result once to its sender at `arrivesAt`, independently of the target. */
 export function recordScoutResult(
     pack: ContentPack,
-    sender: Colony,
-    { id, targetColonyId, arrivesAt }: Scout,
+    sender: Base,
+    { id, targetBaseId, arrivesAt }: Scout,
     result: ScoutResult
-): Colony {
+): Base {
     const scouted = result.outcome === "scouted";
     const details = scouted ? result.intel : { reason: result.reason };
     const reports = fileReport(sender.reports, {
         id,
         type: scouted ? "scout.report" : "scout.blocked",
         at: arrivesAt,
-        profileColonyIds: [targetColonyId],
-        payload: { scoutId: id, targetColonyId, ...details },
+        profileBaseIds: [targetBaseId],
+        payload: { scoutId: id, targetBaseId, ...details },
     });
-    const colony = { ...sender, reports };
+    const base = { ...sender, reports };
     return scouted
-        ? recordColonyFact(pack, colony, {
-              kind: "colony.scouted",
+        ? recordBaseFact(pack, base, {
+              kind: "base.scouted",
               occurredAt: arrivesAt,
               attributes: {},
           })
-        : colony;
+        : base;
 }

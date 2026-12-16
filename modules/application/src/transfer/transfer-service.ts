@@ -10,8 +10,8 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { requireOwnedColony } from "../colony/colony-settlement.js";
+import type { BaseCommandRunner } from "../base/base-commands.js";
+import { requireOwnedBase } from "../base/base-settlement.js";
 import { toTransferView, type TransfersPage, type TransferView } from "./transfer-view.js";
 
 const TRANSFER_PAGE_SIZE = 20;
@@ -21,21 +21,17 @@ export class TransferService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly commands: ColonyCommandRunner
+        private readonly commands: BaseCommandRunner
     ) {}
 
-    /** Throws `NOT_FOUND` for an unowned colony. Listing does not require a current alliance. */
-    list(accountId: string, colonyId: string, after?: TransferCursor): Promise<TransfersPage> {
+    /** Throws `NOT_FOUND` for an unowned base. Listing does not require a current alliance. */
+    list(accountId: string, baseId: string, after?: TransferCursor): Promise<TransfersPage> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
-            const transfers = await repositories.transfers.listInFlight(
-                colonyId,
-                this.clock.now(),
-                {
-                    after,
-                    limit: TRANSFER_PAGE_SIZE + 1,
-                }
-            );
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+            const transfers = await repositories.transfers.listInFlight(baseId, this.clock.now(), {
+                after,
+                limit: TRANSFER_PAGE_SIZE + 1,
+            });
             const last = transfers[TRANSFER_PAGE_SIZE - 1];
             return {
                 transfers: transfers.slice(0, TRANSFER_PAGE_SIZE).map(toTransferView),
@@ -48,35 +44,35 @@ export class TransferService {
     }
 
     /**
-     * Locks both colonies so neither can save a settlement past an unpublished shipment's arrival.
+     * Locks both bases so neither can save a settlement past an unpublished shipment's arrival.
      * Throws `NOT_FOUND` for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver,
      * and what `startTransfer` throws.
      */
     async send(
         accountId: string,
-        colonyId: string,
-        toColonyId: string,
+        baseId: string,
+        toBaseId: string,
         resources: Amounts
     ): Promise<TransferView> {
         const transfer = await this.commands.runReturning(
             accountId,
-            colonyId,
+            baseId,
             async (sender, now, repositories) => {
-                const position = await repositories.colonies.findPosition(toColonyId);
+                const position = await repositories.bases.findPosition(toBaseId);
                 if (!position) {
                     throw TransferErrors.NOT_SAME_ALLIANCE();
                 }
                 const allianceId = await repositories.alliances.allianceOf(sender.id);
                 const allied =
                     allianceId !== null &&
-                    (await repositories.alliances.allianceOf(toColonyId)) === allianceId;
+                    (await repositories.alliances.allianceOf(toBaseId)) === allianceId;
                 const outgoing = await repositories.transfers.outgoingInFlight(sender.id, now);
                 const sent = startTransfer(
                     this.pack,
                     sender,
                     {
                         id: randomUUID(),
-                        receiver: { id: toColonyId, position },
+                        receiver: { id: toBaseId, position },
                         allied,
                         transfers: outgoing,
                     },
@@ -84,9 +80,9 @@ export class TransferService {
                     now
                 );
                 await repositories.transfers.insert(sent.transfer);
-                return { colony: sent.colony, result: sent.transfer };
+                return { base: sent.base, result: sent.transfer };
             },
-            { lockAlso: [toColonyId] }
+            { lockAlso: [toBaseId] }
         );
         return toTransferView(transfer);
     }

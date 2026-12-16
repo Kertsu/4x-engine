@@ -7,7 +7,7 @@ import type { Amounts } from "../shared/amounts.js";
  * target that can vanish before a march arrives ends the same way, and any march can be recalled.
  */
 export type MarchResult =
-    /** `loot`: what a march that beat a colony's garrison takes from it (colony targets only). */
+    /** `loot`: what a march that beat a base's garrison takes from it (base targets only). */
     | ({ outcome: "fought"; loot?: Amounts } & CombatResult)
     | { outcome: "no-target" }
     | { outcome: "recalled" }

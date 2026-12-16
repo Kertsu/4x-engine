@@ -1,4 +1,4 @@
-import { sameColony, type Allied } from "../alliance/alliance.js";
+import { sameBase, type Allied } from "../alliance/alliance.js";
 import { resolveCombat, type Army, type CombatModifier } from "../combat/combat.js";
 import type { ContentPack, NodeDef } from "../content/content-pack.js";
 import type { MarchResult } from "../march/march-result.js";
@@ -18,8 +18,8 @@ export const GatherErrors = defineErrors({ UNKNOWN_NODE: "invalid" });
 export type NodeArrival = {
     nodeId: string;
     marchId: string;
-    /** The sender. Marches of one colony never fight each other (see `sameColony`). */
-    colonyId: string;
+    /** The sender. Marches of one base never fight each other (see `sameBase`). */
+    baseId: string;
     arrivesAt: Date;
     army: Army;
     /** Snapshotted when the march was sent, like a spawn arrival's. */
@@ -42,13 +42,13 @@ export type NodeVisit = { result: MarchResult; departsAt: Date };
 export type NodeDefence = {
     marchId: string;
     attackerMarchId: string;
-    attackerColonyId: string;
+    attackerBaseId: string;
     at: Date;
     result: MarchResult;
     lost: Amounts;
 };
 
-export type NodeOccupant = { marchId: string; colonyId: string; departsAt: Date };
+export type NodeOccupant = { marchId: string; baseId: string; departsAt: Date };
 
 export type NodeState = {
     /** Every march that has left the node by `now`, by march id. */
@@ -116,7 +116,7 @@ type Occupant = {
  * survivors can carry; otherwise it leaves with its survivors and the occupant goes on gathering
  * with its own. The pool only loses what marches carry away; once emptied it refills
  * `respawnSeconds` later, and a march arriving before that finds `no-target`. Every input is
- * recorded before it happens, so every reader gets the same result whichever colony is read
+ * recorded before it happens, so every reader gets the same result whichever base is read
  * first. Nothing ticks.
  */
 export function replayNode(
@@ -124,7 +124,7 @@ export function replayNode(
     nodeId: string,
     arrivals: Array<NodeArrival>,
     now: Date,
-    allied: Allied = sameColony
+    allied: Allied = sameBase
 ): NodeState {
     const node = pack.map.nodes.find((candidate) => candidate.id === nodeId);
     const due = dueArrivals(arrivals, (arrival) => arrival.nodeId === nodeId, now);
@@ -191,7 +191,7 @@ class NodeReplay {
             defences: this.defences,
             occupant: this.occupant && {
                 marchId: this.occupant.arrival.marchId,
-                colonyId: this.occupant.arrival.colonyId,
+                baseId: this.occupant.arrival.baseId,
                 departsAt: new Date(this.departureOf(this.occupant)),
             },
             left: this.left,
@@ -226,9 +226,7 @@ class NodeReplay {
             this.leave(arrival, { outcome: "no-target" }, arrival.arrivesAt);
         } else if (!this.occupant) {
             this.occupant = this.occupy(arrival, arrival.army, {});
-        } else if (
-            this.allied(arrival.colonyId, this.occupant.arrival.colonyId, arrival.arrivesAt)
-        ) {
+        } else if (this.allied(arrival.baseId, this.occupant.arrival.baseId, arrival.arrivesAt)) {
             this.leave(arrival, { outcome: "occupied" }, arrival.arrivesAt);
         } else {
             this.challenge(this.occupant, arrival);
@@ -258,7 +256,7 @@ class NodeReplay {
         this.defences.push({
             marchId: holder.arrival.marchId,
             attackerMarchId: arrival.marchId,
-            attackerColonyId: arrival.colonyId,
+            attackerBaseId: arrival.baseId,
             at: arrival.arrivesAt,
             result: { outcome: "fought", ...fight },
             lost: dropped > 0 ? { [this.node.resource]: dropped } : {},
@@ -346,7 +344,7 @@ export function nodePruneBefore(
     nodeId: string,
     arrivals: Array<NodeArrival>,
     limit: Date,
-    allied: Allied = sameColony
+    allied: Allied = sameBase
 ): Date | null {
     return replayNode(pack, nodeId, arrivals, limit, allied).restartAt;
 }

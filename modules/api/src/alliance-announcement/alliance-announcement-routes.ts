@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ColonyParams } from "../shared/requests.js";
+import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ListAnnouncementsRequest = z.object({
@@ -15,13 +15,13 @@ const ListAnnouncementsRequest = z.object({
 const PostAnnouncementRequest = z.object({ text: z.string() });
 
 export function registerAllianceAnnouncementRoutes({ app, services, callers }: RouteContext) {
-    app.get("/colonies/:colonyId/alliance/announcements", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/alliance/announcements", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const { after } = ListAnnouncementsRequest.parse(request.query);
         const accountId = await callers.accountIdOf(request);
         const { announcements, next } = await services.allianceAnnouncements.listAnnouncements(
             accountId,
-            colonyId,
+            baseId,
             after && { postedAt: new Date(after[0]), id: after[1] }
         );
 
@@ -31,13 +31,13 @@ export function registerAllianceAnnouncementRoutes({ app, services, callers }: R
         });
     });
 
-    app.post("/colonies/:colonyId/alliance/announcements", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.post("/bases/:baseId/alliance/announcements", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const { text } = PostAnnouncementRequest.parse(request.body);
         const accountId = await callers.accountIdOf(request);
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.allianceAnnouncements.postAnnouncement(accountId, colonyId, text));
+            .send(await services.allianceAnnouncements.postAnnouncement(accountId, baseId, text));
     });
 }

@@ -15,7 +15,7 @@ export const FACT_KINDS = {
     "resource.transferred": { resourceId: "string", amount: "number" },
     /** A build finished, bringing `buildingId` to `level`. */
     "building.upgraded": { buildingId: "string", level: "number" },
-    /** A training job finished: `count` units of `unitId` joined the colony. */
+    /** A training job finished: `count` units of `unitId` joined the base. */
     "unit.trained": { unitId: "string", count: "number" },
     /** Research finished, bringing `researchId` to `level`. */
     "research.completed": { researchId: "string", level: "number" },
@@ -28,10 +28,10 @@ export const FACT_KINDS = {
     "receipt.voided": { productId: "string" },
     /** A march won its fight at a spawn holding an encounter at `level`. */
     "spawn.defeated": { level: "number" },
-    /** A march beat another colony's garrison. */
+    /** A march beat another base's garrison. */
     "attack.won": {},
-    "colony.scouted": {},
-    "colony.renamed": { oldName: "string", newName: "string" },
+    "base.scouted": {},
+    "base.renamed": { oldName: "string", newName: "string" },
     /** A member changed its alliance's tag; `oldTag` is "" when the alliance had none. */
     "alliance.tagChanged": { oldTag: "string", newTag: "string" },
     /** A player claimed a quest's zero-based `step`, worth `activity` activity points. */
@@ -41,8 +41,8 @@ export const FACT_KINDS = {
 export type FactKind = keyof typeof FACT_KINDS;
 
 /**
- * Something that happened to a colony, recorded during settle at the moment it lands
- * (`occurredAt`), with the colony's alliance and group then. Events and quests score facts; they are not
+ * Something that happened to a base, recorded during settle at the moment it lands
+ * (`occurredAt`), with the base's alliance and group then. Events and quests score facts; they are not
  * stored.
  */
 export type Fact = {

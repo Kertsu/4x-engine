@@ -1,7 +1,7 @@
 CREATE TABLE "node_arrivals" (
 	"march_id" uuid PRIMARY KEY NOT NULL,
 	"node_id" text NOT NULL,
-	"colony_id" uuid NOT NULL,
+	"base_id" uuid NOT NULL,
 	"arrives_at" timestamp with time zone NOT NULL,
 	"army" jsonb NOT NULL,
 	"modifiers" jsonb NOT NULL,

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import {
     addSeconds,
     emptyProgress,
-    foundColony,
+    foundBase,
     grantsAt,
     isScoutOut,
     landScout,
@@ -13,12 +13,12 @@ import {
     recordScoutResult,
     settle,
     startScout,
-    type Colony,
+    type Base,
     type March,
     type Reinforcement,
 } from "../src/index.js";
 
-const countScout = { on: "colony.scouted", points: 1 };
+const countScout = { on: "base.scouted", points: 1 };
 const pack = parseContentPack({
     resources: [
         { id: "wood", starting: 20, defaultStorage: 100 },
@@ -49,25 +49,25 @@ const pack = parseContentPack({
             },
         ],
     },
-    colony: { scoutSpeed: 5, scoutCost: { wood: 2 }, grants: { scouts: 1, marches: 1 } },
+    base: { scoutSpeed: 5, scoutCost: { wood: 2 }, grants: { scouts: 1, marches: 1 } },
 });
 const now = new Date(0);
-const sender: Colony = {
-    ...foundColony(pack, { id: "sender", accountId: "sender" }, now),
+const sender: Base = {
+    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
     position: { x: 0, y: 0 },
 };
-const target: Colony = {
-    ...foundColony(pack, { id: "target", accountId: "target" }, now),
+const target: Base = {
+    ...foundBase(pack, { id: "target", accountId: "target" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "scout", target, scouts: [], allied: false };
-const { colony: dispatched, scout } = startScout(pack, sender, order, now);
+const { base: dispatched, scout } = startScout(pack, sender, order, now);
 const at = scout.arrivesAt;
 const later = addSeconds(at, 60);
 const neutral = () => false;
 const march: March = {
     id: "outbound",
-    targetColonyId: "another",
+    targetBaseId: "another",
     target: sender.position,
     spawnId: null,
     encounterId: null,
@@ -84,8 +84,8 @@ const march: March = {
 };
 const stationed: Reinforcement = {
     id: "stationed",
-    senderColonyId: "ally",
-    hostColonyId: target.id,
+    senderBaseId: "ally",
+    hostBaseId: target.id,
     army: { guard: 5, rider: 1 },
     modifiers: [],
     startedAt: now,
@@ -95,7 +95,7 @@ const stationed: Reinforcement = {
     defences: [
         {
             attackId: "earlier-attack",
-            attackerColonyId: "enemy",
+            attackerBaseId: "enemy",
             at,
             winner: "defender",
             lost: { guard: 2 },
@@ -103,7 +103,7 @@ const stationed: Reinforcement = {
     ],
 };
 
-function targetAtArrival(): Colony {
+function targetAtArrival(): Base {
     return settle(
         pack,
         {
@@ -115,18 +115,18 @@ function targetAtArrival(): Colony {
             marches: [march, { ...march, id: "home", returned: true }],
             reinforcements: [
                 { ...stationed, army: { ...stationed.army } },
-                { ...stationed, id: "travelling", senderColonyId: "late", arrivesAt: later },
+                { ...stationed, id: "travelling", senderBaseId: "late", arrivesAt: later },
                 {
                     ...stationed,
                     id: "recalled",
-                    senderColonyId: "leaving",
+                    senderBaseId: "leaving",
                     recall: { at, returnsAt: later },
                 },
                 {
                     ...stationed,
                     id: "outbound",
-                    senderColonyId: target.id,
-                    hostColonyId: "ally",
+                    senderBaseId: target.id,
+                    hostBaseId: "ally",
                     arrivesAt: later,
                     defences: [],
                 },
@@ -192,7 +192,7 @@ it("counts only defending units and stationed allies toward garrison presence", 
     ).toMatchObject({ intel: { hasGarrison: true } });
 });
 
-function senderAtArrival(): Colony {
+function senderAtArrival(): Base {
     const progress = emptyProgress({
         id: "window",
         templateId: "surveys",
@@ -213,11 +213,11 @@ function senderAtArrival(): Colony {
 
 const targetReport = {
     id: scout.id,
-    type: "colony.scouted",
+    type: "base.scouted",
     at,
     read: false,
-    profileColonyIds: [sender.id],
-    payload: { scoutId: scout.id, senderColonyId: sender.id },
+    profileBaseIds: [sender.id],
+    payload: { scoutId: scout.id, senderBaseId: sender.id },
 };
 
 it("reports and scores only for the sender at arrival, before the scout returns", () => {
@@ -230,17 +230,17 @@ it("reports and scores only for the sender at arrival, before the scout returns"
     const reported = recordScoutResult(pack, settledSender, scout, landed.result);
 
     expect(isScoutOut(scout, at)).toBe(true);
-    expect(landed.colony.reports).toEqual([targetReport]);
+    expect(landed.base.reports).toEqual([targetReport]);
     expect(reported.reports).toEqual([
         {
             id: scout.id,
             type: "scout.report",
             at,
             read: false,
-            profileColonyIds: [target.id],
+            profileBaseIds: [target.id],
             payload: {
                 scoutId: scout.id,
-                targetColonyId: target.id,
+                targetBaseId: target.id,
                 ...basicIntel,
                 level: 2,
                 garrison: exactGarrison,
@@ -249,8 +249,8 @@ it("reports and scores only for the sender at arrival, before the scout returns"
     ]);
     expect(reported.events[0]).toMatchObject({ points: 1, reachedAt: at });
     expect(questStatuses(pack, reported, at)[0].steps[0]).toMatchObject({ points: 1 });
-    expect(landed.colony.events[0].points).toBe(0);
-    expect(questStatuses(pack, landed.colony, at)[0].steps[0]).toMatchObject({ points: 0 });
+    expect(landed.base.events[0].points).toBe(0);
+    expect(questStatuses(pack, landed.base, at)[0].steps[0]).toMatchObject({ points: 0 });
 });
 
 it.each(["shielded", "allied"] as const)(
@@ -266,15 +266,15 @@ it.each(["shielded", "allied"] as const)(
         })!;
         const reported = recordScoutResult(pack, senderAtArrival(), scout, landed.result);
 
-        expect(landed.colony.reports).toEqual([targetReport]);
+        expect(landed.base.reports).toEqual([targetReport]);
         expect(reported.reports).toEqual([
             {
                 id: scout.id,
                 type: "scout.blocked",
                 at,
                 read: false,
-                profileColonyIds: [target.id],
-                payload: { scoutId: scout.id, targetColonyId: target.id, reason },
+                profileBaseIds: [target.id],
+                payload: { scoutId: scout.id, targetBaseId: target.id, reason },
             },
         ]);
         expect(reported.events[0].points).toBe(0);

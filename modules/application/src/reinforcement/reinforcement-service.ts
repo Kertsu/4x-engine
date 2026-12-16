@@ -8,34 +8,34 @@ import {
     type ContentPack,
 } from "@4x-engine/core";
 
-import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { settleColony } from "../colony/colony-settlement.js";
-import type { ColonyView } from "../colony/colony-view.js";
-import { getColonyAttackTarget } from "../march/colony-attack-target.js";
+import type { BaseCommandRunner } from "../base/base-commands.js";
+import { settleBase } from "../base/base-settlement.js";
+import type { BaseView } from "../base/base-view.js";
+import { getBaseAttackTarget } from "../march/base-attack-target.js";
 
 /**
- * Sends troops to allies and calls them back. Both colony rows are locked so two senders can't
+ * Sends troops to allies and calls them back. Both base rows are locked so two senders can't
  * both take a host's last garrison capacity.
  *
- * Every operation throws `NOT_FOUND` for a colony the account doesn't own.
+ * Every operation throws `NOT_FOUND` for a base the account doesn't own.
  */
 export class ReinforcementService {
     constructor(
         private readonly pack: ContentPack,
-        private readonly commands: ColonyCommandRunner
+        private readonly commands: BaseCommandRunner
     ) {}
 
     /**
-     * Sends `army` to an allied host. Throws `UNKNOWN_COLONY` for a missing host or the colony
+     * Sends `army` to an allied host. Throws `UNKNOWN_BASE` for a missing host or the base
      * itself, and what `startReinforcement` throws.
      */
-    send(accountId: string, colonyId: string, hostId: string, army: Army): Promise<ColonyView> {
+    send(accountId: string, baseId: string, hostId: string, army: Army): Promise<BaseView> {
         return this.commands.run(
             accountId,
-            colonyId,
-            async (colony, now, repositories) => {
-                const allianceId = await repositories.alliances.allianceOf(colonyId);
-                const { target: host, allied } = await getColonyAttackTarget(
+            baseId,
+            async (base, now, repositories) => {
+                const allianceId = await repositories.alliances.allianceOf(baseId);
+                const { target: host, allied } = await getBaseAttackTarget(
                     this.pack,
                     repositories,
                     hostId,
@@ -45,29 +45,29 @@ export class ReinforcementService {
 
                 const sent = startReinforcement(
                     this.pack,
-                    colony,
+                    base,
                     { id: randomUUID(), host, allied },
                     army,
                     now
                 );
 
                 await repositories.reinforcements.insert(sent.reinforcement);
-                return sent.colony;
+                return sent.base;
             },
             { lockAlso: [hostId] }
         );
     }
 
     /**
-     * The sender or the host turns a deployment home. Throws `NOT_FOUND` for one the colony
+     * The sender or the host turns a deployment home. Throws `NOT_FOUND` for one the base
      * neither sent nor still hosts, and `REINFORCEMENT_NOT_RECALLABLE` once it is recalled.
      */
-    recall(accountId: string, colonyId: string, reinforcementId: string): Promise<ColonyView> {
+    recall(accountId: string, baseId: string, reinforcementId: string): Promise<BaseView> {
         return this.commands.run(
             accountId,
-            colonyId,
-            async (colony, now, repositories) => {
-                const row = colony.reinforcements.find(
+            baseId,
+            async (base, now, repositories) => {
+                const row = base.reinforcements.find(
                     (candidate) => candidate.id === reinforcementId
                 );
                 if (!row) {
@@ -77,14 +77,14 @@ export class ReinforcementService {
                 const recalled = recallReinforcement(row, now);
                 await repositories.reinforcements.recall(recalled);
 
-                const reinforcements = colony.reinforcements.map((existing) =>
+                const reinforcements = base.reinforcements.map((existing) =>
                     existing.id === recalled.id ? recalled : existing
                 );
-                return settleColony(this.pack, repositories, { ...colony, reinforcements }, now);
+                return settleBase(this.pack, repositories, { ...base, reinforcements }, now);
             },
             {
                 lockAlso: ({ reinforcements }) =>
-                    reinforcements.participantIds(reinforcementId, colonyId),
+                    reinforcements.participantIds(reinforcementId, baseId),
             }
         );
     }

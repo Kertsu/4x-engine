@@ -4,7 +4,7 @@ import type { Rally, RallyDeployment } from "./rally.js";
 export type RallyRepository = {
     insert(rally: Omit<Rally, "joins">): Promise<void>;
     addJoin(rallyId: string, join: RallyDeployment): Promise<void>;
-    recall(rallyId: string, colonyId: string, at: Date): Promise<void>;
+    recall(rallyId: string, baseId: string, at: Date): Promise<void>;
     findByIds(ids: Array<string>): Promise<Array<Rally>>;
     /** Potentially active rallies in one alliance, before applying recalls and launch history. */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;

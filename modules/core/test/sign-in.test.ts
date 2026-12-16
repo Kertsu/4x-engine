@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import {
     claimSignIn,
-    foundColony,
+    foundBase,
     parseContentPack,
     questStatuses,
     signInStatus,
@@ -17,8 +17,7 @@ const files = {
 
 const days = [{ reward: { resources: { food: 5 } } }, { reward: { resources: { food: 10 } } }];
 const start = new Date("2026-01-01T04:00:00Z");
-const found = (pack: ContentPack) =>
-    foundColony(pack, { id: "colony", accountId: "account" }, start);
+const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
 
 it("continues at the shared reset hour, not at midnight UTC", () => {
     const pack = parseContentPack({ ...files, signIn: { days } });
@@ -26,22 +25,22 @@ it("continues at the shared reset hour, not at midnight UTC", () => {
     expect(first).toMatchObject({ streak: 1, resources: { food: 5 } });
 
     const beforeReset = new Date("2026-01-02T03:59:59.999Z");
-    expect(signInStatus(pack, first.colony.signIn, beforeReset)).toMatchObject({
+    expect(signInStatus(pack, first.base.signIn, beforeReset)).toMatchObject({
         streak: 1,
         claimedToday: true,
         nextReward: days[1],
     });
-    expect(() => claimSignIn(pack, first.colony, beforeReset)).toThrow(
+    expect(() => claimSignIn(pack, first.base, beforeReset)).toThrow(
         expect.objectContaining({ code: "ALREADY_SIGNED_IN" })
     );
 
     const atReset = new Date("2026-01-02T04:00:00Z");
-    expect(signInStatus(pack, first.colony.signIn, atReset)).toMatchObject({
+    expect(signInStatus(pack, first.base.signIn, atReset)).toMatchObject({
         streak: 1,
         claimedToday: false,
         nextReward: days[1],
     });
-    expect(claimSignIn(pack, first.colony, atReset)).toMatchObject({
+    expect(claimSignIn(pack, first.base, atReset)).toMatchObject({
         streak: 2,
         resources: { food: 10 },
     });
@@ -57,12 +56,12 @@ it.each([
     const first = claimSignIn(pack, found(pack), start);
     const now = new Date(date);
 
-    expect(signInStatus(pack, first.colony.signIn, now)).toMatchObject({
+    expect(signInStatus(pack, first.base.signIn, now)).toMatchObject({
         streak: streak - 1,
         claimedToday: false,
         nextReward: days[streak - 1],
     });
-    expect(claimSignIn(pack, first.colony, now)).toMatchObject({ streak });
+    expect(claimSignIn(pack, first.base, now)).toMatchObject({ streak });
 });
 
 it.each([
@@ -72,12 +71,12 @@ it.each([
     "%s selects rewards without capping the streak, using midnight without VIP",
     (afterLast, rewards) => {
         const pack = parseContentPack({ ...files, vip: undefined, signIn: { days, afterLast } });
-        let colony = found(pack);
+        let base = found(pack);
         rewards.forEach((food, index) => {
             const now = index === 0 ? start : new Date(Date.UTC(2026, 0, index + 1));
-            const claim = claimSignIn(pack, colony, now);
+            const claim = claimSignIn(pack, base, now);
             expect(claim).toMatchObject({ streak: index + 1, resources: { food } });
-            colony = claim.colony;
+            base = claim.base;
         });
     }
 );
@@ -118,33 +117,33 @@ it("credits resources, debt, items and VIP, and scores the sign-in streak fact",
         debtPaid: { food: 10 },
         items: { "food-crate": 1 },
         vipPoints: 5,
-        colony: { vipPoints: 5, resources: { food: 100 }, items: { "food-crate": 1 } },
+        base: { vipPoints: 5, resources: { food: 100 }, items: { "food-crate": 1 } },
     });
-    expect(first.colony.reports).toMatchObject([
+    expect(first.base.reports).toMatchObject([
         { type: "vip.levelUp", at: start, payload: { previousLevel: 0, level: 1, points: 5 } },
         { type: "signIn.claimed", at: start, payload: { streak: 1 } },
     ]);
-    expect(questStatuses(pack, first.colony, start)[0].steps[0].points).toBe(0);
+    expect(questStatuses(pack, first.base, start)[0].steps[0].points).toBe(0);
 
     const nextDay = new Date("2026-01-02T04:00:00Z");
-    const second = claimSignIn(pack, first.colony, nextDay);
-    expect(second.colony.reports).toHaveLength(3);
-    expect(second.colony.reports.at(-1)).toMatchObject({
+    const second = claimSignIn(pack, first.base, nextDay);
+    expect(second.base.reports).toHaveLength(3);
+    expect(second.base.reports.at(-1)).toMatchObject({
         type: "signIn.claimed",
         payload: { streak: 2 },
     });
-    expect(questStatuses(pack, second.colony, nextDay)[0].steps[0].points).toBe(1);
+    expect(questStatuses(pack, second.base, nextDay)[0].steps[0].points).toBe(1);
 });
 
 it("shows neutral status and rejects claims without a ladder", () => {
     const pack = parseContentPack(files);
-    const colony = found(pack);
-    expect(signInStatus(pack, colony.signIn, start)).toEqual({
+    const base = found(pack);
+    expect(signInStatus(pack, base.signIn, start)).toEqual({
         streak: 0,
         claimedToday: false,
         nextReward: null,
     });
-    expect(() => claimSignIn(pack, colony, start)).toThrow(
+    expect(() => claimSignIn(pack, base, start)).toThrow(
         expect.objectContaining({ code: "SIGN_IN_DISABLED" })
     );
 });

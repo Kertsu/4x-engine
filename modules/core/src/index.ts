@@ -8,7 +8,7 @@ export * from "./shared/time.js";
 export {
     BuildingDefSchema,
     BuildingLevelSchema,
-    ColonySettingsSchema,
+    BaseSettingsSchema,
     CombatModifierSchema,
     EncounterDefSchema,
     EncounterLevelSchema,
@@ -35,17 +35,17 @@ export * from "./port/unit-of-work.js";
 export * from "./account/account.js";
 export * from "./account/account-repository.js";
 
-export * from "./colony/colony.js";
-export * from "./colony/colony-errors.js";
-export * from "./colony/colony-repository.js";
-export * from "./colony/economy.js";
-export * from "./colony/effects.js";
-export * from "./colony/grants.js";
-export * from "./colony/inventory.js";
-export * from "./colony/modifiers.js";
-export * from "./colony/requirements.js";
-export * from "./colony/reward.js";
-export * from "./profile/colony-profile.js";
+export * from "./base/base.js";
+export * from "./base/base-errors.js";
+export * from "./base/base-repository.js";
+export * from "./base/economy.js";
+export * from "./base/effects.js";
+export * from "./base/grants.js";
+export * from "./base/inventory.js";
+export * from "./base/modifiers.js";
+export * from "./base/requirements.js";
+export * from "./base/reward.js";
+export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";
 export * from "./profile/profile-errors.js";
 

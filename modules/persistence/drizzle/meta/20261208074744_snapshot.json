@@ -35,8 +35,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.colonies": {
-      "name": "colonies",
+    "public.bases": {
+      "name": "bases",
       "schema": "",
       "columns": {
         "id": {
@@ -133,9 +133,9 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "colonies_account_id_accounts_id_fk": {
-          "name": "colonies_account_id_accounts_id_fk",
-          "tableFrom": "colonies",
+        "bases_account_id_accounts_id_fk": {
+          "name": "bases_account_id_accounts_id_fk",
+          "tableFrom": "bases",
           "tableTo": "accounts",
           "columnsFrom": [
             "account_id"
@@ -149,8 +149,8 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "colonies_account_id_unique": {
-          "name": "colonies_account_id_unique",
+        "bases_account_id_unique": {
+          "name": "bases_account_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "account_id"

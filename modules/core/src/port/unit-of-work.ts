@@ -3,7 +3,7 @@ import type { AllianceAnnouncementRepository } from "../alliance-announcement/al
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
-import type { ColonyRepository } from "../colony/colony-repository.js";
+import type { BaseRepository } from "../base/base-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { MatchRepository } from "../group/match-repository.js";
@@ -17,7 +17,7 @@ import type { TransferRepository } from "../transfer/transfer-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
-    colonies: ColonyRepository;
+    bases: BaseRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;
     reinforcements: ReinforcementRepository;

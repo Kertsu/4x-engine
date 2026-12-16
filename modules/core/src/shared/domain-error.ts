@@ -26,7 +26,7 @@ export class DomainError extends Error {
 
 /**
  * Declares a group of error codes next to the feature that raises them, so no central list grows
- * with every feature. Each code becomes a factory: `ColonyErrors.QUEUE_BUSY()`.
+ * with every feature. Each code becomes a factory: `BaseErrors.QUEUE_BUSY()`.
  */
 export function defineErrors<const T extends Record<string, ErrorKind>>(kinds: T) {
     return mapValues(

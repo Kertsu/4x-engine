@@ -1,17 +1,17 @@
-import type { Colony } from "../colony/colony.js";
-import { currentBuildingLevels } from "../colony/economy.js";
+import type { Base } from "../base/base.js";
+import { currentBuildingLevels } from "../base/economy.js";
 import type { Army, LossesByOwner } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { total } from "../shared/amounts.js";
 import { PERCENT, percentOf } from "../shared/percent.js";
 
-/** A colony's hospital: summed over every building's current level. */
+/** A base's hospital: summed over every building's current level. */
 export type Hospital = { capacity: number; woundedPercent: number };
 
-/** What admitting wounded gave: the colony with them in its hospital, and who was admitted. */
-export type Admission = { colony: Colony; admitted: Army };
+/** What admitting wounded gave: the base with them in its hospital, and who was admitted. */
+export type Admission = { base: Base; admitted: Army };
 
-/** The colony's hospital from its current building levels: summed capacity and wounded percent. */
+/** The base's hospital from its current building levels: summed capacity and wounded percent. */
 export function hospitalFor(pack: ContentPack, buildings: Record<string, number>): Hospital {
     let capacity = 0;
     let woundedPercent = 0;
@@ -25,21 +25,21 @@ export function hospitalFor(pack: ContentPack, buildings: Record<string, number>
 }
 
 /** Units taking hospital room: the wounded plus those being healed. */
-export function hospitalUsed(colony: Pick<Colony, "wounded" | "healQueue">): number {
-    const healing = colony.healQueue.reduce((sum, job) => sum + job.count, 0);
+export function hospitalUsed(base: Pick<Base, "wounded" | "healQueue">): number {
+    const healing = base.healQueue.reduce((sum, job) => sum + job.count, 0);
 
-    return total(colony.wounded) + healing;
+    return total(base.wounded) + healing;
 }
 
 /**
- * Some of the colony's combat `losses` become wounded instead of dying: `woundedPercent` % of
+ * Some of the base's combat `losses` become wounded instead of dying: `woundedPercent` % of
  * each unit's losses, rounded down, while the hospital has room, unit ids in sorted order. The
- * rest die. Returns the colony and the units it admitted.
+ * rest die. Returns the base and the units it admitted.
  */
-export function admitWounded(pack: ContentPack, colony: Colony, losses: Army): Admission {
-    const { capacity, woundedPercent } = hospitalFor(pack, colony.buildings);
-    let room = Math.max(0, capacity - hospitalUsed(colony));
-    const wounded = { ...colony.wounded };
+export function admitWounded(pack: ContentPack, base: Base, losses: Army): Admission {
+    const { capacity, woundedPercent } = hospitalFor(pack, base.buildings);
+    let room = Math.max(0, capacity - hospitalUsed(base));
+    const wounded = { ...base.wounded };
     const admitted: Army = {};
 
     for (const unitId of Object.keys(losses).toSorted()) {
@@ -52,19 +52,19 @@ export function admitWounded(pack: ContentPack, colony: Colony, losses: Army): A
         }
     }
 
-    return { colony: { ...colony, wounded }, admitted };
+    return { base: { ...base, wounded }, admitted };
 }
 
-/** Admits losses for the supplied owners only, using each colony's current hospital. */
+/** Admits losses for the supplied owners only, using each base's current hospital. */
 export function admitWoundedByOwner(
     pack: ContentPack,
-    colonies: ReadonlyArray<Colony>,
+    bases: ReadonlyArray<Base>,
     lossesByOwner: Readonly<LossesByOwner>
 ): Record<string, Admission> {
     return Object.fromEntries(
-        colonies
-            .filter((colony) => Object.hasOwn(lossesByOwner, colony.id))
-            .map((colony) => [colony.id, admitWounded(pack, colony, lossesByOwner[colony.id])])
+        bases
+            .filter((base) => Object.hasOwn(lossesByOwner, base.id))
+            .map((base) => [base.id, admitWounded(pack, base, lossesByOwner[base.id])])
     );
 }
 

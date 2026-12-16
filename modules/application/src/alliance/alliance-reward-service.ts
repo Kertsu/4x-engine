@@ -12,7 +12,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toAllianceRewardsView, type AllianceRewardsView } from "./alliance-view.js";
 
 const REWARD_PAGE_SIZE = 50;
@@ -24,17 +24,17 @@ export class AllianceRewardService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    /** Lists eligible rewards without crediting them. Throws `NOT_FOUND` for an unowned colony. */
+    /** Lists eligible rewards without crediting them. Throws `NOT_FOUND` for an unowned base. */
     getRewards(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         after?: AllianceRewardCursor
     ): Promise<AllianceRewardsView> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const now = this.clock.now();
             const stints = await repositories.alliances.roleStints(
-                colonyId,
+                baseId,
                 allianceRewardCutoff(this.pack, now)
             );
             const payouts = listAllianceRewards(this.pack, stints, now, {
@@ -47,21 +47,21 @@ export class AllianceRewardService {
     }
 
     /**
-     * Credits one or all available payouts. Locks role stints before the colony row: a seat
-     * change can also lock a stint before inserting a new row referencing the colony.
-     * Throws `NOT_FOUND` for an unowned colony or `UNKNOWN_ALLIANCE_REWARD` for an unavailable payout.
+     * Credits one or all available payouts. Locks role stints before the base row: a seat
+     * change can also lock a stint before inserting a new row referencing the base.
+     * Throws `NOT_FOUND` for an unowned base or `UNKNOWN_ALLIANCE_REWARD` for an unavailable payout.
      */
     claimRewards(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         selection: AllianceRewardSelection
     ): Promise<AllianceRewardAmounts> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const cutoff = allianceRewardCutoff(this.pack, this.clock.now());
-            const stints = await repositories.alliances.roleStints(colonyId, cutoff, true);
-            const colony = requireOwnedColony(
-                await repositories.colonies.findByIdForUpdate(colonyId),
+            const stints = await repositories.alliances.roleStints(baseId, cutoff, true);
+            const base = requireOwnedBase(
+                await repositories.bases.findByIdForUpdate(baseId),
                 accountId
             );
             const now = this.clock.now();
@@ -70,10 +70,10 @@ export class AllianceRewardService {
                 return { resources: {}, items: {} };
             }
 
-            const settled = await settleColony(this.pack, repositories, colony, now);
+            const settled = await settleBase(this.pack, repositories, base, now);
             const credit = creditResources(this.pack, settled, reward.resources);
             const items = addItems(settled.items, reward.items);
-            await repositories.colonies.update({ ...credit.colony, items });
+            await repositories.bases.update({ ...credit.base, items });
             for (const { stintId, claims } of reward.changes) {
                 await repositories.alliances.saveRewardClaims(stintId, claims);
             }

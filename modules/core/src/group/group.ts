@@ -1,9 +1,9 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 
 /**
- * One stint of a colony in a group (a shard, server or any other set of colonies an operator
+ * One stint of a base in a group (a shard, server or any other set of bases an operator
  * pits against others); `leftAt` is null while it lasts. Kept after it ends, so a fact records
- * the group the colony was in when it landed.
+ * the group the base was in when it landed.
  */
 export type GroupStint = { groupId: string; joinedAt: Date; leftAt: Date | null };
 
@@ -21,20 +21,20 @@ export function groupAt(stints: Array<GroupStint>, at: Date): string | null {
 }
 
 /**
- * Puts a colony already settled to `now` in `groupId` (null: in none) from `now` on: ends its
- * current stint and opens the next. Earlier stints are kept. Returns the colony unchanged when it
+ * Puts a base already settled to `now` in `groupId` (null: in none) from `now` on: ends its
+ * current stint and opens the next. Earlier stints are kept. Returns the base unchanged when it
  * is in that group already.
  */
-export function assignGroup(colony: Colony, groupId: string | null, now: Date): Colony {
-    const current = colony.groups.find((stint) => stint.leftAt === null);
+export function assignGroup(base: Base, groupId: string | null, now: Date): Base {
+    const current = base.groups.find((stint) => stint.leftAt === null);
     if ((current?.groupId ?? null) === groupId) {
-        return colony;
+        return base;
     }
 
-    const ended = colony.groups.map((stint) =>
+    const ended = base.groups.map((stint) =>
         stint === current ? { ...stint, leftAt: now } : stint
     );
     const groups = groupId === null ? ended : [...ended, { groupId, joinedAt: now, leftAt: null }];
 
-    return { ...colony, groups };
+    return { ...base, groups };
 }

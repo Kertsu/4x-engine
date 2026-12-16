@@ -19,7 +19,7 @@ export class PgReceiptRepository implements ReceiptRepository {
     }
 
     async countGrantedByProduct(
-        colonyId: string,
+        baseId: string,
         productIds: Array<string>
     ): Promise<ReadonlyMap<string, number>> {
         if (productIds.length === 0) {
@@ -31,7 +31,7 @@ export class PgReceiptRepository implements ReceiptRepository {
             .from(receipts)
             .where(
                 and(
-                    eq(receipts.colonyId, colonyId),
+                    eq(receipts.baseId, baseId),
                     inArray(receipts.productId, productIds),
                     eq(receipts.status, "granted")
                 )

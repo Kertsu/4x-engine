@@ -19,9 +19,9 @@ export function travelSecondsAtRate(from: Tile, to: Tile, secondsPerTile: number
     return Math.max(MIN_TRAVEL_SECONDS, Math.ceil(distance(from, to) * secondsPerTile));
 }
 
-/** The centre of a colony anchored (top-left) at `position`; distances are measured from it. */
-export function colonyCentre(pack: ContentPack, position: Tile): Tile {
-    const half = (pack.map.colonySize - 1) / 2;
+/** The centre of a base anchored (top-left) at `position`; distances are measured from it. */
+export function baseCentre(pack: ContentPack, position: Tile): Tile {
+    const half = (pack.map.baseSize - 1) / 2;
 
     return { x: position.x + half, y: position.y + half };
 }

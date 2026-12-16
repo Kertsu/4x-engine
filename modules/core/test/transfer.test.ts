@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
     addSeconds,
     emptyProgress,
-    foundColony,
+    foundBase,
     isTransferInFlight,
     landTransfer,
     parseContentPack,
@@ -13,7 +13,7 @@ import {
     startTransfer,
     startUpgrade,
     type Amounts,
-    type Colony,
+    type Base,
 } from "../src/index.js";
 
 const files = {
@@ -26,14 +26,14 @@ const files = {
         { id: "vault", startingLevel: 1, levels: [{ buildSeconds: 0, protected: { wood: 100 } }] },
     ],
 };
-const pack = parseContentPack({ ...files, colony: { grants: { transfers: 1 }, transferSpeed: 5 } });
+const pack = parseContentPack({ ...files, base: { grants: { transfers: 1 }, transferSpeed: 5 } });
 const now = new Date("2026-01-01T00:00:00Z");
 const sender = {
-    ...foundColony(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
     position: { x: 0, y: 0 },
 };
 const receiver = {
-    ...foundColony(pack, { id: "receiver", accountId: "receiver" }, now),
+    ...foundBase(pack, { id: "receiver", accountId: "receiver" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "shipment", receiver, allied: true, transfers: [] };
@@ -42,7 +42,7 @@ describe("dispatch", () => {
     it("debits full amounts even from protected storage, rounds tax per resource and fixes arrivals at send", () => {
         const carrier = parseContentPack({
             ...files,
-            colony: { transferSpeed: 5, transferTaxPercent: 25 },
+            base: { transferSpeed: 5, transferTaxPercent: 25 },
             roles: [
                 {
                     id: "carrier",
@@ -57,7 +57,7 @@ describe("dispatch", () => {
             ],
         });
         const resources = { wood: 9, food: 8 };
-        const { colony, transfer } = startTransfer(
+        const { base, transfer } = startTransfer(
             carrier,
             { ...sender, role: "carrier" },
             order,
@@ -65,12 +65,12 @@ describe("dispatch", () => {
             now
         );
 
-        expect(colony.resources).toEqual({ wood: 91, food: 92, gems: 100 });
+        expect(base.resources).toEqual({ wood: 91, food: 92, gems: 100 });
         expect(sender.resources).toEqual({ wood: 100, food: 100, gems: 100 });
         expect(transfer).toEqual({
             id: "shipment",
-            fromColonyId: sender.id,
-            toColonyId: receiver.id,
+            fromBaseId: sender.id,
+            toBaseId: receiver.id,
             sent: { wood: 9, food: 8 },
             delivered: { wood: 7, food: 6 },
             sentAt: now,
@@ -91,7 +91,7 @@ describe("dispatch", () => {
         ({ tax, delivered }) => {
             const slow = parseContentPack({
                 ...files,
-                colony: { grants: { transfers: 1 }, transferSpeed: 100, transferTaxPercent: 25 },
+                base: { grants: { transfers: 1 }, transferSpeed: 100, transferTaxPercent: 25 },
                 roles: [
                     {
                         id: "carrier",
@@ -122,7 +122,7 @@ describe("dispatch", () => {
     ])("rounds $tax percent tax down even for a large load", ({ tax, delivered }) => {
         const taxed = parseContentPack({
             ...files,
-            colony: { ...pack.colony, transferTaxPercent: tax },
+            base: { ...pack.base, transferTaxPercent: tax },
         });
         const wood = 9_007_199_254_740_953;
         const stocked = { ...sender, resources: { wood } };
@@ -151,20 +151,20 @@ describe("dispatch", () => {
 
         expect(isTransferInFlight(first.transfer, addSeconds(now, -1))).toBe(false);
         expect(isTransferInFlight(first.transfer, now)).toBe(true);
-        expect(() => startTransfer(pack, first.colony, second, { wood: 1 }, now)).toThrow(
+        expect(() => startTransfer(pack, first.base, second, { wood: 1 }, now)).toThrow(
             expect.objectContaining({ code: "TOO_MANY_TRANSFERS", kind: "conflict" })
         );
         expect(isTransferInFlight(first.transfer, first.transfer.arrivesAt)).toBe(false);
         expect(
-            startTransfer(pack, first.colony, second, { wood: 1 }, first.transfer.arrivesAt)
-                .transfer.id
+            startTransfer(pack, first.base, second, { wood: 1 }, first.transfer.arrivesAt).transfer
+                .id
         ).toBe("second");
     });
 
     it("counts active perks and extra grants and enforces the combined load before tax", () => {
         const perkPack = parseContentPack({
             ...files,
-            colony: { transferSpeed: 5, transferTaxPercent: 50 },
+            base: { transferSpeed: 5, transferTaxPercent: 50 },
             items: [
                 {
                     id: "permit",
@@ -173,7 +173,7 @@ describe("dispatch", () => {
             ],
         });
         const expiresAt = addSeconds(now, 1);
-        const permitted: Colony = {
+        const permitted: Base = {
             ...sender,
             perks: [{ itemId: "permit", startedAt: now, endsAt: expiresAt }],
         };
@@ -229,7 +229,7 @@ describe("dispatch", () => {
     it("checks the sender can pay the gross load, not the post-tax amount", () => {
         const taxed = parseContentPack({
             ...files,
-            colony: { grants: { transfers: 1 }, transferSpeed: 5, transferTaxPercent: 100 },
+            base: { grants: { transfers: 1 }, transferSpeed: 5, transferTaxPercent: 100 },
         });
         expect(() => startTransfer(taxed, sender, order, { wood: 101 }, now)).toThrow(
             expect.objectContaining({ code: "INSUFFICIENT_RESOURCES", kind: "conflict" })
@@ -241,7 +241,7 @@ describe("landing", () => {
     it("uses the storage at arrival and never replays a transfer at the saved checkpoint", () => {
         const storage = parseContentPack({
             ...files,
-            colony: pack.colony,
+            base: pack.base,
             buildings: [
                 { id: "storehouse", levels: [{ buildSeconds: 2, storage: { wood: 100 } }] },
             ],
@@ -292,9 +292,9 @@ describe("landing", () => {
     it("credits storage at arrival after members leave, reports post-tax cargo and scores the sender", () => {
         const scoring = parseContentPack({
             ...scoringFiles,
-            colony: { ...pack.colony, transferTaxPercent: 50 },
+            base: { ...pack.base, transferTaxPercent: 50 },
         });
-        const { colony: debited, transfer } = startTransfer(
+        const { base: debited, transfer } = startTransfer(
             scoring,
             sender,
             order,
@@ -310,7 +310,7 @@ describe("landing", () => {
             createdAt: now,
         });
         const departure = addSeconds(now, 10);
-        const receiverAtArrival: Colony = {
+        const receiverAtArrival: Base = {
             ...receiver,
             resourcesAt: startsAt,
             resources: { wood: 98, food: 92, gems: 100 },
@@ -318,25 +318,25 @@ describe("landing", () => {
             events: [progress],
             memberships: [
                 {
-                    colonyId: receiver.id,
+                    baseId: receiver.id,
                     allianceId: "old",
                     joinedAt: addSeconds(now, -1),
                     leftAt: departure,
                 },
             ],
         };
-        const senderAtArrival: Colony = {
+        const senderAtArrival: Base = {
             ...debited,
             resourcesAt: startsAt,
             events: [progress],
             memberships: [
                 {
-                    colonyId: sender.id,
+                    baseId: sender.id,
                     allianceId: "old",
                     joinedAt: addSeconds(now, -1),
                     leftAt: departure,
                 },
-                { colonyId: sender.id, allianceId: "new", joinedAt: departure, leftAt: null },
+                { baseId: sender.id, allianceId: "new", joinedAt: departure, leftAt: null },
             ],
         };
 
@@ -353,8 +353,8 @@ describe("landing", () => {
             read: false,
             payload: {
                 transferId: transfer.id,
-                fromColonyId: sender.id,
-                toColonyId: receiver.id,
+                fromBaseId: sender.id,
+                toBaseId: receiver.id,
                 delivered: { wood: 10, food: 10 },
             },
         };
@@ -375,9 +375,9 @@ describe("landing", () => {
     it("still reports a fully taxed shipment but awards no per-resource quest points", () => {
         const taxed = parseContentPack({
             ...scoringFiles,
-            colony: { ...pack.colony, transferTaxPercent: 100 },
+            base: { ...pack.base, transferTaxPercent: 100 },
         });
-        const { colony, transfer } = startTransfer(taxed, sender, order, { wood: 10 }, now);
+        const { base, transfer } = startTransfer(taxed, sender, order, { wood: 10 }, now);
         const landed = landTransfer(
             taxed,
             { ...receiver, resourcesAt: transfer.arrivesAt },
@@ -385,7 +385,7 @@ describe("landing", () => {
         );
         const reported = recordTransferSent(
             taxed,
-            { ...colony, resourcesAt: transfer.arrivesAt },
+            { ...base, resourcesAt: transfer.arrivesAt },
             transfer
         );
 

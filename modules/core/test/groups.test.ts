@@ -5,13 +5,13 @@ import { describe, expect, it } from "vitest";
 import {
     assignGroup,
     emptyProgress,
-    foundColony,
+    foundBase,
     groupAt,
     parseContentPack,
     recordFact,
     scoreFact,
     settle,
-    type Colony,
+    type Base,
     type EventTemplate,
     type EventWindow,
 } from "../src/index.js";
@@ -27,7 +27,7 @@ const files = {
     research: load("research.json"),
     roles: load("roles.json"),
     events: load("events.json"),
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 };
 const pack = parseContentPack(files);
 
@@ -40,8 +40,8 @@ const w: EventWindow = {
     endsAt: at(3600),
     createdAt: t0,
 };
-const colony = (): Colony => foundColony(pack, { id: "a", accountId: "a" }, t0);
-/** 200 beta gathered at 100 by a colony in `groupId`. */
+const base = (): Base => foundBase(pack, { id: "a", accountId: "a" }, t0);
+/** 200 beta gathered at 100 by a base in `groupId`. */
 const fact = (groupId: string | null) => ({
     kind: "resource.gathered",
     occurredAt: at(100),
@@ -51,8 +51,8 @@ const fact = (groupId: string | null) => ({
 });
 
 describe("groups", () => {
-    it("closes the colony's stint and opens the next when it is assigned", () => {
-        const first = assignGroup(colony(), "g1", at(10));
+    it("closes the base's stint and opens the next when it is assigned", () => {
+        const first = assignGroup(base(), "g1", at(10));
         expect(first.groups).toEqual([{ groupId: "g1", joinedAt: at(10), leftAt: null }]);
         expect(assignGroup(first, "g1", at(20))).toBe(first);
 
@@ -69,7 +69,7 @@ describe("groups", () => {
     });
 
     it("finds the group at a moment: a stint covers (joinedAt, leftAt]", () => {
-        const { groups } = assignGroup(assignGroup(colony(), "g1", at(10)), "g2", at(20));
+        const { groups } = assignGroup(assignGroup(base(), "g1", at(10)), "g2", at(20));
         expect(groupAt(groups, at(10))).toBeNull();
         expect(groupAt(groups, at(11))).toBe("g1");
         expect(groupAt(groups, at(20))).toBe("g1");
@@ -102,7 +102,7 @@ describe("groups", () => {
     });
 
     it("gives group points to the group recorded on the fact", () => {
-        const c = { ...colony(), events: [emptyProgress(w)] };
+        const c = { ...base(), events: [emptyProgress(w)] };
         const scored = [fact("g1"), fact("g2"), fact(null)].reduce(
             (current, next) => recordFact(pack, current, next),
             c
@@ -110,7 +110,7 @@ describe("groups", () => {
         expect(scored.events[0]).toMatchObject({ points: 75, groupPoints: { g1: 25, g2: 25 } });
     });
 
-    it("records the colony's group at the moment a fact lands", () => {
+    it("records the base's group at the moment a fact lands", () => {
         const sprint = parseContentPack({
             ...files,
             events: [
@@ -121,8 +121,8 @@ describe("groups", () => {
                 },
             ],
         });
-        const grouped = assignGroup(assignGroup(colony(), "g1", at(-10)), "g2", at(100));
-        const c: Colony = {
+        const grouped = assignGroup(assignGroup(base(), "g1", at(-10)), "g2", at(100));
+        const c: Base = {
             ...grouped,
             buildQueue: [
                 {

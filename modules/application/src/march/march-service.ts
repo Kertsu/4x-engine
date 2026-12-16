@@ -12,59 +12,59 @@ import {
     startGather,
     startMarch,
     type Army,
-    type Colony,
+    type Base,
     type ContentPack,
     type March,
     type Repositories,
 } from "@4x-engine/core";
 
-import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { settleSourcesOf } from "../colony/colony-settlement.js";
-import type { ColonyView } from "../colony/colony-view.js";
-import { getColonyAttackTarget } from "./colony-attack-target.js";
+import type { BaseCommandRunner } from "../base/base-commands.js";
+import { settleSourcesOf } from "../base/base-settlement.js";
+import type { BaseView } from "../base/base-view.js";
+import { getBaseAttackTarget } from "./base-attack-target.js";
 
-/** A march goes to a spawn, gathers at a node or attacks another colony. */
-export type MarchTarget = { spawnId: string } | { nodeId: string } | { colonyId: string };
+/** A march goes to a spawn, gathers at a node or attacks another base. */
+export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: string };
 
 /**
  * Responsible for sending marches out and calling them back. Every march's arrival is recorded
  * in the same unit of work that sends it, before it can happen, so every later replay sees it.
  *
- * Every operation throws `NOT_FOUND` for a colony the account doesn't own, and what its core rule
+ * Every operation throws `NOT_FOUND` for a base the account doesn't own, and what its core rule
  * throws.
  */
 export class MarchService {
     constructor(
         private readonly pack: ContentPack,
-        private readonly commands: ColonyCommandRunner
+        private readonly commands: BaseCommandRunner
     ) {}
 
     /**
-     * Sends `army` from the colony to a spawn, a node or another colony.
+     * Sends `army` from the base to a spawn, a node or another base.
      *
-     * Throws `UNKNOWN_COLONY` for a target colony that doesn't exist.
+     * Throws `UNKNOWN_BASE` for a target base that doesn't exist.
      */
     startMarch(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         target: MarchTarget,
         army: Army
-    ): Promise<ColonyView> {
+    ): Promise<BaseView> {
         const id = randomUUID();
-        if ("colonyId" in target) {
+        if ("baseId" in target) {
             return this.commands.run(
                 accountId,
-                colonyId,
-                (colony, now, repositories) =>
-                    this.attackColony(repositories, colony, { id, ...target }, army, now),
-                { lockAlso: [target.colonyId] }
+                baseId,
+                (base, now, repositories) =>
+                    this.attackBase(repositories, base, { id, ...target }, army, now),
+                { lockAlso: [target.baseId] }
             );
         }
 
-        return this.commands.run(accountId, colonyId, (colony, now, repositories) =>
+        return this.commands.run(accountId, baseId, (base, now, repositories) =>
             "spawnId" in target
-                ? this.marchToSpawn(repositories, colony, { id, ...target }, army, now)
-                : this.marchToNode(repositories, colony, { id, ...target }, army, now)
+                ? this.marchToSpawn(repositories, base, { id, ...target }, army, now)
+                : this.marchToNode(repositories, base, { id, ...target }, army, now)
         );
     }
 
@@ -72,16 +72,16 @@ export class MarchService {
      * Calls a march back on foot (see recallMarch's `walk`). A march gathering at a node leaves it
      * now; one still on its way never arrives, so its arrival row is removed.
      */
-    recallMarch(accountId: string, colonyId: string, marchId: string): Promise<ColonyView> {
-        return this.commands.run(accountId, colonyId, async (colony, now, repositories) => {
+    recallMarch(accountId: string, baseId: string, marchId: string): Promise<BaseView> {
+        return this.commands.run(accountId, baseId, async (base, now, repositories) => {
             const sources = settleSourcesOf(repositories);
-            const march = colony.marches.find((candidate) => candidate.id === marchId);
-            const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
+            const march = base.marches.find((candidate) => candidate.id === marchId);
+            const nodeArrivals = await nodeArrivalsFor(sources, base, now);
             const allied = await alliesAt(sources, nodeArrivals);
 
             const recalled = recallMarch(
                 this.pack,
-                colony,
+                base,
                 marchId,
                 now,
                 "walk",
@@ -97,12 +97,12 @@ export class MarchService {
 
     private async marchToSpawn(
         repositories: Repositories,
-        colony: Colony,
+        base: Base,
         march: { id: string; spawnId: string },
         army: Army,
         now: Date
-    ): Promise<Colony> {
-        const sent = startMarch(this.pack, colony, march, army, now);
+    ): Promise<Base> {
+        const sent = startMarch(this.pack, base, march, army, now);
 
         // Recorded before it can happen, so every later read of the spawn replays it.
         await repositories.spawns.addArrival(arrivalOf(latestMarch(sent)));
@@ -112,12 +112,12 @@ export class MarchService {
 
     private async marchToNode(
         repositories: Repositories,
-        colony: Colony,
+        base: Base,
         march: { id: string; nodeId: string },
         army: Army,
         now: Date
-    ): Promise<Colony> {
-        const sent = startGather(this.pack, colony, march, army, now);
+    ): Promise<Base> {
+        const sent = startGather(this.pack, base, march, army, now);
 
         // Recorded before it can arrive, so every later replay of the node sees it.
         await repositories.nodes.addArrival(nodeArrivalOf(sent.id, latestMarch(sent)));
@@ -125,28 +125,25 @@ export class MarchService {
         return sent;
     }
 
-    private async attackColony(
+    private async attackBase(
         repositories: Repositories,
-        colony: Colony,
-        march: { id: string; colonyId: string },
+        base: Base,
+        march: { id: string; baseId: string },
         army: Army,
         now: Date
-    ): Promise<Colony> {
-        const allianceId = await repositories.alliances.allianceOf(colony.id);
-        const target = await getColonyAttackTarget(
+    ): Promise<Base> {
+        const allianceId = await repositories.alliances.allianceOf(base.id);
+        const target = await getBaseAttackTarget(
             this.pack,
             repositories,
-            march.colonyId,
+            march.baseId,
             allianceId,
             now
         );
-        const sent = startAttack(this.pack, colony, { id: march.id, ...target }, army, now);
+        const sent = startAttack(this.pack, base, { id: march.id, ...target }, army, now);
 
         // Recorded on the defender before it can land, so every later settle of it lands it.
-        await repositories.attacks.add(
-            march.colonyId,
-            attackOf(this.pack, sent, latestMarch(sent))
-        );
+        await repositories.attacks.add(march.baseId, attackOf(this.pack, sent, latestMarch(sent)));
 
         return sent;
     }
@@ -165,7 +162,7 @@ export class MarchService {
 
         if (march.nodeId && marchPhase(march, now) === "gathering") {
             await repositories.nodes.recall(march.id, now);
-        } else if (march.targetColonyId) {
+        } else if (march.targetBaseId) {
             await repositories.attacks.remove(march.id);
         } else if (march.nodeId) {
             await repositories.nodes.removeArrival(march.id);
@@ -176,6 +173,6 @@ export class MarchService {
 }
 
 /** The march a launch just added: launches append it last. */
-function latestMarch(colony: Colony): March {
-    return colony.marches.at(-1)!;
+function latestMarch(base: Base): March {
+    return base.marches.at(-1)!;
 }

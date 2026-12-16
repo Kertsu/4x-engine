@@ -27,11 +27,11 @@ it("puts each existing alliance in its leader's current group", async () => {
         INSERT INTO accounts (id, name, created_at) VALUES
             ('00000000-0000-0000-0000-000000000001', 'grouped', now()),
             ('00000000-0000-0000-0000-000000000002', 'ungrouped', now());
-        INSERT INTO colonies (id, account_id, name, profile_group_id, resources, resources_at, buildings, x, y, version)
+        INSERT INTO bases (id, account_id, name, profile_group_id, resources, resources_at, buildings, x, y, version)
             VALUES
             ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'grouped', 'red', '{}', now(), '{}', 1, 0, 0),
             ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000002', 'ungrouped', null, '{}', now(), '{}', 2, 0, 0);
-        INSERT INTO alliances (id, name, leader_colony_id, created_at) VALUES
+        INSERT INTO alliances (id, name, leader_base_id, created_at) VALUES
             ('00000000-0000-0000-0000-00000000000a', 'Red', '00000000-0000-0000-0000-000000000001', now()),
             ('00000000-0000-0000-0000-00000000000b', 'Loose', '00000000-0000-0000-0000-000000000002', now());
     `);

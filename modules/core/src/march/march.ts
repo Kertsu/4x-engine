@@ -1,4 +1,4 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { NodeArrival } from "../gather/node.js";
 import type { SpawnArrival } from "../map/spawn.js";
@@ -12,33 +12,33 @@ export const MarchErrors = defineErrors({
     MARCH_SIZE_EXCEEDED: "conflict",
     INSUFFICIENT_UNITS: "conflict",
     MARCH_NOT_RECALLABLE: "conflict",
-    UNKNOWN_COLONY: "invalid",
+    UNKNOWN_BASE: "invalid",
     TARGET_SHIELDED: "conflict",
     ALLIED_TARGET: "conflict",
 });
 
-/** Returned marches kept on the colony as battle reports; older ones are dropped. */
+/** Returned marches kept on the base as battle reports; older ones are dropped. */
 export const KEPT_RETURNED_MARCHES = 5;
 
 /** A node march's snapshot for its arrival row (see NodeArrival). */
 export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | "recalledAt">;
 
 /**
- * Units sent to a spawn or to another colony. The fight happens at arrivesAt; survivors come home
+ * Units sent to a spawn or to another base. The fight happens at arrivesAt; survivors come home
  * at returnsAt. A recalled march never arrives: its arrivesAt becomes the moment it turned around.
  * A march has either `spawnId` (with `encounterId` and `level` copied from the spawn when it is
- * sent), `targetColonyId` or `nodeId`; `target` is the spawn's or node's tile or the colony's
+ * sent), `targetBaseId` or `nodeId`; `target` is the spawn's or node's tile or the base's
  * anchor tile. A march on a node has no result while it gathers, and its returnsAt is an estimate
  * until it leaves the node (see replayNode).
  * `result` is filled in when a settle passes arrivesAt; `returned` once survivors (and the
- * reward, on a win) have been added back to the colony.
+ * reward, on a win) have been added back to the base.
  */
 export type March = {
     id: string;
     spawnId: string | null;
     encounterId: string | null;
     level: number | null;
-    targetColonyId: string | null;
+    targetBaseId: string | null;
     nodeId: string | null;
     target: Tile;
     army: Army;
@@ -46,7 +46,7 @@ export type March = {
     modifiers: Array<CombatModifier>;
     /** A node march's snapshot for its arrival row (see NodeArrival); null for other marches. */
     gather: GatherSnapshot | null;
-    rally?: { id: string; launchAt: Date; participantColonyIds?: Array<string> };
+    rally?: { id: string; launchAt: Date; participantBaseIds?: Array<string> };
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;
@@ -61,7 +61,7 @@ export type MarchDestination = Pick<
     | "spawnId"
     | "encounterId"
     | "level"
-    | "targetColonyId"
+    | "targetBaseId"
     | "nodeId"
     | "gather"
     | "target"
@@ -72,11 +72,10 @@ export type MarchPhase = "outbound" | "gathering" | "returning" | "done";
 
 export type RecallMode = "walk" | "instant";
 
-export function marchSlotsUsed(colony: Pick<Colony, "id" | "marches" | "reinforcements">): number {
+export function marchSlotsUsed(base: Pick<Base, "id" | "marches" | "reinforcements">): number {
     return (
-        colony.marches.filter((march) => !march.returned).length +
-        colony.reinforcements.filter((row) => row.senderColonyId === colony.id && !row.returned)
-            .length
+        base.marches.filter((march) => !march.returned).length +
+        base.reinforcements.filter((row) => row.senderBaseId === base.id && !row.returned).length
     );
 }
 
@@ -110,11 +109,11 @@ export function arrivalOf(march: March): SpawnArrival {
 }
 
 /** A node march's arrival row. */
-export function nodeArrivalOf(colonyId: string, march: March): NodeArrival {
+export function nodeArrivalOf(baseId: string, march: March): NodeArrival {
     return {
         nodeId: march.nodeId!,
         marchId: march.id,
-        colonyId,
+        baseId,
         arrivesAt: march.arrivesAt,
         army: march.army,
         modifiers: march.modifiers,

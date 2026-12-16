@@ -1,42 +1,40 @@
 import {
     profileIdentity,
-    type Colony,
+    type Base,
     type ContentPack,
     type ProfileIdentity,
     type ProfileMoment,
     type Repositories,
 } from "@4x-engine/core";
 
-const momentKey = (colonyId: string, at: Date) => `${colonyId}/${at.toISOString()}`;
+const momentKey = (baseId: string, at: Date) => `${baseId}/${at.toISOString()}`;
 
-/** A colony as a report shows it: its identity and its alliance's tag at the report's time. */
+/** A base as a report shows it: its identity and its alliance's tag at the report's time. */
 export type ReportProfile = ProfileIdentity & { allianceTag: string | null };
 
 /** Resolves only newly filed reports, using their event times rather than the read time. */
 export async function snapshotReportProfiles(
     pack: ContentPack,
-    { colonies, alliances }: Pick<Repositories, "colonies" | "alliances">,
-    colony: Colony
-): Promise<Colony> {
+    { bases, alliances }: Pick<Repositories, "bases" | "alliances">,
+    base: Base
+): Promise<Base> {
     const moments = new Map<string, ProfileMoment>();
-    for (const { at, profileColonyIds } of colony.reports) {
-        for (const colonyId of profileColonyIds ?? []) {
-            moments.set(momentKey(colonyId, at), { colonyId, at });
+    for (const { at, profileBaseIds } of base.reports) {
+        for (const baseId of profileBaseIds ?? []) {
+            moments.set(momentKey(baseId, at), { baseId, at });
         }
     }
     if (moments.size === 0) {
-        return colony;
+        return base;
     }
 
     const tags = new Map<string, string | null>();
-    for (const { colonyId, at, tag } of await alliances.tagsAt([...moments.values()])) {
-        tags.set(momentKey(colonyId, at), tag);
+    for (const { baseId, at, tag } of await alliances.tagsAt([...moments.values()])) {
+        tags.set(momentKey(baseId, at), tag);
     }
     const snapshots = new Map<string, ReportProfile>();
-    for (const { colonyId, at, current, previous } of await colonies.profilesAt([
-        ...moments.values(),
-    ])) {
-        const key = momentKey(colonyId, at);
+    for (const { baseId, at, current, previous } of await bases.profilesAt([...moments.values()])) {
+        const key = momentKey(baseId, at);
         snapshots.set(key, {
             ...(previous ?? profileIdentity(pack, current)),
             allianceTag: tags.get(key) ?? null,
@@ -44,16 +42,16 @@ export async function snapshotReportProfiles(
     }
 
     return {
-        ...colony,
-        reports: colony.reports.map(({ profileColonyIds, ...report }) => {
-            if (!profileColonyIds) {
+        ...base,
+        reports: base.reports.map(({ profileBaseIds, ...report }) => {
+            if (!profileBaseIds) {
                 return report;
             }
 
             const profiles = Object.fromEntries(
-                profileColonyIds.flatMap((colonyId) => {
-                    const identity = snapshots.get(momentKey(colonyId, report.at));
-                    return identity ? [[colonyId, identity]] : [];
+                profileBaseIds.flatMap((baseId) => {
+                    const identity = snapshots.get(momentKey(baseId, report.at));
+                    return identity ? [[baseId, identity]] : [];
                 })
             );
             return { ...report, payload: { ...report.payload, profiles } };

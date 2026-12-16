@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     arrivalOf,
     DomainError,
-    foundColony,
+    foundBase,
     grantsFor,
     parseContentPack,
     replaySpawn,
@@ -14,7 +14,7 @@ import {
     startResearch,
     startTraining,
     startUpgrade,
-    type Colony,
+    type Base,
     type MarchResult,
 } from "../src/index.js";
 
@@ -27,7 +27,7 @@ const files = {
     encounters: load("encounters.json"),
     items: load("items.json"),
     research: load("research.json"),
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 };
 const pack = parseContentPack(files);
 
@@ -47,8 +47,8 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
 /** Rich, with a storehouse, so research-a can start. */
-const ready = (id = "c1", extra: Partial<Colony> = {}): Colony => ({
-    ...foundColony(pack, { id, accountId: id }, t0),
+const ready = (id = "c1", extra: Partial<Base> = {}): Base => ({
+    ...foundBase(pack, { id, accountId: id }, t0),
     resources: { alpha: 1000, beta: 1000 },
     buildings: { "alpha-producer": 1, processor: 0, storehouse: 1 },
     ...extra,
@@ -62,7 +62,7 @@ const level = (l: object) => [{ id: "r", levels: [{ researchSeconds: 1, ...l }] 
 const armed = (id: string, research: Record<string, number>, x: number) =>
     ready(id, { units: { "unit-a": 3 }, research, position: { x, y: 6 } });
 
-const send = (c: Colony, marchId: string, now = t0) =>
+const send = (c: Base, marchId: string, now = t0) =>
     startMarch(pack, c, { id: marchId, spawnId: "spawn-2" }, { "unit-a": 3 }, now);
 
 const winnerOf = (r: MarchResult | null | undefined) =>
@@ -189,12 +189,12 @@ describe("research modifiers in march combat", () => {
         expect(winnerOf(settle(pack, late, at(40)).marches[0].result)).toBe("defender");
     });
 
-    it("replay the same whichever colony is read first", () => {
+    it("replay the same whichever base is read first", () => {
         // The weak march arrives first and loses; the strong one arrives later and wins.
         const weak = send(armed("c1", {}, 14), "m-weak");
         const strong = send(armed("c2", { "research-a": 1 }, 14), "m-strong", at(1));
         const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
-        const results = (order: Array<Colony>) =>
+        const results = (order: Array<Base>) =>
             order.map((c) => {
                 const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
                 return [s.id, winnerOf(s.marches[0].result)];

@@ -5,7 +5,7 @@ export * from "./config/database.js";
 export * from "./repository/pg-account-repository.js";
 export * from "./repository/pg-alliance-repository.js";
 export * from "./repository/pg-attack-repository.js";
-export * from "./repository/pg-colony-repository.js";
+export * from "./repository/pg-base-repository.js";
 export * from "./repository/pg-event-repository.js";
 export * from "./repository/pg-match-repository.js";
 export * from "./repository/pg-season-repository.js";

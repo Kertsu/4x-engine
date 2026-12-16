@@ -7,11 +7,11 @@ import * as schema from "../schema.js";
 export class PgAttackRepository implements AttackRepository {
     constructor(private readonly db: Executor) {}
 
-    async add(defenderColonyId: string, attack: IncomingAttack): Promise<void> {
-        await this.db.insert(schema.colonyAttacks).values({
+    async add(defenderBaseId: string, attack: IncomingAttack): Promise<void> {
+        await this.db.insert(schema.baseAttacks).values({
             marchId: attack.marchId,
-            defenderColonyId,
-            attackerColonyId: attack.attackerColonyId,
+            defenderBaseId,
+            attackerBaseId: attack.attackerBaseId,
             arrivesAt: attack.arrivesAt,
             ...("rallyId" in attack
                 ? { rallyId: attack.rallyId }
@@ -24,11 +24,11 @@ export class PgAttackRepository implements AttackRepository {
     }
 
     async remove(marchId: string): Promise<void> {
-        await this.db.delete(schema.colonyAttacks).where(eq(schema.colonyAttacks.marchId, marchId));
+        await this.db.delete(schema.baseAttacks).where(eq(schema.baseAttacks.marchId, marchId));
     }
 
     async prune(before: Date): Promise<number> {
-        const { colonyAttacks: attacks, marches, rallyJoins, rallies } = schema;
+        const { baseAttacks: attacks, marches, rallyJoins, rallies } = schema;
         const attackerMarchWithoutResult = this.db
             .select({ id: marches.id })
             .from(marches)
@@ -61,15 +61,15 @@ export class PgAttackRepository implements AttackRepository {
 
     async result(attackId: string): Promise<AttackResult | null> {
         const [row] = await this.db
-            .select({ result: schema.colonyAttacks.result })
-            .from(schema.colonyAttacks)
-            .where(eq(schema.colonyAttacks.marchId, attackId));
+            .select({ result: schema.baseAttacks.result })
+            .from(schema.baseAttacks)
+            .where(eq(schema.baseAttacks.marchId, attackId));
 
         return row?.result ?? null;
     }
 
     async earliestPending(): Promise<Date | null> {
-        const attacks = schema.colonyAttacks;
+        const attacks = schema.baseAttacks;
         const [row] = await this.db
             .select({ earliest: min(attacks.arrivesAt) })
             .from(attacks)

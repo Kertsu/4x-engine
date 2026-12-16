@@ -1,7 +1,7 @@
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
-import { deductItems, deductResources } from "../colony/inventory.js";
-import { requireLevels } from "../colony/requirements.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
+import { deductItems, deductResources } from "../base/inventory.js";
+import { requireLevels } from "../base/requirements.js";
 import type { ContentPack, UnitDef } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
@@ -9,7 +9,7 @@ import { TrainingErrors } from "./training-errors.js";
 import { getUnit, requireValidCount } from "./unit.js";
 
 /**
- * Starts training on a settled colony: validates, deducts count × cost and occupies the queue.
+ * Starts training on a settled base: validates, deducts count × cost and occupies the queue.
  * Each training building runs its own queue, up to the `trainingQueues` grant jobs at once.
  *
  * Throws `UNKNOWN_UNIT`, `INVALID_COUNT`, `TRAINING_BUSY` when the unit's building has no free
@@ -18,12 +18,12 @@ import { getUnit, requireValidCount } from "./unit.js";
  */
 export function startTraining(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     unitId: string,
     count: number,
     now: Date
-): Colony {
-    const settled = settle(pack, colony, now);
+): Base {
+    const settled = settle(pack, base, now);
     const unit = getUnit(pack, unitId);
 
     requireValidCount(count);
@@ -42,20 +42,20 @@ export function startTraining(
     };
 }
 
-function requireFreeTrainingQueue(pack: ContentPack, colony: Colony, unit: UnitDef, now: Date) {
-    const busyQueues = colony.trainingQueue.filter(
+function requireFreeTrainingQueue(pack: ContentPack, base: Base, unit: UnitDef, now: Date) {
+    const busyQueues = base.trainingQueue.filter(
         (job) =>
             pack.units.find((candidate) => candidate.id === job.unitId)?.trainedIn ===
             unit.trainedIn
     ).length;
 
-    if (busyQueues >= grantsAt(pack, colony, now).trainingQueues) {
+    if (busyQueues >= grantsAt(pack, base, now).trainingQueues) {
         throw TrainingErrors.TRAINING_BUSY(`${unit.trainedIn} is already training`);
     }
 }
 
-function requireTrainingBuilding(pack: ContentPack, colony: Colony, unit: UnitDef, count: number) {
-    const buildingLevel = colony.buildings[unit.trainedIn] ?? 0;
+function requireTrainingBuilding(pack: ContentPack, base: Base, unit: UnitDef, count: number) {
+    const buildingLevel = base.buildings[unit.trainedIn] ?? 0;
     if (buildingLevel < 1) {
         throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${unit.trainedIn}`);
     }

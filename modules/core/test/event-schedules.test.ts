@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     createSchedule,
     findScheduledWindow,
-    foundColony,
+    foundBase,
     parseContentPack,
     scheduledWindows,
     settle,
@@ -35,7 +35,7 @@ const pack = parseContentPack({
         theme("training", "unit.trained"),
         theme("research", "research.completed"),
     ],
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 });
 
 const HOUR = 3600;
@@ -164,8 +164,8 @@ describe("event schedules", () => {
 
 describe("scheduled windows at settle", () => {
     it("score facts from the schedules passed in, in the slot then", () => {
-        const colony = {
-            ...foundColony(pack, { id: "a", accountId: "a" }, monday),
+        const base = {
+            ...foundBase(pack, { id: "a", accountId: "a" }, monday),
             position: { x: 6, y: 4 },
             buildQueue: [
                 {
@@ -176,14 +176,14 @@ describe("scheduled windows at settle", () => {
                 },
             ],
         };
-        const settled = settle(pack, colony, hours(3), { schedules: calendar });
+        const settled = settle(pack, base, hours(3), { schedules: calendar });
 
         // Monday 02:00-03:00 is a building slot.
         const scored = settled.events.filter((progress) => progress.points > 0);
         expect(scored.map((progress) => [progress.window.id, progress.points])).toEqual([
             [`mon:${hours(2).toISOString()}`, 1],
         ]);
-        // Windows already on the colony (loaded with its progress) are not added twice.
+        // Windows already on the base (loaded with its progress) are not added twice.
         const again = settle(pack, settled, hours(3.5), { schedules: calendar });
         expect(again.events.filter((p) => p.window.id === `mon:${hours(2).toISOString()}`)).toEqual(
             [expect.objectContaining({ points: 1 })]

@@ -12,15 +12,15 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
+import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
 
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
-    /** Colonies settled and saved because they still waited on something past the margin. */
-    settledColonies: number;
+    /** Bases settled and saved because they still waited on something past the margin. */
+    settledBases: number;
     spawnArrivals: number;
     nodeArrivals: number;
-    colonyAttacks: number;
+    baseAttacks: number;
     reinforcements: number;
     transfers: number;
     scouts: number;
@@ -50,7 +50,7 @@ export class PruneService {
     async pruneArrivals(marginMs: number): Promise<PruneCounts> {
         const horizon = new Date(this.clock.now().getTime() - marginMs);
 
-        const settledColonies = await this.settleStaleColonies(horizon);
+        const settledBases = await this.settleStaleBases(horizon);
         const spawnArrivals = await this.pruneSpawnArrivals(horizon);
         const nodeArrivals = await this.pruneNodeArrivals(horizon);
         const memberships = await this.pruneMemberships(horizon);
@@ -61,7 +61,7 @@ export class PruneService {
         );
 
         // An attack stays until its defender and every attacker have saved their results.
-        const colonyAttacks = await this.unitOfWork.runAlone((repositories) =>
+        const baseAttacks = await this.unitOfWork.runAlone((repositories) =>
             repositories.attacks.prune(horizon)
         );
         const reinforcements = await this.unitOfWork.runAlone((repositories) =>
@@ -74,14 +74,14 @@ export class PruneService {
             repositories.scouts.prune(horizon)
         );
         const questProgress = await this.unitOfWork.runAlone((repositories) =>
-            repositories.colonies.pruneQuestProgress(horizon)
+            repositories.bases.pruneQuestProgress(horizon)
         );
 
         return {
-            settledColonies,
+            settledBases,
             spawnArrivals,
             nodeArrivals,
-            colonyAttacks,
+            baseAttacks,
             reinforcements,
             transfers,
             scouts,
@@ -92,26 +92,26 @@ export class PruneService {
     }
 
     /**
-     * A colony nobody reads keeps its marches without a result, and those would hold every later
-     * row at their targets forever. Settles and saves each such colony, exactly as its player's
+     * A base nobody reads keeps its marches without a result, and those would hold every later
+     * row at their targets forever. Settles and saves each such base, exactly as its player's
      * next request would: the same results, saved now instead. Returns how many.
      */
-    private async settleStaleColonies(horizon: Date): Promise<number> {
+    private async settleStaleBases(horizon: Date): Promise<number> {
         const staleIds = await this.unitOfWork.run((repositories) =>
-            repositories.colonies.staleIds(horizon)
+            repositories.bases.staleIds(horizon)
         );
         let settledCount = 0;
 
-        for (const colonyId of staleIds) {
+        for (const baseId of staleIds) {
             // Locked for update, as a player's write path does, so no save races it.
             settledCount += await this.unitOfWork.run(async (repositories) => {
-                const colony = await repositories.colonies.findByIdForUpdate(colonyId);
-                if (!colony) {
+                const base = await repositories.bases.findByIdForUpdate(baseId);
+                if (!base) {
                     return 0;
                 }
 
-                await repositories.colonies.update(
-                    await settleColony(this.pack, repositories, colony, this.clock.now())
+                await repositories.bases.update(
+                    await settleBase(this.pack, repositories, base, this.clock.now())
                 );
                 return 1;
             });
@@ -176,7 +176,7 @@ export class PruneService {
         targetId: string,
         horizon: Date
     ): Promise<Date> {
-        const pendingSince = (await repositories.colonies.pendingSince(target)).get(targetId);
+        const pendingSince = (await repositories.bases.pendingSince(target)).get(targetId);
 
         return pendingSince && pendingSince < horizon ? pendingSince : horizon;
     }

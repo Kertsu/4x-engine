@@ -1,18 +1,18 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
 import type { Membership } from "../alliance/alliance.js";
-import type { RallyColonyAttack } from "../attack/incoming-attack.js";
-import { getMarch, type Colony } from "../colony/colony.js";
-import { colonyEffectPercent } from "../colony/effects.js";
-import { grantsAt } from "../colony/grants.js";
+import type { RallyBaseAttack } from "../attack/incoming-attack.js";
+import { getMarch, type Base } from "../base/base.js";
+import { baseEffectPercent } from "../base/effects.js";
+import { grantsAt } from "../base/grants.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { RallySpawnArrival } from "../map/spawn.js";
-import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
+import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import {
     attackDestination,
     dispatchMarch,
     endAttackShield,
-    requireOtherColony,
+    requireOtherBase,
     spawnDestination,
 } from "../march/march-commands.js";
 import { MarchErrors, type March } from "../march/march.js";
@@ -30,17 +30,17 @@ import {
 type RallyStart = { id: string; waitSeconds: number };
 
 /**
- * Reserves the leader's deployment on a settled colony and creates its single spawn arrival.
+ * Reserves the leader's deployment on a settled base and creates its single spawn arrival.
  * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_SPAWN`, `RALLY_FULL` or the march dispatch errors.
  */
 export function startSpawnRally(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     request: RallyStart & { spawnId: string },
     army: Army,
     allianceId: string | null,
     now: Date
-): { colony: Colony; rally: Rally; arrival: RallySpawnArrival } {
+): { base: Base; rally: Rally; arrival: RallySpawnArrival } {
     requireRallyStart(pack, allianceId, request.waitSeconds);
     const { destination } = spawnDestination(pack, request);
     const target = {
@@ -49,7 +49,7 @@ export function startSpawnRally(
         level: destination.level,
         position: destination.target,
     };
-    const started = startRally(pack, colony, target, { ...request, allianceId, army, now });
+    const started = startRally(pack, base, target, { ...request, allianceId, army, now });
 
     return {
         ...started,
@@ -63,22 +63,22 @@ export function startSpawnRally(
 }
 
 /**
- * Reserves the leader's deployment and creates one attack on the settled target colony.
- * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_COLONY`, `ALLIED_TARGET`,
+ * Reserves the leader's deployment and creates one attack on the settled target base.
+ * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_BASE`, `ALLIED_TARGET`,
  * `TARGET_SHIELDED`, `RALLY_FULL` or the march dispatch errors.
  */
-export function startColonyRally(
+export function startBaseRally(
     pack: ContentPack,
-    colony: Colony,
-    request: RallyStart & { target: Colony; allied?: boolean },
+    base: Base,
+    request: RallyStart & { target: Base; allied?: boolean },
     army: Army,
     allianceId: string | null,
     now: Date
-): { colony: Colony; rally: Rally; attack: RallyColonyAttack } {
+): { base: Base; rally: Rally; attack: RallyBaseAttack } {
     requireRallyStart(pack, allianceId, request.waitSeconds);
-    const destination = attackDestination(pack, colony, request, now);
-    const target = { colonyId: destination.targetColonyId, position: destination.target };
-    const started = startRally(pack, endAttackShield(pack, colony), target, {
+    const destination = attackDestination(pack, base, request, now);
+    const target = { baseId: destination.targetBaseId, position: destination.target };
+    const started = startRally(pack, endAttackShield(pack, base), target, {
         ...request,
         allianceId,
         army,
@@ -90,7 +90,7 @@ export function startColonyRally(
         attack: {
             marchId: request.id,
             rallyId: request.id,
-            attackerColonyId: colony.id,
+            attackerBaseId: base.id,
             arrivesAt: started.rally.arrivesAt,
             result: null,
         },
@@ -99,7 +99,7 @@ export function startColonyRally(
 
 function startRally(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     target: RallyTarget,
     {
         id,
@@ -108,18 +108,18 @@ function startRally(
         allianceId,
         now,
     }: RallyStart & { army: Army; allianceId: string; now: Date }
-): { colony: Colony; rally: Rally } {
-    const origin = colonyCentre(pack, colony.position);
+): { base: Base; rally: Rally } {
+    const origin = baseCentre(pack, base.position);
     const leg = travelSeconds(pack, origin, rallyTargetCentre(pack, target));
     const launchAt = addSeconds(now, waitSeconds);
     const arrivesAt = addSeconds(launchAt, leg);
-    const sent = dispatchMarch(pack, colony, rallyDestination(target, id, { id, launchAt }), army, {
+    const sent = dispatchMarch(pack, base, rallyDestination(target, id, { id, launchAt }), army, {
         startedAt: now,
         arrivesAt,
         returnsAt: addSeconds(arrivesAt, leg),
     });
 
-    const capacity = grantsAt(pack, colony, now).rallySize;
+    const capacity = grantsAt(pack, base, now).rallySize;
     requireCapacity(capacity, total(army));
     const leader = deploymentOf(pack, sent, getMarch(sent, id), origin, now);
     const rally: Rally = {
@@ -132,7 +132,7 @@ function startRally(
         leader,
         joins: [],
     };
-    return { colony: sent, rally };
+    return { base: sent, rally };
 }
 
 /** Throws `NOT_IN_ALLIANCE` or `INVALID_RALLY_WAIT` before resolving a target. */
@@ -144,32 +144,32 @@ export function requireRallyStart(
     if (!allianceId) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
-    if (!pack.colony.rallyWaitSeconds?.includes(waitSeconds)) {
+    if (!pack.base.rallyWaitSeconds?.includes(waitSeconds)) {
         throw RallyErrors.INVALID_RALLY_WAIT("choose a wait configured in rallyWaitSeconds");
     }
 }
 
 /**
- * Reserves a march from a settled colony to the leader, then to the rally's target.
+ * Reserves a march from a settled base to the leader, then to the rally's target.
  * Throws `OWN_RALLY`, `NOT_ALLIED`, `ALREADY_JOINED`, `RALLY_NOT_GATHERING`, `RALLY_TOO_FAR`,
- * `RALLY_FULL`, `UNKNOWN_COLONY` for the target itself, or the march dispatch errors.
+ * `RALLY_FULL`, `UNKNOWN_BASE` for the target itself, or the march dispatch errors.
  */
 export function joinRally(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     rally: Rally,
     marchId: string,
     army: Army,
     allianceId: string | null,
     now: Date
-): { colony: Colony; join: RallyDeployment } {
-    if (rally.leader.colonyId === colony.id) {
+): { base: Base; join: RallyDeployment } {
+    if (rally.leader.baseId === base.id) {
         throw RallyErrors.OWN_RALLY();
     }
     if (rally.allianceId !== allianceId) {
         throw RallyErrors.NOT_ALLIED();
     }
-    if (rally.joins.some((join) => join.colonyId === colony.id)) {
+    if (rally.joins.some((join) => join.baseId === base.id)) {
         throw RallyErrors.ALREADY_JOINED();
     }
     if (now >= rally.launchAt || rally.leader.recalledAt) {
@@ -177,11 +177,11 @@ export function joinRally(
     }
 
     const { target, arrivesAt, launchAt } = rally;
-    const colonyTarget = "colonyId" in target;
-    if (colonyTarget) {
-        requireOtherColony(colony.id, target.colonyId);
+    const baseTarget = "baseId" in target;
+    if (baseTarget) {
+        requireOtherBase(base.id, target.baseId);
     }
-    const origin = colonyCentre(pack, colony.position);
+    const origin = baseCentre(pack, base.position);
     const reachesLeaderAt = addSeconds(now, travelSeconds(pack, origin, rally.leader.origin));
     if (reachesLeaderAt > rally.launchAt) {
         throw RallyErrors.RALLY_TOO_FAR();
@@ -189,7 +189,7 @@ export function joinRally(
 
     const sent = dispatchMarch(
         pack,
-        colonyTarget ? endAttackShield(pack, colony) : colony,
+        baseTarget ? endAttackShield(pack, base) : base,
         rallyDestination(target, marchId, { id: rally.id, launchAt }),
         army,
         {
@@ -208,7 +208,7 @@ export function joinRally(
     requireCapacity(rally.capacity, committed + total(army));
 
     return {
-        colony: sent,
+        base: sent,
         join: deploymentOf(pack, sent, getMarch(sent, marchId), origin, reachesLeaderAt),
     };
 }
@@ -216,16 +216,16 @@ export function joinRally(
 /** Turns back a join or the whole rally. Throws `MARCH_NOT_RECALLABLE` if neither is possible. */
 export function recallRally(
     rally: Rally,
-    colonyId: string,
+    baseId: string,
     memberships: Array<Membership>,
     now: Date
 ): Rally {
-    if (now >= rally.arrivesAt || (now >= rally.launchAt && rally.leader.colonyId !== colonyId)) {
+    if (now >= rally.arrivesAt || (now >= rally.launchAt && rally.leader.baseId !== baseId)) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
     }
 
     const caller = rallyParticipantsAt(rally, memberships, now).find(
-        (entry) => entry.colonyId === colonyId
+        (entry) => entry.baseId === baseId
     );
     if (!caller) {
         throw MarchErrors.MARCH_NOT_RECALLABLE();
@@ -247,7 +247,7 @@ function rallyDestination(target: RallyTarget, id: string, rally: NonNullable<Ma
         spawnId: "spawnId" in target ? target.spawnId : null,
         encounterId: "spawnId" in target ? target.encounterId : null,
         level: "spawnId" in target ? target.level : null,
-        targetColonyId: "colonyId" in target ? target.colonyId : null,
+        targetBaseId: "baseId" in target ? target.baseId : null,
         nodeId: null,
         gather: null,
         target: target.position,
@@ -257,18 +257,18 @@ function rallyDestination(target: RallyTarget, id: string, rally: NonNullable<Ma
 
 function deploymentOf(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     march: March,
     origin: Tile,
     reachesLeaderAt: Date
 ): RallyDeployment {
     return {
-        colonyId: colony.id,
+        baseId: base.id,
         marchId: march.id,
         origin,
         army: march.army,
         modifiers: march.modifiers,
-        loadPercent: colonyEffectPercent(pack, colony, "load"),
+        loadPercent: baseEffectPercent(pack, base, "load"),
         startedAt: march.startedAt,
         reachesLeaderAt,
         recalledAt: null,

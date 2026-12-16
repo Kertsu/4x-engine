@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { colonyEffectPercent, foundColony, grantsAt, parseContentPack } from "../src/index.js";
+import { baseEffectPercent, foundBase, grantsAt, parseContentPack } from "../src/index.js";
 
 const files = {
     resources: [
@@ -11,7 +11,7 @@ const files = {
 };
 const grants = { scouts: 1, scoutDetail: 2, antiScout: 3 };
 const sources = {
-    colony: { colony: { grants } },
+    base: { base: { grants } },
     role: { roles: [{ id: "lookout", grants }] },
     building: {
         buildings: [{ id: "tower", levels: [{ buildSeconds: 0, grants }] }],
@@ -23,20 +23,20 @@ const now = new Date(0);
 
 it("leaves scouting off and free by default", () => {
     const pack = parseContentPack(files);
-    const colony = foundColony(pack, { id: "sender", accountId: "sender" }, now);
+    const base = foundBase(pack, { id: "sender", accountId: "sender" }, now);
 
-    expect(grantsAt(pack, colony, now)).toMatchObject({ scouts: 0, scoutDetail: 0, antiScout: 0 });
-    expect(pack.colony.scoutCost).toEqual({});
+    expect(grantsAt(pack, base, now)).toMatchObject({ scouts: 0, scoutDetail: 0, antiScout: 0 });
+    expect(pack.base.scoutCost).toEqual({});
     expect(
-        parseContentPack({ ...files, colony: { grants: { scouts: 0, antiScout: 1 } } }).colony
+        parseContentPack({ ...files, base: { grants: { scouts: 0, antiScout: 1 } } }).base
             .scoutSpeed
     ).toBeUndefined();
 });
 
 it.each(Object.entries(sources))("requires speed when %s grants scouts", (_source, grantFiles) => {
-    expect(() => parseContentPack({ ...files, ...grantFiles })).toThrow("colony.scoutSpeed");
-    const colony = { ...("colony" in grantFiles ? grantFiles.colony : {}), scoutSpeed: 2.5 };
-    expect(parseContentPack({ ...files, ...grantFiles, colony }).colony.scoutSpeed).toBe(2.5);
+    expect(() => parseContentPack({ ...files, ...grantFiles })).toThrow("base.scoutSpeed");
+    const base = { ...("base" in grantFiles ? grantFiles.base : {}), scoutSpeed: 2.5 };
+    expect(parseContentPack({ ...files, ...grantFiles, base }).base.scoutSpeed).toBe(2.5);
 });
 
 it("adds scout grants from every active source, including extras", () => {
@@ -46,17 +46,17 @@ it("adds scout grants from every active source, including extras", () => {
         ...sources.building,
         ...sources.research,
         ...sources.perk,
-        colony: { scoutSpeed: 1, grants },
+        base: { scoutSpeed: 1, grants },
     });
-    const colony = {
-        ...foundColony(pack, { id: "sender", accountId: "sender" }, now),
+    const base = {
+        ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
         role: "lookout",
         buildings: { tower: 1 },
         research: { intel: 1 },
         perks: [{ itemId: "permit", startedAt: now, endsAt: new Date(1) }],
     };
 
-    expect(grantsAt(pack, colony, now, [grants])).toMatchObject({
+    expect(grantsAt(pack, base, now, [grants])).toMatchObject({
         scouts: 6,
         scoutDetail: 12,
         antiScout: 18,
@@ -64,15 +64,15 @@ it("adds scout grants from every active source, including extras", () => {
 });
 
 it.each([
-    [{ scoutSpeed: 0 }, "colony.scoutSpeed"],
-    [{ grants: { scouts: 0.5 } }, "colony.grants.scouts"],
-    [{ grants: { scoutDetail: -1 } }, "colony.grants.scoutDetail"],
-    [{ grants: { antiScout: -1 } }, "colony.grants.antiScout"],
-    [{ scoutCost: { wood: -1 } }, "colony.scoutCost.wood"],
+    [{ scoutSpeed: 0 }, "base.scoutSpeed"],
+    [{ grants: { scouts: 0.5 } }, "base.grants.scouts"],
+    [{ grants: { scoutDetail: -1 } }, "base.grants.scoutDetail"],
+    [{ grants: { antiScout: -1 } }, "base.grants.antiScout"],
+    [{ scoutCost: { wood: -1 } }, "base.scoutCost.wood"],
     [{ scoutCost: { stone: 1 } }, "unknown resource"],
     [{ scoutCost: { gems: 1 } }, "premium resource"],
-] as const)("rejects invalid scouting settings %j", (colony, message) => {
-    expect(() => parseContentPack({ ...files, colony })).toThrow(message);
+] as const)("rejects invalid scouting settings %j", (base, message) => {
+    expect(() => parseContentPack({ ...files, base })).toThrow(message);
 });
 
 it("accepts scout speed effects down to -100 percent and adds them by type", () => {
@@ -89,7 +89,7 @@ it("accepts scout speed effects down to -100 percent and adds them by type", () 
             },
         ],
     });
-    expect(colonyEffectPercent(pack, { role: "lookout", vipPoints: 0 }, "scoutSpeed")).toBe(-80);
+    expect(baseEffectPercent(pack, { role: "lookout", vipPoints: 0 }, "scoutSpeed")).toBe(-80);
     expect(() =>
         parseContentPack({
             ...files,

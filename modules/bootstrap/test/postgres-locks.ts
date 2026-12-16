@@ -1,8 +1,8 @@
-import type { ColonyRepository, Repositories } from "@4x-engine/core";
+import type { BaseRepository, Repositories } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import { expect } from "vitest";
 
-type LockTable = "alliances" | "colonies";
+type LockTable = "alliances" | "bases";
 
 export async function expectRowLockWaiters(
     database: Connection["db"],
@@ -23,21 +23,18 @@ export async function expectRowLockWaiters(
         .toBe(count);
 }
 
-export function behindColonyLock<Result>(
+export function behindBaseLock<Result>(
     database: Connection["db"],
     heldId: string,
     start: () => Array<Promise<Result>>,
-    whileBlocked?: (
-        colonies: ColonyRepository,
-        repositories: Repositories
-    ) => Promise<unknown> | void
+    whileBlocked?: (bases: BaseRepository, repositories: Repositories) => Promise<unknown> | void
 ): Promise<Array<Result>> {
     return behindRowLock(
         database,
-        "colonies",
-        async ({ colonies }) => expect(await colonies.findByIdForUpdate(heldId)).not.toBeNull(),
+        "bases",
+        async ({ bases }) => expect(await bases.findByIdForUpdate(heldId)).not.toBeNull(),
         start,
-        whileBlocked && (async (repositories) => whileBlocked(repositories.colonies, repositories))
+        whileBlocked && (async (repositories) => whileBlocked(repositories.bases, repositories))
     );
 }
 

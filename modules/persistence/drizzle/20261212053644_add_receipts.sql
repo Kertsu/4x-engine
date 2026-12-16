@@ -4,7 +4,7 @@ CREATE TABLE "receipts" (
 	"status" text NOT NULL,
 	"product_id" text NOT NULL,
 	"account_id" uuid NOT NULL,
-	"colony_id" uuid NOT NULL,
+	"base_id" uuid NOT NULL,
 	"granted_at" timestamp with time zone NOT NULL,
 	"amounts" jsonb NOT NULL,
 	"items" jsonb NOT NULL,
@@ -14,4 +14,4 @@ CREATE TABLE "receipts" (
 );
 --> statement-breakpoint
 ALTER TABLE "receipts" ADD CONSTRAINT "receipts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "receipts" ADD CONSTRAINT "receipts_colony_id_colonies_id_fk" FOREIGN KEY ("colony_id") REFERENCES "public"."colonies"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "receipts" ADD CONSTRAINT "receipts_base_id_bases_id_fk" FOREIGN KEY ("base_id") REFERENCES "public"."bases"("id") ON DELETE no action ON UPDATE no action;

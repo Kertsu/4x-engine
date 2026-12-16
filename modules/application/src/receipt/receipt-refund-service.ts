@@ -5,7 +5,7 @@ import {
     recordReceiptVoid,
     retractReceipt,
     type Clock,
-    type Colony,
+    type Base,
     type ContentPack,
     type EventContribution,
     type EventTierScore,
@@ -15,7 +15,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { settleColony } from "../colony/colony-settlement.js";
+import { settleBase } from "../base/base-settlement.js";
 
 export class ReceiptRefundService {
     constructor(
@@ -56,7 +56,7 @@ export class ReceiptRefundService {
     /** Serialises retractions with finalisation and late grants without locking on provider I/O. */
     private refund(key: ReceiptKey, voidedAt: Date): Promise<boolean> {
         return this.unitOfWork.runAlone(async (repositories) => {
-            const { receipts, colonies, events, accounts } = repositories;
+            const { receipts, bases, events, accounts } = repositories;
             const receipt = await receipts.find(key);
             if (!receipt) {
                 await receipts.recordUnmatchedVoid(key, voidedAt);
@@ -72,40 +72,32 @@ export class ReceiptRefundService {
                 ({ windowId }) => !finalizedWindowIds.has(windowId)
             );
             const unfinalizedWindows = unfinalizedEventPoints.map(({ windowId }) => windowId);
-            const colony = await colonies.findByIdForUpdate(receipt.colonyId, unfinalizedWindows);
-            if (!colony) {
-                throw CommonErrors.NOT_FOUND("receipt colony not found");
+            const base = await bases.findByIdForUpdate(receipt.baseId, unfinalizedWindows);
+            if (!base) {
+                throw CommonErrors.NOT_FOUND("receipt base not found");
             }
 
             const at = this.clock.now();
-            const settled = await settleColony(this.pack, repositories, colony, at);
+            const settled = await settleBase(this.pack, repositories, base, at);
             const retracted = retractReceipt(settled, receipt, { at, unfinalizedEventPoints });
             const scoresByClaimant = await allianceScoresByClaimant(
                 repositories,
-                retracted.colony,
+                retracted.base,
                 unfinalizedEventPoints
             );
-            const payer = clawBackEventTiers(
-                retracted.colony,
-                scoresByClaimant.get(colony.id) ?? []
-            );
+            const payer = clawBackEventTiers(retracted.base, scoresByClaimant.get(base.id) ?? []);
             let unrecoveredItems = addAmounts(retracted.unrecoveredItems, payer.unrecoveredItems);
             for (const [claimantId, scores] of scoresByClaimant) {
-                if (claimantId === colony.id) {
+                if (claimantId === base.id) {
                     continue;
                 }
                 const affectedWindows = scores.map(({ windowId }) => windowId);
-                const claimant = await colonies.findByIdForUpdate(claimantId, affectedWindows);
+                const claimant = await bases.findByIdForUpdate(claimantId, affectedWindows);
                 if (claimant) {
-                    const settledClaimant = await settleColony(
-                        this.pack,
-                        repositories,
-                        claimant,
-                        at
-                    );
+                    const settledClaimant = await settleBase(this.pack, repositories, claimant, at);
                     const recovered = clawBackEventTiers(settledClaimant, scores);
-                    if (recovered.colony !== settledClaimant) {
-                        await colonies.update(recovered.colony, {
+                    if (recovered.base !== settledClaimant) {
+                        await bases.update(recovered.base, {
                             replaceEventClaimsIn: affectedWindows,
                         });
                         unrecoveredItems = addAmounts(unrecoveredItems, recovered.unrecoveredItems);
@@ -116,10 +108,9 @@ export class ReceiptRefundService {
             if (!(await receipts.markVoided(key, { voidedAt, unrecoveredItems }))) {
                 throw CommonErrors.CONFLICT("receipt changed during refund reconciliation");
             }
-            await colonies.update(
-                recordReceiptVoid(this.pack, payer.colony, receipt.productId, at),
-                { replaceEventClaimsIn: unfinalizedWindows }
-            );
+            await bases.update(recordReceiptVoid(this.pack, payer.base, receipt.productId, at), {
+                replaceEventClaimsIn: unfinalizedWindows,
+            });
             await accounts.recordRefund(receipt.accountId);
             return true;
         });
@@ -129,10 +120,10 @@ export class ReceiptRefundService {
 /** Each affected alliance uses its saved total with the payer's retracted points substituted. */
 async function allianceScoresByClaimant(
     { events }: Repositories,
-    payer: Colony,
+    payer: Base,
     contributions: Array<EventContribution>
 ): Promise<Map<string, Array<EventTierScore>>> {
-    const byColony = new Map<string, Array<EventTierScore>>();
+    const byBase = new Map<string, Array<EventTierScore>>();
     for (const { windowId, alliance } of contributions) {
         if (!alliance) {
             continue;
@@ -143,20 +134,20 @@ async function allianceScoresByClaimant(
             ] ?? 0;
         const others = await events.alliancePointsInWindow(windowId, alliance.id, payer.id);
         const claimants = await events.allianceTierClaimants(windowId, alliance.id);
-        for (const colonyId of new Set([payer.id, ...claimants])) {
+        for (const baseId of new Set([payer.id, ...claimants])) {
             const score: EventTierScore = {
                 scope: "alliance",
                 windowId,
                 allianceId: alliance.id,
                 points: own + others,
             };
-            const scores = byColony.get(colonyId);
+            const scores = byBase.get(baseId);
             if (scores) {
                 scores.push(score);
             } else {
-                byColony.set(colonyId, [score]);
+                byBase.set(baseId, [score]);
             }
         }
     }
-    return byColony;
+    return byBase;
 }

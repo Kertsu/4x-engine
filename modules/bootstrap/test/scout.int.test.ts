@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
-import { behindAllianceLock, behindColonyLock, expectRowLockWaiters } from "./postgres-locks.js";
+import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 
 const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const pruneMarginMs = 5_000;
@@ -28,10 +28,10 @@ beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), "4x-scouts-"));
     try {
         await cp(fixture, directory, { recursive: true });
-        const colonyPath = join(directory, "colony.json");
-        const settings = JSON.parse(await readFile(colonyPath, "utf8"));
+        const basePath = join(directory, "base.json");
+        const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
-            colonyPath,
+            basePath,
             JSON.stringify({ ...settings, scoutSpeed: 3600, scoutCost: { beta: 20 } })
         );
         const rolePath = join(directory, "roles.json");
@@ -54,7 +54,7 @@ beforeAll(async () => {
                         reset: "none",
                         steps: [
                             {
-                                count: { on: "colony.scouted", points: 1 },
+                                count: { on: "base.scouted", points: 1 },
                                 target: 10,
                                 reward: { resources: { beta: 1 } },
                             },
@@ -72,7 +72,7 @@ beforeAll(async () => {
                 {
                     id: "scouting",
                     durationSeconds: 3600,
-                    rules: [{ on: "colony.scouted", points: 1 }],
+                    rules: [{ on: "base.scouted", points: 1 }],
                     tiers: [{ points: 1, reward: { resources: { beta: 5 } } }],
                     rankRewards: {
                         personal: [{ from: 1, to: 10, reward: { resources: { beta: 1 } } }],
@@ -110,10 +110,10 @@ async function player(role?: string) {
         payload: { name: "tester" },
     });
     const headers = { authorization: `Bearer ${account.json().token}` };
-    const created = await app.inject({ method: "POST", url: "/colonies", headers });
+    const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
-    const owner = { id, headers, url: `/colonies/${id}` };
+    const owner = { id, headers, url: `/bases/${id}` };
     if (role) {
         expect((await post(owner, "/role", { roleId: role })).statusCode).toBe(200);
     }
@@ -133,7 +133,7 @@ async function identity(owner: Player) {
 const post = (owner: Player, suffix: string, payload?: object) =>
     app.inject({ method: "POST", url: `${owner.url}${suffix}`, headers: owner.headers, payload });
 
-const send = (sender: Player, colonyId: string) => post(sender, "/scouts", { colonyId });
+const send = (sender: Player, baseId: string) => post(sender, "/scouts", { baseId });
 
 type Trip = {
     id: string;
@@ -141,7 +141,7 @@ type Trip = {
     arrivesAt: string;
     returnsAt: string;
     recalledAt: string | null;
-    targetColonyId: string;
+    targetBaseId: string;
 };
 
 async function outgoing(owner: Player): Promise<Array<Trip>> {
@@ -158,7 +158,7 @@ async function createAlliance(leader: Player): Promise<string> {
 
 async function addToAlliance(leader: Player, member: Player, allianceId: string) {
     await post(member, "/alliance/request", { allianceId });
-    expect((await post(leader, "/alliance/approve", { colonyId: member.id })).statusCode).toBe(200);
+    expect((await post(leader, "/alliance/approve", { baseId: member.id })).statusCode).toBe(200);
 }
 
 async function openScoutingWindow() {
@@ -173,17 +173,17 @@ async function openScoutingWindow() {
 }
 
 async function seedScout(sender: Player, target: Player) {
-    return transactions.run(async ({ colonies, scouts }) => {
-        await colonies.lockByIds([sender.id, target.id]);
-        const sending = (await colonies.findById(sender.id))!;
-        const defending = (await colonies.findById(target.id))!;
-        const { colony, scout } = startScout(
+    return transactions.run(async ({ bases, scouts }) => {
+        await bases.lockByIds([sender.id, target.id]);
+        const sending = (await bases.findById(sender.id))!;
+        const defending = (await bases.findById(target.id))!;
+        const { base, scout } = startScout(
             pack,
             sending,
             { id: randomUUID(), target: defending, allied: false, scouts: [] },
             now
         );
-        await colonies.update(colony);
+        await bases.update(base);
         await scouts.insert(scout);
         return scout;
     });
@@ -206,20 +206,20 @@ it.each(["target", "sender"])(
         expect(targetInbox.json().reports).toEqual([
             {
                 id: scout.id,
-                type: "colony.scouted",
+                type: "base.scouted",
                 at: scout.arrivesAt.toISOString(),
                 read: false,
                 payload: {
                     scoutId: scout.id,
-                    senderColonyId: sender.id,
+                    senderBaseId: sender.id,
                     profiles: { [sender.id]: await identity(sender) },
                 },
             },
         ]);
         now = addSeconds(now, 1);
-        await transactions.run(async ({ colonies }) => {
-            const saved = (await colonies.findByIdForUpdate(target.id))!;
-            await colonies.update({ ...saved, resources: { ...saved.resources, beta: 35 } });
+        await transactions.run(async ({ bases }) => {
+            const saved = (await bases.findByIdForUpdate(target.id))!;
+            await bases.update({ ...saved, resources: { ...saved.resources, beta: 35 } });
         });
         const senderInbox = await read(sender, "/reports");
         expect(senderInbox.json().reports).toEqual([
@@ -229,7 +229,7 @@ it.each(["target", "sender"])(
                 at: scout.arrivesAt.toISOString(),
                 payload: expect.objectContaining({
                     scoutId: scout.id,
-                    targetColonyId: target.id,
+                    targetBaseId: target.id,
                     resources: { alpha: expect.any(Number), beta: 200 },
                     level: 3,
                 }),
@@ -237,7 +237,7 @@ it.each(["target", "sender"])(
         ]);
         expect((await read(sender, "/reports")).json()).toEqual(senderInbox.json());
         expect((await read(target, "/reports")).json()).toEqual(targetInbox.json());
-        const savedSender = await transactions.run(({ colonies }) => colonies.findById(sender.id));
+        const savedSender = await transactions.run(({ bases }) => bases.findById(sender.id));
         expect(savedSender?.questProgress).toMatchObject([{ questId: "visits", points: { 0: 1 } }]);
     }
 );
@@ -247,13 +247,13 @@ it("waits for a target write before capturing its arrival state", async () => {
     const target = await player();
     const scout = await seedScout(sender, target);
 
-    const [inbox] = await behindColonyLock(
+    const [inbox] = await behindBaseLock(
         database.db,
         target.id,
         () => [read(sender, "/reports")],
-        async (colonies) => {
-            const stored = (await colonies.findById(target.id))!;
-            await colonies.update({ ...stored, resources: { ...stored.resources, beta: 35 } });
+        async (bases) => {
+            const stored = (await bases.findById(target.id))!;
+            await bases.update({ ...stored, resources: { ...stored.resources, beta: 35 } });
             now = scout.arrivesAt;
         }
     );
@@ -268,28 +268,28 @@ it("retries a settlement whose lock set gained a scout while it waited", async (
     let inbox: ReturnType<typeof read> | undefined;
     let scoutId: string | undefined;
     try {
-        await transactions.run(async ({ colonies, scouts }) => {
-            await colonies.lockByIds([sender.id, target.id]);
+        await transactions.run(async ({ bases, scouts }) => {
+            await bases.lockByIds([sender.id, target.id]);
             inbox = read(target, "/reports");
-            await expectRowLockWaiters(database.db, "colonies", 1);
+            await expectRowLockWaiters(database.db, "bases", 1);
 
-            const sending = (await colonies.findById(sender.id))!;
-            const defending = (await colonies.findById(target.id))!;
-            const { colony, scout } = startScout(
+            const sending = (await bases.findById(sender.id))!;
+            const defending = (await bases.findById(target.id))!;
+            const { base, scout } = startScout(
                 pack,
                 sending,
                 { id: randomUUID(), target: defending, allied: false, scouts: [] },
                 now
             );
             await scouts.insert(scout);
-            await colonies.update(colony);
+            await bases.update(base);
             scoutId = scout.id;
             now = scout.arrivesAt;
         });
     } finally {
         await inbox;
     }
-    expect((await inbox)?.json().reports).toMatchObject([{ id: scoutId, type: "colony.scouted" }]);
+    expect((await inbox)?.json().reports).toMatchObject([{ id: scoutId, type: "base.scouted" }]);
 });
 
 it("dispatches, lists only outgoing scouts, and recalls with no refund or reports", async () => {
@@ -305,7 +305,7 @@ it("dispatches, lists only outgoing scouts, and recalls with no refund or report
     const [scout] = await outgoing(sender);
     expect(scout).toEqual({
         id: expect.any(String),
-        targetColonyId: target.id,
+        targetBaseId: target.id,
         startedAt: now.toISOString(),
         arrivesAt: expect.any(String),
         returnsAt: expect.any(String),
@@ -367,7 +367,7 @@ it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", 
     }
     now = new Date(scout.arrivesAt);
     expect((await read(target, "/reports")).json().reports).toMatchObject([
-        { id: scout.id, type: "colony.scouted", payload: { senderColonyId: sender.id } },
+        { id: scout.id, type: "base.scouted", payload: { senderBaseId: sender.id } },
     ]);
     expect((await read(sender, "/reports")).json().reports).toEqual([
         {
@@ -377,13 +377,13 @@ it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", 
             read: false,
             payload: {
                 scoutId: scout.id,
-                targetColonyId: target.id,
+                targetBaseId: target.id,
                 reason,
                 profiles: { [target.id]: await identity(target) },
             },
         },
     ]);
-    const stored = await transactions.run(({ colonies }) => colonies.findById(sender.id));
+    const stored = await transactions.run(({ bases }) => bases.findById(sender.id));
     expect(stored?.questProgress).toEqual([]);
     now = new Date(scout.returnsAt);
     const rejected = await send(sender, target.id);
@@ -391,7 +391,7 @@ it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", 
     expect(rejected.json().error).toBe(reason === "allied" ? "ALLIED_TARGET" : "TARGET_SHIELDED");
 });
 
-it("rejects disabled scouting, unknown targets and foreign colonies", async () => {
+it("rejects disabled scouting, unknown targets and foreign bases", async () => {
     const sender = await player("scout");
     const target = await player();
     const disabled = await send(target, sender.id);
@@ -400,7 +400,7 @@ it("rejects disabled scouting, unknown targets and foreign colonies", async () =
     for (const targetId of [sender.id, randomUUID()]) {
         const rejected = await send(sender, targetId);
         expect(rejected.statusCode).toBe(400);
-        expect(rejected.json().error).toBe("UNKNOWN_COLONY");
+        expect(rejected.json().error).toBe("UNKNOWN_BASE");
     }
     expect((await read({ ...sender, headers: target.headers }, "/scouts")).statusCode).toBe(404);
     expect((await send({ ...sender, headers: target.headers }, target.id)).statusCode).toBe(404);
@@ -457,7 +457,7 @@ it("ranks an unsaved scout arrival and keeps the row until both sides save", asy
     expect(pruned.json().scouts).toBeGreaterThanOrEqual(1);
     expect(await transactions.run(({ scouts }) => scouts.findById(scout.id))).toBeNull();
     expect((await read(target, "/reports")).json().reports).toMatchObject([
-        { id: scout.id, type: "colony.scouted" },
+        { id: scout.id, type: "base.scouted" },
     ]);
 });
 

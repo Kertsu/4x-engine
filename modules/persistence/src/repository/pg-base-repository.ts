@@ -1,0 +1,923 @@
+import {
+    BaseErrors,
+    CommonErrors,
+    ProfileErrors,
+    type ArrivalTarget,
+    type Base,
+    type BasePosition,
+    type BaseRepository,
+    type BaseSaveOptions,
+    type ProfileIdentity,
+    type ProfileMoment,
+    scheduleIdOf,
+    type EventProgress,
+    type QuestProgress,
+} from "@4x-engine/core";
+import {
+    and,
+    asc,
+    eq,
+    exists,
+    gt,
+    gte,
+    inArray,
+    isNotNull,
+    isNull,
+    lt,
+    lte,
+    min,
+    not,
+    or,
+    sql,
+} from "drizzle-orm";
+
+import type { Executor } from "../config/database.js";
+import { uniqueViolation } from "../error/postgres-errors.js";
+import {
+    fromAttackRow,
+    fromBaseRow,
+    fromJobRows,
+    fromMarchRow,
+    fromReportRow,
+    toBaseRow,
+    toJobRows,
+    toMarchRow,
+    toReportRow,
+    type BaseRow,
+} from "../mapper/base-mapper.js";
+import {
+    fromReinforcementRow,
+    toStoredDefences,
+    type ReinforcementRow,
+} from "../mapper/reinforcement-mapper.js";
+import * as schema from "../schema.js";
+import { RetryBaseLocks } from "../unit-of-work/retry-base-locks.js";
+import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
+import {
+    saveScoutResults,
+    scoutAfterCheckpoint,
+    scoutLockIds,
+    scoutsInvolving,
+} from "./pg-scout-repository.js";
+import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
+
+/** Two bases may not share a tile; see the bases table. */
+const POSITION_CONSTRAINT = "bases_position_key";
+
+const profileColumns = {
+    name: schema.bases.name,
+    avatar: schema.bases.avatar,
+    frame: schema.bases.frame,
+    motto: schema.bases.motto,
+    unlocks: schema.bases.unlocks,
+    renamedAt: schema.bases.renamedAt,
+};
+
+/**
+ * Bases and the parts stored in their own tables: marches, reports, queue jobs, and the
+ * attacks on them. Marches, reports and jobs are few per base, so they are rewritten as a set
+ * on every save rather than diffed.
+ */
+/** Reached times by id, leaving out rows saved before they were kept. */
+function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
+    return Object.fromEntries(
+        entries.flatMap(([id, reachedAt]) => (reachedAt === null ? [] : [[id, reachedAt]]))
+    );
+}
+
+export class PgBaseRepository implements BaseRepository {
+    constructor(private readonly db: Executor) {}
+
+    async insert(base: Base): Promise<void> {
+        try {
+            await this.db.insert(schema.bases).values(toBaseRow(base));
+        } catch (error) {
+            const constraint = uniqueViolation(error);
+
+            if (constraint === POSITION_CONSTRAINT) {
+                throw CommonErrors.CONFLICT("another base took this tile; try again");
+            }
+            if (constraint === schema.BASE_NAME_INDEX) {
+                throw ProfileErrors.NAME_TAKEN();
+            }
+            if (constraint !== null) {
+                throw BaseErrors.BASE_LIMIT_REACHED();
+            }
+            throw error;
+        }
+
+        await this.saveChildren(base);
+    }
+
+    async findById(id: string): Promise<Base | null> {
+        const { bases, reinforcements } = schema;
+        const rows = await this.db
+            .select({ base: bases, reinforcement: reinforcements })
+            .from(bases)
+            .leftJoin(reinforcements, reinforcementsForBase(bases.id, bases.resourcesAt))
+            .where(eq(bases.id, id))
+            .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
+
+        return this.withChildren(
+            rows[0]?.base,
+            rows.flatMap(({ reinforcement }) => reinforcement ?? [])
+        );
+    }
+
+    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null> {
+        const { bases } = schema;
+        const [identity] = await this.db
+            .select({ id: bases.id, accountId: bases.accountId })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return identity ?? null;
+    }
+
+    async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
+        const { bases } = schema;
+        const [found] = await this.db
+            .select({
+                id: bases.id,
+                accountId: bases.accountId,
+                profile: profileColumns,
+            })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return found ?? null;
+    }
+
+    profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
+        const { bases } = schema;
+        return this.db
+            .select({ id: bases.id, profile: profileColumns })
+            .from(bases)
+            .where(inArray(bases.id, ids));
+    }
+
+    profilesAt(moments: Array<ProfileMoment>): ReturnType<BaseRepository["profilesAt"]> {
+        const { bases, baseProfileHistory: history } = schema;
+        const at = sql<Date>`moments.at`.mapWith(bases.resourcesAt);
+        const previous = this.db
+            .select({ name: history.name, avatar: history.avatar })
+            .from(history)
+            .where(and(eq(history.baseId, bases.id), gte(history.replacedAt, at)))
+            .orderBy(asc(history.replacedAt))
+            .limit(1)
+            .as("previous");
+
+        return this.db
+            .select({
+                baseId: bases.id,
+                at,
+                current: profileColumns,
+                previous: { name: previous.name, avatar: previous.avatar },
+            })
+            .from(
+                sql`jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("baseId" uuid, at timestamptz)`
+            )
+            .innerJoin(bases, eq(bases.id, sql`moments."baseId"`))
+            .leftJoinLateral(previous, sql`true`);
+    }
+
+    async currentGroupOf(id: string): Promise<string | null> {
+        const { bases } = schema;
+        const [row] = await this.db
+            .select({ groupId: bases.profileGroupId })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return row?.groupId ?? null;
+    }
+
+    async recordProfileReplacement(
+        baseId: string,
+        at: Date,
+        previous: ProfileIdentity
+    ): Promise<void> {
+        await this.db
+            .insert(schema.baseProfileHistory)
+            .values({ baseId, replacedAt: at, ...previous })
+            .onConflictDoNothing();
+    }
+
+    async lockByIds(ids: ReadonlyArray<string>): Promise<void> {
+        if (ids.length === 0) {
+            return;
+        }
+
+        const required = await scoutLockIds(this.db, ids);
+        const { bases } = schema;
+        await this.db
+            .select({ id: bases.id })
+            .from(bases)
+            .where(inArray(bases.id, required))
+            .orderBy(asc(bases.id))
+            .for("update");
+
+        const locked = new Set(required);
+        if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
+            throw new RetryBaseLocks();
+        }
+    }
+
+    async findByIdForUpdate(
+        id: string,
+        includeEventWindows: Array<string> = []
+    ): Promise<Base | null> {
+        await this.lockByIds([id]);
+        const [row] = await this.db.select().from(schema.bases).where(eq(schema.bases.id, id));
+
+        if (!row) {
+            return null;
+        }
+
+        const { reinforcements } = schema;
+        const active = await this.db
+            .select()
+            .from(reinforcements)
+            .where(reinforcementsForBase(row.id, row.resourcesAt))
+            .orderBy(asc(reinforcements.startedAt), asc(reinforcements.id));
+        return this.withChildren(row, active, includeEventWindows);
+    }
+
+    async update(base: Base, { replaceEventClaimsIn = [] }: BaseSaveOptions = {}): Promise<void> {
+        const updated = await this.db
+            .update(schema.bases)
+            .set({ ...toBaseRow(base), version: base.version + 1 })
+            .where(and(eq(schema.bases.id, base.id), eq(schema.bases.version, base.version)))
+            .returning({ id: schema.bases.id })
+            .catch((error: unknown) => {
+                if (uniqueViolation(error) === schema.BASE_NAME_INDEX) {
+                    throw ProfileErrors.NAME_TAKEN();
+                }
+                throw error;
+            });
+
+        if (updated.length === 0) {
+            throw CommonErrors.CONFLICT("base was modified concurrently");
+        }
+
+        await this.saveChildren(base, new Set(replaceEventClaimsIn));
+        if (base.scoutResults) {
+            await saveScoutResults(this.db, base.scoutResults);
+        }
+    }
+
+    async pendingSince(target: ArrivalTarget): Promise<Map<string, Date>> {
+        const targetId = target === "spawn" ? schema.marches.spawnId : schema.marches.nodeId;
+        const rows = await this.db
+            .select({ targetId, earliest: min(schema.marches.arrivesAt) })
+            .from(schema.marches)
+            .where(and(isNotNull(targetId), isNull(schema.marches.result)))
+            .groupBy(targetId);
+
+        return new Map(rows.map((row) => [row.targetId!, row.earliest!]));
+    }
+
+    async staleIds(before: Date): Promise<Array<string>> {
+        const marches = schema.marches;
+        const attacks = schema.baseAttacks;
+        const { bases, reinforcements, scouts, transfers } = schema;
+
+        const rows = await this.db
+            .select({ id: marches.baseId })
+            .from(marches)
+            .where(and(isNull(marches.result), lt(marches.arrivesAt, before)))
+            .union(
+                this.db
+                    .select({ id: attacks.defenderBaseId })
+                    .from(attacks)
+                    .where(and(isNull(attacks.result), lt(attacks.arrivesAt, before)))
+            )
+            .union(
+                this.db
+                    .select({ id: reinforcements.senderBaseId })
+                    .from(reinforcements)
+                    .where(and(not(reinforcements.returned), lt(reinforcements.returnsAt, before)))
+            )
+            .union(
+                this.db
+                    .select({ id: reinforcements.hostBaseId })
+                    .from(reinforcements)
+                    .innerJoin(bases, eq(bases.id, reinforcements.hostBaseId))
+                    .where(
+                        and(
+                            lt(reinforcements.recalledAt, before),
+                            lt(bases.resourcesAt, reinforcements.recalledAt)
+                        )
+                    )
+            )
+            .union(
+                this.db
+                    .select({ id: bases.id })
+                    .from(transfers)
+                    .innerJoin(bases, transfersInvolving(bases.id))
+                    .where(
+                        and(
+                            lt(transfers.arrivesAt, before),
+                            transferAfterCheckpoint(bases.resourcesAt)
+                        )
+                    )
+            )
+            .union(
+                this.db
+                    .select({ id: bases.id })
+                    .from(scouts)
+                    .innerJoin(bases, scoutsInvolving(bases.id))
+                    .where(
+                        and(lt(scouts.arrivesAt, before), scoutAfterCheckpoint(bases.resourcesAt))
+                    )
+            );
+
+        return rows.map((row) => row.id);
+    }
+
+    async unsettledIds(before: Date): Promise<Array<string>> {
+        const { bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+
+        const rows = await this.db
+            .select({ id: bases.id })
+            .from(bases)
+            .where(
+                and(
+                    lt(bases.resourcesAt, before),
+                    or(
+                        sql`exists (${this.db
+                            .select({ id: marches.id })
+                            .from(marches)
+                            .where(
+                                and(
+                                    eq(marches.baseId, bases.id),
+                                    eq(marches.returned, false),
+                                    lt(marches.startedAt, before)
+                                )
+                            )})`,
+                        sql`exists (${this.db
+                            .select({ id: jobs.baseId })
+                            .from(jobs)
+                            .where(and(eq(jobs.baseId, bases.id), lt(jobs.startedAt, before)))})`,
+                        exists(
+                            this.db
+                                .select({ id: transfers.id })
+                                .from(transfers)
+                                .where(
+                                    and(
+                                        eq(transfers.fromBaseId, bases.id),
+                                        transferAfterCheckpoint(bases.resourcesAt),
+                                        lt(transfers.arrivesAt, before)
+                                    )
+                                )
+                        ),
+                        exists(
+                            this.db
+                                .select({ id: scouts.id })
+                                .from(scouts)
+                                .where(
+                                    and(
+                                        eq(scouts.senderBaseId, bases.id),
+                                        scoutAfterCheckpoint(bases.resourcesAt),
+                                        lt(scouts.arrivesAt, before)
+                                    )
+                                )
+                        )
+                    )
+                )
+            );
+
+        return rows.map((row) => row.id);
+    }
+
+    positions(): Promise<Array<BasePosition>> {
+        return this.db
+            .select({ id: schema.bases.id, x: schema.bases.x, y: schema.bases.y })
+            .from(schema.bases);
+    }
+
+    mapBases(): ReturnType<BaseRepository["mapBases"]> {
+        const { bases, allianceMemberships: memberships, alliances } = schema;
+        return this.db
+            .select({
+                id: bases.id,
+                x: bases.x,
+                y: bases.y,
+                profile: profileColumns,
+                allianceTag: alliances.tag,
+            })
+            .from(bases)
+            .leftJoin(
+                memberships,
+                and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
+            )
+            .leftJoin(alliances, eq(alliances.id, memberships.allianceId));
+    }
+
+    async findPosition(id: string): Promise<Base["position"] | null> {
+        const { bases } = schema;
+        const [position] = await this.db
+            .select({ x: bases.x, y: bases.y })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return position ?? null;
+    }
+
+    async pruneQuestProgress(before: Date): Promise<number> {
+        const { bases, questProgress } = schema;
+        const settled = this.db
+            .select({ id: bases.id })
+            .from(bases)
+            .where(
+                and(
+                    eq(bases.id, questProgress.baseId),
+                    gte(bases.resourcesAt, questProgress.periodEnd)
+                )
+            );
+
+        const removed = await this.db
+            .delete(questProgress)
+            .where(and(lte(questProgress.periodEnd, before), exists(settled)))
+            .returning({ baseId: questProgress.baseId });
+
+        return removed.length;
+    }
+
+    private async withChildren(
+        row: BaseRow | undefined,
+        reinforcements: Array<ReinforcementRow>,
+        includeEventWindows: Array<string> = []
+    ): Promise<Base | null> {
+        if (!row) {
+            return null;
+        }
+
+        const marches = await this.db
+            .select()
+            .from(schema.marches)
+            .where(eq(schema.marches.baseId, row.id))
+            .orderBy(asc(schema.marches.startedAt), asc(schema.marches.id));
+        const reports = await this.db
+            .select()
+            .from(schema.reports)
+            .where(eq(schema.reports.baseId, row.id))
+            .orderBy(asc(schema.reports.at), asc(schema.reports.id));
+        const jobs = await this.db
+            .select()
+            .from(schema.queueJobs)
+            .where(eq(schema.queueJobs.baseId, row.id))
+            .orderBy(asc(schema.queueJobs.position));
+        const pendingAttacks = await this.db
+            .select()
+            .from(schema.baseAttacks)
+            .where(
+                and(
+                    eq(schema.baseAttacks.defenderBaseId, row.id),
+                    isNull(schema.baseAttacks.result)
+                )
+            );
+
+        const memberships = await this.db
+            .select({
+                baseId: schema.allianceMemberships.baseId,
+                allianceId: schema.allianceMemberships.allianceId,
+                joinedAt: schema.allianceMemberships.joinedAt,
+                leftAt: schema.allianceMemberships.leftAt,
+            })
+            .from(schema.allianceMemberships)
+            .where(eq(schema.allianceMemberships.baseId, row.id));
+
+        return {
+            ...fromBaseRow(row),
+            ...fromJobRows(jobs),
+            marches: marches.map(fromMarchRow),
+            reinforcements: reinforcements.map(fromReinforcementRow),
+            reports: reports.map(fromReportRow),
+            incoming: pendingAttacks.map(fromAttackRow),
+            events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
+            questProgress: await this.loadQuestProgress(row),
+            memberships,
+            groups: await this.db
+                .select({
+                    groupId: schema.baseGroups.groupId,
+                    joinedAt: schema.baseGroups.joinedAt,
+                    leftAt: schema.baseGroups.leftAt,
+                })
+                .from(schema.baseGroups)
+                .where(eq(schema.baseGroups.baseId, row.id))
+                .orderBy(asc(schema.baseGroups.joinedAt)),
+        };
+    }
+
+    private loadQuestProgress(base: BaseRow): Promise<Array<QuestProgress>> {
+        const { questProgress } = schema;
+        return this.db
+            .select({
+                questId: questProgress.questId,
+                periodStart: questProgress.periodStart,
+                periodEnd: questProgress.periodEnd,
+                points: questProgress.points,
+                claimedSteps: questProgress.claimedSteps,
+                stepCredits: questProgress.stepCredits,
+                completedAt: questProgress.completedAt,
+            })
+            .from(questProgress)
+            .where(
+                and(
+                    eq(questProgress.baseId, base.id),
+                    or(
+                        isNull(questProgress.periodEnd),
+                        gt(questProgress.periodEnd, base.resourcesAt)
+                    )
+                )
+            );
+    }
+
+    /**
+     * Windows that can still change for the base: those ending after its last settle (facts
+     * from then on may score), and those it has points in that are not delivered yet. Scheduled
+     * windows are not stored: their progress rows hold them, and settle adds the rest.
+     */
+    private async loadEvents(
+        baseId: string,
+        resourcesAt: Date,
+        includeEventWindows: Array<string>
+    ): Promise<Array<EventProgress>> {
+        const { eventWindows: windows, eventProgress: progress } = schema;
+        const explicitlyIncluded =
+            includeEventWindows.length > 0
+                ? inArray(progress.windowId, includeEventWindows)
+                : undefined;
+        const oneOff = await this.db
+            .select({
+                window: windows,
+                points: progress.points,
+                reachedAt: progress.reachedAt,
+                delivered: progress.delivered,
+            })
+            .from(windows)
+            .leftJoin(
+                progress,
+                and(eq(progress.windowId, sql`${windows.id}::text`), eq(progress.baseId, baseId))
+            )
+            .where(
+                or(
+                    gt(windows.endsAt, resourcesAt),
+                    eq(progress.delivered, false),
+                    explicitlyIncluded
+                )
+            )
+            .orderBy(asc(windows.startsAt), asc(windows.id));
+        const scheduled = await this.db
+            .select()
+            .from(progress)
+            .where(
+                and(
+                    eq(progress.baseId, baseId),
+                    or(eq(progress.delivered, false), explicitlyIncluded),
+                    isNotNull(progress.windowTemplateId)
+                )
+            )
+            .orderBy(asc(progress.windowStartsAt), asc(progress.windowId));
+        const rows = [
+            ...oneOff.map((row) => ({
+                window: row.window,
+                points: row.points ?? 0,
+                reachedAt: row.reachedAt,
+                delivered: row.delivered ?? false,
+            })),
+            ...scheduled.map((row) => ({
+                window: {
+                    id: row.windowId,
+                    templateId: row.windowTemplateId!,
+                    startsAt: row.windowStartsAt!,
+                    endsAt: row.windowEndsAt!,
+                    createdAt: row.windowCreatedAt!,
+                },
+                points: row.points,
+                reachedAt: row.reachedAt,
+                delivered: row.delivered,
+            })),
+        ];
+        if (rows.length === 0) {
+            return [];
+        }
+
+        const windowIds = rows.map((row) => row.window.id);
+        const claims = await this.db
+            .select()
+            .from(schema.eventClaims)
+            .where(
+                and(
+                    eq(schema.eventClaims.baseId, baseId),
+                    inArray(schema.eventClaims.windowId, windowIds)
+                )
+            )
+            .orderBy(asc(schema.eventClaims.tier));
+        const given = await this.db
+            .select()
+            .from(schema.eventAlliancePoints)
+            .where(
+                and(
+                    eq(schema.eventAlliancePoints.baseId, baseId),
+                    inArray(schema.eventAlliancePoints.windowId, windowIds)
+                )
+            );
+        const givenToGroups = await this.db
+            .select()
+            .from(schema.eventGroupPoints)
+            .where(
+                and(
+                    eq(schema.eventGroupPoints.baseId, baseId),
+                    inArray(schema.eventGroupPoints.windowId, windowIds)
+                )
+            );
+        const givenIn = (windowId: string) => given.filter((entry) => entry.windowId === windowId);
+        const givenToGroupsIn = (windowId: string) =>
+            givenToGroups.filter((entry) => entry.windowId === windowId);
+
+        return rows.map((row) => ({
+            ...row,
+            claims: claims
+                .filter((claim) => claim.windowId === row.window.id)
+                .map(({ tier, scope, allianceId, credit }) => ({
+                    tier,
+                    scope,
+                    allianceId,
+                    credit,
+                })),
+            alliancePoints: Object.fromEntries(
+                givenIn(row.window.id).map((entry) => [entry.allianceId, entry.points])
+            ),
+            allianceReachedAt: reachedAtBy(
+                givenIn(row.window.id).map((entry) => [entry.allianceId, entry.reachedAt])
+            ),
+            groupPoints: Object.fromEntries(
+                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.points])
+            ),
+            groupReachedAt: reachedAtBy(
+                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.reachedAt])
+            ),
+        }));
+    }
+
+    /**
+     * Saves progress where the base scored or claimed, even if a refund removed all points.
+     */
+    private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
+        for (const progress of base.events) {
+            const alliancePoints = Object.entries(progress.alliancePoints);
+            const groupPoints = Object.entries(progress.groupPoints);
+            const { claims } = progress;
+            if (
+                progress.points === 0 &&
+                claims.length === 0 &&
+                alliancePoints.length === 0 &&
+                groupPoints.length === 0
+            ) {
+                if (replaceEventClaimsIn.has(progress.window.id)) {
+                    await this.db
+                        .update(schema.eventProgress)
+                        .set({
+                            points: 0,
+                            reachedAt: progress.reachedAt,
+                            delivered: progress.delivered,
+                        })
+                        .where(
+                            and(
+                                eq(schema.eventProgress.baseId, base.id),
+                                eq(schema.eventProgress.windowId, progress.window.id)
+                            )
+                        );
+                }
+                continue;
+            }
+
+            const { window } = progress;
+            const windowId = window.id;
+            // A scheduled window isn't stored anywhere else, so its row keeps it.
+            const scheduled = scheduleIdOf(windowId) !== null;
+            await this.db
+                .insert(schema.eventProgress)
+                .values({
+                    baseId: base.id,
+                    windowId,
+                    points: progress.points,
+                    reachedAt: progress.reachedAt,
+                    delivered: progress.delivered,
+                    windowTemplateId: scheduled ? window.templateId : null,
+                    windowStartsAt: scheduled ? window.startsAt : null,
+                    windowEndsAt: scheduled ? window.endsAt : null,
+                    windowCreatedAt: scheduled ? window.createdAt : null,
+                })
+                .onConflictDoUpdate({
+                    target: [schema.eventProgress.baseId, schema.eventProgress.windowId],
+                    set: {
+                        points: progress.points,
+                        reachedAt: progress.reachedAt,
+                        delivered: progress.delivered,
+                    },
+                });
+
+            for (const [allianceId, points] of alliancePoints) {
+                const reachedAt = progress.allianceReachedAt[allianceId] ?? null;
+                await this.db
+                    .insert(schema.eventAlliancePoints)
+                    .values({ baseId: base.id, windowId, allianceId, points, reachedAt })
+                    .onConflictDoUpdate({
+                        target: [
+                            schema.eventAlliancePoints.baseId,
+                            schema.eventAlliancePoints.windowId,
+                            schema.eventAlliancePoints.allianceId,
+                        ],
+                        set: { points, reachedAt },
+                    });
+            }
+
+            for (const [groupId, points] of groupPoints) {
+                const reachedAt = progress.groupReachedAt[groupId] ?? null;
+                await this.db
+                    .insert(schema.eventGroupPoints)
+                    .values({ baseId: base.id, windowId, groupId, points, reachedAt })
+                    .onConflictDoUpdate({
+                        target: [
+                            schema.eventGroupPoints.baseId,
+                            schema.eventGroupPoints.windowId,
+                            schema.eventGroupPoints.groupId,
+                        ],
+                        set: { points, reachedAt },
+                    });
+            }
+        }
+        await this.saveEventClaims(base, replaceEventClaimsIn);
+    }
+
+    private async saveEventClaims(
+        base: Base,
+        replaceEventClaimsIn: ReadonlySet<string>
+    ): Promise<void> {
+        const { eventClaims } = schema;
+        if (replaceEventClaimsIn.size > 0) {
+            const removed = or(
+                ...base.events
+                    .filter(({ window }) => replaceEventClaimsIn.has(window.id))
+                    .map(({ window, claims }) => {
+                        const retained = or(
+                            ...claims.map(({ scope, tier }) =>
+                                and(eq(eventClaims.scope, scope), eq(eventClaims.tier, tier))
+                            )
+                        );
+                        return and(eq(eventClaims.windowId, window.id), retained && not(retained));
+                    })
+            );
+            if (removed) {
+                await this.db
+                    .delete(eventClaims)
+                    .where(and(eq(eventClaims.baseId, base.id), removed));
+            }
+        }
+
+        const currentClaims = base.events.flatMap(({ window, claims }) =>
+            claims.map((claim) => ({ baseId: base.id, windowId: window.id, ...claim }))
+        );
+        if (currentClaims.length > 0) {
+            await this.db.insert(eventClaims).values(currentClaims).onConflictDoNothing();
+        }
+    }
+
+    /** Ends old stints before opening the next; equal-time moves replace the empty stint. */
+    private async saveGroups(base: Base) {
+        for (const stint of base.groups) {
+            await this.db
+                .insert(schema.baseGroups)
+                .values({ baseId: base.id, ...stint })
+                .onConflictDoUpdate({
+                    target: [schema.baseGroups.baseId, schema.baseGroups.joinedAt],
+                    set: { groupId: stint.groupId, leftAt: stint.leftAt },
+                });
+        }
+    }
+
+    private async saveChildren(base: Base, replaceEventClaimsIn: ReadonlySet<string> = new Set()) {
+        await this.saveLandedAttacks(base);
+        await this.saveReinforcements(base);
+        await this.saveMarches(base);
+        await this.saveReports(base);
+        await this.saveJobs(base);
+        await this.saveEvents(base, replaceEventClaimsIn);
+        await this.saveQuestProgress(base);
+        await this.saveGroups(base);
+    }
+
+    private async saveQuestProgress(base: Base): Promise<void> {
+        if (base.questProgress.length === 0) {
+            return;
+        }
+
+        const { questProgress } = schema;
+        await this.db
+            .insert(questProgress)
+            .values(base.questProgress.map((progress) => ({ ...progress, baseId: base.id })))
+            .onConflictDoUpdate({
+                target: [questProgress.baseId, questProgress.questId, questProgress.periodStart],
+                set: {
+                    periodEnd: sql`excluded.period_end`,
+                    points: sql`excluded.points`,
+                    claimedSteps: sql`excluded.claimed_steps`,
+                    stepCredits: sql`excluded.step_credits`,
+                    completedAt: sql`excluded.completed_at`,
+                },
+            });
+    }
+
+    /** Stores the result of each attack this base's settle has landed; set once, never changed. */
+    private async saveLandedAttacks(base: Base) {
+        for (const attack of base.incoming.filter((incoming) => incoming.result)) {
+            await this.db
+                .update(schema.baseAttacks)
+                .set({ result: attack.result })
+                .where(
+                    and(
+                        eq(schema.baseAttacks.marchId, attack.marchId),
+                        isNull(schema.baseAttacks.result)
+                    )
+                );
+        }
+    }
+
+    /**
+     * The host stores each deployment's fights, and a wipe-out as its end unless it was recalled
+     * earlier; the sender stores its returns. Only the host writes the end: a sender that wrote it
+     * first would make the host's own replay of that landing see the troops already gone.
+     */
+    private async saveReinforcements(base: Base): Promise<void> {
+        const { reinforcements } = schema;
+        for (const row of base.reinforcements) {
+            if (row.hostBaseId !== base.id || row.defences.length === 0) {
+                continue;
+            }
+            await this.db
+                .update(reinforcements)
+                .set({ defences: toStoredDefences(row.defences) })
+                .where(and(eq(reinforcements.id, row.id), eq(reinforcements.hostBaseId, base.id)));
+            if (row.recall) {
+                await this.db
+                    .update(reinforcements)
+                    .set({ recalledAt: row.recall.at, returnsAt: row.recall.returnsAt })
+                    .where(
+                        and(
+                            eq(reinforcements.id, row.id),
+                            or(
+                                isNull(reinforcements.recalledAt),
+                                gt(reinforcements.recalledAt, row.recall.at)
+                            )
+                        )
+                    );
+            }
+        }
+        await this.saveReinforcementReturns(base);
+    }
+
+    private async saveReinforcementReturns(base: Base): Promise<void> {
+        const ids = base.reinforcements
+            .filter((row) => row.senderBaseId === base.id && row.returned)
+            .map((row) => row.id);
+        if (ids.length > 0) {
+            const { reinforcements } = schema;
+            await this.db
+                .update(reinforcements)
+                .set({ returned: true })
+                .where(
+                    and(eq(reinforcements.senderBaseId, base.id), inArray(reinforcements.id, ids))
+                );
+        }
+    }
+
+    /** Replaces the base's march rows; the list is short, so a rewrite beats diffing. */
+    private async saveMarches(base: Base) {
+        await this.db.delete(schema.marches).where(eq(schema.marches.baseId, base.id));
+
+        if (base.marches.length > 0) {
+            await this.db
+                .insert(schema.marches)
+                .values(base.marches.map((march) => toMarchRow(base.id, march)));
+        }
+    }
+
+    /** Same as saveMarches: the inbox is capped at KEPT_REPORTS rows, so a rewrite is cheap. */
+    private async saveReports(base: Base) {
+        await this.db.delete(schema.reports).where(eq(schema.reports.baseId, base.id));
+
+        if (base.reports.length > 0) {
+            await this.db
+                .insert(schema.reports)
+                .values(base.reports.map((report) => toReportRow(base.id, report)));
+        }
+    }
+
+    /** Same as saveMarches: a few jobs per base at most. */
+    private async saveJobs(base: Base) {
+        await this.db.delete(schema.queueJobs).where(eq(schema.queueJobs.baseId, base.id));
+
+        const rows = toJobRows(base);
+        if (rows.length > 0) {
+            await this.db.insert(schema.queueJobs).values(rows);
+        }
+    }
+}

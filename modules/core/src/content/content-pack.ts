@@ -19,7 +19,7 @@ import type {
 } from "./content-schemas.js";
 import {
     BuildingDefSchema,
-    ColonySettingsSchema,
+    BaseSettingsSchema,
     DEFAULT_MAP,
     EncounterDefSchema,
     EventTemplateSchema,
@@ -56,7 +56,7 @@ export const ContentPackSchema = z
         roles: z.array(RoleDefSchema).default([]),
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
-        colony: ColonySettingsSchema.prefault({}),
+        base: BaseSettingsSchema.prefault({}),
         profile: ProfileSchema,
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
@@ -73,7 +73,7 @@ export type BuildingDef = z.infer<typeof BuildingDefSchema>;
 export type UnitDef = z.infer<typeof UnitDefSchema>;
 export type ResearchLevel = z.infer<typeof ResearchLevelSchema>;
 export type ResearchDef = z.infer<typeof ResearchDefSchema>;
-/** One source of grants (colony settings, a building or research level, later perks or items). */
+/** One source of grants (base settings, a building or research level, later perks or items). */
 export type GrantSource = z.infer<typeof GrantsSchema>;
 /** Summed grants. An unset size cap stays null. */
 export type Grants = {
@@ -132,8 +132,8 @@ export type ContentPackFiles = {
     classDamage?: unknown;
     /** Optional: a pack without encounters.json passes undefined. */
     encounters?: unknown;
-    /** Optional: a pack without colony.json passes undefined. */
-    colony?: unknown;
+    /** Optional: a pack without base.json passes undefined. */
+    base?: unknown;
     /** Optional: a pack without profile.json uses the engine's profile defaults. */
     profile?: unknown;
     /** Optional: a pack without research.json passes undefined. */

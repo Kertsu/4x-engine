@@ -13,7 +13,7 @@ export class PgRallyRepository implements RallyRepository {
         const { leader, ...details } = rally;
         await this.db.insert(rallies).values({
             ...details,
-            leaderColonyId: leader.colonyId,
+            leaderBaseId: leader.baseId,
             leader: snapshotOf(leader),
             startedAt: leader.startedAt,
             recalledAt: leader.recalledAt,
@@ -23,7 +23,7 @@ export class PgRallyRepository implements RallyRepository {
     async addJoin(rallyId: string, join: RallyDeployment): Promise<void> {
         await this.db.insert(rallyJoins).values({
             rallyId,
-            colonyId: join.colonyId,
+            baseId: join.baseId,
             marchId: join.marchId,
             startedAt: join.startedAt,
             reachesLeaderAt: join.reachesLeaderAt,
@@ -32,14 +32,14 @@ export class PgRallyRepository implements RallyRepository {
         });
     }
 
-    async recall(rallyId: string, colonyId: string, at: Date): Promise<void> {
+    async recall(rallyId: string, baseId: string, at: Date): Promise<void> {
         const [leader] = await this.db
             .update(rallies)
             .set({ recalledAt: at })
             .where(
                 and(
                     eq(rallies.id, rallyId),
-                    eq(rallies.leaderColonyId, colonyId),
+                    eq(rallies.leaderBaseId, baseId),
                     isNull(rallies.recalledAt)
                 )
             )
@@ -51,7 +51,7 @@ export class PgRallyRepository implements RallyRepository {
                 .where(
                     and(
                         eq(rallyJoins.rallyId, rallyId),
-                        eq(rallyJoins.colonyId, colonyId),
+                        eq(rallyJoins.baseId, baseId),
                         isNull(rallyJoins.recalledAt)
                     )
                 );
@@ -106,13 +106,13 @@ export class PgRallyRepository implements RallyRepository {
             joinsByRally.set(rallyId, group);
         }
 
-        return rows.map(({ id, leaderColonyId, leader, startedAt, recalledAt, ...details }) => ({
+        return rows.map(({ id, leaderBaseId, leader, startedAt, recalledAt, ...details }) => ({
             ...details,
             id,
             leader: {
                 ...leader,
                 loadPercent: leader.loadPercent ?? 0,
-                colonyId: leaderColonyId,
+                baseId: leaderBaseId,
                 marchId: id,
                 startedAt,
                 reachesLeaderAt: startedAt,

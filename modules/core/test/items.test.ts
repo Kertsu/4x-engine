@@ -8,7 +8,7 @@ import {
     grantsFor,
     perkGrants,
     replaySpawn,
-    foundColony,
+    foundBase,
     parseContentPack,
     settle,
     startMarch,
@@ -16,7 +16,7 @@ import {
     startResearch,
     startTraining,
     useItem,
-    type Colony,
+    type Base,
     type MarchResult,
 } from "../src/index.js";
 
@@ -29,7 +29,7 @@ const files = {
     encounters: load("encounters.json"),
     research: load("research.json"),
     items: load("items.json"),
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 };
 const pack = parseContentPack(files);
 
@@ -49,8 +49,8 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
 /** Rich, with a storehouse (caps 1000 + 1000), and some items. */
-const ready = (extra: Partial<Colony> = {}): Colony => ({
-    ...foundColony(pack, { id: "c1", accountId: "a1" }, t0),
+const ready = (extra: Partial<Base> = {}): Base => ({
+    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
     resources: { alpha: 1000, beta: 1000 },
     buildings: { "alpha-producer": 1, processor: 0, storehouse: 1 },
     ...extra,
@@ -100,7 +100,7 @@ describe("using items", () => {
         );
         expect(code(() => useItem(pack, c, "crate-alpha", t0, { count: 0 }))).toBe("INVALID_COUNT");
     });
-    it("refuses unknown items and items the colony doesn't have", () => {
+    it("refuses unknown items and items the base doesn't have", () => {
         expect(code(() => useItem(pack, ready(), "nope", t0))).toBe("UNKNOWN_ITEM");
         expect(code(() => useItem(pack, ready(), "crate-alpha", t0))).toBe("INSUFFICIENT_ITEMS");
         const none = ready({ items: { "crate-alpha": 0, "speedup-1m": 1 } });
@@ -264,14 +264,14 @@ const winnerOf = (r: MarchResult | null | undefined) =>
 
 // 4 tiles from spawn-2 (5 × unit-a): 40 s each way.
 const armed = (id: string, items: Record<string, number>) => {
-    const c: Colony = {
+    const c: Base = {
         ...ready({ units: { "unit-a": 3 }, items, position: { x: 14, y: 6 } }),
         id,
         accountId: id,
     };
     return items["war-banner"] ? useItem(pack, c, "war-banner", t0) : c;
 };
-const send = (c: Colony, marchId: string, now = t0) =>
+const send = (c: Base, marchId: string, now = t0) =>
     startMarch(pack, c, { id: marchId, spawnId: "spawn-2" }, { "unit-a": 3 }, now);
 
 describe("perk modifiers in march combat", () => {
@@ -290,11 +290,11 @@ describe("perk modifiers in march combat", () => {
         expect(late.marches[0].modifiers).toEqual([]);
     });
 
-    it("replay the same whichever colony is read first", () => {
+    it("replay the same whichever base is read first", () => {
         const weak = send(armed("c1", {}), "m-weak");
         const strong = send(armed("c2", { "war-banner": 1 }), "m-strong", at(1));
         const arrivals = [arrivalOf(weak.marches[0]), arrivalOf(strong.marches[0])];
-        const results = (order: Array<Colony>) =>
+        const results = (order: Array<Base>) =>
             order.map((c) => {
                 const s = settle(pack, c, at(200), { spawnArrivals: arrivals });
                 return [s.id, winnerOf(s.marches[0].result)];

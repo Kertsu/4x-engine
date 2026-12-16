@@ -1,16 +1,16 @@
-import type { Colony } from "../colony/colony.js";
-import { creditRewards } from "../colony/reward.js";
+import type { Base } from "../base/base.js";
+import { creditRewards } from "../base/reward.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import { addSeconds } from "../shared/time.js";
 import { templateOf, type AlliancePoints, type EventWindow, type TierScope } from "./event.js";
 
-/** A colony's (alliance's or group's) points in one window. */
+/** A base's (alliance's or group's) points in one window. */
 export type Standing = { id: string; points: number };
 
 /**
  * A standing with when it reached its points: the moment of its last scoring fact (for an
- * alliance or group, the latest of its colonies'). Null for points saved before that was kept.
+ * alliance or group, the latest of its bases'). Null for points saved before that was kept.
  */
 export type TimedStanding = Standing & { reachedAt: Date | null };
 
@@ -48,7 +48,7 @@ const UNKNOWN_REACHED_TIME = Number.MAX_SAFE_INTEGER;
 
 /**
  * Ranks standings with points, most points first. Ties go to whoever reached its points first
- * (a standing with no time after those with one), then to the lower id (colony, alliance or
+ * (a standing with no time after those with one), then to the lower id (base, alliance or
  * group id), so every reader ranks the same standings the same way and no two share a rank.
  */
 export function rankStandings(standings: Array<TimedStanding>): Array<RankedStanding> {
@@ -71,28 +71,28 @@ export function rankRewardOf(ranges: Array<RankReward>, rank: number): RankRewar
     return ranges.find((range) => rank >= range.from && rank <= range.to)?.reward ?? null;
 }
 
-/** Where one colony placed in a finalised window: its own standing, and its alliance's. */
+/** Where one base placed in a finalised window: its own standing, and its alliance's. */
 export type Placing = {
     personal: RankedStanding | null;
-    /** The alliance the colony was in at `endsAt`, if that alliance ranked. */
+    /** The alliance the base was in at `endsAt`, if that alliance ranked. */
     alliance: RankedStanding | null;
 };
 
 /**
- * Credits the colony's rank rewards for `window` (resources up to the caps), already settled to
+ * Credits the base's rank rewards for `window` (resources up to the caps), already settled to
  * `at`, and files an `event.rewarded` report, id `event-rank:<windowId>`, dated `at`. Returns the
- * colony unchanged when neither placing earns a reward.
+ * base unchanged when neither placing earns a reward.
  */
 export function rewardRanking(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     window: EventWindow,
     placing: Placing,
     at: Date
-): Colony {
+): Base {
     const template = templateOf(pack, window);
     if (!template) {
-        return colony;
+        return base;
     }
 
     const rewardOf = (scope: TierScope) => {
@@ -103,11 +103,11 @@ export function rewardRanking(
     const alliance = rewardOf("alliance");
     const rewards = [personal, alliance].filter((reward) => reward !== null);
     if (rewards.length === 0) {
-        return colony;
+        return base;
     }
 
-    const credited = creditRewards(pack, colony, rewards);
-    const reports = fileReport(credited.colony.reports, {
+    const credited = creditRewards(pack, base, rewards);
+    const reports = fileReport(credited.base.reports, {
         id: `event-rank:${window.id}`,
         type: "event.rewarded",
         at,
@@ -123,13 +123,13 @@ export function rewardRanking(
         },
     });
 
-    return { ...credited.colony, reports };
+    return { ...credited.base, reports };
 }
 
 /**
  * `others` with the frozen alliance totals of the windows in `results`: once a window is
  * finalised, alliance tiers are claimed and delivered by its frozen ranking (an alliance it left
- * out scored nothing), not by what colonies have saved since.
+ * out scored nothing), not by what bases have saved since.
  */
 export function withFrozenTotals(
     others: Array<AlliancePoints>,

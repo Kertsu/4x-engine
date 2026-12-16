@@ -5,13 +5,13 @@ import { describe, expect, it } from "vitest";
 import {
     carryCapacity,
     chooseRole,
-    colonyEffectPercent,
+    baseEffectPercent,
     DomainError,
-    foundColony,
+    foundBase,
     grantsFor,
     parseContentPack,
     startMarch,
-    type Colony,
+    type Base,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -27,7 +27,7 @@ const files = {
 };
 const pack = parseContentPack(files);
 const t0 = new Date("2026-01-01T00:00:00Z");
-const fresh = (): Colony => foundColony(pack, { id: "c1", accountId: "a1" }, t0);
+const fresh = (): Base => foundBase(pack, { id: "c1", accountId: "a1" }, t0);
 
 const code = (fn: () => unknown) => {
     try {
@@ -53,7 +53,7 @@ describe("roles", () => {
         expect(code(() => chooseRole(pack, c, "nope", t0))).toBe("UNKNOWN_ROLE");
     });
 
-    it("adds the role's grants to the colony's", () => {
+    it("adds the role's grants to the base's", () => {
         const c = fresh();
         expect(grantsFor(pack, c).marches).toBe(1);
         expect(grantsFor(pack, chooseRole(pack, c, "role-a", t0)).marches).toBe(2);
@@ -83,11 +83,11 @@ describe("load", () => {
         // unit-a carries 100, unit-b 20.
         expect(carryCapacity(pack, { "unit-a": 2, "unit-b": 1 })).toBe(220);
         const raider = chooseRole(pack, fresh(), "role-a", t0);
-        expect(colonyEffectPercent(pack, raider, "load")).toBe(150);
-        expect(colonyEffectPercent(pack, fresh(), "load")).toBe(0);
-        expect(
-            carryCapacity(pack, { "unit-a": 2 }, colonyEffectPercent(pack, raider, "load"))
-        ).toBe(500);
+        expect(baseEffectPercent(pack, raider, "load")).toBe(150);
+        expect(baseEffectPercent(pack, fresh(), "load")).toBe(0);
+        expect(carryCapacity(pack, { "unit-a": 2 }, baseEffectPercent(pack, raider, "load"))).toBe(
+            500
+        );
     });
 
     it("defaults load to 0 and rejects unknown role effects", () => {

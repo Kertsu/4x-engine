@@ -1,11 +1,11 @@
 import { allianceAt, type Membership } from "../alliance/alliance.js";
 import type { Army, CombatModifier } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
+import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { addMilliseconds, addSeconds } from "../shared/time.js";
 
 export type RallyDeployment = {
-    colonyId: string;
+    baseId: string;
     marchId: string;
     origin: Tile;
     army: Army;
@@ -18,11 +18,11 @@ export type RallyDeployment = {
 
 export type RallyTarget = { position: Tile } & (
     | { spawnId: string; encounterId: string; level: number }
-    | { colonyId: string }
+    | { baseId: string }
 );
 
 export function rallyTargetCentre(pack: ContentPack, target: RallyTarget): Tile {
-    return "colonyId" in target ? colonyCentre(pack, target.position) : target.position;
+    return "baseId" in target ? baseCentre(pack, target.position) : target.position;
 }
 
 /** The leader's recall is the whole rally's recall; each join can also turn back independently. */
@@ -44,11 +44,11 @@ export type RallyReplays = {
 
 export type RallyStatus = {
     rallyId: string;
-    leaderColonyId: string;
+    leaderBaseId: string;
     phase: "gathering" | "marching";
     launchAt: Date;
     arrivesAt: Date;
-    participantColonyIds: Array<string>;
+    participantBaseIds: Array<string>;
 };
 
 /** The public roster while gathering or marching, with no troop details. */
@@ -66,11 +66,11 @@ export function rallyStatusAt(
     }
     return {
         rallyId: rally.id,
-        leaderColonyId: rally.leader.colonyId,
+        leaderBaseId: rally.leader.baseId,
         phase: at < rally.launchAt ? "gathering" : "marching",
         launchAt: rally.launchAt,
         arrivesAt: rally.arrivesAt,
-        participantColonyIds: participants.map(({ colonyId }) => colonyId),
+        participantBaseIds: participants.map(({ baseId }) => baseId),
     };
 }
 
@@ -90,17 +90,17 @@ export function rallyParticipantsAt(
 ): Array<RallyDeployment> {
     const { leader, launchAt, allianceId } = rally;
     const launched = at >= launchAt;
-    const memberAtLaunch = (colonyId: string) =>
-        allianceAt(memberships, colonyId, launchAt) === allianceId;
+    const memberAtLaunch = (baseId: string) =>
+        allianceAt(memberships, baseId, launchAt) === allianceId;
 
-    if (!outAt(leader, at) || (launched && !memberAtLaunch(leader.colonyId))) {
+    if (!outAt(leader, at) || (launched && !memberAtLaunch(leader.baseId))) {
         return [];
     }
 
     return [
         leader,
         ...rally.joins.filter(
-            (join) => outAt(join, at) && (!launched || memberAtLaunch(join.colonyId))
+            (join) => outAt(join, at) && (!launched || memberAtLaunch(join.baseId))
         ),
     ];
 }

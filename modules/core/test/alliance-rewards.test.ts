@@ -19,7 +19,7 @@ const settings = {
     allianceRanks: [{ id: "seat", reward: rankReward }],
     allianceTitles: [{ id: "seat", seats: 1, reward: titleReward }],
 };
-const pack = parseContentPack({ ...files, colony: settings });
+const pack = parseContentPack({ ...files, base: settings });
 const at = (seconds: number) => new Date(seconds * 1000);
 
 function stint(
@@ -40,9 +40,9 @@ function stint(
 
 describe("alliance reward pack validation", () => {
     it("accepts separate rank and title rewards and defaults the other amounts to empty", () => {
-        expect(pack.colony.allianceRanks[0]?.reward).toEqual({ ...rankReward, items: {} });
-        expect(pack.colony.allianceTitles[0]?.reward).toEqual({ ...titleReward, resources: {} });
-        expect(parseContentPack(files).colony.allianceRewardExpirySeconds).toBeUndefined();
+        expect(pack.base.allianceRanks[0]?.reward).toEqual({ ...rankReward, items: {} });
+        expect(pack.base.allianceTitles[0]?.reward).toEqual({ ...titleReward, resources: {} });
+        expect(parseContentPack(files).base.allianceRewardExpirySeconds).toBeUndefined();
     });
 
     it.each([
@@ -53,7 +53,7 @@ describe("alliance reward pack validation", () => {
         expect(() =>
             parseContentPack({
                 ...files,
-                colony: { ...settings, allianceRewardExpirySeconds: expiry },
+                base: { ...settings, allianceRewardExpirySeconds: expiry },
             })
         ).toThrow(/allianceRewardExpirySeconds/);
     });
@@ -70,7 +70,7 @@ describe("alliance reward pack validation", () => {
         expect(() =>
             parseContentPack({
                 ...files,
-                colony: { ...settings, allianceRanks: [{ id: "seat", reward }] },
+                base: { ...settings, allianceRanks: [{ id: "seat", reward }] },
             })
         ).toThrow(message);
     });
@@ -79,7 +79,7 @@ describe("alliance reward pack validation", () => {
         expect(() =>
             parseContentPack({
                 ...files,
-                colony: {
+                base: {
                     ...settings,
                     allianceTitles: [
                         { id: "seat", seats: 1, reward: { ...titleReward, items: { absent: 1 } } },

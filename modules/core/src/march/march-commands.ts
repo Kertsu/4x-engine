@@ -1,9 +1,9 @@
-import { sameColony, type Allied } from "../alliance/alliance.js";
-import type { SoloColonyAttack } from "../attack/incoming-attack.js";
-import { replaceMarch, type Colony } from "../colony/colony.js";
-import { colonyEffectPercent } from "../colony/effects.js";
-import { grantsAt } from "../colony/grants.js";
-import { colonyModifiers } from "../colony/modifiers.js";
+import { sameBase, type Allied } from "../alliance/alliance.js";
+import type { SoloBaseAttack } from "../attack/incoming-attack.js";
+import { replaceMarch, type Base } from "../base/base.js";
+import { baseEffectPercent } from "../base/effects.js";
+import { grantsAt } from "../base/grants.js";
+import { baseModifiers } from "../base/modifiers.js";
 import { requireValidArmy } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { Army } from "../combat/combat.js";
@@ -11,7 +11,7 @@ import type { ContentPack } from "../content/content-pack.js";
 import { GatherErrors, type NodeArrival } from "../gather/node.js";
 import { endShieldPerks } from "../item/perk.js";
 import { levelOf } from "../map/spawn.js";
-import { colonyCentre, travelSeconds, type Tile } from "../map/tile.js";
+import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { RallyErrors } from "../rally/rally-errors.js";
 import { settle } from "../settle/settle.js";
 import { total } from "../shared/amounts.js";
@@ -31,10 +31,10 @@ import {
 const LEGS_PER_ROUND_TRIP = 2;
 
 /**
- * Sends units from a settled colony to a spawn. Travel each way is the straight-line distance
- * from the colony to the spawn × the map's `secondsPerTile` (see travelSeconds).
+ * Sends units from a settled base to a spawn. Travel each way is the straight-line distance
+ * from the base to the spawn × the map's `secondsPerTile` (see travelSeconds).
  * Marches out at once are limited by the `marches` grant, and units in one march by the
- * `marchSize` grant, if any source sets it. Units leave the colony now; the fight
+ * `marchSize` grant, if any source sets it. Units leave the base now; the fight
  * is resolved on arrival.
  *
  * Throws `UNKNOWN_SPAWN` for a spawn the map doesn't have, `RALLY_REQUIRED` for a
@@ -42,16 +42,16 @@ const LEGS_PER_ROUND_TRIP = 2;
  */
 export function startMarch(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     march: { id: string; spawnId: string },
     army: Army,
     now: Date
-): Colony {
+): Base {
     const { spawn, destination } = spawnDestination(pack, march);
     if (levelOf(pack, spawn)?.rallyOnly) {
         throw RallyErrors.RALLY_REQUIRED();
     }
-    return launch(pack, colony, destination, army, now);
+    return launch(pack, base, destination, army, now);
 }
 
 /** Finds the spawn and describes the march to it. Throws `UNKNOWN_SPAWN` if absent. */
@@ -66,7 +66,7 @@ export function spawnDestination(pack: ContentPack, march: { id: string; spawnId
         spawnId: march.spawnId,
         encounterId: spawn.encounterId,
         level: spawn.level,
-        targetColonyId: null,
+        targetBaseId: null,
         nodeId: null,
         gather: null,
         target: { x: spawn.x, y: spawn.y },
@@ -76,44 +76,44 @@ export function spawnDestination(pack: ContentPack, march: { id: string; spawnId
 }
 
 /**
- * Sends units from a settled colony to attack another colony, settled to `now`, like startMarch.
+ * Sends units from a settled base to attack another base, settled to `now`, like startMarch.
  * Travel is measured centre to centre. The caller records `attackOf` on the target. Attacking ends
  * the sender's own shield perks.
  *
- * Throws `UNKNOWN_COLONY` for the colony itself, `ALLIED_TARGET` when the caller says the two are
+ * Throws `UNKNOWN_BASE` for the base itself, `ALLIED_TARGET` when the caller says the two are
  * allied now, `TARGET_SHIELDED` while the target has a shield, and what launch throws.
  */
 export function startAttack(
     pack: ContentPack,
-    colony: Colony,
-    march: { id: string; target: Colony; allied?: boolean },
+    base: Base,
+    march: { id: string; target: Base; allied?: boolean },
     army: Army,
     now: Date
-): Colony {
-    const destination = attackDestination(pack, colony, march, now);
+): Base {
+    const destination = attackDestination(pack, base, march, now);
 
     return launch(
         pack,
-        endShieldPerks(pack, colony),
+        endShieldPerks(pack, base),
         destination,
         army,
         now,
-        colonyCentre(pack, destination.target)
+        baseCentre(pack, destination.target)
     );
 }
 
-/** Describes a colony attack. Throws `UNKNOWN_COLONY`, `ALLIED_TARGET` or `TARGET_SHIELDED`. */
+/** Describes a base attack. Throws `UNKNOWN_BASE`, `ALLIED_TARGET` or `TARGET_SHIELDED`. */
 export function attackDestination(
     pack: ContentPack,
-    colony: Colony,
-    march: { id: string; target: Colony; allied?: boolean },
+    base: Base,
+    march: { id: string; target: Base; allied?: boolean },
     now: Date
 ) {
     const { target } = march;
 
-    requireOtherColony(colony.id, target.id);
+    requireOtherBase(base.id, target.id);
     if (march.allied) {
-        throw MarchErrors.ALLIED_TARGET("a colony can't attack an ally");
+        throw MarchErrors.ALLIED_TARGET("a base can't attack an ally");
     }
     if (grantsAt(pack, target, now).shield > 0) {
         throw MarchErrors.TARGET_SHIELDED();
@@ -124,37 +124,37 @@ export function attackDestination(
         spawnId: null,
         encounterId: null,
         level: null,
-        targetColonyId: target.id,
+        targetBaseId: target.id,
         nodeId: null,
         gather: null,
         target: target.position,
     } satisfies MarchDestination;
 }
 
-/** Throws `UNKNOWN_COLONY` when the attacker is also the target. */
-export function requireOtherColony(attackerId: string, targetId: string): void {
+/** Throws `UNKNOWN_BASE` when the attacker is also the target. */
+export function requireOtherBase(attackerId: string, targetId: string): void {
     if (attackerId === targetId) {
-        throw MarchErrors.UNKNOWN_COLONY("a colony can't attack itself");
+        throw MarchErrors.UNKNOWN_BASE("a base can't attack itself");
     }
 }
 
 export { endShieldPerks as endAttackShield };
 
 /** What the defender records when `march` (just sent by `attacker`) is on its way. */
-export function attackOf(pack: ContentPack, attacker: Colony, march: March): SoloColonyAttack {
+export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloBaseAttack {
     return {
         marchId: march.id,
-        attackerColonyId: attacker.id,
+        attackerBaseId: attacker.id,
         arrivesAt: march.arrivesAt,
         army: march.army,
         modifiers: march.modifiers,
-        loadPercent: colonyEffectPercent(pack, attacker, "load"),
+        loadPercent: baseEffectPercent(pack, attacker, "load"),
         result: null,
     };
 }
 
 /**
- * Sends units from a settled colony to gather at a resource node, like startMarch. The march
+ * Sends units from a settled base to gather at a resource node, like startMarch. The march
  * carries the role's `load` and `gatherSpeed` percents with it. The caller records
  * `nodeArrivalOf` for it.
  *
@@ -162,11 +162,11 @@ export function attackOf(pack: ContentPack, attacker: Colony, march: March): Sol
  */
 export function startGather(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     march: { id: string; nodeId: string },
     army: Army,
     now: Date
-): Colony {
+): Base {
     const node = pack.map.nodes.find((candidate) => candidate.id === march.nodeId);
     if (!node) {
         throw GatherErrors.UNKNOWN_NODE(`unknown node "${march.nodeId}"`);
@@ -177,22 +177,22 @@ export function startGather(
         spawnId: null,
         encounterId: null,
         level: null,
-        targetColonyId: null,
+        targetBaseId: null,
         nodeId: node.id,
         gather: {
-            loadPercent: colonyEffectPercent(pack, colony, "load"),
-            speedPercent: colonyEffectPercent(pack, colony, "gatherSpeed"),
+            loadPercent: baseEffectPercent(pack, base, "load"),
+            speedPercent: baseEffectPercent(pack, base, "gatherSpeed"),
             recalledAt: null,
         },
         target: { x: node.x, y: node.y },
     };
 
-    return launch(pack, colony, destination, army, now);
+    return launch(pack, base, destination, army, now);
 }
 
 /**
- * Settles the colony, takes `army` out of it and adds the march, dropping the oldest returned
- * march past KEPT_RETURNED_MARCHES. Travel is measured to `aim`: a colony's centre, or the target
+ * Settles the base, takes `army` out of it and adds the march, dropping the oldest returned
+ * march past KEPT_RETURNED_MARCHES. Travel is measured to `aim`: a base's centre, or the target
  * tile.
  *
  * Throws `INVALID_COUNT` for an empty army, what requireValidArmy throws,
@@ -200,14 +200,14 @@ export function startGather(
  */
 function launch(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     destination: MarchDestination,
     army: Army,
     now: Date,
     aim: Tile = destination.target
-): Colony {
-    const settled = settle(pack, colony, now);
-    const legMs = travelSeconds(pack, colonyCentre(pack, settled.position), aim) * MS_PER_SECOND;
+): Base {
+    const settled = settle(pack, base, now);
+    const legMs = travelSeconds(pack, baseCentre(pack, settled.position), aim) * MS_PER_SECOND;
     return dispatchMarch(pack, settled, destination, army, {
         startedAt: now,
         arrivesAt: addMilliseconds(now, legMs),
@@ -216,29 +216,29 @@ function launch(
 }
 
 /**
- * Reserves the troops and slot on an already settled colony and snapshots its modifiers.
+ * Reserves the troops and slot on an already settled base and snapshots its modifiers.
  * Throws `INVALID_COUNT`, `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED`,
  * `INSUFFICIENT_UNITS`, or what requireValidArmy throws.
  */
 export function dispatchMarch(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     destination: MarchDestination,
     army: Army,
     times: Pick<March, "startedAt" | "arrivesAt" | "returnsAt">
-): Colony {
-    const units = reserveMarchUnits(pack, colony, army, times.startedAt);
+): Base {
+    const units = reserveMarchUnits(pack, base, army, times.startedAt);
 
     const march: March = {
         ...destination,
         ...times,
         army: { ...army },
-        modifiers: colonyModifiers(pack, colony, times.startedAt),
+        modifiers: baseModifiers(pack, base, times.startedAt),
         result: null,
         returned: false,
     };
 
-    return { ...colony, units, marches: [...keptMarches(colony.marches), march] };
+    return { ...base, units, marches: [...keptMarches(base.marches), march] };
 }
 
 /**
@@ -246,7 +246,7 @@ export function dispatchMarch(
  * when every march slot is out, `MARCH_SIZE_EXCEEDED` past the `marchSize` grant, and
  * `INSUFFICIENT_UNITS` when the army isn't at home.
  */
-export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army, now: Date): Army {
+export function reserveMarchUnits(pack: ContentPack, base: Base, army: Army, now: Date): Army {
     const counts = Object.values(army);
     if (counts.length === 0) {
         throw CombatErrors.INVALID_COUNT("a march needs at least one unit");
@@ -254,8 +254,8 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
 
     requireValidArmy(pack, army);
 
-    const grants = grantsAt(pack, colony, now);
-    if (marchSlotsUsed(colony) >= grants.marches) {
+    const grants = grantsAt(pack, base, now);
+    if (marchSlotsUsed(base) >= grants.marches) {
         throw MarchErrors.MARCH_LIMIT_REACHED(`at most ${grants.marches} marches at once`);
     }
 
@@ -264,7 +264,7 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
         throw MarchErrors.MARCH_SIZE_EXCEEDED(`at most ${grants.marchSize} units in one march`);
     }
 
-    const units = { ...colony.units };
+    const units = { ...base.units };
     for (const [unitId, count] of Object.entries(army)) {
         if ((units[unitId] ?? 0) < count) {
             throw MarchErrors.INSUFFICIENT_UNITS(`not enough ${unitId}`);
@@ -275,7 +275,7 @@ export function reserveMarchUnits(pack: ContentPack, colony: Colony, army: Army,
     return units;
 }
 
-/** The colony's marches without the returned ones that a new march pushes past the limit. */
+/** The base's marches without the returned ones that a new march pushes past the limit. */
 function keptMarches(marches: Array<March>): Array<March> {
     const returned = marches.filter((march) => march.returned);
     const droppedCount = Math.max(0, returned.length - KEPT_RETURNED_MARCHES + 1);
@@ -285,7 +285,7 @@ function keptMarches(marches: Array<March>): Array<March> {
 }
 
 /**
- * Brings a march home early, on a settled colony.
+ * Brings a march home early, on a settled base.
  *
  * - `walk`: an outbound march turns around now and takes as long to come back as it has
  *   travelled, so `returnsAt = now + (now - startedAt)`. It never arrives: its result is
@@ -303,14 +303,14 @@ function keptMarches(marches: Array<March>): Array<March> {
  */
 export function recallMarch(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     marchId: string,
     now: Date,
     mode: RecallMode,
     nodeArrivals: Array<NodeArrival> = [],
-    allied: Allied = sameColony
-): Colony {
-    const settled = settle(pack, colony, now);
+    allied: Allied = sameBase
+): Base {
+    const settled = settle(pack, base, now);
     const march = settled.marches.find((candidate) => candidate.id === marchId);
     if (!march) {
         throw CommonErrors.NOT_FOUND("march not found");

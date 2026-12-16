@@ -1,4 +1,4 @@
-import type { Colony } from "@4x-engine/core";
+import type { Base } from "@4x-engine/core";
 
 export type ReportView = {
     id: string;
@@ -8,12 +8,12 @@ export type ReportView = {
     read: boolean;
 };
 
-/** A colony's inbox as a client sees it, newest first. */
+/** A base's inbox as a client sees it, newest first. */
 export type ReportsView = { reports: Array<ReportView> };
 
-export function toReportsView(colony: Colony): ReportsView {
+export function toReportsView(base: Base): ReportsView {
     return {
-        reports: colony.reports
+        reports: base.reports
             .toReversed()
             .map((report) => ({ ...report, at: report.at.toISOString() })),
     };

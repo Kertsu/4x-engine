@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     admitWoundedByOwner,
     attackOf,
-    foundColony,
+    foundBase,
     hospitalFor,
     nodeArrivalOf,
     parseContentPack,
@@ -20,7 +20,7 @@ import {
     startMarch,
     useItem,
     type Army,
-    type Colony,
+    type Base,
     type MarchResult,
 } from "../src/index.js";
 
@@ -41,7 +41,7 @@ const packWith = (capacity: number, woundedPercent: number) =>
         units: load("units.json"),
         encounters: load("encounters.json"),
         items: load("items.json"),
-        map: { ...load("map.json"), colonySize: 1 },
+        map: { ...load("map.json"), baseSize: 1 },
     });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
@@ -52,8 +52,8 @@ const fought = (r: MarchResult | null | undefined) => {
     }
     return r;
 };
-const colony = (pack: ReturnType<typeof packWith>, id: string, y: number, units: Army): Colony => ({
-    ...foundColony(pack, { id, accountId: id }, t0),
+const base = (pack: ReturnType<typeof packWith>, id: string, y: number, units: Army): Base => ({
+    ...foundBase(pack, { id, accountId: id }, t0),
     position: { x: 10, y },
     units,
 });
@@ -79,12 +79,12 @@ describe("hospitals", () => {
 
     it("admits each owner's rally losses when they reach their own hospital", () => {
         const pack = packWith(4, 50);
-        const leader = colony(pack, "leader", 4, {});
-        const joiner = { ...colony(pack, "joiner", 5, {}), wounded: { "unit-a": 2 } };
+        const leader = base(pack, "leader", 4, {});
+        const joiner = { ...base(pack, "joiner", 5, {}), wounded: { "unit-a": 2 } };
         const { attackerLossesByOwner } = resolveCombat(
             pack,
             {
-                leaderColonyId: leader.id,
+                leaderBaseId: leader.id,
                 participants: {
                     [leader.id]: { army: { "unit-a": 3 } },
                     [joiner.id]: { army: { "unit-a": 6 } },
@@ -95,11 +95,11 @@ describe("hospitals", () => {
 
         const leaderReturn = admitWoundedByOwner(pack, [leader], attackerLossesByOwner);
         expect(leaderReturn).toEqual({
-            leader: { colony: { ...leader, wounded: { "unit-a": 1 } }, admitted: { "unit-a": 1 } },
+            leader: { base: { ...leader, wounded: { "unit-a": 1 } }, admitted: { "unit-a": 1 } },
         });
         const joinerReturn = admitWoundedByOwner(pack, [joiner], attackerLossesByOwner);
         expect(joinerReturn).toEqual({
-            joiner: { colony: { ...joiner, wounded: { "unit-a": 4 } }, admitted: { "unit-a": 2 } },
+            joiner: { base: { ...joiner, wounded: { "unit-a": 4 } }, admitted: { "unit-a": 2 } },
         });
         expect(joiner.wounded).toEqual({ "unit-a": 2 });
     });
@@ -113,7 +113,7 @@ describe("hospitals", () => {
         const roomy = packWith(100, 100);
         const sent = startMarch(
             roomy,
-            colony(roomy, "c1", 4, army),
+            base(roomy, "c1", 4, army),
             { id: "m1", spawnId: "spawn-2" },
             army,
             t0
@@ -126,7 +126,7 @@ describe("hospitals", () => {
         const small = packWith(2, 100);
         const c = startMarch(
             small,
-            colony(small, "c1", 4, army),
+            base(small, "c1", 4, army),
             { id: "m1", spawnId: "spawn-2" },
             army,
             t0
@@ -136,7 +136,7 @@ describe("hospitals", () => {
         const half = packWith(100, 50);
         const h = startMarch(
             half,
-            colony(half, "c1", 4, army),
+            base(half, "c1", 4, army),
             { id: "m1", spawnId: "spawn-2" },
             army,
             t0
@@ -146,12 +146,12 @@ describe("hospitals", () => {
 
     it("wounds the garrison's losses when an attack lands", async () => {
         const pack = packWith(100, 50);
-        const world = new Map<string, Colony>();
-        world.set("a", colony(pack, "a", 0, { "unit-a": 6 }));
-        const b = colony(pack, "b", 6, { "unit-a": 4 });
+        const world = new Map<string, Base>();
+        world.set("a", base(pack, "a", 0, { "unit-a": 6 }));
+        const b = base(pack, "b", 6, { "unit-a": 4 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 4 }, defends: true }, t0));
         const src = {
-            colony: async (id: string) => world.get(id) ?? null,
+            base: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
             transferArrivals: async () => [],
             scouts: { arrivals: async () => [], result: async () => null },
@@ -181,7 +181,7 @@ describe("hospitals", () => {
     it("wounds a beaten gatherer from the node's replayed rows", () => {
         const pack = packWith(100, 100);
         const at6 = (id: string, units: Army) => ({
-            ...colony(pack, id, 4, units),
+            ...base(pack, id, 4, units),
             position: { x: 6, y: 4 },
         });
         const a = startGather(
@@ -216,7 +216,7 @@ describe("hospitals", () => {
         const army = { "unit-a": 6 };
         const sent = startMarch(
             pack,
-            colony(pack, "c1", 4, army),
+            base(pack, "c1", 4, army),
             { id: "m1", spawnId: "spawn-2" },
             army,
             t0
@@ -227,7 +227,7 @@ describe("hospitals", () => {
 
 describe("healing", () => {
     const pack = packWith(10, 100);
-    const hurt = (wounded: Army): Colony => ({ ...colony(pack, "c1", 4, {}), wounded });
+    const hurt = (wounded: Army): Base => ({ ...base(pack, "c1", 4, {}), wounded });
 
     it("costs half of trainCost and trainSeconds by default, and returns the units lazily", () => {
         const def = pack.units.find((u) => u.id === "unit-a")!;
@@ -251,7 +251,7 @@ describe("healing", () => {
         const small = packWith(3, 100);
         const army = { "unit-a": 6 };
         const job = { unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
-        const c = { ...colony(small, "c1", 4, army), healQueue: [job] };
+        const c = { ...base(small, "c1", 4, army), healQueue: [job] };
         const sent = startMarch(small, c, { id: "m1", spawnId: "spawn-2" }, army, t0);
         // The march's losses find the hospital full of healing units, so they all die.
         expect(settle(small, sent, at(1000)).wounded).toEqual({});
@@ -271,10 +271,10 @@ describe("healing", () => {
             resources: load("resources.json"),
             buildings: load("buildings.json"),
             units: load("units.json"),
-            colony: { heal: { costPercent: 0, timePercent: 0 } },
+            base: { heal: { costPercent: 0, timePercent: 0 } },
         });
         const c = {
-            ...foundColony(free, { id: "c1", accountId: "a1" }, t0),
+            ...foundBase(free, { id: "c1", accountId: "a1" }, t0),
             wounded: { "unit-a": 4 },
         };
         const healed = settle(free, startHeal(free, c, "unit-a", 4, t0), t0);

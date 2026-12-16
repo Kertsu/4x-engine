@@ -6,12 +6,12 @@ import {
     claimQuestStep,
     emptyProgress,
     eventStatus,
-    foundColony,
+    foundBase,
     parseContentPack,
     questStatuses,
     recordFact,
     settle,
-    type Colony,
+    type Base,
     type ContentPack,
 } from "../src/index.js";
 
@@ -29,9 +29,9 @@ const reward = { items: { "crate-alpha": 1 } };
 const at = (time: string) => new Date(`2026-01-${time}Z`);
 const start = at("01T00:00:00");
 const found = (pack: ContentPack, now = start) =>
-    foundColony(pack, { id: "colony", accountId: "account" }, now);
-const status = (pack: ContentPack, colony: Colony, questId: string, now: Date) =>
-    questStatuses(pack, colony, now).find((quest) => quest.questId === questId)!;
+    foundBase(pack, { id: "base", accountId: "account" }, now);
+const status = (pack: ContentPack, base: Base, questId: string, now: Date) =>
+    questStatuses(pack, base, now).find((quest) => quest.questId === questId)!;
 
 it("scores the same filtered training facts as events and pays each reached step once", () => {
     const count = {
@@ -50,31 +50,31 @@ it("scores the same filtered training facts as events and pays each reached step
         },
     ]);
     const endsAt = at("01T00:02:00");
-    const colony = {
+    const base = {
         ...found(pack),
         trainingQueue: [
             { unitId: "unit-b", count: 10, startedAt: start, endsAt },
             { unitId: "unit-a", count: 3, startedAt: start, endsAt },
         ],
     };
-    expect(() => claimQuestStep(pack, colony, "train", 0, start)).toThrow(
+    expect(() => claimQuestStep(pack, base, "train", 0, start)).toThrow(
         expect.objectContaining({ code: "STEP_NOT_REACHED" })
     );
-    const settled = settle(pack, colony, endsAt);
+    const settled = settle(pack, base, endsAt);
     expect(status(pack, settled, "train", endsAt).steps).toMatchObject([
         { points: 1, reached: true, claimed: false },
         { points: 1, reached: false, claimed: false },
     ]);
     const claimed = claimQuestStep(pack, settled, "train", 0, endsAt);
     expect(claimed.items).toEqual({ "crate-alpha": 1 });
-    expect(claimed.colony.items).toEqual(claimed.items);
-    expect(claimed.colony.questProgress[0].stepCredits[0]).toEqual({
+    expect(claimed.base.items).toEqual(claimed.items);
+    expect(claimed.base.questProgress[0].stepCredits[0]).toEqual({
         target: 1,
         resources: {},
         debtPaid: {},
         items: { "crate-alpha": 1 },
     });
-    expect(() => claimQuestStep(pack, claimed.colony, "train", 0, endsAt)).toThrow(
+    expect(() => claimQuestStep(pack, claimed.base, "train", 0, endsAt)).toThrow(
         expect.objectContaining({ code: "ALREADY_CLAIMED" })
     );
 });
@@ -126,8 +126,8 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
         },
         endsAt
     );
-    const won = (colony: Colony, occurredAt: Date) =>
-        recordFact(pack, colony, {
+    const won = (base: Base, occurredAt: Date) =>
+        recordFact(pack, base, {
             kind: "attack.won",
             occurredAt,
             allianceId: null,
@@ -138,14 +138,14 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
     expect(() => claimQuestStep(pack, ready, "follow", 1, endsAt)).toThrow(
         expect.objectContaining({ code: "QUEST_LOCKED" })
     );
-    const partial = claimQuestStep(pack, won(ready, endsAt), "start", 1, endsAt).colony;
+    const partial = claimQuestStep(pack, won(ready, endsAt), "start", 1, endsAt).base;
     expect(status(pack, partial, "follow", endsAt).locked).toBe(true);
     expect(status(pack, partial, "chest", endsAt).steps[0]).toMatchObject({
         points: 3,
         reached: false,
     });
 
-    const unlocked = claimQuestStep(pack, settle(pack, partial, later), "start", 0, later).colony;
+    const unlocked = claimQuestStep(pack, settle(pack, partial, later), "start", 0, later).base;
     const lateFact = won(unlocked, endsAt);
     expect(status(pack, lateFact, "follow", later)).toMatchObject({
         locked: false,
@@ -188,7 +188,7 @@ it("delivers only the unclaimed steps scored before a daily reset", () => {
     const first = at("01T23:59:50");
     const boundary = at("02T00:00:00");
     const now = at("02T00:01:00");
-    const colony = {
+    const base = {
         ...found(pack),
         trainingQueue: [first, at("01T23:59:59"), boundary].map((endsAt) => ({
             unitId: "unit-a",
@@ -198,7 +198,7 @@ it("delivers only the unclaimed steps scored before a daily reset", () => {
         })),
     };
 
-    const claimed = claimQuestStep(pack, settle(pack, colony, first), "train", 0, first).colony;
+    const claimed = claimQuestStep(pack, settle(pack, base, first), "train", 0, first).base;
     const settled = settle(pack, claimed, now);
     expect(settled.items).toEqual({ "crate-alpha": 2 });
     expect(settled.reports).toMatchObject([
@@ -265,8 +265,8 @@ it("scores a manual quest claim in a timed event through the same fact", () => {
         endsAt: at("01T00:05:00"),
         createdAt: start,
     };
-    const colony = { ...found(pack), events: [emptyProgress(window)] };
-    const claimed = claimQuestStep(pack, colony, "production", 0, start).colony;
+    const base = { ...found(pack), events: [emptyProgress(window)] };
+    const claimed = claimQuestStep(pack, base, "production", 0, start).base;
 
     expect(eventStatus(pack, claimed, window, start).points).toBe(12);
 });
@@ -284,21 +284,21 @@ it("uses the configured weekly boundary and live levels just before it", () => {
     const first = at("04T01:00:00");
     const second = at("11T01:00:00");
     const third = at("18T01:00:00");
-    const colony = {
+    const base = {
         ...found(pack, foundedAt),
         buildQueue: [
             { buildingId: "storehouse", targetLevel: 1, startedAt: foundedAt, endsAt: first },
         ],
     };
 
-    const settled = settle(pack, colony, first);
+    const settled = settle(pack, base, first);
     expect(settled.reports).toEqual([]);
     expect(status(pack, settled, "weekly", first)).toMatchObject({
         periodStart: first,
         resetsAt: second,
         steps: [{ reached: true }],
     });
-    const claimed = claimQuestStep(pack, settled, "permanent", 0, first).colony;
+    const claimed = claimQuestStep(pack, settled, "permanent", 0, first).base;
     const caughtUp = settle(pack, claimed, third);
     expect(caughtUp.items).toEqual({ "crate-alpha": 3 });
     expect(caughtUp.reports.map((report) => report.at)).toEqual([second, third]);
@@ -326,7 +326,7 @@ it("keeps a weekly quest unlocked across resets after its permanent predecessor 
     ]);
     const buildEnd = at("01T01:00:00");
     const trainEnds = [at("01T00:30:00"), at("01T02:00:00")];
-    const colony = {
+    const base = {
         ...found(pack),
         buildQueue: [
             { buildingId: "storehouse", targetLevel: 1, startedAt: start, endsAt: buildEnd },
@@ -338,7 +338,7 @@ it("keeps a weekly quest unlocked across resets after its permanent predecessor 
             endsAt,
         })),
     };
-    const unlocked = claimQuestStep(pack, colony, "permanent", 0, start).colony;
+    const unlocked = claimQuestStep(pack, base, "permanent", 0, start).base;
     const beforeReset = at("04T23:59:59");
     const nextWeek = at("05T00:00:00");
     const settled = settle(pack, unlocked, beforeReset);

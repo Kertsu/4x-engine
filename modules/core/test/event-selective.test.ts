@@ -32,7 +32,7 @@ const pack = parseContentPack({
         theme("building", "building.upgraded", 7200),
         theme("training", "unit.trained"),
     ],
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 });
 
 const HOUR = 3600;

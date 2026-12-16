@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 import {
     DomainError,
     formationsAt,
-    foundColony,
+    foundBase,
     garrison,
     parseContentPack,
     setFormation,
     startMarch,
-    type Colony,
+    type Base,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -23,11 +23,11 @@ const pack = parseContentPack({
     items: load("items.json"),
     map: load("map.json"),
     // Two march slots, so two formations.
-    colony: { grants: { marches: 2 } },
+    base: { grants: { marches: 2 } },
 });
 const t0 = new Date("2026-01-01T00:00:00Z");
-const withUnits = (units: Record<string, number>): Colony => ({
-    ...foundColony(pack, { id: "c1", accountId: "a1" }, t0),
+const withUnits = (units: Record<string, number>): Base => ({
+    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
     units,
 });
 
@@ -77,7 +77,7 @@ describe("garrison", () => {
         expect(code(set(-1, {}))).toBe("UNKNOWN_FORMATION");
         expect(code(set(0, { nope: 1 }))).toBe("UNKNOWN_UNIT");
         expect(code(set(0, { "unit-a": 0 }))).toBe("INVALID_COUNT");
-        // A line-up may name more units than the colony has.
+        // A line-up may name more units than the base has.
         expect(set(0, { "unit-a": 99 })().formations[0].army).toEqual({ "unit-a": 99 });
     });
 });

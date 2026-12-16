@@ -7,42 +7,42 @@ import {
     rallyStatusAt,
     recallRally,
     requireRallyStart,
-    startColonyRally,
+    startBaseRally,
     startSpawnRally,
     type Army,
     type Clock,
-    type Colony,
+    type Base,
     type ContentPack,
     type Rally,
     type Repositories,
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { requireOwnedColony, settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
-import type { ColonyView } from "../colony/colony-view.js";
-import { getColonyAttackTarget } from "../march/colony-attack-target.js";
-import { rallyReplayColonyIds } from "./rally-locks.js";
+import type { BaseCommandRunner } from "../base/base-commands.js";
+import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
+import type { BaseView } from "../base/base-view.js";
+import { getBaseAttackTarget } from "../march/base-attack-target.js";
+import { rallyReplayBaseIds } from "./rally-locks.js";
 import { toRallyView, type RallyView } from "./rally-view.js";
 
 /**
- * Rally writes lock the alliance and the colonies that replay its roster or landing.
+ * Rally writes lock the alliance and the bases that replay its roster or landing.
  * Two joiners cannot both reserve the last space.
- * Every operation throws `NOT_FOUND` for an unowned colony or unknown rally.
+ * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
  */
 export class RallyService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly commands: ColonyCommandRunner
+        private readonly commands: BaseCommandRunner
     ) {}
 
-    list(accountId: string, colonyId: string): Promise<{ rallies: Array<RallyView> }> {
+    list(accountId: string, baseId: string): Promise<{ rallies: Array<RallyView> }> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const now = this.clock.now();
-            const allianceId = await repositories.alliances.allianceOf(colonyId);
+            const allianceId = await repositories.alliances.allianceOf(baseId);
             const rallies = allianceId ? await repositories.rallies.outbound(allianceId, now) : [];
             const memberships = await rallyMemberships(settleSourcesOf(repositories), rallies);
 
@@ -55,77 +55,70 @@ export class RallyService {
         });
     }
 
-    /** Starts a rally and records its landing. Throws what the spawn or colony rally start throws. */
+    /** Starts a rally and records its landing. Throws what the spawn or base rally start throws. */
     start(
         accountId: string,
-        colonyId: string,
-        target: ({ spawnId: string } | { colonyId: string }) & { waitSeconds: number },
+        baseId: string,
+        target: ({ spawnId: string } | { baseId: string }) & { waitSeconds: number },
         army: Army
-    ): Promise<ColonyView> {
+    ): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
-            colonyId,
-            (colony, now, repositories, allianceId) =>
-                this.dispatch(repositories, colony, allianceId, target, army, now),
-            { lockAlso: "colonyId" in target ? [target.colonyId] : [] }
+            baseId,
+            (base, now, repositories, allianceId) =>
+                this.dispatch(repositories, base, allianceId, target, army, now),
+            { lockAlso: "baseId" in target ? [target.baseId] : [] }
         );
     }
 
     private async dispatch(
         repositories: Repositories,
-        colony: Colony,
+        base: Base,
         allianceId: string | null,
-        target: ({ spawnId: string } | { colonyId: string }) & { waitSeconds: number },
+        target: ({ spawnId: string } | { baseId: string }) & { waitSeconds: number },
         army: Army,
         now: Date
-    ): Promise<Colony> {
+    ): Promise<Base> {
         const id = randomUUID();
-        if ("colonyId" in target) {
+        if ("baseId" in target) {
             requireRallyStart(this.pack, allianceId, target.waitSeconds);
-            const defender = await getColonyAttackTarget(
+            const defender = await getBaseAttackTarget(
                 this.pack,
                 repositories,
-                target.colonyId,
+                target.baseId,
                 allianceId,
                 now
             );
-            const started = startColonyRally(
+            const started = startBaseRally(
                 this.pack,
-                colony,
+                base,
                 { id, waitSeconds: target.waitSeconds, ...defender },
                 army,
                 allianceId,
                 now
             );
             await repositories.rallies.insert(started.rally);
-            await repositories.attacks.add(target.colonyId, started.attack);
-            return started.colony;
+            await repositories.attacks.add(target.baseId, started.attack);
+            return started.base;
         }
 
-        const started = startSpawnRally(
-            this.pack,
-            colony,
-            { ...target, id },
-            army,
-            allianceId,
-            now
-        );
+        const started = startSpawnRally(this.pack, base, { ...target, id }, army, allianceId, now);
         await repositories.rallies.insert(started.rally);
         await repositories.spawns.addArrival(started.arrival);
-        return started.colony;
+        return started.base;
     }
 
     /** Reserves a joiner's troops. Throws what `joinRally` throws. */
-    join(accountId: string, colonyId: string, rallyId: string, army: Army): Promise<ColonyView> {
+    join(accountId: string, baseId: string, rallyId: string, army: Army): Promise<BaseView> {
         return this.changeRally(
             accountId,
-            colonyId,
+            baseId,
             rallyId,
-            async (colony, rally, now, repositories) => {
-                const allianceId = await repositories.alliances.allianceOf(colonyId);
+            async (base, rally, now, repositories) => {
+                const allianceId = await repositories.alliances.allianceOf(baseId);
                 const joined = joinRally(
                     this.pack,
-                    colony,
+                    base,
                     rally,
                     randomUUID(),
                     army,
@@ -134,23 +127,23 @@ export class RallyService {
                 );
 
                 await repositories.rallies.addJoin(rally.id, joined.join);
-                return joined.colony;
+                return joined.base;
             }
         );
     }
 
     /** Turns back the caller's join or their whole rally. Throws what `recallRally` throws. */
-    recall(accountId: string, colonyId: string, rallyId: string): Promise<ColonyView> {
+    recall(accountId: string, baseId: string, rallyId: string): Promise<BaseView> {
         return this.changeRally(
             accountId,
-            colonyId,
+            baseId,
             rallyId,
-            async (colony, rally, now, repositories) => {
+            async (base, rally, now, repositories) => {
                 const memberships = await rallyMemberships(settleSourcesOf(repositories), [rally]);
-                recallRally(rally, colonyId, memberships, now);
+                recallRally(rally, baseId, memberships, now);
 
-                await repositories.rallies.recall(rally.id, colonyId, now);
-                return settleColony(this.pack, repositories, colony, now);
+                await repositories.rallies.recall(rally.id, baseId, now);
+                return settleBase(this.pack, repositories, base, now);
             }
         );
     }
@@ -158,27 +151,22 @@ export class RallyService {
     /** The alliance lock freezes joins. A disbanded alliance cannot gain joins, but can recall. */
     private changeRally(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         rallyId: string,
-        change: (
-            colony: Colony,
-            rally: Rally,
-            now: Date,
-            repositories: Repositories
-        ) => Promise<Colony>
-    ): Promise<ColonyView> {
+        change: (base: Base, rally: Rally, now: Date, repositories: Repositories) => Promise<Base>
+    ): Promise<BaseView> {
         return this.unitOfWork.run(async (repositories) => {
-            const { colonies, alliances } = repositories;
-            requireOwnedColony(await colonies.findIdentity(colonyId), accountId);
+            const { bases, alliances } = repositories;
+            requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const { allianceId } = await getRally(repositories, rallyId);
             await alliances.lockById(allianceId);
 
             const planned = await getRally(repositories, rallyId);
-            await colonies.lockByIds([colonyId, ...rallyReplayColonyIds(planned)]);
+            await bases.lockByIds([baseId, ...rallyReplayBaseIds(planned)]);
             const rally = await getRally(repositories, rallyId);
 
-            return this.commands.runLocked(repositories, accountId, colonyId, (colony, now) =>
-                change(colony, rally, now, repositories)
+            return this.commands.runLocked(repositories, accountId, baseId, (base, now) =>
+                change(base, rally, now, repositories)
             );
         });
     }

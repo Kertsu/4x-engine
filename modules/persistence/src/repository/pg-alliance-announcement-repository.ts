@@ -14,7 +14,7 @@ export class PgAllianceAnnouncementRepository implements AllianceAnnouncementRep
     constructor(private readonly db: Executor) {}
 
     async listForMember(
-        colonyId: string,
+        baseId: string,
         { limit, after }: AllianceAnnouncementQuery
     ): Promise<Array<AllianceAnnouncement> | null> {
         const rows = await this.db
@@ -34,9 +34,7 @@ export class PgAllianceAnnouncementRepository implements AllianceAnnouncementRep
                         )
                 )
             )
-            .where(
-                and(eq(allianceMemberships.colonyId, colonyId), isNull(allianceMemberships.leftAt))
-            )
+            .where(and(eq(allianceMemberships.baseId, baseId), isNull(allianceMemberships.leftAt)))
             .orderBy(...newestFirst)
             .limit(limit);
 

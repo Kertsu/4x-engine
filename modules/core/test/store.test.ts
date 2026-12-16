@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import {
     DomainError,
-    foundColony,
+    foundBase,
     parseContentPack,
     purchaseOffer,
     storeOf,
-    type Colony,
+    type Base,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -116,8 +116,8 @@ const code = (fn: () => unknown) => {
     return undefined;
 };
 
-const ready = (extra: Partial<Colony> = {}): Colony => ({
-    ...foundColony(pack, { id: "c1", accountId: "a1" }, t0),
+const ready = (extra: Partial<Base> = {}): Base => ({
+    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
     resources: { alpha: 500, beta: 500 },
     resourcesAt: t0,
     buildings: {},
@@ -148,9 +148,9 @@ describe("buying an offer", () => {
             vipPoints: 5,
         });
         for (const unmet of [{ buildings: {} }, { research: {} }, { vipPoints: 4 }]) {
-            const colony = { ...eligible, ...unmet };
-            expect(storeOf(gated, colony, t0)[0]).toMatchObject({ locked: true, available: false });
-            expect(code(() => purchaseOffer(gated, colony, "deal", t0))).toBe("OFFER_LOCKED");
+            const base = { ...eligible, ...unmet };
+            expect(storeOf(gated, base, t0)[0]).toMatchObject({ locked: true, available: false });
+            expect(code(() => purchaseOffer(gated, base, "deal", t0))).toBe("OFFER_LOCKED");
         }
         expect(storeOf(gated, eligible, t0)[0]).toMatchObject({ locked: false, available: true });
         expect(purchaseOffer(gated, eligible, "deal", t0).purchases).toEqual({ deal: 1 });
@@ -229,9 +229,9 @@ describe("buying an offer", () => {
             groupPoints: {},
             delivered: false,
         };
-        const colony = ready({ events: [progress] });
+        const base = ready({ events: [progress] });
 
-        const bought = purchaseOffer(pack, colony, "crate-deal", at(60));
+        const bought = purchaseOffer(pack, base, "crate-deal", at(60));
         expect(bought.events[0].points).toBe(10);
         // Paid in an item, so the rule's `where` doesn't match.
         const withItem = purchaseOffer(
@@ -245,9 +245,9 @@ describe("buying an offer", () => {
 });
 
 describe("the store view", () => {
-    it("lists each offer with what the colony bought and whether it is on sale", () => {
-        const colony = { ...ready(), purchases: { "crate-deal": 2 } };
-        expect(storeOf(pack, colony, t0)).toEqual([
+    it("lists each offer with what the base bought and whether it is on sale", () => {
+        const base = { ...ready(), purchases: { "crate-deal": 2 } };
+        expect(storeOf(pack, base, t0)).toEqual([
             expect.objectContaining({
                 id: "crate-deal",
                 purchased: 2,

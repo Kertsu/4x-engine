@@ -5,14 +5,14 @@ import {
     claimQuestStep,
     clawBackReceipt,
     emptyProgress,
-    foundColony,
+    foundBase,
     getProduct,
     grantReceipt,
     parseContentPack,
     recordReceiptVoid,
     retractReceipt,
     scoreFact,
-    type Colony,
+    type Base,
 } from "../src/index.js";
 
 const files = {
@@ -108,11 +108,11 @@ describe("granting a verified product", () => {
         const now = new Date("2026-01-02T00:00:00Z");
         const pack = parseContentPack({ ...files, products: [product] });
         const settled = {
-            ...foundColony(pack, { id: "colony", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account" }, now),
             debt: { alpha: 10, premium: 600 },
         };
 
-        const { colony, grant } = grantReceipt(
+        const { base, grant } = grantReceipt(
             pack,
             settled,
             getProduct(pack, product.id),
@@ -120,10 +120,10 @@ describe("granting a verified product", () => {
             now
         );
 
-        expect(colony.debt).toEqual({ premium: 100 });
+        expect(base.debt).toEqual({ premium: 100 });
         expect(grant.amounts).toEqual({ alpha: 40, premium: 0 });
         expect(grant.debtPaid).toEqual({ alpha: 10, premium: 500 });
-        expect(colony.items).toEqual({ crate: 2 });
+        expect(base.items).toEqual({ crate: 2 });
     });
 
     it("credits capped resources and records only this grant's window and quest deltas", () => {
@@ -168,11 +168,11 @@ describe("granting a verified product", () => {
             points: { 0: 7 },
         };
         const settled = {
-            ...foundColony(pack, { id: "colony", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account" }, now),
             resources: { alpha: 80, premium: 10 },
             items: { crate: 1 },
             memberships: [
-                { colonyId: "colony", allianceId: "alliance", joinedAt: startsAt, leftAt: null },
+                { baseId: "base", allianceId: "alliance", joinedAt: startsAt, leftAt: null },
             ],
             groups: [{ groupId: "group", joinedAt: startsAt, leftAt: null }],
             events: [
@@ -183,7 +183,7 @@ describe("granting a verified product", () => {
             questProgress: [previousQuest, currentQuest],
         };
 
-        const { colony, grant } = grantReceipt(
+        const { base, grant } = grantReceipt(
             pack,
             settled,
             getProduct(pack, product.id),
@@ -191,14 +191,14 @@ describe("granting a verified product", () => {
             now
         );
 
-        expect(colony.resources).toEqual({ alpha: 100, premium: 510 });
-        expect(colony.items).toEqual({ crate: 3 });
-        expect(colony.events[0]).toMatchObject({
+        expect(base.resources).toEqual({ alpha: 100, premium: 510 });
+        expect(base.items).toEqual({ crate: 3 });
+        expect(base.events[0]).toMatchObject({
             points: 19,
             alliancePoints: { alliance: 24, old: 7 },
             groupPoints: { group: 5 },
         });
-        expect(colony.questProgress).toEqual([
+        expect(base.questProgress).toEqual([
             previousQuest,
             { ...currentQuest, points: { 0: 13, 1: 2 } },
         ]);
@@ -224,7 +224,7 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
     const now = new Date("2026-01-02T00:00:00Z");
     const pack = parseContentPack(files);
     const settled = {
-        ...foundColony(pack, { id: "colony", accountId: "account" }, now),
+        ...foundBase(pack, { id: "base", accountId: "account" }, now),
         resources: { alpha: 30, premium: 0 },
         debt: { premium: 20 },
         items: { crate: 1 },
@@ -236,9 +236,9 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
         items: { crate: 3 },
     });
 
-    expect(recovered.colony.resources).toEqual({ alpha: 10, premium: 0 });
-    expect(recovered.colony.debt).toEqual({ premium: 120, retired: 5 });
-    expect(recovered.colony.items).toEqual({});
+    expect(recovered.base.resources).toEqual({ alpha: 10, premium: 0 });
+    expect(recovered.base.debt).toEqual({ premium: 120, retired: 5 });
+    expect(recovered.base.items).toEqual({});
     expect(recovered.unrecoveredItems).toEqual({ crate: 2 });
 });
 
@@ -293,41 +293,41 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         endsAt: new Date("2026-01-02T00:05:00Z"),
     };
     const settled = {
-        ...foundColony(pack, { id: "colony", accountId: "account" }, grantedAt),
+        ...foundBase(pack, { id: "base", accountId: "account" }, grantedAt),
         events: [emptyProgress(window), emptyProgress({ ...window, id: "frozen", endsAt: at })],
-        memberships: [{ colonyId: "colony", allianceId: "old", joinedAt, leftAt: null }],
+        memberships: [{ baseId: "base", allianceId: "old", joinedAt, leftAt: null }],
         groups: [{ groupId: "old-group", joinedAt, leftAt: null }],
     };
-    const buy = (colony: Colony) =>
-        grantReceipt(pack, colony, getProduct(pack, product.id), "fake", grantedAt);
+    const buy = (base: Base) =>
+        grantReceipt(pack, base, getProduct(pack, product.id), "fake", grantedAt);
     const original = buy(settled);
-    const twoGrants = buy(original.colony).colony;
-    const low = claimEventTier(pack, twoGrants, window, 0, grantedAt).colony;
-    const high = claimEventTier(pack, low, window, 1, grantedAt).colony;
-    const paid = claimQuestStep(pack, high, "permanent", 0, grantedAt).colony;
+    const twoGrants = buy(original.base).base;
+    const low = claimEventTier(pack, twoGrants, window, 0, grantedAt).base;
+    const high = claimEventTier(pack, low, window, 1, grantedAt).base;
+    const paid = claimQuestStep(pack, high, "permanent", 0, grantedAt).base;
 
-    const { colony } = retractReceipt(paid, original.grant, {
+    const { base } = retractReceipt(paid, original.grant, {
         at,
         unfinalizedEventPoints: original.grant.eventPoints.filter(
             ({ windowId }) => windowId === window.id
         ),
     });
 
-    expect(colony.resources.premium).toBe(510);
-    expect(colony.events[0]).toMatchObject({
+    expect(base.resources.premium).toBe(510);
+    expect(base.events[0]).toMatchObject({
         points: 5,
         alliancePoints: { old: 10 },
         groupPoints: { "old-group": 15 },
         claims: [{ tier: 0 }],
     });
-    expect(colony.events[1]).toEqual(paid.events[1]);
-    expect(colony.questProgress.find(({ questId }) => questId === "permanent")).toMatchObject({
+    expect(base.events[1]).toEqual(paid.events[1]);
+    expect(base.questProgress.find(({ questId }) => questId === "permanent")).toMatchObject({
         points: { 0: 5 },
         claimedSteps: [],
         completedAt: grantedAt,
     });
-    expect(colony.questProgress.find(({ questId }) => questId === "daily")).toMatchObject({
+    expect(base.questProgress.find(({ questId }) => questId === "daily")).toMatchObject({
         points: { 0: 10 },
     });
-    expect(recordReceiptVoid(pack, colony, product.id, at).events[0].points).toBe(12);
+    expect(recordReceiptVoid(pack, base, product.id, at).events[0].points).toBe(12);
 });

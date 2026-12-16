@@ -1,20 +1,20 @@
-import type { Colony } from "../colony/colony.js";
-import { creditRewards, type RewardCredit } from "../colony/reward.js";
+import type { Base } from "../base/base.js";
+import { creditRewards, type RewardCredit } from "../base/reward.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { recordColonyFact } from "../fact/record-fact.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import { QuestErrors } from "./quest-errors.js";
 import { progressOf, questStatus, withQuestProgress, type QuestStatus } from "./quest.js";
 
 export type QuestCredit = RewardCredit & { quest: QuestStatus };
 
 /**
- * Claims a reached step on a colony already settled to `now`.
+ * Claims a reached step on a base already settled to `now`.
  * Throws `UNKNOWN_QUEST` or `UNKNOWN_STEP` for an unknown id or index, `QUEST_LOCKED` when the
  * quest is locked, `ALREADY_CLAIMED` for a repeat claim, or `STEP_NOT_REACHED` before the goal.
  */
 export function claimQuestStep(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     questId: string,
     stepIndex: number,
     now: Date
@@ -24,7 +24,7 @@ export function claimQuestStep(
         throw QuestErrors.UNKNOWN_QUEST(`unknown quest "${questId}"`);
     }
 
-    const status = questStatus(pack.quests, colony, quest, now);
+    const status = questStatus(pack.quests, base, quest, now);
     const step = status.steps[stepIndex];
     if (!step) {
         throw QuestErrors.UNKNOWN_STEP(`unknown step ${stepIndex} for quest "${questId}"`);
@@ -39,9 +39,9 @@ export function claimQuestStep(
         throw QuestErrors.STEP_NOT_REACHED();
     }
 
-    const progress = progressOf(pack.quests, colony, quest, now);
+    const progress = progressOf(pack.quests, base, quest, now);
     const claimedSteps = [...progress.claimedSteps, stepIndex];
-    const { colony: paid, ...credit } = creditRewards(pack, colony, [step.reward]);
+    const { base: paid, ...credit } = creditRewards(pack, base, [step.reward]);
     const claimed = withQuestProgress(paid, {
         ...progress,
         claimedSteps,
@@ -52,11 +52,11 @@ export function claimQuestStep(
         completedAt:
             progress.completedAt ?? (claimedSteps.length === quest.steps.length ? now : null),
     });
-    const scored = recordColonyFact(pack, claimed, {
+    const scored = recordBaseFact(pack, claimed, {
         kind: "quest.claimed",
         occurredAt: now,
         attributes: { questId, step: stepIndex, activity: step.activity },
     });
 
-    return { ...credit, colony: scored, quest: questStatus(pack.quests, scored, quest, now) };
+    return { ...credit, base: scored, quest: questStatus(pack.quests, scored, quest, now) };
 }

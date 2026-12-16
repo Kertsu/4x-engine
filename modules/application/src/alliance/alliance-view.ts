@@ -4,7 +4,7 @@ import type { ProfileView } from "../profile/profile-view.js";
 
 /** `rankId` is null for the leader and when the pack has no ranks. */
 export type AllianceMemberView = {
-    colonyId: string;
+    baseId: string;
     joinedAt: string;
     rankId: string | null;
     titleId: string | null;
@@ -18,14 +18,14 @@ export type AllianceView = {
     /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
     tag: string | null;
     description: string;
-    leaderColonyId: string;
+    leaderBaseId: string;
     members: Array<AllianceMemberView>;
     createdAt: string;
 };
 
-export type JoinRequestView = { colonyId: string; allianceId: string; requestedAt: string };
+export type JoinRequestView = { baseId: string; allianceId: string; requestedAt: string };
 
-/** The caller's colony's alliance, or null, and its pending request to join one, or null. */
+/** The caller's base's alliance, or null, and its pending request to join one, or null. */
 export type MembershipView = { alliance: AllianceView | null; request: JoinRequestView | null };
 
 /** The requests to join an alliance, oldest first. */
@@ -72,11 +72,11 @@ export function toAllianceView(
         name: alliance.name,
         tag: alliance.tag,
         description: alliance.description,
-        leaderColonyId: alliance.leaderColonyId,
+        leaderBaseId: alliance.leaderBaseId,
         members: alliance.members.map((member) => {
-            const profile = profiles.get(member.colonyId);
+            const profile = profiles.get(member.baseId);
             if (!profile) {
-                throw new Error(`Missing colony ${member.colonyId} for alliance roster`);
+                throw new Error(`Missing base ${member.baseId} for alliance roster`);
             }
             return { ...member, joinedAt: member.joinedAt.toISOString(), profile };
         }),

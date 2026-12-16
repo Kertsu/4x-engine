@@ -1,4 +1,4 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { admitWounded } from "../hospital/hospital.js";
 import {
@@ -13,22 +13,22 @@ import { addAmounts } from "../shared/amounts.js";
 import type { Completion } from "./completion.js";
 
 /**
- * The colony's own deployments with the defences their hosts landed, by deployment id (see
+ * The base's own deployments with the defences their hosts landed, by deployment id (see
  * settleWith). Rows without an entry keep the defences they were loaded with.
  */
 export function withResolvedDefences(
-    colony: Colony,
+    base: Base,
     defences: ReadonlyMap<string, Array<ReinforcementDefence>>
-): Colony {
+): Base {
     if (defences.size === 0) {
-        return colony;
+        return base;
     }
 
     return {
-        ...colony,
-        reinforcements: colony.reinforcements.map((row) => {
+        ...base,
+        reinforcements: base.reinforcements.map((row) => {
             const resolved = defences.get(row.id);
-            return resolved && row.senderColonyId === colony.id
+            return resolved && row.senderBaseId === base.id
                 ? resolved.reduce(withDefence, { ...row, defences: [] } as Reinforcement)
                 : row;
         }),
@@ -36,29 +36,29 @@ export function withResolvedDefences(
 }
 
 /**
- * A `garrison.fought` report, dated at its landing, for each defence of the colony's own
+ * A `garrison.fought` report, dated at its landing, for each defence of the base's own
  * deployments after `since` and by `now`.
  */
-export function reinforcementDefences(colony: Colony, since: Date, now: Date): Array<Completion> {
-    return colony.reinforcements.flatMap((row) =>
-        row.senderColonyId !== colony.id
+export function reinforcementDefences(base: Base, since: Date, now: Date): Array<Completion> {
+    return base.reinforcements.flatMap((row) =>
+        row.senderBaseId !== base.id
             ? []
             : row.defences
                   .filter((defence) => defence.at > since && defence.at <= now)
                   .map((defence) => ({
                       at: defence.at,
-                      apply: (current: Colony) => ({
+                      apply: (current: Base) => ({
                           ...current,
                           reports: fileReport(current.reports, {
                               id: `${defence.attackId}:${row.id}`,
                               type: "garrison.fought",
                               at: defence.at,
-                              profileColonyIds: [row.hostColonyId, defence.attackerColonyId],
+                              profileBaseIds: [row.hostBaseId, defence.attackerBaseId],
                               payload: {
                                   reinforcementId: row.id,
-                                  hostColonyId: row.hostColonyId,
+                                  hostBaseId: row.hostBaseId,
                                   attackId: defence.attackId,
-                                  attackerColonyId: defence.attackerColonyId,
+                                  attackerBaseId: defence.attackerBaseId,
                                   winner: defence.winner,
                                   lost: defence.lost,
                               },
@@ -69,17 +69,13 @@ export function reinforcementDefences(colony: Colony, since: Date, now: Date): A
 }
 
 /**
- * Deployments that are home by `now`: survivors rejoin the colony, and its own hospital admits
+ * Deployments that are home by `now`: survivors rejoin the base, and its own hospital admits
  * the wounded among every unit lost on the way (see admitWounded); the rest are dead.
  */
-export function reinforcementReturns(
-    pack: ContentPack,
-    colony: Colony,
-    now: Date
-): Array<Completion> {
-    return colony.reinforcements.flatMap((row) => {
+export function reinforcementReturns(pack: ContentPack, base: Base, now: Date): Array<Completion> {
+    return base.reinforcements.flatMap((row) => {
         if (
-            row.senderColonyId !== colony.id ||
+            row.senderBaseId !== base.id ||
             row.returned ||
             !row.recall ||
             row.recall.returnsAt > now
@@ -90,8 +86,8 @@ export function reinforcementReturns(
         return [
             {
                 at: row.recall.returnsAt,
-                apply: (current: Colony) => {
-                    const { colony: healed } = admitWounded(pack, current, reinforcementLost(row));
+                apply: (current: Base) => {
+                    const { base: healed } = admitWounded(pack, current, reinforcementLost(row));
                     return {
                         ...healed,
                         units: addAmounts(healed.units, reinforcementSurvivors(row)),

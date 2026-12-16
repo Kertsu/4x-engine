@@ -1,1 +1,0 @@
-ALTER TABLE "colonies" ADD COLUMN "role" text;

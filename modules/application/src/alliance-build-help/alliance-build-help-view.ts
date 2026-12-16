@@ -1,15 +1,15 @@
 import type { BuildHelpRequest } from "@4x-engine/core";
 
-export function toBuildHelpView(request: BuildHelpRequest, viewerColonyId: string) {
-    const { colonyId, buildingId, targetLevel, endsAt, help } = request;
+export function toBuildHelpView(request: BuildHelpRequest, viewerBaseId: string) {
+    const { baseId, buildingId, targetLevel, endsAt, help } = request;
 
     return {
         id: help.requestId,
-        colonyId,
+        baseId,
         buildingId,
         targetLevel,
         endsAt: endsAt.toISOString(),
-        helpCount: help.helperColonyIds.length,
-        helpedByYou: help.helperColonyIds.includes(viewerColonyId),
+        helpCount: help.helperBaseIds.length,
+        helpedByYou: help.helperBaseIds.includes(viewerBaseId),
     };
 }

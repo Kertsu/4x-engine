@@ -1,4 +1,4 @@
-import type { Colony, Formation } from "../colony/colony.js";
+import type { Base, Formation } from "../base/base.js";
 import { requireValidArmy } from "../combat/army.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
@@ -7,7 +7,7 @@ import { formationsAt } from "./garrison.js";
 
 /**
  * Saves the line-up of march slot `slot` (0-based, below the `marches` grant). The army may be
- * empty, and may name more units than the colony has: only units at home when an attack lands
+ * empty, and may name more units than the base has: only units at home when an attack lands
  * defend.
  *
  * Throws `UNKNOWN_FORMATION` for a slot past the `marches` grant, and what requireValidArmy
@@ -15,12 +15,12 @@ import { formationsAt } from "./garrison.js";
  */
 export function setFormation(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     slot: number,
     formation: Formation,
     now: Date
-): Colony {
-    const settled = settle(pack, colony, now);
+): Base {
+    const settled = settle(pack, base, now);
     const formations = formationsAt(pack, settled, now);
 
     if (!Number.isInteger(slot) || slot < 0 || slot >= formations.length) {

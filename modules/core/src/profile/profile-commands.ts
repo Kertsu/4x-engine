@@ -1,18 +1,18 @@
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
-import { deductItems, deductResources } from "../colony/inventory.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
+import { deductItems, deductResources } from "../base/inventory.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { recordColonyFact } from "../fact/record-fact.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
 import { settle } from "../settle/settle.js";
 import { compareDates, MS_PER_SECOND } from "../shared/time.js";
 import {
-    defaultColonyName,
+    defaultBaseName,
     isProfileTextAllowed,
     profileNameCandidate,
     requireCosmetic,
     type ProfileChanges,
-} from "./colony-profile.js";
+} from "./base-profile.js";
 import { ProfileErrors } from "./profile-errors.js";
 
 const NAME_CHARACTERS = /^[\p{L}\p{Nd} _-]+$/u;
@@ -29,13 +29,13 @@ function requireAllowedText(rules: ContentPack["profile"], text: string): void {
  * `RENAME_COOLDOWN`, `INSUFFICIENT_RESOURCES`, `INSUFFICIENT_ITEMS`, `MOTTO_NOT_ALLOWED`,
  * `INVALID_MOTTO`, `UNKNOWN_COSMETIC` or `COSMETIC_LOCKED` when the corresponding rule fails.
  */
-export function updateColonyProfile(
+export function updateBaseProfile(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     changes: ProfileChanges,
     now: Date
-): Colony {
-    const settled = settle(pack, colony, now);
+): Base {
+    const settled = settle(pack, base, now);
     const profile = { ...settled.profile };
     const rules = pack.profile;
     if (changes.avatar !== undefined) {
@@ -94,26 +94,26 @@ export function updateColonyProfile(
         resources: deductResources(settled.resources, rules.renameCost.resources),
         items: deductItems(settled.items, rules.renameCost.items),
     };
-    return recordColonyFact(pack, renamed, {
-        kind: "colony.renamed",
+    return recordBaseFact(pack, renamed, {
+        kind: "base.renamed",
         occurredAt: now,
         attributes: { oldName, newName: name },
     });
 }
 
-/** Resets a settled colony's name and motto without a player rename, and files a report. */
-export function resetColonyProfile(
-    colony: Colony,
+/** Resets a settled base's name and motto without a player rename, and files a report. */
+export function resetBaseProfile(
+    base: Base,
     now: Date,
     { reportId, attempt }: { reportId: string; attempt: number }
-): Colony {
-    const name = profileNameCandidate(defaultColonyName(colony.id), attempt);
+): Base {
+    const name = profileNameCandidate(defaultBaseName(base.id), attempt);
     return {
-        ...colony,
-        profile: { ...colony.profile, name, motto: null },
-        reports: fileReport(colony.reports, {
+        ...base,
+        profile: { ...base.profile, name, motto: null },
+        reports: fileReport(base.reports, {
             id: reportId,
-            type: "colony.profile.reset",
+            type: "base.profile.reset",
             at: now,
             payload: { name },
         }),

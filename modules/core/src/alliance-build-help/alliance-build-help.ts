@@ -1,6 +1,6 @@
-import type { BuildJob, Colony } from "../colony/colony.js";
-import { currentBuildingLevels } from "../colony/economy.js";
-import { speedUpQueuedJob } from "../colony/queue-speedup.js";
+import type { BuildJob, Base } from "../base/base.js";
+import { currentBuildingLevels } from "../base/economy.js";
+import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { perkEffects } from "../item/perk.js";
 import { currentResearchLevels } from "../research/research.js";
@@ -9,19 +9,19 @@ import { AllianceBuildHelpErrors } from "./alliance-build-help-errors.js";
 export type BuildHelp = {
     requestId: string;
     requesterMembershipId: string;
-    helperColonyIds: Array<string>;
+    helperBaseIds: Array<string>;
 };
 
 export type UpgradeTarget = Pick<BuildJob, "buildingId" | "targetLevel">;
 
 export type BuildHelpRequest = UpgradeTarget & {
-    colonyId: string;
+    baseId: string;
     endsAt: Date;
     help: BuildHelp;
 };
 
 export function requireAllianceBuildHelp(pack: ContentPack) {
-    const settings = pack.colony.allianceBuildHelp;
+    const settings = pack.base.allianceBuildHelp;
     if (!settings) {
         throw AllianceBuildHelpErrors.ALLIANCE_BUILD_HELP_DISABLED();
     }
@@ -29,18 +29,18 @@ export function requireAllianceBuildHelp(pack: ContentPack) {
 }
 
 export function requestBuildHelp(
-    colony: Colony,
+    base: Base,
     target: UpgradeTarget,
     request: Pick<BuildHelp, "requestId" | "requesterMembershipId">,
     now: Date
-): { colony: Colony; request: BuildHelpRequest } {
-    const index = colony.buildQueue.findIndex(
+): { base: Base; request: BuildHelpRequest } {
+    const index = base.buildQueue.findIndex(
         (job) =>
             job.buildingId === target.buildingId &&
             job.targetLevel === target.targetLevel &&
             job.endsAt > now
     );
-    const job = colony.buildQueue[index];
+    const job = base.buildQueue[index];
     if (!job) {
         throw AllianceBuildHelpErrors.UNKNOWN_ACTIVE_UPGRADE();
     }
@@ -48,20 +48,20 @@ export function requestBuildHelp(
         throw AllianceBuildHelpErrors.BUILD_HELP_ALREADY_REQUESTED();
     }
 
-    const help = { ...request, helperColonyIds: job.help?.helperColonyIds ?? [] };
+    const help = { ...request, helperBaseIds: job.help?.helperBaseIds ?? [] };
     return {
-        colony: { ...colony, buildQueue: colony.buildQueue.with(index, { ...job, help }) },
-        request: { ...target, colonyId: colony.id, endsAt: job.endsAt, help },
+        base: { ...base, buildQueue: base.buildQueue.with(index, { ...job, help }) },
+        request: { ...target, baseId: base.id, endsAt: job.endsAt, help },
     };
 }
 
 export function helpBuildUpgrade(
     pack: ContentPack,
-    settled: Colony,
+    settled: Base,
     requestId: string,
-    helperColonyId: string,
+    helperBaseId: string,
     now: Date
-): Colony {
+): Base {
     const { secondsPerHelp, maxHelpers } = requireAllianceBuildHelp(pack);
     const index = settled.buildQueue.findIndex(
         (job) => job.help?.requestId === requestId && job.endsAt > now
@@ -70,13 +70,13 @@ export function helpBuildUpgrade(
     if (!job?.help) {
         throw AllianceBuildHelpErrors.UNKNOWN_BUILD_HELP_REQUEST();
     }
-    if (settled.id === helperColonyId) {
+    if (settled.id === helperBaseId) {
         throw AllianceBuildHelpErrors.BUILD_HELP_SELF();
     }
-    if (job.help.helperColonyIds.includes(helperColonyId)) {
+    if (job.help.helperBaseIds.includes(helperBaseId)) {
         throw AllianceBuildHelpErrors.BUILD_HELP_ALREADY_GIVEN();
     }
-    if (job.help.helperColonyIds.length >= maxHelpers) {
+    if (job.help.helperBaseIds.length >= maxHelpers) {
         throw AllianceBuildHelpErrors.BUILD_HELP_LIMIT_REACHED();
     }
 
@@ -85,7 +85,7 @@ export function helpBuildUpgrade(
         ...currentResearchLevels(pack, settled.research),
         ...perkEffects(pack, settled, now),
     ].reduce((seconds, source) => seconds + (source.buildHelpBonusSeconds ?? 0), secondsPerHelp);
-    const help = { ...job.help, helperColonyIds: [...job.help.helperColonyIds, helperColonyId] };
+    const help = { ...job.help, helperBaseIds: [...job.help.helperBaseIds, helperBaseId] };
     return speedUpQueuedJob(
         pack,
         settled,

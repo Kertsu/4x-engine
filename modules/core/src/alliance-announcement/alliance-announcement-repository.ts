@@ -5,7 +5,7 @@ export type AllianceAnnouncementQuery = { limit: number; after?: AllianceAnnounc
 export type AllianceAnnouncementRepository = {
     /** Newest first, from current membership in the same read. Null for a nonmember. */
     listForMember(
-        colonyId: string,
+        baseId: string,
         query: AllianceAnnouncementQuery
     ): Promise<Array<AllianceAnnouncement> | null>;
     findLatestPostedAt(allianceId: string): Promise<Date | null>;

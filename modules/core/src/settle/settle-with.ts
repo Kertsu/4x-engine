@@ -1,7 +1,7 @@
 import { alliedBy, type Allied, type Membership } from "../alliance/alliance.js";
 import { attackResultFor, type AttackResult } from "../attack/incoming-attack.js";
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
 import type { EventSchedule } from "../event/event-schedule.js";
@@ -24,9 +24,9 @@ import { addMilliseconds, addSeconds } from "../shared/time.js";
 import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
 
-/** Where settleWith reads other colonies' state. The application backs it with repositories. */
+/** Where settleWith reads other bases' state. The application backs it with repositories. */
 export type SettleSources = {
-    colony(id: string): Promise<Colony | null>;
+    base(id: string): Promise<Base | null>;
     /** Arrivals at the given spawns at or before `upTo`. */
     spawnArrivals(upTo: Date, spawnIds: Array<string>): Promise<Array<SpawnReplayArrival>>;
     /** The rallies and their join rows for arrivals or still-outbound deployments. */
@@ -35,58 +35,58 @@ export type SettleSources = {
     nodeArrivals(upTo: Date, nodeIds: Array<string>): Promise<Array<NodeArrival>>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
-    /** Shipments involving the colony with arrival in (`after`, `upTo`], without reading its counterpart. */
-    transferArrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<Transfer>>;
+    /** Shipments involving the base with arrival in (`after`, `upTo`], without reading its counterpart. */
+    transferArrivals(baseId: string, after: Date, upTo: Date): Promise<Array<Transfer>>;
     scouts: Pick<ScoutRepository, "arrivals" | "result">;
-    /** Every alliance stint, past or current, of the given colonies. */
-    memberships(colonyIds: Array<string>): Promise<Array<Membership>>;
+    /** Every alliance stint, past or current, of the given bases. */
+    memberships(baseIds: Array<string>): Promise<Array<Membership>>;
     /** Every recurring event schedule, so facts can score in their windows. */
     eventSchedules(): Promise<Array<EventSchedule>>;
-    /** Other colonies' event points for `allianceIds` in windows ending after `endedAfter`. */
+    /** Other bases' event points for `allianceIds` in windows ending after `endedAfter`. */
     alliancePoints(
         allianceIds: Array<string>,
         endedAfter: Date,
-        exceptColonyId: string
+        exceptBaseId: string
     ): Promise<Array<AlliancePoints>>;
     /** The results of those of `windowIds` that are finalised. */
     eventResults(windowIds: Array<string>): Promise<Array<EventResult>>;
 };
 
 /**
- * Which of the colony's attacks to resolve: `all` that have arrived (to show their results), or
- * only those whose `returns` are due, which is all the colony's own state depends on.
+ * Which of the base's attacks to resolve: `all` that have arrived (to show their results), or
+ * only those whose `returns` are due, which is all the base's own state depends on.
  */
 export type AttackScope = "all" | "returns";
 
 /**
- * Settles a colony to `now` with everything its marches need from other colonies: arrivals at
- * the spawns and nodes they target, and the result of each attack on another colony.
+ * Settles a base to `now` with everything its marches need from other bases: arrivals at
+ * the spawns and nodes they target, and the result of each attack on another base.
  *
  * An attack's result is the defender's state when it lands, so it is resolved by settling the
- * defender to the attack's arrivesAt. A colony's state there depends only on its own marches'
+ * defender to the attack's arrivesAt. A base's state there depends only on its own marches'
  * returns before then, and each return comes strictly after its march arrived, so every step of
- * that recursion goes back in time and it ends, even when two colonies attack each other. Nothing
- * is written: every reader works out the same result, whichever colony it reads first. Once the
+ * that recursion goes back in time and it ends, even when two bases attack each other. Nothing
+ * is written: every reader works out the same result, whichever base it reads first. Once the
  * defender has saved a settle past the landing, its stored result is used instead (the defender
  * can no longer be replayed from before that point).
  *
- * The fights the colony's own deployments took part in are read the same way: from what their host
+ * The fights the base's own deployments took part in are read the same way: from what their host
  * has saved, or by replaying the host, without saving, to the moment needed (see
  * resolveDefences). A host's replay needs nothing from its allies: their deployments carry
  * everything they fight with, fixed when sent or recalled.
  *
- * The colony also gains the windows of every event schedule that facts up to `now` can score in,
- * and other colonies' points for its alliances since its last settle, whose claim periods may end
+ * The base also gains the windows of every event schedule that facts up to `now` can score in,
+ * and other bases' points for its alliances since its last settle, whose claim periods may end
  * by `now`.
  */
 export function settleWith(
     pack: ContentPack,
     sources: SettleSources,
-    colony: Colony,
+    base: Base,
     now: Date,
     scope: AttackScope = "all"
-): Promise<Colony> {
-    return replay(pack, sources, colony, now, scope, { resolved: new Map() });
+): Promise<Base> {
+    return replay(pack, sources, base, now, scope, { resolved: new Map() });
 }
 
 type ScoutReplay = { resolved: Map<string, ScoutResult>; before?: Date };
@@ -94,26 +94,26 @@ type ScoutReplay = { resolved: Map<string, ScoutResult>; before?: Date };
 async function replay(
     pack: ContentPack,
     sources: SettleSources,
-    colony: Colony,
+    base: Base,
     now: Date,
     scope: AttackScope,
     scoutReplay: ScoutReplay
-): Promise<Colony> {
-    const spawnIds = unresolvedTargets(colony, (march) => march.spawnId);
+): Promise<Base> {
+    const spawnIds = unresolvedTargets(base, (march) => march.spawnId);
     const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
     const rallyIds = [
-        ...unresolvedTargets(colony, (march) => march.rally?.id ?? null),
-        ...colony.incoming.flatMap((attack) =>
+        ...unresolvedTargets(base, (march) => march.rally?.id ?? null),
+        ...base.incoming.flatMap((attack) =>
             !attack.result && "rallyId" in attack ? [attack.rallyId] : []
         ),
     ];
     const rallies = await rallyReplaysFor(sources, spawnArrivals, rallyIds);
 
     const attackResults = new Map<string, MarchResult>();
-    for (const march of colony.marches) {
+    for (const march of base.marches) {
         const dueAt = scope === "all" ? march.arrivesAt : march.returnsAt;
 
-        if (march.targetColonyId !== null && !march.result && dueAt <= now) {
+        if (march.targetBaseId !== null && !march.result && dueAt <= now) {
             if (
                 march.rally &&
                 !rallyParticipantsAt(
@@ -125,13 +125,13 @@ async function replay(
                 continue;
             }
             const result = await resolveAttack(pack, sources, march);
-            attackResults.set(march.id, attackResultFor(result, colony.id));
+            attackResults.set(march.id, attackResultFor(result, base.id));
         }
     }
 
     const reinforcementDefences = new Map<string, Array<ReinforcementDefence>>();
-    for (const row of colony.reinforcements) {
-        if (row.senderColonyId === colony.id && !row.returned) {
+    for (const row of base.reinforcements) {
+        if (row.senderBaseId === base.id && !row.returned) {
             const defences = await resolveDefences(pack, sources, row, now, scope);
             if (defences) {
                 reinforcementDefences.set(row.id, defences);
@@ -139,29 +139,27 @@ async function replay(
         }
     }
 
-    const nodeArrivals = await nodeArrivalsFor(sources, colony, now);
+    const nodeArrivals = await nodeArrivalsFor(sources, base, now);
 
     // Allies at the nodes, and attackers that may have become allies before landing.
-    const attackerIds = colony.incoming
+    const attackerIds = base.incoming
         .filter((attack) => !attack.result)
-        .map((attack) => attack.attackerColonyId);
+        .map((attack) => attack.attackerBaseId);
     const allied = await alliesOf(sources, [
-        colony.id,
+        base.id,
         ...attackerIds,
-        ...nodeArrivals.map((arrival) => arrival.colonyId),
+        ...nodeArrivals.map((arrival) => arrival.baseId),
     ]);
 
     const schedules = await sources.eventSchedules();
-    const alliancePoints = await alliancePointsFor(pack, sources, colony);
+    const alliancePoints = await alliancePointsFor(pack, sources, base);
     const transfers =
-        colony.resourcesAt < now
-            ? await sources.transferArrivals(colony.id, colony.resourcesAt, now)
+        base.resourcesAt < now
+            ? await sources.transferArrivals(base.id, base.resourcesAt, now)
             : [];
 
     const scoutRows =
-        colony.resourcesAt < now
-            ? await sources.scouts.arrivals(colony.id, colony.resourcesAt, now)
-            : [];
+        base.resourcesAt < now ? await sources.scouts.arrivals(base.id, base.resourcesAt, now) : [];
     const scoutLandings = [];
     const scoutResults = new Map<string, ScoutResult>();
     for (const { scout, result } of scoutRows) {
@@ -169,14 +167,14 @@ async function replay(
             continue;
         }
         const resolved =
-            result ?? (await resolveScout(pack, sources, colony, scout, scoutReplay.resolved));
+            result ?? (await resolveScout(pack, sources, base, scout, scoutReplay.resolved));
         if (!result) {
             scoutResults.set(scout.id, resolved);
         }
         scoutLandings.push({ scout, result: resolved });
     }
 
-    const settled = settle(pack, colony, now, {
+    const settled = settle(pack, base, now, {
         spawnArrivals,
         rallies,
         attackResults,
@@ -195,7 +193,7 @@ async function replay(
 async function resolveScout(
     pack: ContentPack,
     sources: SettleSources,
-    colony: Colony,
+    base: Base,
     scout: Scout,
     resolved: Map<string, ScoutResult>
 ): Promise<ScoutResult> {
@@ -204,19 +202,19 @@ async function resolveScout(
         return cached;
     }
 
-    const { senderColonyId, targetColonyId, arrivesAt } = scout;
-    const isSender = colony.id === senderColonyId;
-    const other = await sources.colony(isSender ? targetColonyId : senderColonyId);
+    const { senderBaseId, targetBaseId, arrivesAt } = scout;
+    const isSender = base.id === senderBaseId;
+    const other = await sources.base(isSender ? targetBaseId : senderBaseId);
     const saved = await sources.scouts.result(scout.id);
     if (saved) {
         return saved;
     }
     if (!other || other.resourcesAt >= arrivesAt) {
-        throw new Error(`Scout ${scout.id} has no replayable colony or saved result`);
+        throw new Error(`Scout ${scout.id} has no replayable base or saved result`);
     }
 
     const arrival = { resolved, before: arrivesAt };
-    const local = await replay(pack, sources, colony, arrivesAt, "returns", arrival);
+    const local = await replay(pack, sources, base, arrivesAt, "returns", arrival);
     const remote = await replay(pack, sources, other, arrivesAt, "returns", arrival);
     const [sender, target] = isSender ? [local, remote] : [remote, local];
     const result = scoutResultAtArrival(pack, target, scout, {
@@ -246,44 +244,44 @@ export async function rallyReplaysFor(
     };
 }
 
-/** History for every colony in these rally rosters. */
+/** History for every base in these rally rosters. */
 export function rallyMemberships(
     sources: Pick<SettleSources, "memberships">,
     rallies: Array<Rally>
 ): Promise<Array<Membership>> {
-    const colonies = new Set(
+    const bases = new Set(
         rallies.flatMap(({ leader, joins }) => [
-            leader.colonyId,
-            ...joins.map(({ colonyId }) => colonyId),
+            leader.baseId,
+            ...joins.map(({ baseId }) => baseId),
         ])
     );
-    return colonies.size > 0 ? sources.memberships([...colonies]) : Promise.resolve([]);
+    return bases.size > 0 ? sources.memberships([...bases]) : Promise.resolve([]);
 }
 
 /**
- * Other colonies' points for every alliance the colony was in since its last settle, in windows
+ * Other bases' points for every alliance the base was in since its last settle, in windows
  * whose claim period can end after it: those it may deliver alliance tiers for. A finalised
  * window's are its frozen totals.
  */
 function alliancePointsFor(
     pack: ContentPack,
     sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    colony: Colony
+    base: Base
 ): Promise<Array<AlliancePoints>> {
-    const allianceIds = colony.memberships
-        .filter((stint) => stint.leftAt === null || stint.leftAt > colony.resourcesAt)
+    const allianceIds = base.memberships
+        .filter((stint) => stint.leftAt === null || stint.leftAt > base.resourcesAt)
         .map((stint) => stint.allianceId);
     if (allianceIds.length === 0) {
         return Promise.resolve([]);
     }
 
-    const endedAfter = addSeconds(colony.resourcesAt, -maxClaimSeconds(pack));
+    const endedAfter = addSeconds(base.resourcesAt, -maxClaimSeconds(pack));
 
-    return frozenAlliancePoints(sources, [...new Set(allianceIds)], endedAfter, colony.id);
+    return frozenAlliancePoints(sources, [...new Set(allianceIds)], endedAfter, base.id);
 }
 
 /**
- * Other colonies' points for `allianceIds` in windows ending after `endedAfter` (see
+ * Other bases' points for `allianceIds` in windows ending after `endedAfter` (see
  * SettleSources.alliancePoints), with the frozen totals of finalised windows (see
  * withFrozenTotals).
  */
@@ -291,9 +289,9 @@ export async function frozenAlliancePoints(
     sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
     allianceIds: Array<string>,
     endedAfter: Date,
-    exceptColonyId: string
+    exceptBaseId: string
 ): Promise<Array<AlliancePoints>> {
-    const others = await sources.alliancePoints(allianceIds, endedAfter, exceptColonyId);
+    const others = await sources.alliancePoints(allianceIds, endedAfter, exceptBaseId);
     if (others.length === 0) {
         return others;
     }
@@ -303,44 +301,41 @@ export async function frozenAlliancePoints(
     return withFrozenTotals(others, await sources.eventResults(windowIds));
 }
 
-/** Who is allied at each of `arrivals`: the history of every colony that sent one. */
+/** Who is allied at each of `arrivals`: the history of every base that sent one. */
 export function alliesAt(
     sources: Pick<SettleSources, "memberships">,
     arrivals: Array<NodeArrival>
 ): Promise<Allied> {
     return alliesOf(
         sources,
-        arrivals.map((arrival) => arrival.colonyId)
+        arrivals.map((arrival) => arrival.baseId)
     );
 }
 
-/** Every arrival up to `now` at the nodes where the colony has marches without a result. */
+/** Every arrival up to `now` at the nodes where the base has marches without a result. */
 export function nodeArrivalsFor(
     sources: Pick<SettleSources, "nodeArrivals">,
-    colony: Colony,
+    base: Base,
     now: Date
 ): Promise<Array<NodeArrival>> {
-    const nodeIds = unresolvedTargets(colony, (march) => march.nodeId);
+    const nodeIds = unresolvedTargets(base, (march) => march.nodeId);
 
     return nodeIds.length > 0 ? sources.nodeArrivals(now, nodeIds) : Promise.resolve([]);
 }
 
-/** Who is allied among `colonyIds`, at any moment: their membership history. */
+/** Who is allied among `baseIds`, at any moment: their membership history. */
 async function alliesOf(
     sources: Pick<SettleSources, "memberships">,
-    colonyIds: Array<string>
+    baseIds: Array<string>
 ): Promise<Allied> {
-    const uniqueIds = [...new Set(colonyIds)];
+    const uniqueIds = [...new Set(baseIds)];
 
     return alliedBy(uniqueIds.length > 1 ? await sources.memberships(uniqueIds) : []);
 }
 
-/** The distinct targets (spawn or node ids) of the colony's marches without a result. */
-function unresolvedTargets(
-    colony: Colony,
-    targetOf: (march: March) => string | null
-): Array<string> {
-    const targetIds = colony.marches.flatMap((march) => {
+/** The distinct targets (spawn or node ids) of the base's marches without a result. */
+function unresolvedTargets(base: Base, targetOf: (march: March) => string | null): Array<string> {
+    const targetIds = base.marches.flatMap((march) => {
         const targetId = targetOf(march);
         return !march.result && targetId !== null ? [targetId] : [];
     });
@@ -359,7 +354,7 @@ async function resolveAttack(
         return stored;
     }
 
-    const defender = await sources.colony(march.targetColonyId!);
+    const defender = await sources.base(march.targetBaseId!);
     const landed = defender
         ? (await settleWith(pack, sources, defender, march.arrivesAt, "returns")).incoming.find(
               (attack) => attack.marchId === attackId
@@ -372,14 +367,14 @@ async function resolveAttack(
 }
 
 /**
- * The defences of one of the colony's deployments that its state at `now` depends on, or null if
+ * The defences of one of the base's deployments that its state at `now` depends on, or null if
  * none can have happened yet. With scope `all`, every one by `now`. With `returns`, only those
  * that can change when it comes home by `now`: a fight that wipes it out sends it home one full
  * leg later, so only fights before `now` less a leg matter.
  *
  * The host is replayed to a moment strictly before `now` in `returns` scope, since a leg takes
  * time, and its replay only reads its own marches and other hosts the same way, so every nested
- * replay goes back in time and ends, even when two colonies reinforce each other. Only the root
+ * replay goes back in time and ends, even when two bases reinforce each other. Only the root
  * read, in `all` scope, replays a host up to `now` itself.
  */
 async function resolveDefences(
@@ -396,7 +391,7 @@ async function resolveDefences(
         return null;
     }
 
-    const host = await sources.colony(row.hostColonyId);
+    const host = await sources.base(row.hostBaseId);
     if (!host) {
         return null;
     }

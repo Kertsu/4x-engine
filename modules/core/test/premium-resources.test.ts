@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { foundColony, parseContentPack, type ContentPackFiles } from "../src/index.js";
+import { foundBase, parseContentPack, type ContentPackFiles } from "../src/index.js";
 
 const premium = { id: "gems", premium: true };
 const files = { resources: [premium], buildings: [] } satisfies ContentPackFiles;
 
 describe("premium resources in the pack", () => {
-    it("founds a colony with premium balances without default storage", () => {
+    it("founds a base with premium balances without default storage", () => {
         const pack = parseContentPack({
             ...files,
             resources: [
@@ -14,9 +14,9 @@ describe("premium resources in the pack", () => {
                 { id: "supply", premium: false, defaultStorage: 0 },
             ],
         });
-        const colony = foundColony(pack, { id: "colony", accountId: "account" }, new Date(0));
+        const base = foundBase(pack, { id: "base", accountId: "account" }, new Date(0));
 
-        expect(colony.resources).toEqual({ gems: 5000, supply: 0 });
+        expect(base.resources).toEqual({ gems: 5000, supply: 0 });
     });
 
     it("rejects default storage for a premium resource even when the cap is zero", () => {

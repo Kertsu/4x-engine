@@ -19,7 +19,7 @@ const summed = (
 ): Array<TimedStanding> =>
     rows.map((row) => ({ id: row.id, points: Number(row.points), reachedAt: row.reachedAt }));
 
-/** Event windows and schedules; colony progress is stored by PgColonyRepository. */
+/** Event windows and schedules; base progress is stored by PgBaseRepository. */
 export class PgEventRepository implements EventRepository {
     constructor(private readonly db: Executor) {}
 
@@ -127,7 +127,7 @@ export class PgEventRepository implements EventRepository {
     async alliancePoints(
         allianceIds: Array<string>,
         endedAfter: Date,
-        exceptColonyId: string
+        exceptBaseId: string
     ): Promise<Array<AlliancePoints>> {
         if (allianceIds.length === 0) {
             return [];
@@ -151,13 +151,13 @@ export class PgEventRepository implements EventRepository {
             .from(given)
             .innerJoin(
                 progress,
-                and(eq(progress.colonyId, given.colonyId), eq(progress.windowId, given.windowId))
+                and(eq(progress.baseId, given.baseId), eq(progress.windowId, given.windowId))
             )
             .leftJoin(windows, eq(sql`${windows.id}::text`, given.windowId))
             .where(
                 and(
                     inArray(given.allianceId, allianceIds),
-                    ne(given.colonyId, exceptColonyId),
+                    ne(given.baseId, exceptBaseId),
                     gt(window.endsAt, endedAfter)
                 )
             )
@@ -191,7 +191,7 @@ export class PgEventRepository implements EventRepository {
 
         const personal = await this.db
             .select({
-                id: progress.colonyId,
+                id: progress.baseId,
                 points: progress.points,
                 reachedAt: progress.reachedAt,
             })
@@ -222,7 +222,7 @@ export class PgEventRepository implements EventRepository {
     async alliancePointsInWindow(
         windowId: string,
         allianceId: string,
-        exceptColonyId: string
+        exceptBaseId: string
     ): Promise<number> {
         const given = schema.eventAlliancePoints;
         const [standing] = await this.db
@@ -232,7 +232,7 @@ export class PgEventRepository implements EventRepository {
                 and(
                     eq(given.windowId, windowId),
                     eq(given.allianceId, allianceId),
-                    ne(given.colonyId, exceptColonyId)
+                    ne(given.baseId, exceptBaseId)
                 )
             );
         return Number(standing.points);
@@ -241,11 +241,11 @@ export class PgEventRepository implements EventRepository {
     async allianceTierClaimants(windowId: string, allianceId: string): Promise<Array<string>> {
         const claims = schema.eventClaims;
         const rows = await this.db
-            .select({ colonyId: claims.colonyId })
+            .select({ baseId: claims.baseId })
             .from(claims)
             .where(and(eq(claims.windowId, windowId), eq(claims.allianceId, allianceId)))
-            .groupBy(claims.colonyId);
-        return rows.map(({ colonyId }) => colonyId);
+            .groupBy(claims.baseId);
+        return rows.map(({ baseId }) => baseId);
     }
 
     async findResult(windowId: string): Promise<EventResult | null> {

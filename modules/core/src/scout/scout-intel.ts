@@ -1,6 +1,6 @@
 import { mapValues } from "es-toolkit";
 
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { garrison } from "../garrison/garrison.js";
@@ -22,15 +22,15 @@ export type ScoutIntel = { resources: Amounts; hasGarrison: boolean } & (
     | {
           level: typeof MAX_SCOUT_DETAIL;
           garrison: GarrisonBreakdown;
-          buildings: Colony["buildings"];
-          research: Colony["research"];
+          buildings: Base["buildings"];
+          research: Base["research"];
           marchesOut: number;
       }
 );
 
 export function scoutIntel(
     pack: ContentPack,
-    target: Colony,
+    target: Base,
     at: Date,
     scoutDetail: number,
     antiScout: number
@@ -60,7 +60,7 @@ export function scoutIntel(
 
     const breakdown = {
         own,
-        allies: Object.fromEntries(allies.map(({ row, army }) => [row.senderColonyId, army])),
+        allies: Object.fromEntries(allies.map(({ row, army }) => [row.senderBaseId, army])),
     };
     if (level === 2) {
         return { ...commonIntel, level, garrison: breakdown };

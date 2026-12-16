@@ -1,5 +1,5 @@
-import type { Colony } from "../colony/colony.js";
-import { creditRewards } from "../colony/reward.js";
+import type { Base } from "../base/base.js";
+import { creditRewards } from "../base/reward.js";
 import type { ContentPack, QuestDef } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import type { Completion } from "../settle/completion.js";
@@ -21,7 +21,7 @@ export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Array
             const { periodStart, periodEnd: at } = period;
             due.push({
                 at,
-                apply: (colony) => deliverQuests(pack, colony, quests, { at, periodStart }),
+                apply: (base) => deliverQuests(pack, base, quests, { at, periodStart }),
             });
             period = questPeriod(reset, pack.quests.reset, at);
         }
@@ -31,13 +31,13 @@ export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Array
 
 function deliverQuests(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     quests: Array<QuestDef>,
     { at, periodStart }: { at: Date; periodStart: Date }
-): Colony {
+): Base {
     const beforeReset = addMilliseconds(at, -1);
     const periodStartIso = periodStart.toISOString();
-    let current = colony;
+    let current = base;
     for (const quest of quests) {
         const status = questStatus(pack.quests, current, quest, beforeReset);
         const steps = status.steps.flatMap((step, index) =>
@@ -53,8 +53,8 @@ function deliverQuests(
             steps.map((index) => quest.steps[index].reward)
         );
         current = {
-            ...credit.colony,
-            reports: fileReport(credit.colony.reports, {
+            ...credit.base,
+            reports: fileReport(credit.base.reports, {
                 id: `quest:${quest.id}:${periodStartIso}`,
                 type: "quest.rewarded",
                 at,

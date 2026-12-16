@@ -1,9 +1,9 @@
 import type { Allied } from "../alliance/alliance.js";
-import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
-import { creditResources } from "../colony/economy.js";
-import { addItems } from "../colony/inventory.js";
+import { getMarch, replaceMarch, type Base } from "../base/base.js";
+import { creditResources } from "../base/economy.js";
+import { addItems } from "../base/inventory.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
-import { recordColonyFact } from "../fact/record-fact.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf, replaySpawn, type SpawnReplayArrival } from "../map/spawn.js";
@@ -22,12 +22,12 @@ import type { Completion } from "./completion.js";
  */
 export function marchArrives(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     marchId: string,
     spawnArrivals: Array<SpawnReplayArrival>,
     rallies?: RallyReplays
-): Colony {
-    const march = getMarch(colony, marchId);
+): Base {
+    const march = getMarch(base, marchId);
     const result = replaySpawn(
         pack,
         march.spawnId!,
@@ -35,12 +35,12 @@ export function marchArrives(
         march.arrivesAt,
         rallies
     ).results.get(march.id)!;
-    const arrived = replaceMarch(colony, { ...march, result });
+    const arrived = replaceMarch(base, { ...march, result });
 
     if (!isWin(result) || march.level === null) {
         return arrived;
     }
-    return recordColonyFact(pack, arrived, {
+    return recordBaseFact(pack, arrived, {
         kind: "spawn.defeated",
         occurredAt: march.arrivesAt,
         attributes: { level: march.level },
@@ -48,22 +48,22 @@ export function marchArrives(
 }
 
 /**
- * An attack on another colony has landed, with the result its defender's side worked out. A win
+ * An attack on another base has landed, with the result its defender's side worked out. A win
  * records an `attack.won` fact at the landing.
  */
 export function attackLanded(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     marchId: string,
     result: MarchResult
-): Colony {
-    const march = getMarch(colony, marchId);
-    const landed = replaceMarch(colony, { ...march, result });
+): Base {
+    const march = getMarch(base, marchId);
+    const landed = replaceMarch(base, { ...march, result });
 
     if (!isWin(result)) {
         return landed;
     }
-    return recordColonyFact(pack, landed, {
+    return recordBaseFact(pack, landed, {
         kind: "attack.won",
         occurredAt: march.arrivesAt,
         attributes: {},
@@ -71,13 +71,13 @@ export function attackLanded(
 }
 
 /**
- * Survivors rejoin the colony and some losses may be wounded (see admitWounded); a win adds the
+ * Survivors rejoin the base and some losses may be wounded (see admitWounded); a win adds the
  * encounter level's reward, up to the storage caps, and its items. Files a `march.<outcome>`
  * report dated returnsAt, with the reward actually added (items under `reward.items`, only when
  * some were won). Its id is the march id, so settling the same return twice gives the same report.
  */
-export function marchReturns(pack: ContentPack, colony: Colony, marchId: string): Colony {
-    const march = getMarch(colony, marchId);
+export function marchReturns(pack: ContentPack, base: Base, marchId: string): Base {
+    const march = getMarch(base, marchId);
     const result = march.result;
     if (!result) {
         // settleWith resolves every attack a return needs; a plain settle must be given them.
@@ -85,7 +85,7 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     }
 
     const losses = lossesOf(result);
-    const units = { ...colony.units };
+    const units = { ...base.units };
     for (const [unitId, count] of Object.entries(march.army)) {
         const survivors = count - (losses[unitId] ?? 0);
         if (survivors > 0) {
@@ -93,7 +93,7 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
         }
     }
 
-    const { colony: home, admitted } = admitWounded(pack, colony, losses);
+    const { base: home, admitted } = admitWounded(pack, base, losses);
 
     const encounterLevel = isWin(result) ? encounterLevelOf(pack, march) : undefined;
     const rallyReward = march.rally ? encounterLevel?.rallyReward : undefined;
@@ -103,26 +103,26 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
         rallyReward?.resources ?? encounterLevel?.reward ?? broughtHome(result)
     );
     const wonItems = rallyReward?.items ?? encounterLevel?.items ?? {};
-    const items = addItems(colony.items, wonItems);
+    const items = addItems(base.items, wonItems);
     const reward = isEmpty(wonItems) ? credit.added : { ...credit.added, items: wonItems };
 
-    const profileColonyIds = [
-        ...(march.rally ? (march.rally.participantColonyIds ?? [colony.id]) : []),
-        ...(march.targetColonyId ? [march.targetColonyId] : []),
+    const profileBaseIds = [
+        ...(march.rally ? (march.rally.participantBaseIds ?? [base.id]) : []),
+        ...(march.targetBaseId ? [march.targetBaseId] : []),
     ];
 
-    const reports = fileReport(colony.reports, {
+    const reports = fileReport(base.reports, {
         id: march.id,
         type: `march.${result.outcome}`,
         at: march.returnsAt,
-        ...(profileColonyIds.length > 0 && { profileColonyIds }),
+        ...(profileBaseIds.length > 0 && { profileBaseIds }),
         payload: {
             marchId: march.id,
             ...(march.rally && { rallyId: march.rally.id }),
             spawnId: march.spawnId,
             encounterId: march.encounterId,
             level: march.level,
-            targetColonyId: march.targetColonyId,
+            targetBaseId: march.targetBaseId,
             nodeId: march.nodeId,
             result,
             reward,
@@ -131,7 +131,7 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
     });
 
     const returned = replaceMarch(
-        { ...credit.colony, units, items, reports },
+        { ...credit.base, units, items, reports },
         { ...march, returned: true }
     );
 
@@ -139,16 +139,16 @@ export function marchReturns(pack: ContentPack, colony: Colony, marchId: string)
 }
 
 /** Records one `resource.gathered` fact per resource a gathering march brought home. */
-function recordGathered(pack: ContentPack, colony: Colony, march: March, result: MarchResult) {
+function recordGathered(pack: ContentPack, base: Base, march: March, result: MarchResult) {
     if (result.outcome !== "gathered" || march.nodeId === null) {
-        return colony;
+        return base;
     }
 
     const nodeLevel = pack.map.nodes.find((node) => node.id === march.nodeId)?.level ?? 1;
-    let recorded = colony;
+    let recorded = base;
     for (const [resourceId, amount] of Object.entries(result.gathered)) {
         if (amount > 0) {
-            recorded = recordColonyFact(pack, recorded, {
+            recorded = recordBaseFact(pack, recorded, {
                 kind: "resource.gathered",
                 occurredAt: march.returnsAt,
                 attributes: { resourceId, amount, nodeLevel },
@@ -174,7 +174,7 @@ function isWin(result: MarchResult): boolean {
     return result.outcome === "fought" && result.winner === "attacker";
 }
 
-/** What a march carries home without an encounter reward: loot from a colony, or what it gathered. */
+/** What a march carries home without an encounter reward: loot from a base, or what it gathered. */
 function broughtHome(result: MarchResult): Amounts {
     const loot = isWin(result) && result.outcome === "fought" ? (result.loot ?? {}) : {};
     const gathered = result.outcome === "gathered" ? result.gathered : {};
@@ -196,26 +196,26 @@ function encounterLevelOf(pack: ContentPack, march: March): EncounterLevel | und
  * Its id is the attacker's march id. A gathering march is replayed on every settle, so a report
  * already filed is kept as it is (with its read flag).
  */
-function marchAttacked(colony: Colony, march: March, defence: NodeDefence): Colony {
-    if (colony.reports.some((report) => report.id === defence.attackerMarchId)) {
-        return colony;
+function marchAttacked(base: Base, march: March, defence: NodeDefence): Base {
+    if (base.reports.some((report) => report.id === defence.attackerMarchId)) {
+        return base;
     }
 
-    const reports = fileReport(colony.reports, {
+    const reports = fileReport(base.reports, {
         id: defence.attackerMarchId,
         type: "march.attacked",
         at: defence.at,
-        profileColonyIds: [defence.attackerColonyId],
+        profileBaseIds: [defence.attackerBaseId],
         payload: {
             marchId: march.id,
-            attackerColonyId: defence.attackerColonyId,
+            attackerBaseId: defence.attackerBaseId,
             nodeId: march.nodeId,
             result: defence.result,
             lost: defence.lost,
         },
     });
 
-    return { ...colony, reports };
+    return { ...base, reports };
 }
 
 /**
@@ -225,7 +225,7 @@ function marchAttacked(colony: Colony, march: March, defence: NodeDefence): Colo
  */
 export function nodeCompletions(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     march: March,
     now: Date,
     otherArrivals: Array<NodeArrival>,
@@ -233,9 +233,9 @@ export function nodeCompletions(
 ): Array<Completion> {
     // Own rows first, so a recall not yet saved anywhere else wins the de-duplication. Only
     // marches without a result: older ones come from the rows alone (see nodePruneBefore).
-    const ownArrivals = colony.marches
+    const ownArrivals = base.marches
         .filter((candidate) => candidate.nodeId !== null && !candidate.result)
-        .map((candidate) => nodeArrivalOf(colony.id, candidate));
+        .map((candidate) => nodeArrivalOf(base.id, candidate));
     const state = replayNode(pack, march.nodeId!, [...ownArrivals, ...otherArrivals], now, allied);
     const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
 

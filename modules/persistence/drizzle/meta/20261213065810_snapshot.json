@@ -58,8 +58,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "author_colony_id": {
-          "name": "author_colony_id",
+        "author_base_id": {
+          "name": "author_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -120,12 +120,12 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "alliance_announcements_author_colony_id_colonies_id_fk": {
-          "name": "alliance_announcements_author_colony_id_colonies_id_fk",
+        "alliance_announcements_author_base_id_bases_id_fk": {
+          "name": "alliance_announcements_author_base_id_bases_id_fk",
           "tableFrom": "alliance_announcements",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "author_colony_id"
+            "author_base_id"
           ],
           "columnsTo": [
             "id"
@@ -144,8 +144,8 @@
       "name": "alliance_join_requests",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": true,
           "notNull": true
@@ -181,12 +181,12 @@
         }
       },
       "foreignKeys": {
-        "alliance_join_requests_colony_id_colonies_id_fk": {
-          "name": "alliance_join_requests_colony_id_colonies_id_fk",
+        "alliance_join_requests_base_id_bases_id_fk": {
+          "name": "alliance_join_requests_base_id_bases_id_fk",
           "tableFrom": "alliance_join_requests",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -212,8 +212,8 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -242,7 +242,7 @@
           "name": "alliance_memberships_current_key",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -271,12 +271,12 @@
         }
       },
       "foreignKeys": {
-        "alliance_memberships_colony_id_colonies_id_fk": {
-          "name": "alliance_memberships_colony_id_colonies_id_fk",
+        "alliance_memberships_base_id_bases_id_fk": {
+          "name": "alliance_memberships_base_id_bases_id_fk",
           "tableFrom": "alliance_memberships",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -302,8 +302,8 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -351,7 +351,7 @@
           "name": "alliance_role_stints_current_key",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -369,11 +369,11 @@
           "method": "btree",
           "with": {}
         },
-        "alliance_role_stints_colony_end_idx": {
-          "name": "alliance_role_stints_colony_end_idx",
+        "alliance_role_stints_base_end_idx": {
+          "name": "alliance_role_stints_base_end_idx",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -424,12 +424,12 @@
         }
       },
       "foreignKeys": {
-        "alliance_role_stints_colony_id_colonies_id_fk": {
-          "name": "alliance_role_stints_colony_id_colonies_id_fk",
+        "alliance_role_stints_base_id_bases_id_fk": {
+          "name": "alliance_role_stints_base_id_bases_id_fk",
           "tableFrom": "alliance_role_stints",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -467,8 +467,8 @@
           "notNull": true,
           "default": "''"
         },
-        "leader_colony_id": {
-          "name": "leader_colony_id",
+        "leader_base_id": {
+          "name": "leader_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -488,8 +488,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.colonies": {
-      "name": "colonies",
+    "public.bases": {
+      "name": "bases",
       "schema": "",
       "columns": {
         "id": {
@@ -618,9 +618,9 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "colonies_account_id_accounts_id_fk": {
-          "name": "colonies_account_id_accounts_id_fk",
-          "tableFrom": "colonies",
+        "bases_account_id_accounts_id_fk": {
+          "name": "bases_account_id_accounts_id_fk",
+          "tableFrom": "bases",
           "tableTo": "accounts",
           "columnsFrom": [
             "account_id"
@@ -634,15 +634,15 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "colonies_account_id_unique": {
-          "name": "colonies_account_id_unique",
+        "bases_account_id_unique": {
+          "name": "bases_account_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "account_id"
           ]
         },
-        "colonies_position_key": {
-          "name": "colonies_position_key",
+        "bases_position_key": {
+          "name": "bases_position_key",
           "nullsNotDistinct": false,
           "columns": [
             "x",
@@ -654,8 +654,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.colony_attacks": {
-      "name": "colony_attacks",
+    "public.base_attacks": {
+      "name": "base_attacks",
       "schema": "",
       "columns": {
         "march_id": {
@@ -664,14 +664,14 @@
           "primaryKey": true,
           "notNull": true
         },
-        "defender_colony_id": {
-          "name": "defender_colony_id",
+        "defender_base_id": {
+          "name": "defender_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "attacker_colony_id": {
-          "name": "attacker_colony_id",
+        "attacker_base_id": {
+          "name": "attacker_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -714,11 +714,11 @@
         }
       },
       "indexes": {
-        "colony_attacks_defender_colony_id_idx": {
-          "name": "colony_attacks_defender_colony_id_idx",
+        "base_attacks_defender_base_id_idx": {
+          "name": "base_attacks_defender_base_id_idx",
           "columns": [
             {
-              "expression": "defender_colony_id",
+              "expression": "defender_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -731,12 +731,12 @@
         }
       },
       "foreignKeys": {
-        "colony_attacks_defender_colony_id_colonies_id_fk": {
-          "name": "colony_attacks_defender_colony_id_colonies_id_fk",
-          "tableFrom": "colony_attacks",
-          "tableTo": "colonies",
+        "base_attacks_defender_base_id_bases_id_fk": {
+          "name": "base_attacks_defender_base_id_bases_id_fk",
+          "tableFrom": "base_attacks",
+          "tableTo": "bases",
           "columnsFrom": [
-            "defender_colony_id"
+            "defender_base_id"
           ],
           "columnsTo": [
             "id"
@@ -744,9 +744,9 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "colony_attacks_rally_id_rallies_id_fk": {
-          "name": "colony_attacks_rally_id_rallies_id_fk",
-          "tableFrom": "colony_attacks",
+        "base_attacks_rally_id_rallies_id_fk": {
+          "name": "base_attacks_rally_id_rallies_id_fk",
+          "tableFrom": "base_attacks",
           "tableTo": "rallies",
           "columnsFrom": [
             "rally_id"
@@ -762,19 +762,19 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "colony_attacks_deployment": {
-          "name": "colony_attacks_deployment",
-          "value": "(\"colony_attacks\".\"rally_id\" is null and \"colony_attacks\".\"army\" is not null and \"colony_attacks\".\"modifiers\" is not null and \"colony_attacks\".\"load_percent\" is not null)\n                or (\"colony_attacks\".\"rally_id\" = \"colony_attacks\".\"march_id\" and \"colony_attacks\".\"rally_id\" is not null and \"colony_attacks\".\"army\" is null and \"colony_attacks\".\"modifiers\" is null and \"colony_attacks\".\"load_percent\" is null)"
+        "base_attacks_deployment": {
+          "name": "base_attacks_deployment",
+          "value": "(\"base_attacks\".\"rally_id\" is null and \"base_attacks\".\"army\" is not null and \"base_attacks\".\"modifiers\" is not null and \"base_attacks\".\"load_percent\" is not null)\n                or (\"base_attacks\".\"rally_id\" = \"base_attacks\".\"march_id\" and \"base_attacks\".\"rally_id\" is not null and \"base_attacks\".\"army\" is null and \"base_attacks\".\"modifiers\" is null and \"base_attacks\".\"load_percent\" is null)"
         }
       },
       "isRLSEnabled": false
     },
-    "public.colony_groups": {
-      "name": "colony_groups",
+    "public.base_groups": {
+      "name": "base_groups",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -799,30 +799,30 @@
         }
       },
       "indexes": {
-        "colony_groups_current_key": {
-          "name": "colony_groups_current_key",
+        "base_groups_current_key": {
+          "name": "base_groups_current_key",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": true,
-          "where": "\"colony_groups\".\"left_at\" is null",
+          "where": "\"base_groups\".\"left_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
         }
       },
       "foreignKeys": {
-        "colony_groups_colony_id_colonies_id_fk": {
-          "name": "colony_groups_colony_id_colonies_id_fk",
-          "tableFrom": "colony_groups",
-          "tableTo": "colonies",
+        "base_groups_base_id_bases_id_fk": {
+          "name": "base_groups_base_id_bases_id_fk",
+          "tableFrom": "base_groups",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -832,10 +832,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "colony_groups_colony_id_joined_at_pk": {
-          "name": "colony_groups_colony_id_joined_at_pk",
+        "base_groups_base_id_joined_at_pk": {
+          "name": "base_groups_base_id_joined_at_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "joined_at"
           ]
         }
@@ -849,8 +849,8 @@
       "name": "event_alliance_points",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -904,12 +904,12 @@
         }
       },
       "foreignKeys": {
-        "event_alliance_points_colony_id_colonies_id_fk": {
-          "name": "event_alliance_points_colony_id_colonies_id_fk",
+        "event_alliance_points_base_id_bases_id_fk": {
+          "name": "event_alliance_points_base_id_bases_id_fk",
           "tableFrom": "event_alliance_points",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -919,10 +919,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "event_alliance_points_colony_id_window_id_alliance_id_pk": {
-          "name": "event_alliance_points_colony_id_window_id_alliance_id_pk",
+        "event_alliance_points_base_id_window_id_alliance_id_pk": {
+          "name": "event_alliance_points_base_id_window_id_alliance_id_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "window_id",
             "alliance_id"
           ]
@@ -937,8 +937,8 @@
       "name": "event_claims",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1000,12 +1000,12 @@
         }
       },
       "foreignKeys": {
-        "event_claims_colony_id_colonies_id_fk": {
-          "name": "event_claims_colony_id_colonies_id_fk",
+        "event_claims_base_id_bases_id_fk": {
+          "name": "event_claims_base_id_bases_id_fk",
           "tableFrom": "event_claims",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1015,10 +1015,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "event_claims_colony_id_window_id_scope_tier_pk": {
-          "name": "event_claims_colony_id_window_id_scope_tier_pk",
+        "event_claims_base_id_window_id_scope_tier_pk": {
+          "name": "event_claims_base_id_window_id_scope_tier_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "window_id",
             "scope",
             "tier"
@@ -1034,8 +1034,8 @@
       "name": "event_group_points",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1089,12 +1089,12 @@
         }
       },
       "foreignKeys": {
-        "event_group_points_colony_id_colonies_id_fk": {
-          "name": "event_group_points_colony_id_colonies_id_fk",
+        "event_group_points_base_id_bases_id_fk": {
+          "name": "event_group_points_base_id_bases_id_fk",
           "tableFrom": "event_group_points",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1104,10 +1104,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "event_group_points_colony_id_window_id_group_id_pk": {
-          "name": "event_group_points_colony_id_window_id_group_id_pk",
+        "event_group_points_base_id_window_id_group_id_pk": {
+          "name": "event_group_points_base_id_window_id_group_id_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "window_id",
             "group_id"
           ]
@@ -1122,8 +1122,8 @@
       "name": "event_progress",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1182,7 +1182,7 @@
           "name": "event_progress_undelivered_idx",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1196,12 +1196,12 @@
         }
       },
       "foreignKeys": {
-        "event_progress_colony_id_colonies_id_fk": {
-          "name": "event_progress_colony_id_colonies_id_fk",
+        "event_progress_base_id_bases_id_fk": {
+          "name": "event_progress_base_id_bases_id_fk",
           "tableFrom": "event_progress",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1211,10 +1211,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "event_progress_colony_id_window_id_pk": {
-          "name": "event_progress_colony_id_window_id_pk",
+        "event_progress_base_id_window_id_pk": {
+          "name": "event_progress_base_id_window_id_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "window_id"
           ]
         }
@@ -1452,8 +1452,8 @@
           "primaryKey": true,
           "notNull": true
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1476,8 +1476,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "target_colony_id": {
-          "name": "target_colony_id",
+        "target_base_id": {
+          "name": "target_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -1563,11 +1563,11 @@
         }
       },
       "indexes": {
-        "marches_colony_id_idx": {
-          "name": "marches_colony_id_idx",
+        "marches_base_id_idx": {
+          "name": "marches_base_id_idx",
           "columns": [
             {
-              "expression": "colony_id",
+              "expression": "base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1580,12 +1580,12 @@
         }
       },
       "foreignKeys": {
-        "marches_colony_id_colonies_id_fk": {
-          "name": "marches_colony_id_colonies_id_fk",
+        "marches_base_id_bases_id_fk": {
+          "name": "marches_base_id_bases_id_fk",
           "tableFrom": "marches",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1664,8 +1664,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1741,8 +1741,8 @@
       "name": "quest_progress",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1810,12 +1810,12 @@
         }
       },
       "foreignKeys": {
-        "quest_progress_colony_id_colonies_id_fk": {
-          "name": "quest_progress_colony_id_colonies_id_fk",
+        "quest_progress_base_id_bases_id_fk": {
+          "name": "quest_progress_base_id_bases_id_fk",
           "tableFrom": "quest_progress",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1825,10 +1825,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "quest_progress_colony_id_quest_id_period_start_pk": {
-          "name": "quest_progress_colony_id_quest_id_period_start_pk",
+        "quest_progress_base_id_quest_id_period_start_pk": {
+          "name": "quest_progress_base_id_quest_id_period_start_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "quest_id",
             "period_start"
           ]
@@ -1843,8 +1843,8 @@
       "name": "queue_jobs",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1894,12 +1894,12 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "queue_jobs_colony_id_colonies_id_fk": {
-          "name": "queue_jobs_colony_id_colonies_id_fk",
+        "queue_jobs_base_id_bases_id_fk": {
+          "name": "queue_jobs_base_id_bases_id_fk",
           "tableFrom": "queue_jobs",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -1909,10 +1909,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "queue_jobs_colony_id_kind_position_pk": {
-          "name": "queue_jobs_colony_id_kind_position_pk",
+        "queue_jobs_base_id_kind_position_pk": {
+          "name": "queue_jobs_base_id_kind_position_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "kind",
             "position"
           ]
@@ -1945,8 +1945,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "leader_colony_id": {
-          "name": "leader_colony_id",
+        "leader_base_id": {
+          "name": "leader_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2028,8 +2028,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2083,12 +2083,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "rally_joins_rally_id_colony_id_key": {
-          "name": "rally_joins_rally_id_colony_id_key",
+        "rally_joins_rally_id_base_id_key": {
+          "name": "rally_joins_rally_id_base_id_key",
           "nullsNotDistinct": false,
           "columns": [
             "rally_id",
-            "colony_id"
+            "base_id"
           ]
         }
       },
@@ -2155,8 +2155,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2227,12 +2227,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "receipts_colony_id_colonies_id_fk": {
-          "name": "receipts_colony_id_colonies_id_fk",
+        "receipts_base_id_bases_id_fk": {
+          "name": "receipts_base_id_bases_id_fk",
           "tableFrom": "receipts",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -2265,14 +2265,14 @@
           "primaryKey": true,
           "notNull": true
         },
-        "sender_colony_id": {
-          "name": "sender_colony_id",
+        "sender_base_id": {
+          "name": "sender_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "host_colony_id": {
-          "name": "host_colony_id",
+        "host_base_id": {
+          "name": "host_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2333,7 +2333,7 @@
           "name": "reinforcements_host_idx",
           "columns": [
             {
-              "expression": "host_colony_id",
+              "expression": "host_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2348,7 +2348,7 @@
           "name": "reinforcements_sender_idx",
           "columns": [
             {
-              "expression": "sender_colony_id",
+              "expression": "sender_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2377,12 +2377,12 @@
         }
       },
       "foreignKeys": {
-        "reinforcements_sender_colony_id_colonies_id_fk": {
-          "name": "reinforcements_sender_colony_id_colonies_id_fk",
+        "reinforcements_sender_base_id_bases_id_fk": {
+          "name": "reinforcements_sender_base_id_bases_id_fk",
           "tableFrom": "reinforcements",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "sender_colony_id"
+            "sender_base_id"
           ],
           "columnsTo": [
             "id"
@@ -2390,12 +2390,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "reinforcements_host_colony_id_colonies_id_fk": {
-          "name": "reinforcements_host_colony_id_colonies_id_fk",
+        "reinforcements_host_base_id_bases_id_fk": {
+          "name": "reinforcements_host_base_id_bases_id_fk",
           "tableFrom": "reinforcements",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "host_colony_id"
+            "host_base_id"
           ],
           "columnsTo": [
             "id"
@@ -2419,8 +2419,8 @@
       "name": "reports",
       "schema": "",
       "columns": {
-        "colony_id": {
-          "name": "colony_id",
+        "base_id": {
+          "name": "base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2458,12 +2458,12 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "reports_colony_id_colonies_id_fk": {
-          "name": "reports_colony_id_colonies_id_fk",
+        "reports_base_id_bases_id_fk": {
+          "name": "reports_base_id_bases_id_fk",
           "tableFrom": "reports",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "colony_id"
+            "base_id"
           ],
           "columnsTo": [
             "id"
@@ -2473,10 +2473,10 @@
         }
       },
       "compositePrimaryKeys": {
-        "reports_colony_id_id_pk": {
-          "name": "reports_colony_id_id_pk",
+        "reports_base_id_id_pk": {
+          "name": "reports_base_id_id_pk",
           "columns": [
-            "colony_id",
+            "base_id",
             "id"
           ]
         }
@@ -2496,14 +2496,14 @@
           "primaryKey": true,
           "notNull": true
         },
-        "sender_colony_id": {
-          "name": "sender_colony_id",
+        "sender_base_id": {
+          "name": "sender_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "target_colony_id": {
-          "name": "target_colony_id",
+        "target_base_id": {
+          "name": "target_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2544,7 +2544,7 @@
           "name": "scouts_sender_arrives_at_idx",
           "columns": [
             {
-              "expression": "sender_colony_id",
+              "expression": "sender_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2565,7 +2565,7 @@
           "name": "scouts_target_arrives_at_idx",
           "columns": [
             {
-              "expression": "target_colony_id",
+              "expression": "target_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2599,12 +2599,12 @@
         }
       },
       "foreignKeys": {
-        "scouts_sender_colony_id_colonies_id_fk": {
-          "name": "scouts_sender_colony_id_colonies_id_fk",
+        "scouts_sender_base_id_bases_id_fk": {
+          "name": "scouts_sender_base_id_bases_id_fk",
           "tableFrom": "scouts",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "sender_colony_id"
+            "sender_base_id"
           ],
           "columnsTo": [
             "id"
@@ -2612,12 +2612,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "scouts_target_colony_id_colonies_id_fk": {
-          "name": "scouts_target_colony_id_colonies_id_fk",
+        "scouts_target_base_id_bases_id_fk": {
+          "name": "scouts_target_base_id_bases_id_fk",
           "tableFrom": "scouts",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "target_colony_id"
+            "target_base_id"
           ],
           "columnsTo": [
             "id"
@@ -2814,14 +2814,14 @@
           "primaryKey": true,
           "notNull": true
         },
-        "from_colony_id": {
-          "name": "from_colony_id",
+        "from_base_id": {
+          "name": "from_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "to_colony_id": {
-          "name": "to_colony_id",
+        "to_base_id": {
+          "name": "to_base_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -2856,7 +2856,7 @@
           "name": "transfers_from_arrives_at_idx",
           "columns": [
             {
-              "expression": "from_colony_id",
+              "expression": "from_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2877,7 +2877,7 @@
           "name": "transfers_to_arrives_at_idx",
           "columns": [
             {
-              "expression": "to_colony_id",
+              "expression": "to_base_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2911,12 +2911,12 @@
         }
       },
       "foreignKeys": {
-        "transfers_from_colony_id_colonies_id_fk": {
-          "name": "transfers_from_colony_id_colonies_id_fk",
+        "transfers_from_base_id_bases_id_fk": {
+          "name": "transfers_from_base_id_bases_id_fk",
           "tableFrom": "transfers",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "from_colony_id"
+            "from_base_id"
           ],
           "columnsTo": [
             "id"
@@ -2924,12 +2924,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "transfers_to_colony_id_colonies_id_fk": {
-          "name": "transfers_to_colony_id_colonies_id_fk",
+        "transfers_to_base_id_bases_id_fk": {
+          "name": "transfers_to_base_id_bases_id_fk",
           "tableFrom": "transfers",
-          "tableTo": "colonies",
+          "tableTo": "bases",
           "columnsFrom": [
-            "to_colony_id"
+            "to_base_id"
           ],
           "columnsTo": [
             "id"

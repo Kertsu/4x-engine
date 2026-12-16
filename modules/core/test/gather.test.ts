@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     alliedBy,
-    foundColony,
+    foundBase,
     marchPhase,
     nodeArrivalOf,
     parseContentPack,
@@ -12,7 +12,7 @@ import {
     replayNode,
     settle,
     startGather,
-    type Colony,
+    type Base,
     type Membership,
     type NodeArrival,
 } from "../src/index.js";
@@ -26,36 +26,36 @@ const files = {
     encounters: load("encounters.json"),
     items: load("items.json"),
     roles: load("roles.json"),
-    // 1 × 1 colonies keep travel exact: (6, 4) is 6 tiles, 60 s, from node-1 at (6, 10).
-    map: { ...load("map.json"), colonySize: 1 },
+    // 1 × 1 bases keep travel exact: (6, 4) is 6 tiles, 60 s, from node-1 at (6, 10).
+    map: { ...load("map.json"), baseSize: 1 },
 };
 // node-1: 300 beta at 1 per second, back 600 s after it empties. unit-a carries 100.
 const pack = parseContentPack(files);
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
-const colony = (id: string, units: Record<string, number>, role: string | null = null): Colony => ({
-    ...foundColony(pack, { id, accountId: id }, t0),
+const base = (id: string, units: Record<string, number>, role: string | null = null): Base => ({
+    ...foundBase(pack, { id, accountId: id }, t0),
     position: { x: 6, y: 4 },
     units,
     role,
 });
 let ids = 0;
-const gather = (c: Colony, army: Record<string, number>, now = t0, id = `m${++ids}`) =>
+const gather = (c: Base, army: Record<string, number>, now = t0, id = `m${++ids}`) =>
     startGather(pack, c, { id, nodeId: "node-1" }, army, now);
-const rows = (...cs: Array<Colony>): Array<NodeArrival> =>
+const rows = (...cs: Array<Base>): Array<NodeArrival> =>
     cs.flatMap((c) => c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m)));
-const beta = (c: Colony) => c.resources.beta;
+const beta = (c: Base) => c.resources.beta;
 
 describe("gathering", () => {
     it("rejects an unknown node", () => {
         expect(() =>
-            startGather(pack, colony("a", { "unit-a": 1 }), { id: "x", nodeId: "no" }, {}, t0)
+            startGather(pack, base("a", { "unit-a": 1 }), { id: "x", nodeId: "no" }, {}, t0)
         ).toThrow("unknown node");
     });
 
     it("gathers until full, then carries it home and files a report", () => {
-        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
         const m = a.marches[0];
         expect(m.arrivesAt).toEqual(at(60));
         // Capacity 200 at 1 per second: leaves at 260, home at 320.
@@ -82,11 +82,11 @@ describe("gathering", () => {
     });
 
     it("shares one pool: it runs dry, refills after respawnSeconds, and is empty until then", () => {
-        const a = gather(colony("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
         // b leaves after a, and takes the 200 a left.
-        const b = gather(colony("b", { "unit-a": 5 }), { "unit-a": 5 }, at(200));
-        const c = gather(colony("c", { "unit-a": 1 }), { "unit-a": 1 }, at(500));
-        const d = gather(colony("d", { "unit-a": 1 }), { "unit-a": 1 }, at(900));
+        const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(200));
+        const c = gather(base("c", { "unit-a": 1 }), { "unit-a": 1 }, at(500));
+        const d = gather(base("d", { "unit-a": 1 }), { "unit-a": 1 }, at(900));
         const all = rows(a, b, c, d);
         const state = replayNode(pack, "node-1", all, at(1000));
         expect(state.visits.get(a.marches[0].id)).toMatchObject({
@@ -103,7 +103,7 @@ describe("gathering", () => {
         expect(state.occupant).toBeNull();
         // d arrives at 960, still too early.
         expect(state.visits.get(d.marches[0].id)?.result).toEqual({ outcome: "no-target" });
-        const e = gather(colony("e", { "unit-a": 1 }), { "unit-a": 1 }, at(1000));
+        const e = gather(base("e", { "unit-a": 1 }), { "unit-a": 1 }, at(1000));
         const later = replayNode(pack, "node-1", rows(a, b, c, d, e), at(1100));
         expect(later.occupant?.marchId).toBe(e.marches[0].id);
         expect(later.left).toBe(300);
@@ -111,7 +111,7 @@ describe("gathering", () => {
 
     it("raises capacity and speed with the role's load and gatherSpeed effects", () => {
         // role-a: +150 % load, so one unit-a carries 250, and +100 % speed, 2 per second.
-        const a = gather(colony("a", { "unit-a": 1 }, "role-a"), { "unit-a": 1 });
+        const a = gather(base("a", { "unit-a": 1 }, "role-a"), { "unit-a": 1 });
         expect(a.marches[0].gather).toMatchObject({ loadPercent: 150, speedPercent: 100 });
         const s = replayNode(pack, "node-1", rows(a), at(400));
         expect(s.visits.get(a.marches[0].id)).toEqual({
@@ -121,9 +121,9 @@ describe("gathering", () => {
     });
 
     it("makes a later march fight the occupant: the winner keeps gathering", () => {
-        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
         // b arrives at 100, when a carries 40.
-        const strong = gather(colony("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
+        const strong = gather(base("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
         const s = replayNode(pack, "node-1", rows(a, strong), at(100));
         expect(s.visits.get(a.marches[0].id)).toMatchObject({
             result: { outcome: "gathered", gathered: {}, losses: { "unit-a": 2 } },
@@ -135,7 +135,7 @@ describe("gathering", () => {
         expect(aHome.marches[0].returned).toBe(true);
         expect(beta(aHome)).toBe(beta(a));
 
-        const weak = gather(colony("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40));
+        const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40));
         const s2 = replayNode(pack, "node-1", rows(a, weak), at(400));
         expect(s2.visits.get(weak.marches[0].id)?.result).toMatchObject({
             outcome: "fought",
@@ -150,9 +150,9 @@ describe("gathering", () => {
     });
 
     it("files the holder a march.attacked report for each fight, once", () => {
-        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const weak = gather(colony("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
-        const strong = gather(colony("c", { "unit-a": 10 }), { "unit-a": 10 }, at(100), "s1");
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
+        const strong = gather(base("c", { "unit-a": 10 }), { "unit-a": 10 }, at(100), "s1");
         // weak loses at 100; strong wins at 160, when a carries 100 it can no longer carry.
         const all = rows(a, weak, strong);
         const mid = settle(pack, a, at(120), { nodeArrivals: all });
@@ -163,7 +163,7 @@ describe("gathering", () => {
                 at: at(100),
                 payload: expect.objectContaining({
                     marchId: a.marches[0].id,
-                    attackerColonyId: "b",
+                    attackerBaseId: "b",
                     nodeId: "node-1",
                     result: expect.objectContaining({ outcome: "fought", winner: "defender" }),
                     lost: {},
@@ -182,9 +182,9 @@ describe("gathering", () => {
         ]);
         expect(end.reports[1]).toMatchObject({
             at: at(160),
-            payload: { attackerColonyId: "c", result: { winner: "attacker" }, lost: { beta: 100 } },
+            payload: { attackerBaseId: "c", result: { winner: "attacker" }, lost: { beta: 100 } },
         });
-        // Whichever colony is read first, and in whichever row order, a ends the same.
+        // Whichever base is read first, and in whichever row order, a ends the same.
         const fresh = settle(pack, a, at(400), { nodeArrivals: all.toReversed() });
         expect(fresh.reports.map((r) => r.payload)).toEqual(end.reports.map((r) => r.payload));
         expect(settle(pack, strong, at(400), { nodeArrivals: all }).marches).toEqual(
@@ -194,19 +194,19 @@ describe("gathering", () => {
 
     it("lets an allied march find the node occupied instead of fighting", () => {
         // role-a grants a second march.
-        const a = gather(colony("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 });
+        const a = gather(base("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 });
         const a2 = gather(a, { "unit-a": 2 }, at(10));
         const s = replayNode(pack, "node-1", rows(a2), at(100));
         expect(s.visits.get(a2.marches[1].id)?.result).toEqual({ outcome: "occupied" });
         expect(s.occupant?.marchId).toBe(a2.marches[0].id);
     });
 
-    it("gives the same results whichever colony is read first", () => {
-        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
-        const b = gather(colony("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
+    it("gives the same results whichever base is read first", () => {
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const b = gather(base("b", { "unit-a": 10 }), { "unit-a": 10 }, at(40));
         const all = rows(a, b);
         const now = at(2000);
-        // Each colony is settled on its own, with the rows in either order.
+        // Each base is settled on its own, with the rows in either order.
         const aFirst = [
             settle(pack, a, now, { nodeArrivals: all }),
             settle(pack, b, now, { nodeArrivals: all }),
@@ -226,7 +226,7 @@ describe("gathering", () => {
     });
 
     it("recalls a gathering march home with what it has so far", () => {
-        const a = gather(colony("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
         const mid = settle(pack, a, at(100), { nodeArrivals: rows(a) });
         const back = recallMarch(pack, mid, a.marches[0].id, at(100), "walk", rows(a));
         expect(back.marches[0]).toMatchObject({
@@ -245,15 +245,15 @@ describe("gathering", () => {
     });
 });
 
-const stint = (colonyId: string, allianceId: string, from: number, to: number | null) => ({
-    colonyId,
+const stint = (baseId: string, allianceId: string, from: number, to: number | null) => ({
+    baseId,
     allianceId,
     joinedAt: at(from),
     leftAt: to === null ? null : at(to),
 });
 
-/** Every colony settled on its own, reading them in both orders and both row orders. */
-const settledBothWays = (cs: Array<Colony>, history: Array<Membership>, now: Date) => {
+/** Every base settled on its own, reading them in both orders and both row orders. */
+const settledBothWays = (cs: Array<Base>, history: Array<Membership>, now: Date) => {
     const all = rows(...cs);
     const allied = alliedBy(history);
     const forward = cs.map((c) => settle(pack, c, now, { nodeArrivals: all, allied }));
@@ -266,10 +266,10 @@ const settledBothWays = (cs: Array<Colony>, history: Array<Membership>, now: Dat
 };
 
 describe("alliances at nodes", () => {
-    it("lets a march of an allied colony find the node occupied", () => {
+    it("lets a march of an allied base find the node occupied", () => {
         const history = [stint("a", "x", 0, null), stint("b", "x", 0, null)];
-        const a = gather(colony("a", { "unit-a": 1 }), { "unit-a": 1 });
-        const b = gather(colony("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
         const s = replayNode(pack, "node-1", rows(a, b), at(100), alliedBy(history));
         expect(s.visits.get(b.marches[0].id)?.result).toEqual({ outcome: "occupied" });
         expect(s.occupant?.marchId).toBe(a.marches[0].id);
@@ -284,8 +284,8 @@ describe("alliances at nodes", () => {
 
     it("still fights other alliances", () => {
         const history = [stint("a", "x", 0, null), stint("b", "y", 0, null)];
-        const a = gather(colony("a", { "unit-a": 1 }), { "unit-a": 1 });
-        const b = gather(colony("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
         const s = replayNode(pack, "node-1", rows(a, b), at(100), alliedBy(history));
         expect(s.occupant?.marchId).toBe(b.marches[0].id);
         expect(s.defences.map((d) => d.attackerMarchId)).toEqual([b.marches[0].id]);
@@ -299,13 +299,13 @@ describe("alliances at nodes", () => {
             stint("b", "x", 0, null),
             stint("c", "x", 265, null),
         ];
-        const a1 = gather(colony("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 }, t0, "a1");
-        const b = gather(colony("b", { "unit-a": 2 }, "role-a"), { "unit-a": 1 }, at(10), "b1");
+        const a1 = gather(base("a", { "unit-a": 3 }, "role-a"), { "unit-a": 1 }, t0, "a1");
+        const b = gather(base("b", { "unit-a": 2 }, "role-a"), { "unit-a": 1 }, at(10), "b1");
         // b2 holds from 260; a2 lands at 270, no longer allied, and fights it; c lands at 280,
         // allied with b but not with a2, which now holds the node, so it fights a2.
         const b2 = gather(b, { "unit-a": 1 }, at(200), "b2");
         const a = gather(a1, { "unit-a": 2 }, at(210), "a2");
-        const c = gather(colony("c", { "unit-a": 1 }), { "unit-a": 1 }, at(220), "c1");
+        const c = gather(base("c", { "unit-a": 1 }), { "unit-a": 1 }, at(220), "c1");
         const s = replayNode(pack, "node-1", rows(a, b2, c), at(400), alliedBy(history));
         expect(s.visits.get("b1")?.result).toEqual({ outcome: "occupied" });
         expect(s.defences.map((d) => [d.marchId, d.attackerMarchId])).toEqual([
@@ -317,18 +317,18 @@ describe("alliances at nodes", () => {
         expect(bEnd.reports.map((r) => r.type)).toContain("march.attacked");
     });
 
-    it("lets a colony that joins before arriving share the node", () => {
+    it("lets a base that joins before arriving share the node", () => {
         // c was sent in no alliance, but joined a's before it arrived.
         const history = [stint("a", "x", 0, null), stint("c", "x", 50, null)];
-        const a = gather(colony("a", { "unit-a": 1 }), { "unit-a": 1 });
-        const c = gather(colony("c", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const c = gather(base("c", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
         const [, cEnd] = settledBothWays([a, c], history, at(2000));
         expect(cEnd.marches[0].result).toEqual({ outcome: "occupied" });
     });
 
     it("keeps an arrival's result when a membership changes at that very moment", () => {
-        const a = gather(colony("a", { "unit-a": 1 }), { "unit-a": 1 });
-        const b = gather(colony("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
+        const a = gather(base("a", { "unit-a": 1 }), { "unit-a": 1 });
+        const b = gather(base("b", { "unit-a": 5 }), { "unit-a": 5 }, at(10));
         const arrival = b.marches[0].arrivesAt.getTime() / 1000 - t0.getTime() / 1000;
         // Read at b's arrival while both are members, then b leaves and c joins at that moment.
         const before = [stint("a", "x", 0, null), stint("b", "x", 0, null)];

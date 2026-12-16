@@ -13,4 +13,4 @@ export const IdSchema = z.string().min(1);
 /** Counts are checked by core, so a bad count gets INVALID_COUNT like any other caller. */
 export const ArmySchema = z.record(IdSchema, z.number());
 
-export const ColonyParams = z.object({ colonyId: z.uuid() });
+export const BaseParams = z.object({ baseId: z.uuid() });

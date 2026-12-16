@@ -190,7 +190,7 @@ describe("rally combat", () => {
         const fight = resolveCombat(
             racers,
             {
-                leaderColonyId: "leader",
+                leaderBaseId: "leader",
                 participants: {
                     leader: { army: { r0: 1 } },
                     joiner: { army: { r0: 2 } },
@@ -211,7 +211,7 @@ describe("rally combat", () => {
         const fight = resolveCombat(
             racers,
             {
-                leaderColonyId: "leader",
+                leaderBaseId: "leader",
                 participants: {
                     leader: {
                         army: { r1: 1 },
@@ -258,7 +258,7 @@ describe("rally combat", () => {
             resolveCombat(
                 rallyPack,
                 {
-                    leaderColonyId: "leader",
+                    leaderBaseId: "leader",
                     participants: { leader: { army: { r1: 1 }, modifiers } },
                 },
                 { r2: 1 }
@@ -270,7 +270,7 @@ describe("rally combat", () => {
         const fight = resolveCombat(
             racers,
             {
-                leaderColonyId: "leader",
+                leaderBaseId: "leader",
                 participants: {
                     leader: {
                         army: { r1: 1 },
@@ -298,7 +298,7 @@ describe("rally combat", () => {
 
     it("uses class damage on each owner's stack", () => {
         const rally = {
-            leaderColonyId: "leader",
+            leaderBaseId: "leader",
             participants: {
                 leader: { army: { "unit-a": 1 } },
                 joiner: { army: { "unit-a": 1 } },
@@ -314,7 +314,7 @@ describe("rally combat", () => {
             code(() =>
                 resolveCombat(
                     racers,
-                    { leaderColonyId: "leader", participants: { joiner: { army: { r1: 1 } } } },
+                    { leaderBaseId: "leader", participants: { joiner: { army: { r1: 1 } } } },
                     { r2: 1 }
                 )
             )
@@ -330,7 +330,7 @@ describe("garrison combat", () => {
             racers,
             { r1: 2 },
             {
-                hostColonyId: "host",
+                hostBaseId: "host",
                 participants: { host, ally },
             }
         );
@@ -347,7 +347,7 @@ describe("garrison combat", () => {
                 racers,
                 { r1: 2 },
                 {
-                    hostColonyId: "host",
+                    hostBaseId: "host",
                     participants: { ally, host },
                 }
             )
@@ -382,14 +382,14 @@ describe("garrison combat", () => {
         const fight = resolveCombat(
             garrisonPack,
             {
-                leaderColonyId: "leader",
+                leaderBaseId: "leader",
                 participants: {
                     leader: { army: { r2: 1 }, modifiers: garrisonPack.roles[1].modifiers },
                     joiner: { army: { r2: 2 } },
                 },
             },
             {
-                hostColonyId: "host",
+                hostBaseId: "host",
                 participants: {
                     host: { army: { r1: 1 }, modifiers: garrisonPack.roles[0].modifiers },
                     ally: {
@@ -413,7 +413,7 @@ describe("garrison combat", () => {
             racers,
             { r2: 3 },
             {
-                hostColonyId: "host",
+                hostBaseId: "host",
                 participants: {
                     host: {
                         army: { r1: 1 },
@@ -455,7 +455,7 @@ describe("garrison combat", () => {
             resolveCombat(
                 racers,
                 attacker,
-                { hostColonyId: "host", participants: { host: { army: defender, modifiers } } },
+                { hostBaseId: "host", participants: { host: { army: defender, modifiers } } },
                 { attacker: [...modifiers] }
             )
         ).toEqual({
@@ -471,7 +471,7 @@ describe("garrison combat", () => {
             racers,
             { r1: 1 },
             {
-                hostColonyId: "host",
+                hostBaseId: "host",
                 participants: {
                     host: {
                         army: {},
@@ -492,7 +492,7 @@ describe("garrison combat", () => {
                 resolveCombat(
                     racers,
                     { r1: 1 },
-                    { hostColonyId: "host", participants: { ally: { army: { r2: 1 } } } }
+                    { hostBaseId: "host", participants: { ally: { army: { r2: 1 } } } }
                 )
             )
         ).toBe("GARRISON_HOST_MISSING");
