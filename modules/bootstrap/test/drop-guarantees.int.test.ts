@@ -116,6 +116,9 @@ const use = (
         payload: { count },
     });
 
+const countsOf = (app: FastifyInstance, owner: Player, headers = owner.headers) =>
+    app.inject({ method: "GET", url: `/bases/${owner.id}/drops`, headers });
+
 /** The saved counts of a base, as its `drop_counts` column holds them. */
 const savedCounts = async (baseId: string) =>
     (
@@ -376,5 +379,93 @@ describe("a guarantee over HTTP", () => {
         expect(counts).toEqual([[itemRow("golden", 1)], [itemRow("golden", 2)], []]);
         expect(await changes()).toBe(3);
         expect(random.asked).toBe(4);
+    });
+});
+
+describe("what players see of a guarantee", () => {
+    it("lists every item's count on a table that shows its chances, also at 0", async () => {
+        const app = await startApp({ random: fixedRandom([0, 0]) });
+        const owner = await player(app);
+
+        const before = await countsOf(app, owner);
+        await use(app, owner, "golden", 2);
+        const after = await countsOf(app, owner);
+
+        expect(before.statusCode).toBe(200);
+        expect(before.json()).toEqual([
+            { drop: "golden", itemId: "golden", count: 0, guaranteedIn: 3 },
+            { drop: "golden", itemId: "golden-ticket", count: 0, guaranteedIn: 3 },
+        ]);
+        expect(after.json()).toEqual([
+            { drop: "golden", itemId: "golden", count: 2, guaranteedIn: 1 },
+            { drop: "golden", itemId: "golden-ticket", count: 0, guaranteedIn: 3 },
+        ]);
+    });
+
+    it("lists the counts of the base's owner only", async () => {
+        const app = await startApp();
+        const [owner, stranger] = [await player(app), await player(app)];
+
+        const strangers = await countsOf(app, owner, stranger.headers);
+        const nobody = await countsOf(app, owner, {});
+
+        expect([strangers.statusCode, strangers.json().error]).toEqual([404, "NOT_FOUND"]);
+        expect(nobody.statusCode).toBe(401);
+    });
+
+    it("is read without saving anything", async () => {
+        const app = await startApp({ random: fixedRandom([0]) });
+        const owner = await player(app);
+        await use(app, owner, "golden", 1);
+        const before = await versionOf(owner.id);
+
+        const answer = await countsOf(app, owner);
+
+        expect(answer.statusCode).toBe(200);
+        expect(await versionOf(owner.id)).toEqual(before);
+    });
+
+    it("shows a table's guarantee beside the chances of a normal roll", async () => {
+        const app = await startApp();
+        const { headers } = await player(app);
+
+        const golden = await app.inject({ method: "GET", url: "/drops/golden", headers });
+        const plain = await app.inject({ method: "GET", url: "/drops/plain", headers });
+
+        expect(golden.json()).toMatchObject({
+            entries: [
+                { entryId: "dust", chance: 90 },
+                { entryId: "gem", chance: 10 },
+            ],
+            guarantee: { within: 3, entries: ["gem"] },
+        });
+        expect(Object.keys(golden.json().guarantee)).toEqual(["within", "entries"]);
+        expect(plain.json().guarantee).toBeNull();
+    });
+
+    it("shows nothing of the guarantee or the count of a hidden table", async () => {
+        const app = await startApp({ random: fixedRandom([0, 0]) });
+        const owner = await player(app);
+
+        const used = await use(app, owner, "key", 2);
+        const counts = await countsOf(app, owner);
+        const chances = await app.inject({
+            method: "GET",
+            url: "/drops/secret",
+            headers: owner.headers,
+        });
+        const base = await app.inject({
+            method: "GET",
+            url: `/bases/${owner.id}`,
+            headers: owner.headers,
+        });
+
+        expect(await savedCounts(owner.id)).toEqual([itemRow("key", 2, "secret")]);
+        expect(Object.keys(used.json().opened)).toEqual(["drop", "entries", "reward"]);
+        expect(counts.body).not.toMatch(/secret|"key"/);
+        expect([chances.statusCode, chances.json().error]).toEqual([404, "ODDS_HIDDEN"]);
+        for (const answer of [used, chances, base]) {
+            expect(answer.body).not.toMatch(/guarant|within|dropCounts/i);
+        }
     });
 });
