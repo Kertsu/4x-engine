@@ -453,3 +453,180 @@ describe("drop items", () => {
         );
     });
 });
+
+const offer = (id: string, currency: string, rewardItems: Record<string, number>) => ({
+    id,
+    currency,
+    price: 1,
+    reward: { items: rewardItems },
+});
+
+const forSale = (...steps: Array<string>) =>
+    expect.objectContaining({
+        code: "HIDDEN_ODDS_FOR_SALE",
+        message: expect.stringContaining(
+            `drop table "egg" hides its chances but is for sale: ${steps.join(", ")}`
+        ),
+    });
+
+describe("a table that hides its chances", () => {
+    const hiddenEgg = { ...egg, showOdds: false };
+    const items = [
+        ...files.items,
+        { id: "egg", effect: { type: "drop", drop: "egg" } },
+        { id: "nest", effect: { type: "drop", drop: "nest" } },
+        { id: "ticket", effect: { type: "resources", amounts: { alpha: 1 } } },
+        { id: "pouch", effect: { type: "resources", amounts: { beta: 100 } } },
+        { id: "box", effect: { type: "drop", drop: "box" } },
+    ];
+    const nest = {
+        id: "nest",
+        entries: [
+            { id: "egg", weight: 1, reward: { items: { egg: 1 } } },
+            { id: "again", weight: 1, reward: { items: { nest: 1 } } },
+        ],
+    };
+    // Shows its chances, gives beta, and gives itself again.
+    const box = {
+        id: "box",
+        entries: [
+            { id: "beta", weight: 1, reward: { resources: { beta: 10 } } },
+            { id: "again", weight: 1, reward: { items: { box: 1 } } },
+        ],
+    };
+    const eggForBeta = offer("egg-for-beta", "beta", { egg: 1 });
+    const packWith = (extra: Record<string, unknown>) => () =>
+        parseContentPack({ ...files, items, drops: [hiddenEgg, nest, box], ...extra });
+
+    it("starts when nothing sells it, also through a table that gives its own item", () => {
+        const store = [offer("eggs-for-beta", "beta", { egg: 1, nest: 1 })];
+
+        expect(packWith({ store })).not.toThrow();
+        expect(
+            packWith({ products: [{ id: "starter", reward: { items: { ticket: 1 } } }] })
+        ).not.toThrow();
+    });
+
+    it("refuses a real-money product that gives it", () => {
+        const products = [
+            { id: "egg.pack", reward: { resources: { gems: 5 }, items: { egg: 1 } } },
+        ];
+
+        expect(packWith({ products })).toThrow(
+            forSale('product "egg.pack" gives item "egg"', 'item "egg" rolls on drop table "egg"')
+        );
+    });
+
+    it("refuses an offer priced in a premium resource", () => {
+        const store = [offer("egg-deal", "gems", { egg: 2 })];
+
+        expect(packWith({ store })).toThrow(
+            forSale(
+                'offer "egg-deal", priced in premium "gems", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+    });
+
+    it("refuses one that another table gives, also in circles", () => {
+        const store = [offer("nest-deal", "gems", { nest: 1 })];
+
+        expect(packWith({ store })).toThrow(
+            forSale(
+                'offer "nest-deal", priced in premium "gems", gives item "nest"',
+                'item "nest" rolls on drop table "nest"',
+                'entry "egg" gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+        // The nest's own table hides its chances too, and is named on its own.
+        const bothHidden = () =>
+            parseContentPack({
+                ...files,
+                items,
+                drops: [hiddenEgg, { ...nest, showOdds: false }, box],
+                store,
+            });
+        expect(bothHidden).toThrow(
+            /drop table "egg" hides .*; drop table "nest" hides its chances but is for sale: offer "nest-deal"/
+        );
+    });
+
+    it("refuses one bought with a ticket that is sold", () => {
+        const products = [{ id: "tickets", reward: { items: { ticket: 10 } } }];
+        const store = [offer("egg-for-ticket", "ticket", { egg: 1 })];
+
+        expect(packWith({ products, store })).toThrow(
+            forSale(
+                'product "tickets" gives item "ticket"',
+                'offer "egg-for-ticket", priced in item "ticket", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+        // A ticket nobody sells buys nothing that counts.
+        expect(packWith({ store })).not.toThrow();
+    });
+
+    it("refuses one bought with a resource that a product gives", () => {
+        const products = [{ id: "beta.pack", reward: { resources: { beta: 1000 } } }];
+
+        expect(packWith({ products, store: [eggForBeta] })).toThrow(
+            forSale(
+                'product "beta.pack" gives resource "beta"',
+                'offer "egg-for-beta", priced in resource "beta", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+    });
+
+    it("refuses one bought with a resource that an entry of a table for sale gives, in circles", () => {
+        const store = [offer("box-deal", "gems", { box: 1 }), eggForBeta];
+
+        expect(packWith({ store })).toThrow(
+            forSale(
+                'offer "box-deal", priced in premium "gems", gives item "box"',
+                'item "box" rolls on drop table "box"',
+                'entry "beta" gives resource "beta"',
+                'offer "egg-for-beta", priced in resource "beta", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+    });
+
+    it("refuses one bought with a resource that an item for sale gives", () => {
+        const products = [{ id: "pouches", reward: { items: { pouch: 1 } } }];
+
+        expect(packWith({ products, store: [eggForBeta] })).toThrow(
+            forSale(
+                'product "pouches" gives item "pouch"',
+                'item "pouch" gives resource "beta"',
+                'offer "egg-for-beta", priced in resource "beta", gives item "egg"',
+                'item "egg" rolls on drop table "egg"'
+            )
+        );
+    });
+
+    it("starts when the resource it is bought with is sold by nothing", () => {
+        // Alpha is sold, in a product and through an item; beta, which buys the egg, is not.
+        const products = [
+            { id: "alpha.pack", reward: { resources: { alpha: 1000 }, items: { ticket: 1 } } },
+        ];
+        const store = [offer("box-for-alpha", "alpha", { box: 1 }), eggForBeta];
+
+        expect(
+            packWith({ products, store: [offer("ticket-deal", "gems", { ticket: 1 }), eggForBeta] })
+        ).not.toThrow();
+        // The box gives beta, so once alpha buys a box the egg is for sale.
+        expect(packWith({ products, store })).toThrow(
+            forSale('product "alpha.pack" gives resource "alpha"')
+        );
+    });
+
+    it("may be sold once it shows its chances", () => {
+        const products = [{ id: "egg.pack", reward: { items: { egg: 1 } } }];
+
+        expect(() =>
+            parseContentPack({ ...files, items, drops: [egg, nest, box], products })
+        ).not.toThrow();
+    });
+});

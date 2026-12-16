@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { requireOddsShownForSale } from "../drop/odds-for-sale.js";
 import { defineErrors } from "../shared/domain-error.js";
 import type {
     ALLIANCE_PERMISSIONS,
@@ -184,7 +185,8 @@ export type EntryFiles = Partial<Record<keyof ContentPackFiles, ReadonlyArray<st
  * Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O).
  *
  * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation. A problem
- * in an entry that `entryFiles` knows names its file.
+ * in an entry that `entryFiles` knows names its file. Throws `HIDDEN_ODDS_FOR_SALE` for a valid
+ * pack that sells a drop table whose chances it hides.
  */
 export function parseContentPack(
     files: ContentPackFiles,
@@ -201,6 +203,8 @@ export function parseContentPack(
             `invalid content pack:\n${z.prettifyError({ issues })}`
         );
     }
+
+    requireOddsShownForSale(result.data);
 
     return result.data;
 }

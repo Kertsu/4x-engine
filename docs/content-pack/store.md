@@ -45,7 +45,7 @@ A purchase records a `purchase.made` fact at the moment of purchase, so event te
 
 If [VIP](vip.md) sets a rate for the purchase's premium currency, the price times that rate is also awarded as permanent VIP points in the same write.
 
-Real-money product rewards are configured separately in [Receipts](receipts.md).
+Real-money product rewards are configured separately in [Receipts](receipts.md). A product, an offer priced in a premium resource, and an offer priced in anything those sell may sell a [drop item](drops.md) only if players can see its table's chances (see [hidden chances](drops.md#hidden-chances)).
 
 ## Limits that reset
 
