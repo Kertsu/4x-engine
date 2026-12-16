@@ -34,7 +34,11 @@ const files = {
 };
 
 const founded = (pack: ContentPack) => ({
-    ...foundBase(pack, { id: "abcdefgh-1234", accountId: "account", name: "Old Name" }, now),
+    ...foundBase(
+        pack,
+        { id: "abcdefgh-1234", accountId: "account", homeWorldId: "world", name: "Old Name" },
+        now
+    ),
     items: { badge: 3, border: 1 },
 });
 

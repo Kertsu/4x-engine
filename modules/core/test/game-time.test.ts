@@ -173,7 +173,11 @@ describe("what resets daily", () => {
         [4, "2026-02-01T04:00:00Z"],
     ])("quests, sign-in and VIP start a new day together at hour %d", (hour, newDay) => {
         const pack = parseContentPack({ ...files, time: { dayStartsAtHourUtc: hour } });
-        const founded = foundBase(pack, { id: "base", accountId: "account" }, start);
+        const founded = foundBase(
+            pack,
+            { id: "base", accountId: "account", homeWorldId: "world" },
+            start
+        );
         const signedIn = claimSignIn(pack, founded, start).base;
         const quest = claimQuestStep(pack, signedIn, "sign-in-today", 0, start).base;
         const base = claimVipDaily(pack, quest, start);
@@ -200,7 +204,7 @@ describe("what resets daily", () => {
             completedAt: start,
         };
         const base: Base = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, start),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, start),
             questProgress: [saved],
         };
         expect(questStatuses(pack, base, start)[0].steps[0]).toMatchObject({

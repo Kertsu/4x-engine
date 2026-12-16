@@ -39,10 +39,10 @@ export type EventWindow = {
 export type TierScope = "personal" | "alliance";
 
 /**
- * Whose points: the base's own, its alliance's or its group's. An alliance's (or group's) points
+ * Whose points: the base's own, its alliance's or its world's. An alliance's (or world's) points
  * are the sum of what its bases' facts scored while they were in it.
  */
-export type EventScope = TierScope | "group";
+export type EventScope = TierScope | "world";
 
 type ScopedEventPoints = { id: string; points: number };
 
@@ -50,7 +50,7 @@ export type EventContribution = {
     windowId: string;
     personalPoints: number;
     alliance?: ScopedEventPoints;
-    group?: ScopedEventPoints;
+    world?: ScopedEventPoints;
 };
 
 export type EventClaim = {
@@ -79,10 +79,10 @@ export type EventProgress = {
     alliancePoints: Record<string, number>;
     /** When this base's facts last gave each alliance points, by alliance id. */
     allianceReachedAt: Record<string, Date>;
-    /** What this base's facts gave each group it was in when they landed, by group id. */
-    groupPoints: Record<string, number>;
-    /** When this base's facts last gave each group points, by group id. */
-    groupReachedAt: Record<string, Date>;
+    /** What this base's facts gave its home world, by world id. */
+    worldPoints: Record<string, number>;
+    /** When this base's facts last gave each world points, by world id. */
+    worldReachedAt: Record<string, Date>;
 };
 
 /**
@@ -108,8 +108,8 @@ export function emptyProgress(window: EventWindow): EventProgress {
         delivered: false,
         alliancePoints: {},
         allianceReachedAt: {},
-        groupPoints: {},
-        groupReachedAt: {},
+        worldPoints: {},
+        worldReachedAt: {},
     };
 }
 
@@ -182,7 +182,7 @@ export function scoreFact(
 /**
  * Scores a fact into every window of the base that contains `occurredAt` and whose template's
  * `requires` the base meets as it is now: settle calls this at the fact's moment, with every
- * earlier completion applied. A fact of a base in an alliance (or group) also scores for it.
+ * earlier completion applied. A fact of a base in an alliance (or world) also scores for it.
  */
 export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
     const contributions: Array<EventContribution> = [];
@@ -197,20 +197,20 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
 
         const points = scoreFact(template, fact);
         const alliance = scoreScope(fact.allianceId, template, fact, "alliance");
-        const group = scoreScope(fact.groupId, template, fact, "group");
-        if (points === 0 && !alliance && !group) {
+        const world = scoreScope(fact.worldId, template, fact, "world");
+        if (points === 0 && !alliance && !world) {
             return progress;
         }
 
-        contributions.push({ windowId: window.id, personalPoints: points, alliance, group });
+        contributions.push({ windowId: window.id, personalPoints: points, alliance, world });
         const allianceGiven = give(
             { points: progress.alliancePoints, reachedAt: progress.allianceReachedAt },
             alliance,
             fact.occurredAt
         );
-        const groupGiven = give(
-            { points: progress.groupPoints, reachedAt: progress.groupReachedAt },
-            group,
+        const worldGiven = give(
+            { points: progress.worldPoints, reachedAt: progress.worldReachedAt },
+            world,
             fact.occurredAt
         );
 
@@ -220,8 +220,8 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
             reachedAt: points > 0 ? fact.occurredAt : progress.reachedAt,
             alliancePoints: allianceGiven.points,
             allianceReachedAt: allianceGiven.reachedAt,
-            groupPoints: groupGiven.points,
-            groupReachedAt: groupGiven.reachedAt,
+            worldPoints: worldGiven.points,
+            worldReachedAt: worldGiven.reachedAt,
         };
     });
 
@@ -238,7 +238,7 @@ export function retractEventPoints(base: Base, contributions: Array<EventContrib
                   ...progress,
                   points: Math.max(0, progress.points - contribution.personalPoints),
                   alliancePoints: subtractGiven(progress.alliancePoints, contribution.alliance),
-                  groupPoints: subtractGiven(progress.groupPoints, contribution.group),
+                  worldPoints: subtractGiven(progress.worldPoints, contribution.world),
               }
             : progress;
     });
@@ -303,7 +303,7 @@ function scoreScope(
     return points > 0 ? { id, points } : undefined;
 }
 
-/** Points given to alliances (or groups) by id, and when each last rose. */
+/** Points given to alliances (or worlds) by id, and when each last rose. */
 type Given = { points: Record<string, number>; reachedAt: Record<string, Date> };
 
 function give(given: Given, contribution: ScopedEventPoints | undefined, at: Date): Given {

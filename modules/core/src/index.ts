@@ -109,12 +109,13 @@ export {
 export * from "./quest/quest-commands.js";
 export * from "./quest/quest-errors.js";
 
-export * from "./group/group.js";
-export * from "./group/group-errors.js";
-export * from "./group/match.js";
-export * from "./group/match-repository.js";
-export * from "./group/season.js";
-export * from "./group/season-repository.js";
+export * from "./world/world.js";
+export * from "./world/world-errors.js";
+export * from "./world/world-repository.js";
+export * from "./world/match.js";
+export * from "./world/match-repository.js";
+export * from "./world/season.js";
+export * from "./world/season-repository.js";
 
 export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";

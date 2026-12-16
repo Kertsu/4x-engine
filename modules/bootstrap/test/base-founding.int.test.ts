@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices, type BaseView, type MapView } from "@4x-engine/application";
 import { CommonErrors, foundBase, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations, schema } from "@4x-engine/persistence";
+import {
+    connect,
+    openFirstWorld,
+    PgUnitOfWork,
+    runMigrations,
+    schema,
+} from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -41,6 +47,7 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
+    await openFirstWorld(database.db, clock.now());
     transactions = new PgUnitOfWork(database.db);
     const unitOfWork: UnitOfWork = {
         run: (work) =>
@@ -252,13 +259,19 @@ it("gives two foundings with the same max-length label at once different names",
 
 it("skips a clash number whose names a rename would refuse, and tries each name once", async () => {
     const taken = ["Player", ...Array.from({ length: 67 }, (_, index) => `Player ${index + 2}`)];
-    await transactions.run(async ({ accounts, bases }) => {
+    await transactions.run(async ({ accounts, bases, worlds }) => {
+        const homeWorldId = (await worlds.getNewest()).id;
         const occupied = await bases.positions();
         for (const name of [...taken, "Player 70"]) {
             const id = crypto.randomUUID();
             const accountId = crypto.randomUUID();
             await accounts.create({ id: accountId, name, createdAt: clock.now() });
-            const base = foundBase(pack, { id, accountId, name }, clock.now(), occupied);
+            const base = foundBase(
+                pack,
+                { id, accountId, homeWorldId, name },
+                clock.now(),
+                occupied
+            );
             occupied.push(base.position);
             await bases.insert(base);
         }

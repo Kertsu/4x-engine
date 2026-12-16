@@ -2,7 +2,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { PgUnitOfWork } from "@4x-engine/persistence";
 import { expect, it, onTestFinished } from "vitest";
 
 import { connectForTest, startPostgres } from "./test-database.js";
@@ -31,18 +30,16 @@ it("wraps each stored building level in an array", async () => {
                     '${JSON.stringify(buildings)}', ${index}, 0, 4);
         `);
     }
-    for (const file of history.slice(migration)) {
+    // Up to the one that gives every base a home world, which wants an empty database.
+    const worlds = history.findIndex((name) => name.endsWith("_add_worlds.sql"));
+    for (const file of history.slice(migration, worlds)) {
         await database.execute(await readFile(join(migrations, file), "utf8"));
     }
 
-    const migrated = await new PgUnitOfWork(database).run(async ({ bases }) => {
-        const loaded = [];
-        for (const index of stored.keys()) {
-            loaded.push(await bases.findById(idOf(index)));
-        }
-        return loaded;
-    });
-    expect(migrated.map((base) => base?.buildings)).toEqual([
+    const { rows: migrated } = await database.execute(
+        "select buildings, resources, version from bases order by id"
+    );
+    expect(migrated.map((base) => base.buildings)).toEqual([
         {},
         { hall: [0] },
         { hall: [12], mill: [0], "lumber-camp": [3] },

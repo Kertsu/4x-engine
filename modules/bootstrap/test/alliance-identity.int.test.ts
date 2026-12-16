@@ -2,15 +2,20 @@ import { rm } from "node:fs/promises";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
-import { addSeconds, assignGroup } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations, schema } from "@4x-engine/persistence";
+import { addSeconds } from "@4x-engine/core";
+import {
+    connect,
+    openFirstWorld,
+    PgUnitOfWork,
+    runMigrations,
+    schema,
+} from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createPack, unbootedPack } from "./content-packs.js";
-import { behindBaseLock } from "./postgres-locks.js";
 import { withActionKeys } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -59,6 +64,7 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
+    await openFirstWorld(database.db, new Date());
     app = await appWith();
     tagged = await appWith({
         base: {
@@ -123,13 +129,15 @@ async function foundPlayer(api = app) {
 
 type Player = Awaited<ReturnType<typeof foundPlayer>>;
 
-const moveToGroup = (player: Player, groupId: string | null, api = app) =>
-    api.inject({
-        method: "PUT",
-        url: `/admin/bases/${player.id}/group`,
+/** Opens the next world: from now on, bases are founded there. */
+async function openWorld(api = app) {
+    const opened = await api.inject({
+        method: "POST",
+        url: "/admin/worlds",
         headers: { authorization: "Bearer admin" },
-        payload: { groupId },
     });
+    expect(opened.statusCode).toBe(201);
+}
 
 /** A distinct alliance name, so tests never share one. */
 const allianceName = (prefix: string) => `${prefix} ${crypto.randomUUID().slice(0, 8)}`;
@@ -144,137 +152,32 @@ async function found(leader: Player, payload: object = {}) {
     return created.json<{ id: string; name: string; tag: string | null }>();
 }
 
-it("founds alliances in the founder's group and admits only bases of that group", async () => {
+it("founds alliances in the founder's world and admits only bases of that world", async () => {
     const leader = await foundPlayer();
-    const sameGroup = await foundPlayer();
-    const otherGroup = await foundPlayer();
-    const ungrouped = await foundPlayer();
-    for (const player of [leader, sameGroup]) {
-        expect((await moveToGroup(player, "red")).statusCode).toBe(200);
-    }
-    expect((await moveToGroup(otherGroup, "blue")).statusCode).toBe(200);
+    const sameWorld = await foundPlayer();
+    await openWorld();
+    const otherWorld = await foundPlayer();
     const { id: allianceId } = await found(leader);
 
-    expect((await sameGroup.post("/request", { allianceId })).statusCode).toBe(200);
-    for (const outsider of [otherGroup, ungrouped]) {
-        const refused = await outsider.post("/request", { allianceId });
-        expect(refused.statusCode).toBe(409);
-        expect(refused.json().error).toBe("WRONG_GROUP");
-    }
-
-    // Ungrouped founders found ungrouped alliances, which only ungrouped bases join.
-    const ungroupedLeader = await foundPlayer();
-    const { id: ungroupedAlliance } = await found(ungroupedLeader);
-    expect((await ungrouped.post("/request", { allianceId: ungroupedAlliance })).statusCode).toBe(
-        200
-    );
-    expect(
-        (await otherGroup.post("/request", { allianceId: ungroupedAlliance })).json().error
-    ).toBe("WRONG_GROUP");
+    expect((await sameWorld.post("/request", { allianceId })).statusCode).toBe(200);
+    const refused = await otherWorld.post("/request", { allianceId });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe("WRONG_WORLD");
+    expect((await otherWorld.get()).json()).toEqual({ alliance: null, request: null });
 });
 
-it("drops a base's request when the base moves to another group", async () => {
-    const leader = await foundPlayer();
-    const mover = await foundPlayer();
-    const { id: allianceId } = await found(leader);
-    expect((await mover.post("/request", { allianceId })).statusCode).toBe(200);
-    // A base with only a pending request is in no alliance, so the operator may move it.
-    expect((await moveToGroup(mover, "green")).statusCode).toBe(200);
-
-    expect((await mover.get()).json()).toEqual({ alliance: null, request: null });
-    expect((await leader.get("/requests")).json()).toEqual({ requests: [] });
-    const approved = await leader.post("/approve", { baseId: mover.id });
-    expect(approved.statusCode).toBe(404);
-    expect(approved.json().error).toBe("UNKNOWN_REQUEST");
-});
-
-it("refuses to move a base in an alliance to another group", async () => {
-    const leader = await foundPlayer();
-    const member = await foundPlayer();
-    for (const player of [leader, member]) {
-        expect((await moveToGroup(player, "amber")).statusCode).toBe(200);
-    }
-    const { id: allianceId } = await found(leader);
-    await member.post("/request", { allianceId });
-    expect((await leader.post("/approve", { baseId: member.id })).statusCode).toBe(200);
-
-    for (const groupId of ["violet", null]) {
-        const moved = await moveToGroup(member, groupId);
-        expect(moved.statusCode).toBe(409);
-        expect(moved.json().error).toBe("IN_ALLIANCE");
-    }
-    expect((await moveToGroup(member, "amber")).json()).toEqual({
-        baseId: member.id,
-        groupId: "amber",
-    });
-
-    now = addSeconds(now, 1);
-    expect((await member.post("/leave")).statusCode).toBe(200);
-    expect((await moveToGroup(member, "violet")).statusCode).toBe(200);
-});
-
-it("reads the requester's group after waiting for its row, so a move just before approval wins", async () => {
-    const leader = await foundPlayer();
-    const requester = await foundPlayer();
-    const { id: allianceId } = await found(leader);
-    await requester.post("/request", { allianceId });
-
-    const [approved] = await behindBaseLock(
-        database.db,
-        requester.id,
-        () => [leader.post("/approve", { baseId: requester.id })],
-        async (bases) => {
-            const base = (await bases.findById(requester.id))!;
-            await bases.update(assignGroup(base, "late", now));
-        }
-    );
-
-    expect(approved.json().error).toBe("WRONG_GROUP");
-    // A refusal saves nothing.
-    expect((await requester.get()).json()).toMatchObject({
-        alliance: null,
-        request: { allianceId },
-    });
-});
-
-it("reads membership after waiting for the base's row, so a founding just before a move wins", async () => {
-    const founder = await foundPlayer();
-
-    const [moved] = await behindBaseLock(
-        database.db,
-        founder.id,
-        () => [moveToGroup(founder, "late")],
-        async (_bases, { alliances }) =>
-            alliances.insert({
-                id: crypto.randomUUID(),
-                name: allianceName("Racer"),
-                groupId: null,
-                tag: null,
-                identityChangedAt: null,
-                description: "",
-                leaderBaseId: founder.id,
-                members: [{ baseId: founder.id, joinedAt: now, rankId: null, titleId: null }],
-                createdAt: now,
-            })
-    );
-
-    expect(moved.statusCode).toBe(409);
-    expect(moved.json().error).toBe("IN_ALLIANCE");
-});
-
-it("keeps alliance names unique per group, ignoring case, and frees a disbanded name at once", async () => {
+it("keeps alliance names unique per world, ignoring case, and frees a disbanded name at once", async () => {
     const name = allianceName("Wolves");
-    const [first, second, third, grouped] = await Promise.all(
-        [1, 2, 3, 4].map(() => foundPlayer())
-    );
-    expect((await moveToGroup(grouped, "pack")).statusCode).toBe(200);
+    const [first, second, third] = await Promise.all([1, 2, 3].map(() => foundPlayer()));
+    await openWorld();
+    const inWorld = await foundPlayer();
     expect((await first.post("", { name: `  ${name}  ` })).json().name).toBe(name);
 
     const taken = await second.post("", { name: name.toUpperCase() });
     expect(taken.statusCode).toBe(409);
     expect(taken.json().error).toBe("NAME_TAKEN");
-    // Another group is another namespace.
-    expect((await grouped.post("", { name })).statusCode).toBe(201);
+    // Another world is another namespace.
+    expect((await inWorld.post("", { name })).statusCode).toBe(201);
 
     expect((await first.post("/disband")).statusCode).toBe(200);
     expect((await third.post("", { name: name.toLowerCase() })).statusCode).toBe(201);
@@ -345,18 +248,17 @@ it("requires a tag at founding when the pack has tags, and refuses one when it h
     expect((await found(untagged)).tag).toBeNull();
 });
 
-it("keeps tags unique per group, ignoring case, and frees a disbanded tag at once", async () => {
+it("keeps tags unique per world, ignoring case, and frees a disbanded tag at once", async () => {
     const tag = nextTag();
-    const [first, second, third, grouped] = await Promise.all(
-        [1, 2, 3, 4].map(() => foundPlayer(tagged))
-    );
-    expect((await moveToGroup(grouped, "pack", tagged)).statusCode).toBe(200);
+    const [first, second, third] = await Promise.all([1, 2, 3].map(() => foundPlayer(tagged)));
+    await openWorld(tagged);
+    const inWorld = await foundPlayer(tagged);
     await found(first, { tag });
 
     const taken = await second.post("", { name: allianceName("Copy"), tag: tag.toLowerCase() });
     expect(taken.statusCode).toBe(409);
     expect(taken.json().error).toBe("TAG_TAKEN");
-    expect((await found(grouped, { tag })).tag).toBe(tag);
+    expect((await found(inWorld, { tag })).tag).toBe(tag);
 
     expect((await first.post("/disband")).statusCode).toBe(200);
     expect((await found(third, { tag: tag.toLowerCase() })).tag).toBe(tag.toLowerCase());

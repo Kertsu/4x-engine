@@ -102,7 +102,7 @@ export type EventRepository = {
     closedRankingIds(): Promise<Array<string>>;
     /**
      * Deletes up to `limit` ranks of a window whose leaderboards are closed, and returns how many.
-     * Alliance totals stay: they pay members who return later. So do the group totals of a window
+     * Alliance totals stay: they pay members who return later. So do the world totals of a window
      * that a match counts, as a match and its season are worked out from them when they are read.
      */
     deleteRanks(windowId: string, limit: number): Promise<number>;

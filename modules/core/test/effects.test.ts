@@ -84,7 +84,7 @@ const pack = parseContentPack(files);
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
 const found = (overrides: Partial<Base> = {}): Base => ({
-    ...foundBase(pack, { id: "base", accountId: "account" }, t0),
+    ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, t0),
     position: { x: 6, y: 4 },
     units: { carrier: 1 },
     ...overrides,
@@ -200,7 +200,7 @@ describe("effects of buildings and research", () => {
         expect(plain.buildings[0].levels[0].effects).toEqual([]);
         expect(plain.research[0].levels[0].effects).toEqual([]);
         const base = {
-            ...foundBase(plain, { id: "b", accountId: "a" }, t0),
+            ...foundBase(plain, { id: "b", accountId: "a", homeWorldId: "world" }, t0),
             research: { lore: 1 },
         };
         for (const type of [
@@ -266,7 +266,7 @@ describe("gatherSpeed for one resource", () => {
         },
     });
     const gatherer = (overrides: Partial<Base> = {}): Base => ({
-        ...foundBase(gatherPack, { id: "base", accountId: "account" }, t0),
+        ...foundBase(gatherPack, { id: "base", accountId: "account", homeWorldId: "world" }, t0),
         position: { x: 6, y: 4 },
         units: { carrier: 1 },
         role: "role",

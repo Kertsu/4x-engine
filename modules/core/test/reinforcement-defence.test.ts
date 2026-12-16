@@ -60,7 +60,10 @@ const sources: SettleSources = {
 
 // 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
 function base(id: string, y: number, units: Army = {}): Base {
-    const founded = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y } };
+    const founded = {
+        ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
+        position: { x: 0, y },
+    };
     const created = {
         ...founded,
         units,

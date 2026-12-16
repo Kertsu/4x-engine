@@ -100,7 +100,7 @@ export class PgBaseRepository implements BaseRepository {
             if (constraint === schema.BASE_NAME_INDEX) {
                 throw ProfileErrors.NAME_TAKEN();
             }
-            if (constraint !== null) {
+            if (constraint === schema.BASE_ACCOUNT_WORLD_KEY) {
                 throw BaseErrors.BASE_LIMIT_REACHED();
             }
             throw error;
@@ -124,22 +124,25 @@ export class PgBaseRepository implements BaseRepository {
         );
     }
 
-    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null> {
+    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null> {
         const { bases } = schema;
         const [identity] = await this.db
-            .select({ id: bases.id, accountId: bases.accountId })
+            .select({ id: bases.id, accountId: bases.accountId, homeWorldId: bases.homeWorldId })
             .from(bases)
             .where(eq(bases.id, id));
         return identity ?? null;
     }
 
-    async findIdByAccount(accountId: string): Promise<string | null> {
-        const { bases } = schema;
-        const [base] = await this.db
-            .select({ id: bases.id })
+    async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
+        const { bases, worlds } = schema;
+        const rows = await this.db
+            .select({ id: bases.id, profile: profileColumns, world: worlds })
             .from(bases)
-            .where(eq(bases.accountId, accountId));
-        return base?.id ?? null;
+            .innerJoin(worlds, eq(worlds.id, bases.homeWorldId))
+            .where(eq(bases.accountId, accountId))
+            .orderBy(asc(worlds.number));
+
+        return rows.map(({ id, profile, world }) => ({ base: { id, profile }, world }));
     }
 
     async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
@@ -186,15 +189,6 @@ export class PgBaseRepository implements BaseRepository {
             )
             .innerJoin(bases, eq(bases.id, sql`moments."baseId"`))
             .leftJoinLateral(previous, sql`true`);
-    }
-
-    async currentGroupOf(id: string): Promise<string | null> {
-        const { bases } = schema;
-        const [row] = await this.db
-            .select({ groupId: bases.profileGroupId })
-            .from(bases)
-            .where(eq(bases.id, id));
-        return row?.groupId ?? null;
     }
 
     async recordProfileReplacement(
@@ -497,15 +491,6 @@ export class PgBaseRepository implements BaseRepository {
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
             memberships,
-            groups: await this.db
-                .select({
-                    groupId: schema.baseGroups.groupId,
-                    joinedAt: schema.baseGroups.joinedAt,
-                    leftAt: schema.baseGroups.leftAt,
-                })
-                .from(schema.baseGroups)
-                .where(eq(schema.baseGroups.baseId, row.id))
-                .orderBy(asc(schema.baseGroups.joinedAt)),
         };
     }
 
@@ -623,18 +608,18 @@ export class PgBaseRepository implements BaseRepository {
                     inArray(schema.eventAlliancePoints.windowId, windowIds)
                 )
             );
-        const givenToGroups = await this.db
+        const givenToWorlds = await this.db
             .select()
-            .from(schema.eventGroupPoints)
+            .from(schema.eventWorldPoints)
             .where(
                 and(
-                    eq(schema.eventGroupPoints.baseId, baseId),
-                    inArray(schema.eventGroupPoints.windowId, windowIds)
+                    eq(schema.eventWorldPoints.baseId, baseId),
+                    inArray(schema.eventWorldPoints.windowId, windowIds)
                 )
             );
         const givenIn = (windowId: string) => given.filter((entry) => entry.windowId === windowId);
-        const givenToGroupsIn = (windowId: string) =>
-            givenToGroups.filter((entry) => entry.windowId === windowId);
+        const givenToWorldsIn = (windowId: string) =>
+            givenToWorlds.filter((entry) => entry.windowId === windowId);
 
         return rows.map((row) => ({
             ...row,
@@ -652,11 +637,11 @@ export class PgBaseRepository implements BaseRepository {
             allianceReachedAt: reachedAtBy(
                 givenIn(row.window.id).map((entry) => [entry.allianceId, entry.reachedAt])
             ),
-            groupPoints: Object.fromEntries(
-                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.points])
+            worldPoints: Object.fromEntries(
+                givenToWorldsIn(row.window.id).map((entry) => [entry.worldId, entry.points])
             ),
-            groupReachedAt: reachedAtBy(
-                givenToGroupsIn(row.window.id).map((entry) => [entry.groupId, entry.reachedAt])
+            worldReachedAt: reachedAtBy(
+                givenToWorldsIn(row.window.id).map((entry) => [entry.worldId, entry.reachedAt])
             ),
         }));
     }
@@ -668,13 +653,13 @@ export class PgBaseRepository implements BaseRepository {
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
         for (const progress of base.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
-            const groupPoints = Object.entries(progress.groupPoints);
+            const worldPoints = Object.entries(progress.worldPoints);
             const { claims } = progress;
             if (
                 progress.points === 0 &&
                 claims.length === 0 &&
                 alliancePoints.length === 0 &&
-                groupPoints.length === 0
+                worldPoints.length === 0
             ) {
                 if (progress.delivered || replaceEventClaimsIn.has(progress.window.id)) {
                     await this.db
@@ -743,16 +728,16 @@ export class PgBaseRepository implements BaseRepository {
                     });
             }
 
-            for (const [groupId, points] of groupPoints) {
-                const reachedAt = progress.groupReachedAt[groupId] ?? null;
+            for (const [worldId, points] of worldPoints) {
+                const reachedAt = progress.worldReachedAt[worldId] ?? null;
                 await this.db
-                    .insert(schema.eventGroupPoints)
-                    .values({ baseId: base.id, windowId, groupId, points, reachedAt })
+                    .insert(schema.eventWorldPoints)
+                    .values({ baseId: base.id, windowId, worldId, points, reachedAt })
                     .onConflictDoUpdate({
                         target: [
-                            schema.eventGroupPoints.baseId,
-                            schema.eventGroupPoints.windowId,
-                            schema.eventGroupPoints.groupId,
+                            schema.eventWorldPoints.baseId,
+                            schema.eventWorldPoints.windowId,
+                            schema.eventWorldPoints.worldId,
                         ],
                         set: { points, reachedAt },
                     });
@@ -794,19 +779,6 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    /** Ends old stints before opening the next; equal-time moves replace the empty stint. */
-    private async saveGroups(base: Base) {
-        for (const stint of base.groups) {
-            await this.db
-                .insert(schema.baseGroups)
-                .values({ baseId: base.id, ...stint })
-                .onConflictDoUpdate({
-                    target: [schema.baseGroups.baseId, schema.baseGroups.joinedAt],
-                    set: { groupId: stint.groupId, leftAt: stint.leftAt },
-                });
-        }
-    }
-
     private async saveChildren(base: Base, replaceEventClaimsIn: ReadonlySet<string> = new Set()) {
         await this.saveLandedAttacks(base);
         await this.saveReinforcements(base);
@@ -817,7 +789,6 @@ export class PgBaseRepository implements BaseRepository {
         await this.saveJobs(base);
         await this.saveEvents(base, replaceEventClaimsIn);
         await this.saveQuestProgress(base);
-        await this.saveGroups(base);
     }
 
     private async saveQuestProgress(base: Base): Promise<void> {

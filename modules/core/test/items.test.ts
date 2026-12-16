@@ -50,7 +50,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
 /** Rich, with a storehouse (caps 1000 + 1000), and some items. */
 const ready = (extra: Partial<Base> = {}): Base => ({
-    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+    ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
     resources: { alpha: 1000, beta: 1000 },
     buildings: { "alpha-producer": [1], processor: [0], storehouse: [1] },
     ...extra,
@@ -411,7 +411,7 @@ describe("the item.used fact", () => {
         points: 0,
         claims: [],
         alliancePoints: {},
-        groupPoints: {},
+        worldPoints: {},
         delivered: false,
     };
 

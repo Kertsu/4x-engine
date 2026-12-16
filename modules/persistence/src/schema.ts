@@ -70,7 +70,28 @@ export const actionKeys = pgTable(
     ]
 );
 
+/**
+ * Game worlds. A new database gets World 1 when the first server boots (see openFirstWorld), and
+ * an operator opens the next ones. None is ever deleted.
+ */
+export const WORLD_NUMBER_KEY = "worlds_number_key";
+
+export const worlds = pgTable(
+    "worlds",
+    {
+        id: uuid("id").primaryKey(),
+        /** 1 for the first world, then one more for each next one; two can't take the same. */
+        number: integer("number").notNull(),
+        name: text("name").notNull(),
+        openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [unique(WORLD_NUMBER_KEY).on(t.number)]
+);
+
 export const BASE_NAME_INDEX = "bases_profile_name_key";
+
+/** One base per account in each world. */
+export const BASE_ACCOUNT_WORLD_KEY = "bases_account_world_key";
 
 export const bases = pgTable(
     "bases",
@@ -78,7 +99,6 @@ export const bases = pgTable(
         id: uuid("id").primaryKey(),
         accountId: uuid("account_id")
             .notNull()
-            .unique()
             .references(() => accounts.id),
         name: text("name").notNull(),
         avatar: text("avatar"),
@@ -89,8 +109,10 @@ export const bases = pgTable(
             .notNull()
             .default({ avatars: [], frames: [] }),
         renamedAt: timestamp("renamed_at", { withTimezone: true, mode: "date" }),
-        /** Current group projected from the open stint for the profile name index. */
-        profileGroupId: text("profile_group_id"),
+        /** The base's world for good; names are unique per world. */
+        homeWorldId: uuid("home_world_id")
+            .notNull()
+            .references(() => worlds.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -126,8 +148,9 @@ export const bases = pgTable(
     // One base per tile; two bases founded at once on the same tile: one fails, retries.
     (t) => [
         unique("bases_position_key").on(t.x, t.y),
+        unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(
-            sql`coalesce(${t.profileGroupId}, '')`,
+            t.homeWorldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
     ]
@@ -529,8 +552,10 @@ export const alliances = pgTable(
     {
         id: uuid("id").primaryKey(),
         name: text("name").notNull(),
-        /** The founder's group at founding; null for an ungrouped alliance. */
-        groupId: text("group_id"),
+        /** The founder's home world; names and tags are unique per world. */
+        worldId: uuid("world_id")
+            .notNull()
+            .references(() => worlds.id),
         /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
         tag: text("tag"),
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
@@ -538,14 +563,13 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
-    // Ungrouped alliances share one namespace, as ungrouped base names do.
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
-            sql`coalesce(${t.groupId}, '')`,
+            t.worldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
         uniqueIndex(ALLIANCE_TAG_INDEX)
-            .on(sql`coalesce(${t.groupId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .on(t.worldId, sql`lower(${t.tag} collate pg_c_utf8)`)
             .where(sql`${t.tag} is not null`),
     ]
 );
@@ -652,28 +676,6 @@ export const allianceMemberships = pgTable(
             .where(sql`${t.leftAt} is null`),
         index("alliance_memberships_base_id_joined_at_idx").on(t.baseId, t.joinedAt),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
-    ]
-);
-
-/**
- * Every stint of a base in a group, with `leftAt` null while it lasts; a base is in at most
- * one group at a time. Stints are kept, so a settle replaying the past finds the group then.
- */
-export const baseGroups = pgTable(
-    "base_groups",
-    {
-        baseId: uuid("base_id")
-            .notNull()
-            .references(() => bases.id),
-        groupId: text("group_id").notNull(),
-        joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
-        leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
-    },
-    (t) => [
-        primaryKey({ columns: [t.baseId, t.joinedAt] }),
-        uniqueIndex("base_groups_current_key")
-            .on(t.baseId)
-            .where(sql`${t.leftAt} is null`),
     ]
 );
 
@@ -836,40 +838,40 @@ export const eventAlliancePoints = pgTable(
 );
 
 /**
- * What a base's facts gave a group in a window, counted at settle, like
- * `event_alliance_points`. A group's points are the sum over bases.
+ * What a base's facts gave a world in a window, counted at settle, like
+ * `event_alliance_points`. A world's points are the sum over bases.
  */
-export const eventGroupPoints = pgTable(
-    "event_group_points",
+export const eventWorldPoints = pgTable(
+    "event_world_points",
     {
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
-        groupId: text("group_id").notNull(),
+        worldId: text("world_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.baseId, t.windowId, t.groupId] }),
-        index("event_group_points_window_idx").on(t.windowId, t.groupId),
+        primaryKey({ columns: [t.baseId, t.windowId, t.worldId] }),
+        index("event_world_points_window_idx").on(t.windowId, t.worldId),
     ]
 );
 
 /**
- * Matches between groups, created by operators. `windowIds` are in the format's order: the window
+ * Matches between worlds, created by operators. `windowIds` are in the format's order: the window
  * at index i pays the format's `victoryPoints[i]`. Standings are worked out when read.
  */
 export const matches = pgTable("matches", {
     id: uuid("id").primaryKey(),
     formatId: text("format_id").notNull(),
-    groupIds: jsonb("group_ids").$type<Array<string>>().notNull(),
+    worldIds: jsonb("world_ids").$type<Array<string>>().notNull(),
     windowIds: jsonb("window_ids").$type<Array<string>>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
 /**
- * League seasons: group ids per tier (best first), promote and demote counts, the matches they
+ * League seasons: world ids per tier (best first), promote and demote counts, the matches they
  * count and their phases (times as ISO strings). `closedAt` and `nextTiers` are set once, on close.
  */
 export const seasons = pgTable("seasons", {
@@ -920,7 +922,7 @@ export const eventResults = pgTable(
 );
 
 /**
- * A finalised window's frozen rankings: one row per base, alliance or group with points. Alliance
+ * A finalised window's frozen rankings: one row per base, alliance or world with points. Alliance
  * rows are never deleted, as they pay members who return later; `claimEndsAt` (the window's) lets
  * a settle find by index those it can still pay.
  */
@@ -930,7 +932,7 @@ export const eventRankings = pgTable(
         windowId: text("window_id").notNull(),
         scope: text("scope").$type<EventScope>().notNull(),
         rank: integer("rank").notNull(),
-        /** A base, alliance or group id. */
+        /** A base, alliance or world id. */
         id: text("id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),

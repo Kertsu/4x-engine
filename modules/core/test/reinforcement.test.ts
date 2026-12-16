@@ -28,7 +28,7 @@ const epoch = Date.parse("2026-01-01T00:00:00Z");
 const at = (seconds: number) => new Date(epoch + seconds * 1000);
 const army = { "unit-a": 10 };
 const base = (id: string, y: number) => ({
-    ...foundBase(pack, { id, accountId: id }, at(0)),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, at(0)),
     position: { x: 10, y },
     units: { "unit-a": 30 },
 });

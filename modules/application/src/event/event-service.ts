@@ -23,7 +23,7 @@ import {
     rankRewardOf,
     rewardRanking,
     type EventResult,
-    type GroupBoard,
+    type WorldBoard,
     type RankedStanding,
     type RankingCursor,
     maxClaimSeconds,
@@ -71,11 +71,14 @@ const LEADERBOARD_PAGE_SIZE = 50;
 /** How long leaderboards can be read after their window could be finalised, unless configured. */
 export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
 
-/** Which page of a leaderboard to read: the one after `after`, or the first. */
-export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor };
+/**
+ * Which page of a leaderboard to read: the one after `after`, or the first. `baseId` is the
+ * caller's base whose entry is `me`, as an account may have one in each world.
+ */
+export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor; baseId?: string };
 
 /**
- * A page of a window's leaderboard in one scope: ranked base, alliance or group ids and points.
+ * A page of a window's leaderboard in one scope: ranked base, alliance or world ids and points.
  * Provisional (`final: false`) until the window is finalised.
  */
 export type LeaderboardView = {
@@ -87,7 +90,7 @@ export type LeaderboardView = {
     /** The cursor of the next page, or null on the last one; see toRankingCursor. */
     next: string | null;
     /**
-     * The entry of the caller's base, or of its alliance or group now, wherever it ranks. Null
+     * The entry of the caller's base, or of its alliance or world now, wherever it ranks. Null
      * without one, or without points.
      */
     me: RankedStanding | null;
@@ -189,12 +192,13 @@ export class EventService {
      * those at each read.
      *
      * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt), which it never finalises.
+     * (historyEndsAt), which it never finalises; `NOT_FOUND` for a `baseId` the account doesn't
+     * own.
      */
     async leaderboard(
         accountId: string,
         eventId: string,
-        { scope, after }: LeaderboardRequest
+        { scope, after, baseId }: LeaderboardRequest
     ): Promise<LeaderboardView> {
         const { window, result } = await this.unitOfWork.run((repositories) =>
             this.getReadableWindow(repositories, eventId)
@@ -212,7 +216,7 @@ export class EventService {
                 after,
                 // One more, to know whether another page follows.
                 limit: LEADERBOARD_PAGE_SIZE + 1,
-                ownId: await rankedIdOf(repositories, accountId, scope),
+                ownId: baseId ? await rankedIdOf(repositories, accountId, baseId, scope) : null,
             });
             const page = entries.slice(0, LEADERBOARD_PAGE_SIZE);
 
@@ -229,10 +233,10 @@ export class EventService {
     }
 
     /**
-     * The window's whole group ranking, for a match, after finalising the window if it is due.
-     * Unlike a leaderboard it has no end: the groups' points of a match's windows are kept.
+     * The window's whole world ranking, for a match, after finalising the window if it is due.
+     * Unlike a leaderboard it has no end: the worlds' points of a match's windows are kept.
      */
-    async groupBoard(window: EventWindow): Promise<GroupBoard> {
+    async worldBoard(window: EventWindow): Promise<WorldBoard> {
         if (isFinalizable(this.pack, window, this.clock.now())) {
             await this.finalizeWindow(window);
         }
@@ -241,7 +245,7 @@ export class EventService {
             const final = (await events.findResult(window.id)) !== null;
             const { entries } = await events.ranking({
                 windowId: window.id,
-                scope: "group",
+                scope: "world",
                 final,
             });
 
@@ -660,18 +664,22 @@ export class EventService {
     }
 }
 
-/** Whose entry on a leaderboard is the account's: its base, or the base's alliance or group now. */
+/**
+ * Whose entry on a leaderboard is the account's base's: its own, its alliance's now, or its home
+ * world's. Throws `NOT_FOUND` for a base the account doesn't own.
+ */
 async function rankedIdOf(
     { bases, alliances }: Repositories,
     accountId: string,
+    baseId: string,
     scope: EventScope
 ): Promise<string | null> {
-    const baseId = await bases.findIdByAccount(accountId);
-    if (baseId === null || scope === "personal") {
-        return baseId;
+    const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+    if (scope === "personal") {
+        return base.id;
     }
 
-    return scope === "alliance" ? alliances.allianceOf(baseId) : bases.currentGroupOf(baseId);
+    return scope === "alliance" ? alliances.allianceOf(base.id) : base.homeWorldId;
 }
 
 /** The text form of an entry's place: `<points>/<reachedAt ISO, or nothing>/<id>`. */

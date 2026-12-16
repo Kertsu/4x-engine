@@ -80,7 +80,7 @@ const pack = parseContentPack({
 });
 const now = new Date("2026-01-01T00:00:00Z");
 const at = (seconds: number) => addSeconds(now, seconds);
-const founded = foundBase(pack, { id: "base", accountId: "account" }, now);
+const founded = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
 const baseWith = (buildings: Base["buildings"]): Base => ({ ...founded, buildings });
 /** Two built mines with an unbuilt slot between them. */
 const twoMines = { mine: [1, 0, 2], smelter: [0] };

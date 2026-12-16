@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 import { DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
-import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
+import {
+    openFirstWorld,
+    PgUnitOfWork,
+    runMigrations,
+    schema,
+    type Connection,
+} from "@4x-engine/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
@@ -27,10 +33,9 @@ const ROWS_PER_TABLE = 20_000;
  * needs.
  */
 const FILLER_ROWS = {
-    bases: `(id, account_id, name, resources, resources_at, buildings, x, y, version)
-        select id, id, 'filler ' || i, '{}', at, '{}', -i, -i, 1`,
+    bases: `(id, account_id, home_world_id, name, resources, resources_at, buildings, x, y, version)
+        select id, id, world_id, 'filler ' || i, '{}', at, '{}', -i, -i, 1`,
     base_profile_history: `(base_id, replaced_at, name, avatar) select id, at, 'old', 'old'`,
-    base_groups: `(base_id, group_id, joined_at) select id, 'group', at`,
     queue_jobs: `(base_id, kind, position, target, amount, started_at, ends_at)
         select id, 'build', 0, 'storehouse', 1, at, at`,
     quest_progress: `(base_id, quest_id, period_start, points, claimed_steps)
@@ -53,7 +58,8 @@ const FILLER_ROWS = {
         select other_id, id, id, '{}', '{}', at, at`,
     scouts: `(id, sender_base_id, target_base_id, started_at, arrives_at, returns_at)
         select other_id, id, id, at, at, at`,
-    alliances: `(id, name, leader_base_id, created_at) select alliance_id, 'filler ' || i, id, at`,
+    alliances: `(id, world_id, name, leader_base_id, created_at)
+        select alliance_id, world_id, 'filler ' || i, id, at`,
     alliance_tag_history: `(alliance_id, replaced_at, tag) select alliance_id, at, 'OLD'`,
     alliance_memberships: `(base_id, alliance_id, joined_at) select id, alliance_id, at`,
     event_windows: `(id, template_id, starts_at, ends_at, created_at)
@@ -62,7 +68,7 @@ const FILLER_ROWS = {
     event_claims: `(base_id, window_id, tier) select id, other_id, 0`,
     event_alliance_points: `(base_id, window_id, alliance_id, window_ends_at, points)
         select id, other_id, alliance_id, ended_at, 1`,
-    event_group_points: `(base_id, window_id, group_id, points) select id, other_id, 'group', 1`,
+    event_world_points: `(base_id, window_id, world_id, points) select id, other_id, 'world', 1`,
     event_results: `(window_id, template_id, starts_at, ends_at, created_at, claim_ends_at, finalized_at)
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
     event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
@@ -102,6 +108,7 @@ it("loads a base without reading a table in full", async () => {
     const databaseUrl = await postgres.createDatabase();
     const setup = connectForTest(databaseUrl);
     await runMigrations(setup);
+    await openFirstWorld(setup, savedAt);
     const base = await insertBusyBase(setup);
     await insertFillerRows(setup);
     await sendPlansAsNotices(setup);
@@ -182,7 +189,7 @@ async function insertFillerRows(database: Connection["db"]) {
     await database.execute(`
         create table fillers as
             select i, gen_random_uuid() as id, gen_random_uuid() as other_id,
-                gen_random_uuid() as alliance_id,
+                gen_random_uuid() as alliance_id, (select id from worlds) as world_id,
                 timestamptz '${savedAt.toISOString()}'
                     + (i - ${ROWS_PER_TABLE / 2}) * interval '1 second' as at,
                 timestamptz '${savedAt.toISOString()}' - i * interval '1 hour' as ended_at
@@ -201,9 +208,11 @@ async function insertFillerRows(database: Connection["db"]) {
  * has points in a running and in a finished event.
  */
 async function insertBusyBase(database: Connection["db"]) {
+    const [world] = await database.select().from(schema.worlds);
     const [base, ally, enemy] = ["base", "ally", "enemy"].map((name, index) => ({
         id: randomUUID(),
         accountId: randomUUID(),
+        homeWorldId: world.id,
         name,
         resources: {},
         resourcesAt: savedAt,
@@ -222,6 +231,7 @@ async function insertBusyBase(database: Connection["db"]) {
     const founded = after(-9000);
     await database.insert(schema.alliances).values({
         id: allianceId,
+        worldId: world.id,
         name: "allies",
         leaderBaseId: ally.id,
         createdAt: founded,

@@ -32,11 +32,11 @@ const files = {
 const pack = parseContentPack({ ...files, base: { grants: { transfers: 1 }, transferSpeed: 5 } });
 const now = new Date("2026-01-01T00:00:00Z");
 const sender = {
-    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now),
     position: { x: 0, y: 0 },
 };
 const receiver = {
-    ...foundBase(pack, { id: "receiver", accountId: "receiver" }, now),
+    ...foundBase(pack, { id: "receiver", accountId: "receiver", homeWorldId: "world" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "shipment", receiver, allied: true, transfers: [] };

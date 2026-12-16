@@ -18,7 +18,8 @@ const files = {
 
 const days = [{ reward: { resources: { food: 5 } } }, { reward: { resources: { food: 10 } } }];
 const start = new Date("2026-01-01T04:00:00Z");
-const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
+const found = (pack: ContentPack) =>
+    foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, start);
 
 it("continues at the hour of time.json, not at midnight UTC", () => {
     const pack = parseContentPack({ ...files, signIn: { days } });

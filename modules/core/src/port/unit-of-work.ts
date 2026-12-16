@@ -7,8 +7,6 @@ import type { AttackRepository } from "../attack/attack-repository.js";
 import type { BaseRepository } from "../base/base-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
-import type { MatchRepository } from "../group/match-repository.js";
-import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
@@ -16,6 +14,9 @@ import type { ReinforcementRepository } from "../reinforcement/reinforcement-rep
 import type { ReportRepository } from "../report/report-repository.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
+import type { MatchRepository } from "../world/match-repository.js";
+import type { SeasonRepository } from "../world/season-repository.js";
+import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
@@ -31,6 +32,7 @@ export type Repositories = {
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
     events: EventRepository;
+    worlds: WorldRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;
     receipts: ReceiptRepository;

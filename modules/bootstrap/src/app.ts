@@ -5,6 +5,7 @@ import {
     activatePack,
     connect,
     DEFAULT_DATABASE_LIMITS,
+    openFirstWorld,
     PgUnitOfWork,
     runMigrations,
 } from "@4x-engine/persistence";
@@ -25,8 +26,8 @@ export type { AppConfig } from "./config/app-config.js";
 export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
 /**
- * Composition root: validates the pack, migrates the database, makes the pack its active one and
- * wires every layer.
+ * Composition root: validates the pack, migrates the database, opens its first world if it has
+ * none, makes the pack its active one and wires every layer.
  *
  * Closing the app finishes the requests in progress, then stops the background work, then closes
  * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of
@@ -60,6 +61,7 @@ export async function createApp(
     });
     try {
         await runMigrations(db);
+        await openFirstWorld(db, clock.now());
         await activatePack(db, pack.version, { allowDowngrade: config.allowPackDowngrade });
     } catch (error) {
         await close();

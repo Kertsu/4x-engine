@@ -17,12 +17,19 @@ import {
     MS_PER_HOUR,
     scheduleIdOf,
     type ContentPack,
+    type EventScope,
     type EventTemplate,
     type EventWindow,
     type TierScope,
     type Work,
 } from "@4x-engine/core";
-import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
+import {
+    openFirstWorld,
+    PgUnitOfWork,
+    runMigrations,
+    schema,
+    type Connection,
+} from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
@@ -55,6 +62,7 @@ beforeEach(async () => {
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
     await runMigrations(database);
+    await openFirstWorld(database, start);
     now = start;
 });
 
@@ -79,13 +87,28 @@ const withEvents = (change: Partial<EventTemplate>): ContentPack => ({
     events: pack.events.map((template) => ({ ...template, ...change })),
 });
 
-type Player = { id: string; accountId: string };
+type Player = { id: string; accountId: string; homeWorldId: string };
 
-/** Bases founded at `start`, in id order. */
-async function insertPlayers(count: number): Promise<Array<Player>> {
+const FIRST_WORLD = "select id from worlds where number = 1";
+
+/** Opens the next world at `start`; returns its id. */
+async function insertWorld(): Promise<string> {
+    const id = randomUUID();
+    const number = (await database.$count(schema.worlds)) + 1;
+    await database
+        .insert(schema.worlds)
+        .values({ id, number, name: `World ${number}`, openedAt: start });
+
+    return id;
+}
+
+/** Bases founded at `start` in `homeWorldId` (default: World 1), in id order. */
+async function insertPlayers(count: number, homeWorldId?: string): Promise<Array<Player>> {
+    const worldId = homeWorldId ?? (await query<{ id: string }>(FIRST_WORLD))[0].id;
     const players = Array.from({ length: count }, () => ({
         id: randomUUID(),
         accountId: randomUUID(),
+        homeWorldId: worldId,
     })).toSorted((left, right) => (left.id < right.id ? -1 : 1));
     const placed = await database.$count(schema.bases);
     await database
@@ -109,9 +132,13 @@ async function insertPlayers(count: number): Promise<Array<Player>> {
 
 async function insertAlliance(members: Array<Player>): Promise<string> {
     const id = randomUUID();
-    await database
-        .insert(schema.alliances)
-        .values({ id, name: id, leaderBaseId: members[0].id, createdAt: start });
+    await database.insert(schema.alliances).values({
+        id,
+        worldId: members[0].homeWorldId,
+        name: id,
+        leaderBaseId: members[0].id,
+        createdAt: start,
+    });
     await database
         .insert(schema.allianceMemberships)
         .values(members.map((member) => ({ baseId: member.id, allianceId: id, joinedAt: start })));
@@ -137,7 +164,7 @@ type Score = {
     points?: number;
     reachedAt?: Date | null;
     alliance?: { id: string; points: number };
-    group?: { id: string; points: number };
+    world?: { id: string; points: number };
     delivered?: boolean;
 };
 
@@ -145,7 +172,7 @@ type Score = {
 async function score(
     player: Player,
     window: EventWindow,
-    { points = 0, reachedAt = at(60), alliance, group, delivered = false }: Score
+    { points = 0, reachedAt = at(60), alliance, world, delivered = false }: Score
 ) {
     const key = { baseId: player.id, windowId: window.id };
     const scheduled = scheduleIdOf(window.id) !== null;
@@ -170,15 +197,20 @@ async function score(
             reachedAt,
         });
     }
-    if (group) {
+    if (world) {
         await database
-            .insert(schema.eventGroupPoints)
-            .values({ ...key, groupId: group.id, points: group.points, reachedAt });
+            .insert(schema.eventWorldPoints)
+            .values({ ...key, worldId: world.id, points: world.points, reachedAt });
     }
 }
 
 /** A request of the player that settles and saves its base, and nothing else. */
-const visit = (server: Server, player: Player) => server.groups.assignGroup(player.id, null);
+const visit = (server: Server, { accountId, id }: Player) =>
+    server.actions.within(
+        { accountId, key: randomUUID(), requestHash: "visit" },
+        () => {},
+        () => server.profiles.updateProfile(accountId, id, {})
+    );
 
 /** Claims the first tier as the player's route does, with `key` to tell a repeat by. */
 async function claim(
@@ -215,13 +247,13 @@ async function progressRows(windowId: string) {
     const [counts] = await query(`
         select ${count("event_progress")} as "progress", ${count("event_claims")} as "claims",
             ${count("event_alliance_points")} as "alliancePoints",
-            ${count("event_group_points")} as "groupPoints"
+            ${count("event_world_points")} as "worldPoints"
     `);
 
     return counts;
 }
 
-const NO_PROGRESS = { progress: 0, claims: 0, alliancePoints: 0, groupPoints: 0 };
+const NO_PROGRESS = { progress: 0, claims: 0, alliancePoints: 0, worldPoints: 0 };
 
 /** How many ranks of a window are saved, by scope. */
 async function savedRanks(windowId: string): Promise<Record<string, number>> {
@@ -240,8 +272,8 @@ const leaderboardOf = (
     server: Server,
     player: Player,
     window: EventWindow,
-    scope: "personal" | "alliance" | "group" = "personal"
-) => server.events.leaderboard(player.accountId, window.id, { scope });
+    scope: "personal" | "alliance" | "world" = "personal"
+) => server.events.leaderboard(player.accountId, window.id, { scope, baseId: player.id });
 
 /** Holds a lock in a transaction of its own until `release`. */
 async function holdLock(statement: string) {
@@ -473,7 +505,8 @@ describe("a claim sent again", () => {
 
         // Without its key it is a new claim, and those have ended.
         now = at(2 * DAY);
-        expect(await one.maintenance.run(0)).toMatchObject({ actionKeys: 2 });
+        // The claims' keys, and the visit's.
+        expect(await one.maintenance.run(0)).toMatchObject({ actionKeys: 3 });
         for (const { key, scope } of repeats) {
             await expect(claim(one, player, window, scope, key)).rejects.toThrow("EVENT_CLOSED");
         }
@@ -487,11 +520,11 @@ describe("cleanup", () => {
         const allianceId = await insertAlliance([player, mate]);
         const window = await insertWindow();
         const scored = { points: 30, alliance: { id: allianceId, points: 40 } };
-        await score(player, window, { ...scored, group: { id: "red", points: 3 } });
+        await score(player, window, { ...scored, world: { id: player.homeWorldId, points: 3 } });
         now = at(100 * DAY);
         await visit(server, player);
         const before = await progressRows(window.id);
-        expect(before).toEqual({ progress: 1, claims: 3, alliancePoints: 1, groupPoints: 1 });
+        expect(before).toEqual({ progress: 1, claims: 3, alliancePoints: 1, worldPoints: 1 });
 
         const cleanup = new PruneService(
             pack,
@@ -775,7 +808,7 @@ async function getPage(player: Player, window: EventWindow, request: Record<stri
     const answer = await api.inject({
         method: "GET",
         url: `/events/${window.id}/leaderboard`,
-        query: request,
+        query: { baseId: player.id, ...request },
         headers: { authorization: `Bearer ${token}` },
     });
     await api.close();
@@ -905,38 +938,67 @@ describe("the leaderboard", () => {
         expect(pages.at(-1)?.me).toEqual({ rank: 119, id: last.id, points: 20 });
     });
 
-    it("shows the caller's alliance and group, and nobody without points", async () => {
+    it("shows the entry of the caller's base it names, in whichever world", async () => {
         const server = startServer();
         const window = await insertWindow();
-        const [player, rival, newcomer] = await insertPlayers(3);
-        const groups = { [player.id]: "north/east", [rival.id]: "south" };
-        for (const [baseId, groupId] of Object.entries(groups)) {
-            await server.groups.assignGroup(baseId, groupId);
-        }
+        const [home, rival] = await insertPlayers(2);
+        // The same account's base in another world.
+        const away = { ...home, id: randomUUID(), homeWorldId: await insertWorld() };
+        await database.insert(schema.bases).values({
+            ...away,
+            name: "away",
+            resources: {},
+            resourcesAt: start,
+            buildings: {},
+            x: 100,
+            y: 100,
+            version: 1,
+        });
+        await score(home, window, { points: 1, world: { id: home.homeWorldId, points: 1 } });
+        await score(away, window, { points: 3, world: { id: away.homeWorldId, points: 4 } });
+        await score(rival, window, { points: 2, world: { id: rival.homeWorldId, points: 2 } });
+        const meOf = async (baseId: string | undefined, scope: EventScope = "personal") =>
+            (await server.events.leaderboard(home.accountId, window.id, { scope, baseId })).me;
+
+        expect(await meOf(home.id)).toEqual({ rank: 3, id: home.id, points: 1 });
+        expect(await meOf(away.id)).toEqual({ rank: 1, id: away.id, points: 3 });
+        expect(await meOf(home.id, "world")).toEqual({ rank: 2, id: home.homeWorldId, points: 3 });
+        expect(await meOf(away.id, "world")).toEqual({ rank: 1, id: away.homeWorldId, points: 4 });
+        expect(await meOf(undefined)).toBeNull();
+        await expect(meOf(rival.id)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+
+    it("shows the caller's alliance and world, and nobody without points", async () => {
+        const server = startServer();
+        const window = await insertWindow();
+        const [rival, newcomer] = await insertPlayers(2);
+        const [player] = await insertPlayers(1, await insertWorld());
+        const home = player.homeWorldId;
         const allianceId = await insertAlliance([player]);
         const rivalId = await insertAlliance([rival]);
         await score(player, window, {
             points: 1,
             alliance: { id: allianceId, points: 4 },
-            group: { id: "north/east", points: 2 },
+            world: { id: home, points: 2 },
         });
         await score(rival, window, {
             points: 2,
             alliance: { id: rivalId, points: 9 },
-            group: { id: "south", points: 5 },
+            // Saved by hand: a cursor's id may hold the separator.
+            world: { id: "south/east", points: 5 },
         });
 
-        const [noAccountBase] = [{ id: "", accountId: randomUUID() }];
+        const [noAccountBase] = [{ id: "", accountId: randomUUID(), homeWorldId: home }];
         for (const seconds of [60, 3600]) {
             now = at(seconds);
             expect(await leaderboardOf(server, player, window, "alliance")).toMatchObject({
                 me: { rank: 2, id: allianceId, points: 4 },
             });
-            expect(await leaderboardOf(server, player, window, "group")).toMatchObject({
-                entries: [{ id: "south" }, { id: "north/east" }],
-                me: { rank: 2, id: "north/east", points: 2 },
+            expect(await leaderboardOf(server, player, window, "world")).toMatchObject({
+                entries: [{ id: "south/east" }, { id: home }],
+                me: { rank: 2, id: home, points: 2 },
             });
-            for (const scope of ["personal", "alliance", "group"] as const) {
+            for (const scope of ["personal", "alliance", "world"] as const) {
                 expect(await leaderboardOf(server, newcomer, window, scope)).toMatchObject({
                     me: null,
                 });
@@ -945,12 +1007,11 @@ describe("the leaderboard", () => {
                 });
             }
         }
-        // A cursor's id may hold the separator.
         const after = (cursor: string) =>
-            getPage(player, window, { scope: "group", after: cursor });
+            getPage(player, window, { scope: "world", after: cursor });
         const time = at(60).toISOString();
-        expect((await after(`5/${time}/south`)).page.entries).toMatchObject([{ id: "north/east" }]);
-        expect((await after(`2/${time}/north/east`)).page).toMatchObject({
+        expect((await after(`5/${time}/south/east`)).page.entries).toMatchObject([{ id: home }]);
+        expect((await after(`2/${time}/${home}`)).page).toMatchObject({
             entries: [],
             next: null,
         });
@@ -981,10 +1042,10 @@ describe("a leaderboard past the event history", () => {
         const server = startServer();
         const [player] = await insertPlayers(1);
         const window = await insertWindow();
-        await score(player, window, { points: 30, group: { id: "red", points: 3 } });
+        await score(player, window, { points: 30, world: { id: player.homeWorldId, points: 3 } });
 
         now = historyEnd;
-        for (const scope of ["personal", "alliance", "group"] as const) {
+        for (const scope of ["personal", "alliance", "world"] as const) {
             await expect(leaderboardOf(server, player, window, scope)).rejects.toThrow(
                 "UNKNOWN_EVENT"
             );
@@ -1022,7 +1083,7 @@ describe("a leaderboard past the event history", () => {
         // The away player's own row is still there, and would make a ranking of one.
         expect(await progressRows(window.id)).toMatchObject({ progress: 1 });
         const longer = startServer({ eventHistoryMs: 2 * HISTORY_MS });
-        for (const scope of ["personal", "alliance", "group"] as const) {
+        for (const scope of ["personal", "alliance", "world"] as const) {
             await expect(leaderboardOf(longer, player, window, scope)).rejects.toThrow(
                 "UNKNOWN_EVENT"
             );
@@ -1030,39 +1091,40 @@ describe("a leaderboard past the event history", () => {
         expect(await longer.maintenance.run(0)).toMatchObject({ finalizedWindows: 0 });
     });
 
-    it("leaves a match its groups' points, and no new match can count the window", async () => {
+    it("leaves a match its worlds' points, and no new match can count the window", async () => {
         const server = startServer();
-        const [red, blue] = await insertPlayers(2);
+        const [red] = await insertPlayers(1);
+        const [blue] = await insertPlayers(1, await insertWorld());
         const windows = [await insertWindow(), await insertWindow(), await insertWindow()];
         const other = await insertWindow();
         for (const window of [...windows, other]) {
-            await score(red, window, { points: 1, group: { id: "red", points: 8 } });
-            await score(blue, window, { points: 1, group: { id: "blue", points: 5 } });
+            await score(red, window, { points: 1, world: { id: red.homeWorldId, points: 8 } });
+            await score(blue, window, { points: 1, world: { id: blue.homeWorldId, points: 5 } });
         }
         const request = {
             formatId: "weekly",
-            groupIds: ["red", "blue"],
+            worldIds: [red.homeWorldId, blue.homeWorldId],
             windowIds: windows.map(({ id }) => id),
         };
-        const { id: matchId } = await server.groups.createMatch(request);
+        const { id: matchId } = await server.worlds.createMatch(request);
         const standings = async () => {
-            const { windows: played, groups } = await server.groups.matchStandings(matchId);
-            return { played, groups };
+            const { windows: played, worlds } = await server.worlds.matchStandings(matchId);
+            return { played, worlds };
         };
         now = at(2 * DAY);
         const before = await standings();
-        expect(before.groups[0]).toEqual({ groupId: "red", victoryPoints: 5 });
+        expect(before.worlds[0]).toEqual({ worldId: red.homeWorldId, victoryPoints: 5 });
 
         now = historyEnd;
         await visit(server, red);
         await visit(server, blue);
         expect(await server.maintenance.run(0)).toMatchObject({ eventProgress: 8 });
 
-        expect(await savedRanks(windows[0].id)).toEqual({ group: 2 });
+        expect(await savedRanks(windows[0].id)).toEqual({ world: 2 });
         expect(await savedRanks(other.id)).toEqual({});
         expect(await standings()).toEqual(before);
         await expect(
-            server.groups.createMatch({
+            server.worlds.createMatch({
                 ...request,
                 windowIds: [other.id, ...request.windowIds.slice(1)],
             })
