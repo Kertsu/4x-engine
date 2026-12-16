@@ -178,3 +178,9 @@ From `endsAt + settleSeconds`, the first leaderboard read or maintenance pass fi
 3. In the same transaction, each ranked base whose rank falls in a `rankRewards.personal` range, and each member at `endsAt` of an alliance whose rank falls in a `rankRewards.alliance` range, is settled and credited (resources up to their [storage caps](README.md#resources)), with one `event.rewarded` report (id `event-rank:<windowId>`, dated then) whose payload is `{ eventId, templateId, rank, points, allianceId, allianceRank, alliancePoints, reward: { resources, items } }` (`rank` and `allianceRank` are null for the scope that paid nothing).
 
 After that the leaderboard returns the frozen ranking (`final: true`, `finalizedAt`). Maintenance finalises only windows whose template has rank rewards and that ended within the last 7 days, scheduled windows included; a leaderboard read finalises any window that is due. Nothing depends on maintenance running: an unread, unfinalised window just keeps its rewards unpaid until a read or a pass finalises it. Membership at `endsAt` is read from the stints kept, so a window finalised after pruning has removed a former member's stint (see [Pruning](pruning.md)) does not pay that member.
+
+### Pages
+
+The leaderboard comes in pages of 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last page. Every page also has `me`: the entry of the caller's base, or of its alliance or group now, wherever it ranks, and null without one or without points.
+
+The order has no ties (see above), and the cursor names a place in it, not a rank. So a client that follows `next` gets every entry whose points stay the same exactly once, also when others score or the window is finalised between two pages. An entry that scores in between can move to a page the client already has, and is then missed until the client reads from the start again. Ranks, and `me`, are those at each read.

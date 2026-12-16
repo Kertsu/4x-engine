@@ -6,7 +6,7 @@ import type {
     EventSchedule,
     EventScope,
     EventWindow,
-    RankedStanding,
+    RankingPage,
     RankingQuery,
     SlotChoice,
 } from "@4x-engine/core";
@@ -314,20 +314,65 @@ export class PgEventRepository implements EventRepository {
         return rows.map(({ baseId }) => baseId);
     }
 
-    async ranking({ windowId, scope, final, limit }: RankingQuery): Promise<Array<RankedStanding>> {
-        const ranking = final
+    async ranking({
+        windowId,
+        scope,
+        final,
+        after,
+        limit,
+        ownId = null,
+    }: RankingQuery): Promise<RankingPage> {
+        const entries = final
             ? sql`
                 select ${eventRankings.rank} as rank, ${eventRankings.id} as id,
-                    ${eventRankings.points} as points
+                    ${eventRankings.points} as points, ${eventRankings.reachedAt} as reached_at
                 from ${eventRankings}
                 where ${eventRankings.windowId} = ${windowId} and ${eventRankings.scope} = ${scope}`
             : ranked(liveStandings(windowId)[scope]);
-        const { rows } = await this.db.execute<{ rank: number; id: string; points: string }>(sql`
-            select rank, id, points from (${ranking}) as ranking
-            order by rank limit ${limit ?? null}
+        const isAfter = after
+            ? sql`points < ${after.points} or points = ${after.points} and (
+                coalesce(reached_at, 'infinity'), id collate "C"
+            ) > (
+                coalesce(${after.reachedAt?.toISOString() ?? null}::timestamptz, 'infinity'),
+                ${after.id}::text
+            )`
+            : sql`true`;
+
+        // One query, so the caller's own entry is from the same ranking as the page. A frozen
+        // ranking is read by index; a live one is worked out once.
+        const { rows } = await this.db.execute<{
+            own: boolean;
+            rank: number;
+            id: string;
+            points: string;
+            reachedAt: string | null;
+        }>(sql`
+            with ranking as ${final ? sql`not materialized` : sql`materialized`} (${entries})
+            select false as "own", page.rank as "rank", page.id as "id", page.points as "points",
+                page.reached_at as "reachedAt"
+            from (
+                select * from ranking where ${isAfter} order by rank limit ${limit ?? null}
+            ) as page
+            union all
+            select true, rank, id, points, reached_at from ranking where id = ${ownId}
+            order by "own", "rank"
         `);
 
-        return rows.map(({ rank, id, points }) => ({ rank, id, points: Number(points) }));
+        const standings = rows.map(({ own, rank, id, points, reachedAt }) => ({
+            own,
+            entry: {
+                rank,
+                id,
+                points: Number(points),
+                reachedAt: reachedAt === null ? null : new Date(reachedAt),
+            },
+        }));
+        const own = standings.find((standing) => standing.own)?.entry;
+
+        return {
+            entries: standings.filter((standing) => !standing.own).map(({ entry }) => entry),
+            own: own ? { rank: own.rank, id: own.id, points: own.points } : null,
+        };
     }
 
     async findResult(windowId: string): Promise<EventResult | null> {

@@ -126,7 +126,7 @@ export class GroupService {
     }
 
     /**
-     * The match's standings. Reads each window's group leaderboard, which finalises a window that
+     * The match's standings. Reads each window's group ranking, which finalises a window that
      * is due; a window that no longer exists has an empty, final board. Throws `UNKNOWN_MATCH`
      * for an unknown match.
      */
@@ -136,9 +136,7 @@ export class GroupService {
 
         const boards: Array<GroupBoard> = [];
         for (const window of windows) {
-            boards.push(
-                window ? await this.events.leaderboard(window.id, "group") : REMOVED_WINDOW_BOARD
-            );
+            boards.push(window ? await this.events.groupBoard(window) : REMOVED_WINDOW_BOARD);
         }
 
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };

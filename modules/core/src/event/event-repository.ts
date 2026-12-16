@@ -1,4 +1,4 @@
-import type { EventResult, RankedStanding } from "./event-ranking.js";
+import type { EventResult, RankedStanding, RankingCursor } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
 import type { AlliancePoints, EventScope, EventWindow } from "./event.js";
 
@@ -19,8 +19,18 @@ export type RankingQuery = {
     scope: EventScope;
     /** The frozen ranking, or the live one of what bases have saved. */
     final: boolean;
-    /** How many entries, from the first; left out: all. */
+    /** Starts after this place. */
+    after?: RankingCursor;
+    /** Left out: to the end. */
     limit?: number;
+    /** Whose own entry to add, wherever it ranks. */
+    ownId?: string | null;
+};
+
+export type RankingPage = {
+    entries: Array<RankedStanding & RankingCursor>;
+    /** The entry of `ownId`, or null when it has no place. */
+    own: RankedStanding | null;
 };
 
 /** The event schedule. A base's progress is loaded and saved with the base. */
@@ -58,10 +68,10 @@ export type EventRepository = {
     /** Holders of paid tiers for this alliance, including former members. */
     allianceTierClaimants(windowId: string, allianceId: string): Promise<Array<string>>;
     /**
-     * A window's ranking, best first. The live one is provisional until each base has settled past
-     * the window's end.
+     * A page of a ranking. The live one is provisional until each base has settled past the
+     * window's end.
      */
-    ranking(query: RankingQuery): Promise<Array<RankedStanding>>;
+    ranking(query: RankingQuery): Promise<RankingPage>;
     findResult(windowId: string): Promise<EventResult | null>;
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;

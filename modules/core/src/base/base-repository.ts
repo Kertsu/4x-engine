@@ -31,6 +31,8 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null>;
+    /** The account's base, without loading it. */
+    findIdByAccount(accountId: string): Promise<string | null>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */

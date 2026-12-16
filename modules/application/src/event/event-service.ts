@@ -20,7 +20,9 @@ import {
     lastRewardedRank,
     rankRewardOf,
     rewardRanking,
+    type GroupBoard,
     type RankedStanding,
+    type RankingCursor,
     maxClaimSeconds,
     requireUpcoming,
     scheduleWindow,
@@ -60,8 +62,13 @@ const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
  */
 export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
 
+const LEADERBOARD_PAGE_SIZE = 50;
+
+/** Which page of a leaderboard to read: the one after `after`, or the first. */
+export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor };
+
 /**
- * A window's leaderboard in one scope: ranked base, alliance or group ids and points.
+ * A page of a window's leaderboard in one scope: ranked base, alliance or group ids and points.
  * Provisional (`final: false`) until the window is finalised.
  */
 export type LeaderboardView = {
@@ -70,6 +77,13 @@ export type LeaderboardView = {
     final: boolean;
     finalizedAt: string | null;
     entries: Array<RankedStanding>;
+    /** The cursor of the next page, or null on the last one; see toRankingCursor. */
+    next: string | null;
+    /**
+     * The entry of the caller's base, or of its alliance or group now, wherever it ranks. Null
+     * without one, or without points.
+     */
+    me: RankedStanding | null;
 };
 
 /** What a claim credited (resources up to the caps) and the event afterwards. */
@@ -157,11 +171,22 @@ export class EventService {
     }
 
     /**
-     * The window's leaderboard in `scope`. Once the window can be finalised (`settleSeconds` after
-     * it ends), finalises it if nothing has yet and returns the frozen ranking; before that, the
-     * live ranking of what bases have saved. Throws `UNKNOWN_EVENT` for an unknown window.
+     * A page of the window's leaderboard. Once the window can be finalised (`settleSeconds` after
+     * it ends), finalises it if nothing has yet and reads the frozen ranking; before that, the
+     * live ranking of what bases have saved.
+     *
+     * An entry keeps its place in the order while its points stay the same, so a client that
+     * follows `next` gets each such entry exactly once, even while others score or the window is
+     * finalised. One that scores meanwhile can move to a page the client already has. Ranks are
+     * those at each read.
+     *
+     * Throws `UNKNOWN_EVENT` for an unknown window.
      */
-    async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
+    async leaderboard(
+        accountId: string,
+        eventId: string,
+        { scope, after }: LeaderboardRequest
+    ): Promise<LeaderboardView> {
         const window = await this.unitOfWork.run((repositories) =>
             this.getWindow(repositories, eventId)
         );
@@ -169,17 +194,46 @@ export class EventService {
             await this.finalizeWindow(window);
         }
 
-        return this.unitOfWork.run(async ({ events }) => {
-            const result = await events.findResult(eventId);
-            const final = result !== null;
+        return this.unitOfWork.run(async (repositories) => {
+            const saved = await repositories.events.findResult(eventId);
+            const { entries, own } = await repositories.events.ranking({
+                windowId: eventId,
+                scope,
+                final: saved !== null,
+                after,
+                // One more, to know whether another page follows.
+                limit: LEADERBOARD_PAGE_SIZE + 1,
+                ownId: await rankedIdOf(repositories, accountId, scope),
+            });
+            const page = entries.slice(0, LEADERBOARD_PAGE_SIZE);
 
             return {
                 eventId,
                 scope,
-                final,
-                finalizedAt: result?.finalizedAt.toISOString() ?? null,
-                entries: await events.ranking({ windowId: eventId, scope, final }),
+                final: saved !== null,
+                finalizedAt: saved?.finalizedAt.toISOString() ?? null,
+                entries: page.map(({ rank, id, points }) => ({ rank, id, points })),
+                next: entries.length > page.length ? toRankingCursor(page.at(-1)!) : null,
+                me: own,
             };
+        });
+    }
+
+    /** The window's whole group ranking, for a match, after finalising the window if it is due. */
+    async groupBoard(window: EventWindow): Promise<GroupBoard> {
+        if (isFinalizable(this.pack, window, this.clock.now())) {
+            await this.finalizeWindow(window);
+        }
+
+        return this.unitOfWork.run(async ({ events }) => {
+            const final = (await events.findResult(window.id)) !== null;
+            const { entries } = await events.ranking({
+                windowId: window.id,
+                scope: "group",
+                final,
+            });
+
+            return { final, entries };
         });
     }
 
@@ -282,7 +336,7 @@ export class EventService {
         const { rankRewards } = templateOf(this.pack, window)!;
         const paidIn = async (scope: TierScope): Promise<Array<RankedStanding>> => {
             const ranges = rankRewards[scope];
-            const entries = await repositories.events.ranking({
+            const { entries } = await repositories.events.ranking({
                 windowId: window.id,
                 scope,
                 final: true,
@@ -542,4 +596,23 @@ export class EventService {
                     left.id.localeCompare(right.id)
             );
     }
+}
+
+/** Whose entry on a leaderboard is the account's: its base, or the base's alliance or group now. */
+async function rankedIdOf(
+    { bases, alliances }: Repositories,
+    accountId: string,
+    scope: EventScope
+): Promise<string | null> {
+    const baseId = await bases.findIdByAccount(accountId);
+    if (baseId === null || scope === "personal") {
+        return baseId;
+    }
+
+    return scope === "alliance" ? alliances.allianceOf(baseId) : bases.currentGroupOf(baseId);
+}
+
+/** The text form of an entry's place: `<points>/<reachedAt ISO, or nothing>/<id>`. */
+function toRankingCursor({ points, reachedAt, id }: RankingCursor): string {
+    return `${points}/${reachedAt?.toISOString() ?? ""}/${id}`;
 }

@@ -10,12 +10,20 @@ export type Standing = { id: string; points: number };
 
 /**
  * A standing with its place on the leaderboard, 1 first. Most points come first, then whoever
- * reached them first: at the moment of the last fact that scored (for an alliance or group, the
- * latest of its bases'). Points saved before that was kept come after those, and then the lower id
- * goes first, so every reader ranks the same standings the same way. Standings without points have
- * no place.
+ * reached them first (see RankingCursor), then the lower id, so every reader ranks the same
+ * standings the same way and no two share a rank. Standings without points have no place.
  */
 export type RankedStanding = Standing & { rank: number };
+
+/**
+ * A place in a ranking's order, between two entries. It names what the order goes by, not a rank:
+ * ranks move while others score, but an entry whose points stay the same never changes sides.
+ *
+ * `reachedAt` is when the points were reached: the moment of the last fact that scored (for an
+ * alliance or group, the latest of its bases'). Null for points saved before that was kept, which
+ * come last among equal points.
+ */
+export type RankingCursor = Standing & { reachedAt: Date | null };
 
 /** A finalised window, saved once and for good. */
 export type EventResult = {

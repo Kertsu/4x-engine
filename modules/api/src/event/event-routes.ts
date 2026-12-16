@@ -14,8 +14,31 @@ const EventParams = BaseParams.extend({ eventId: EventId });
 
 const LeaderboardParams = z.object({ eventId: EventId });
 
+/**
+ * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. A group's id may hold
+ * any character but the one Postgres can't store.
+ */
+const RankingCursor = z
+    .string()
+    .regex(/^\d{1,15}\/[^/]*\/[^\0]+$/)
+    .transform((cursor) => {
+        const [points, reachedAt, ...id] = cursor.split("/");
+        return { points: Number(points), reachedAt: reachedAt || null, id: id.join("/") };
+    })
+    .pipe(
+        z.object({
+            points: z.number(),
+            reachedAt: z.iso
+                .datetime()
+                .transform((time) => new Date(time))
+                .nullable(),
+            id: z.string(),
+        })
+    );
+
 const LeaderboardQuery = z.object({
     scope: z.enum(["personal", "alliance", "group"]).default("personal"),
+    after: RankingCursor.optional(),
 });
 
 const ClaimTierRequest = z.object({
@@ -33,11 +56,14 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
     });
 
     app.get("/events/:eventId/leaderboard", async (request) => {
-        await callers.accountIdOf(request);
+        const accountId = await callers.accountIdOf(request);
         const { eventId } = LeaderboardParams.parse(request.params);
-        const { scope } = LeaderboardQuery.parse(request.query);
 
-        return services.events.leaderboard(eventId, scope);
+        return services.events.leaderboard(
+            accountId,
+            eventId,
+            LeaderboardQuery.parse(request.query)
+        );
     });
 
     app.get("/bases/:baseId/events", async (request) => {

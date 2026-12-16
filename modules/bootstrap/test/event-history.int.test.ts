@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { DevAuthenticator } from "@4x-engine/api";
-import { createServices, type ServiceDependencies } from "@4x-engine/application";
+import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import {
+    createServices,
+    type LeaderboardView,
+    type ServiceDependencies,
+} from "@4x-engine/application";
 import {
     addSeconds,
     MS_PER_HOUR,
@@ -185,8 +189,12 @@ async function savedRanks(windowId: string): Promise<Record<string, number>> {
 const resultsOf = async (windowId: string) =>
     (await database.select().from(schema.eventResults)).filter((row) => row.windowId === windowId);
 
-const leaderboardOf = (server: Server, window: EventWindow) =>
-    server.events.leaderboard(window.id, "personal");
+const leaderboardOf = (
+    server: Server,
+    player: Player,
+    window: EventWindow,
+    scope: "personal" | "alliance" | "group" = "personal"
+) => server.events.leaderboard(player.accountId, window.id, { scope });
 
 /** Holds a lock in a transaction of its own until `release`. */
 async function holdLock(statement: string) {
@@ -336,12 +344,66 @@ describe("finalising", () => {
         expect(await endFor(scorer)).toBe(at(3600).toISOString());
 
         now = at(3601);
-        expect(await leaderboardOf(changed, window)).toMatchObject({ final: true });
+        expect(await leaderboardOf(changed, other, window)).toMatchObject({ final: true });
         expect(await resultsOf(id)).toMatchObject([
             { templateId: "gather-sprint", startsAt: start, endsAt: at(3600) },
         ]);
     });
 });
+
+type Page = LeaderboardView & { error?: string };
+
+/** A page of the leaderboard as the player's client asks for it. */
+async function getPage(player: Player, window: EventWindow, request: Record<string, string>) {
+    const api = buildApi(startServer());
+    const token = await new DevAuthenticator("test").issueToken(player.accountId);
+    const answer = await api.inject({
+        method: "GET",
+        url: `/events/${window.id}/leaderboard`,
+        query: request,
+        headers: { authorization: `Bearer ${token}` },
+    });
+    await api.close();
+
+    return { status: answer.statusCode, page: answer.json<Page>() };
+}
+
+/** Follows `next` from the first page. `between` runs after each page, with its number. */
+async function readPages(
+    player: Player,
+    window: EventWindow,
+    between: (page: number) => Promise<unknown> = async () => {}
+): Promise<Array<Page>> {
+    const pages: Array<Page> = [];
+    let after: Record<string, string> = {};
+    while (true) {
+        const { status, page } = await getPage(player, window, after);
+        expect(status).toBe(200);
+        pages.push(page);
+        await between(pages.length);
+        if (page.next === null) {
+            return pages;
+        }
+        after = { after: page.next };
+    }
+}
+
+/** 120 players with few different scores, in the order they rank. */
+async function insertRanked(window: EventWindow): Promise<Array<Player>> {
+    const players = await insertPlayers(120);
+    const standings: Array<Score> = [
+        ...Array.from({ length: 5 }, () => ({ points: 30, reachedAt: at(500) })),
+        ...Array.from({ length: 70 }, () => ({ points: 20, reachedAt: at(100) })),
+        ...Array.from({ length: 10 }, () => ({ points: 20, reachedAt: at(200) })),
+        ...Array.from({ length: 35 }, () => ({ points: 20, reachedAt: null })),
+    ];
+    // In the opposite of id order between ties, so that only the query can sort them.
+    for (const [index, player] of [...players.entries()].toReversed()) {
+        await score(player, window, standings[index]);
+    }
+
+    return players;
+}
 
 describe("the leaderboard", () => {
     it("ranks by points, then the time they were reached, then the lower id", async () => {
@@ -363,7 +425,7 @@ describe("the leaderboard", () => {
 
         for (const final of [false, true]) {
             now = at(final ? 3600 : 1800);
-            expect(await leaderboardOf(server, window)).toMatchObject({
+            expect(await leaderboardOf(server, players[0], window)).toMatchObject({
                 final,
                 entries: players.slice(0, 6).map(({ id }, index) => ({
                     rank: index + 1,
@@ -372,5 +434,127 @@ describe("the leaderboard", () => {
                 })),
             });
         }
+    });
+
+    it("pages through ties, live and final, with the same entries in the same order", async () => {
+        const window = await insertWindow();
+        const players = await insertRanked(window);
+        await score((await insertPlayers(1))[0], window, { points: 0 });
+        const ranks = players.map(({ id }, index) => ({
+            rank: index + 1,
+            id,
+            points: index < 5 ? 30 : 20,
+        }));
+
+        for (const final of [false, true]) {
+            now = at(final ? 3600 : 1800);
+            const pages = await readPages(players[110], window);
+            expect(pages.map((page) => page.entries.length)).toEqual([50, 50, 20]);
+            expect(pages.flatMap((page) => page.entries)).toEqual(ranks);
+            // The caller's own entry comes with every page, wherever it is.
+            expect(pages.map((page) => page.me)).toEqual(Array(3).fill(ranks[110]));
+            expect(pages.map((page) => page.final)).toEqual(Array(3).fill(final));
+        }
+    });
+
+    it("neither skips nor repeats an entry that stays as it is while the ranking changes", async () => {
+        const window = await insertWindow();
+        const players = await insertRanked(window);
+        const [last, middle] = [players[119], players[60]];
+        const setPoints = ({ id }: Player, points: number) =>
+            query(`
+                update event_progress set points = ${points},
+                    reached_at = '${at(1000).toISOString()}'
+                where base_id = '${id}'
+            `);
+        now = at(1800);
+
+        const pages = await readPages(last, window, async (page) => {
+            if (page === 1) {
+                // One from a later page overtakes everyone, and the last entry read falls back.
+                await setPoints(middle, 99);
+                await setPoints(players[49], 1);
+            }
+            if (page === 2) {
+                // The ranking is frozen before the last page.
+                now = at(3600);
+            }
+        });
+
+        expect(pages.map((page) => page.final)).toEqual([false, false, true]);
+        const read = pages.flatMap((page) => page.entries.map((entry) => entry.id));
+        const unchanged = players.filter((_, index) => index !== 60 && index !== 49);
+        for (const { id } of unchanged) {
+            expect(read.filter((entry) => entry === id)).toHaveLength(1);
+        }
+        expect(pages.at(-1)?.me).toEqual({ rank: 119, id: last.id, points: 20 });
+    });
+
+    it("shows the caller's alliance and group, and nobody without points", async () => {
+        const server = startServer();
+        const window = await insertWindow();
+        const [player, rival, newcomer] = await insertPlayers(3);
+        const groups = { [player.id]: "north/east", [rival.id]: "south" };
+        for (const [baseId, groupId] of Object.entries(groups)) {
+            await server.groups.assignGroup(baseId, groupId);
+        }
+        const allianceId = await insertAlliance([player]);
+        const rivalId = await insertAlliance([rival]);
+        await score(player, window, {
+            points: 1,
+            alliance: { id: allianceId, points: 4 },
+            group: { id: "north/east", points: 2 },
+        });
+        await score(rival, window, {
+            points: 2,
+            alliance: { id: rivalId, points: 9 },
+            group: { id: "south", points: 5 },
+        });
+
+        const [noAccountBase] = [{ id: "", accountId: randomUUID() }];
+        for (const seconds of [60, 3600]) {
+            now = at(seconds);
+            expect(await leaderboardOf(server, player, window, "alliance")).toMatchObject({
+                me: { rank: 2, id: allianceId, points: 4 },
+            });
+            expect(await leaderboardOf(server, player, window, "group")).toMatchObject({
+                entries: [{ id: "south" }, { id: "north/east" }],
+                me: { rank: 2, id: "north/east", points: 2 },
+            });
+            for (const scope of ["personal", "alliance", "group"] as const) {
+                expect(await leaderboardOf(server, newcomer, window, scope)).toMatchObject({
+                    me: null,
+                });
+                expect(await leaderboardOf(server, noAccountBase, window, scope)).toMatchObject({
+                    me: null,
+                });
+            }
+        }
+        // A cursor's id may hold the separator.
+        const after = (cursor: string) =>
+            getPage(player, window, { scope: "group", after: cursor });
+        const time = at(60).toISOString();
+        expect((await after(`5/${time}/south`)).page.entries).toMatchObject([{ id: "north/east" }]);
+        expect((await after(`2/${time}/north/east`)).page).toMatchObject({
+            entries: [],
+            next: null,
+        });
+    });
+
+    it.each([
+        "",
+        "5",
+        "5/",
+        "x//id",
+        "5/yesterday/id",
+        "5//",
+        "-1//id",
+        "5//a\0",
+        `${"9".repeat(16)}//id`,
+    ])("refuses the cursor %j", async (after) => {
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow();
+
+        expect((await getPage(player, window, { after })).status).toBe(400);
     });
 });
