@@ -1,4 +1,5 @@
 import type { Amounts } from "../shared/amounts.js";
+import type { ProductReservation } from "./product-reservation.js";
 import type { Receipt, ReceiptKey } from "./receipt.js";
 
 export type ReceiptRefund = { voidedAt: Date; unrecoveredItems: Amounts };
@@ -19,4 +20,18 @@ export type ReceiptRepository = {
     voidCursor(provider: string): Promise<Date | null>;
     /** Records coverage through `through` without moving the cursor backwards. */
     advanceVoidCursor(provider: string, through: Date): Promise<void>;
+    /** The base's reservations, active or expired, that maintenance hasn't deleted yet. */
+    reservationsOf(baseId: string): Promise<Array<ProductReservation>>;
+    /**
+     * Makes the base's reservation of the product at `at`, or refreshes the one it has: then it
+     * keeps `firstReservedAt` if that one was still active at `at`. Call it under the base's lock.
+     */
+    reserve(
+        reservation: Pick<ProductReservation, "baseId" | "productId" | "expiresAt"> & { at: Date }
+    ): Promise<ProductReservation>;
+    /**
+     * Deletes the base's reservation of the product if it was reserved at or after `since`,
+     * expired or not. True when there was one, so each reservation serves one receipt.
+     */
+    consumeReservation(baseId: string, productId: string, since: Date): Promise<boolean>;
 };
