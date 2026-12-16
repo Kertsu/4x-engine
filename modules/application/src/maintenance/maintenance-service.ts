@@ -9,12 +9,17 @@ export class MaintenanceService {
         private readonly prune: PruneService
     ) {}
 
-    /** Reconciles before freezing rankings, then prunes rows the settles no longer need. */
-    async run(marginMs: number) {
-        const refundedReceipts = await this.refunds.reconcile();
-        const finalizedWindows = await this.events.finalizeDueWindows();
+    /**
+     * Reconciles before freezing rankings, then prunes rows the settles no longer need.
+     *
+     * Once `signal` is aborted, the step in progress finishes, no other starts, and the pass throws
+     * the signal's reason. What it finished stays; the next pass does the rest.
+     */
+    async run(marginMs: number, signal?: AbortSignal) {
+        const refundedReceipts = await this.refunds.reconcile(signal);
+        const finalizedWindows = await this.events.finalizeDueWindows(signal);
         return {
-            ...(await this.prune.pruneArrivals(marginMs)),
+            ...(await this.prune.pruneArrivals(marginMs, signal)),
             finalizedWindows,
             refundedReceipts,
         };

@@ -1,0 +1,166 @@
+import { Agent, request } from "node:http";
+import { connect as openSocket } from "node:net";
+
+import { schema, type Connection } from "@4x-engine/persistence";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+
+import { spawnServer } from "./server-process.js";
+import {
+    connectForTest,
+    expectSessions,
+    insertOldRows,
+    startPostgres,
+    WAIT,
+} from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/** So that only the shutdown limit can end a request the test keeps waiting. */
+const PATIENT = {
+    DATABASE_LOCK_TIMEOUT_SECONDS: "300",
+    DATABASE_QUERY_TIMEOUT_SECONDS: "300",
+    DATABASE_TRANSACTION_TIMEOUT_SECONDS: "300",
+};
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let databaseUrl: string;
+let database: Connection["db"];
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+}, 120_000);
+
+afterAll(() => postgres?.stop());
+
+beforeEach(async () => {
+    databaseUrl = await postgres.createDatabase();
+    database = connectForTest(databaseUrl);
+});
+
+type Answer = { status: number | undefined; connection: string | undefined; body: string };
+
+/** Sends a request on a connection that `agent` keeps open afterwards. */
+function send(agent: Agent, url: string, path: string, token?: string): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+        const headers = {
+            "content-type": "application/json",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+        };
+        const sent = request(`${url}${path}`, { method: "POST", agent, headers }, (response) => {
+            let body = "";
+            response.on("data", (chunk: Buffer) => (body += chunk.toString()));
+            response.on("end", () =>
+                resolve({
+                    status: response.statusCode,
+                    connection: response.headers.connection,
+                    body,
+                })
+            );
+        });
+        sent.on("error", reject);
+        sent.end(JSON.stringify({ name: "player" }));
+    });
+}
+
+function keepAliveAgent(): Agent {
+    const agent = new Agent({ keepAlive: true });
+    onTestFinished(() => agent.destroy());
+    return agent;
+}
+
+async function isRefused(url: string): Promise<boolean> {
+    const { hostname, port } = new URL(url);
+    return new Promise((resolve) => {
+        const socket = openSocket({ host: hostname, port: Number(port) });
+        socket.once("connect", () => resolve(false)).once("error", () => resolve(true));
+        socket.once("connect", () => socket.destroy());
+    });
+}
+
+/** Locks `table` until the returned function is called. */
+async function lockTable(table: string): Promise<() => Promise<void>> {
+    const blocker = await database.$client.connect();
+    await blocker.query(`begin; lock table ${table} in access exclusive mode`);
+
+    return async () => {
+        await blocker.query("rollback");
+        blocker.release();
+    };
+}
+
+it("finishes the request in progress, refuses new ones and exits with 0", async () => {
+    const server = spawnServer(databaseUrl, PATIENT);
+    const url = await server.listening();
+    // Neither an idle keep-alive connection nor one that never sent anything may hold it up.
+    expect((await send(keepAliveAgent(), url, "/accounts")).status).toBe(201);
+    const silent = openSocket({ host: "127.0.0.1", port: Number(new URL(url).port) });
+    onTestFinished(() => silent.destroy());
+    silent.on("error", () => {});
+    await new Promise((resolve) => silent.once("connect", resolve));
+    const unlock = await lockTable("accounts");
+    const inProgress = send(keepAliveAgent(), url, "/accounts");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGTERM");
+    await expect.poll(() => isRefused(url), WAIT).toBe(true);
+    server.child.kill("SIGTERM");
+    server.child.kill("SIGINT");
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+
+    expect(await inProgress).toMatchObject({ status: 201, connection: "close" });
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+});
+
+it("exits with 1 after the time limit when a request is stuck", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, SHUTDOWN_TIMEOUT_SECONDS: "1" });
+    const url = await server.listening();
+    const unlock = await lockTable("accounts");
+    const stuck = send(keepAliveAgent(), url, "/accounts").catch((error: unknown) => error);
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGINT");
+
+    expect(await server.exited).toBe(1);
+    expect(server.output()).toContain("exiting anyway");
+    expect(await stuck).toBeInstanceOf(Error);
+    await unlock();
+});
+
+it("stops a maintenance pass after the step in progress", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
+    const url = await server.listening();
+    const agent = keepAliveAgent();
+    const { token } = JSON.parse((await send(agent, url, "/accounts")).body);
+    const { id } = JSON.parse((await send(agent, url, "/bases", token)).body);
+    // The pass sees these rows only once its step can go on.
+    await database.transaction(async (transaction) => {
+        await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+        await insertOldRows(transaction, id);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+        server.child.kill("SIGTERM");
+        await expect.poll(() => isRefused(url), WAIT).toBe(true);
+        expect(server.isRunning()).toBe(true);
+    });
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("maintenance stopped for shutdown");
+    expect(server.output()).not.toContain("maintenance failed");
+    expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+});
+
+it.each(["SIGTERM", "SIGINT"] as const)("exits with 0 on %s while it boots", async (signal) => {
+    const migrating = await database.$client.connect();
+    await migrating.query("select pg_advisory_lock(4000000002)");
+    const server = spawnServer(databaseUrl);
+    await expectSessions(database, "wait_event = 'advisory'", 1);
+
+    server.child.kill(signal);
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).not.toContain("Server listening");
+    await migrating.query("select pg_advisory_unlock(4000000002)");
+    migrating.release();
+});

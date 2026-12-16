@@ -1,0 +1,89 @@
+import { DEFAULT_DATABASE_LIMITS } from "@4x-engine/persistence";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import {
+    appConfigFromEnvironment,
+    portFromEnvironment,
+    shutdownTimeoutFromEnvironment,
+} from "../src/config/environment.js";
+
+beforeEach(() => {
+    vi.stubEnv("DATABASE_URL", "postgres://unused");
+    vi.stubEnv("CONTENT_PACK", "unused");
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("uses the defaults for what is unset or empty", () => {
+    vi.stubEnv("DATABASE_LOCK_TIMEOUT_SECONDS", "");
+
+    expect(appConfigFromEnvironment()).toMatchObject({
+        databasePoolSize: undefined,
+        databaseLimits: DEFAULT_DATABASE_LIMITS,
+        pruneIntervalMs: undefined,
+        pruneMarginMs: undefined,
+    });
+    expect(portFromEnvironment()).toBe(3000);
+    expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
+});
+
+it("reads each limit in seconds", () => {
+    vi.stubEnv("DATABASE_POOL_SIZE", "20");
+    vi.stubEnv("DATABASE_CONNECTION_TIMEOUT_SECONDS", "1");
+    vi.stubEnv("DATABASE_QUERY_TIMEOUT_SECONDS", "2");
+    vi.stubEnv("DATABASE_LOCK_TIMEOUT_SECONDS", "0.5");
+    vi.stubEnv("DATABASE_TRANSACTION_TIMEOUT_SECONDS", "4");
+    vi.stubEnv("DATABASE_LONG_TRANSACTION_TIMEOUT_SECONDS", "5");
+    vi.stubEnv("DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS", "6");
+    vi.stubEnv("PRUNE_INTERVAL_MINUTES", "7");
+    vi.stubEnv("PRUNE_MARGIN_HOURS", "0");
+
+    expect(appConfigFromEnvironment()).toMatchObject({
+        databasePoolSize: 20,
+        databaseLimits: {
+            connectionMs: 1000,
+            queryMs: 2000,
+            lockMs: 500,
+            transactionMs: 4000,
+            longTransactionMs: 5000,
+            idleTransactionMs: 6000,
+        },
+        pruneIntervalMs: 420_000,
+        pruneMarginMs: 0,
+    });
+});
+
+it.each([
+    ["DATABASE_POOL_SIZE", "ten"],
+    ["DATABASE_POOL_SIZE", "1"],
+    ["DATABASE_POOL_SIZE", "2.5"],
+    ["DATABASE_QUERY_TIMEOUT_SECONDS", "abc"],
+    ["DATABASE_QUERY_TIMEOUT_SECONDS", "10s"],
+    ["DATABASE_QUERY_TIMEOUT_SECONDS", " "],
+    // Postgres reads 0 as "no limit", also when it only rounds to it.
+    ["DATABASE_LOCK_TIMEOUT_SECONDS", "0"],
+    ["DATABASE_LOCK_TIMEOUT_SECONDS", "0.0001"],
+    ["DATABASE_TRANSACTION_TIMEOUT_SECONDS", "-1"],
+    ["DATABASE_TRANSACTION_TIMEOUT_SECONDS", "Infinity"],
+    // Past what a timer can hold, Node would prune every millisecond.
+    ["PRUNE_INTERVAL_MINUTES", "40000"],
+    ["PRUNE_MARGIN_HOURS", "a day"],
+])("refuses %s=%s by name", (name, value) => {
+    vi.stubEnv(name, value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(new RegExp(`^${name} must be .*"${value}"$`));
+});
+
+it("refuses a port that isn't one", () => {
+    vi.stubEnv("PORT", "70000");
+
+    expect(() => portFromEnvironment()).toThrow(
+        'PORT must be a whole number, from 0 to 65535; got "70000"'
+    );
+});
+
+it("refuses a shutdown without a time limit", () => {
+    vi.stubEnv("SHUTDOWN_TIMEOUT_SECONDS", "0");
+
+    expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
+});

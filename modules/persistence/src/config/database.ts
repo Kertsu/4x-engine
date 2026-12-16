@@ -1,14 +1,16 @@
 import { fileURLToPath } from "node:url";
 
+import { MS_PER_SECOND } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 
 import { MigrationErrors } from "../error/migration-errors.js";
 import { readJournal } from "../migration/migration-journal.js";
 import * as schema from "../schema.js";
 import { MIGRATION_LOCK } from "./advisory-locks.js";
+import { DEFAULT_DATABASE_LIMITS, DEFAULT_POOL_SIZE } from "./database-limits.js";
 
 export type Db = NodePgDatabase<typeof schema> & { $client: Pool };
 
@@ -17,25 +19,56 @@ export type Executor = Pick<Db, "select" | "insert" | "update" | "delete" | "exe
 
 export type Connection = { db: Db; close: () => Promise<void> };
 
+export type ConnectOptions = {
+    poolSize?: number;
+    /** How long to wait for a connection. The other limits belong to each unit of work. */
+    connectionMs?: number;
+    /** Told when a connection nobody was using is lost. The pool has already dropped it. */
+    onIdleConnectionLost?: (error: Error) => void;
+};
+
+/** A silent connection is probed after this long, so one whose network died is noticed. */
+const KEEP_ALIVE_DELAY_MS = 10 * MS_PER_SECOND;
+
 const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 /** Opens a connection pool to the database at `url`; `close` ends it. */
-export function connect(url: string): Connection {
-    const pool = new Pool({ connectionString: url });
+export function connect(
+    url: string,
+    {
+        poolSize = DEFAULT_POOL_SIZE,
+        connectionMs = DEFAULT_DATABASE_LIMITS.connectionMs,
+        onIdleConnectionLost = () => {},
+    }: ConnectOptions = {}
+): Connection {
+    const pool = new Pool({
+        connectionString: url,
+        max: poolSize,
+        connectionTimeoutMillis: connectionMs,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: KEEP_ALIVE_DELAY_MS,
+    });
+    // Node ends the process over an "error" event nobody listens to. This one is only about idle
+    // connections; a unit of work listens to the one it uses.
+    pool.on("error", onIdleConnectionLost);
 
     return { db: drizzle(pool, { schema }), close: () => pool.end() };
 }
 
 /**
  * Applies every migration in `drizzle/` that the database hasn't run yet. Servers starting together
- * take turns, and the later ones find nothing to do.
+ * take turns, and the later ones find nothing to do. Works on a connection of its own, outside the
+ * pool, because no time limit may apply to it.
  *
  * Throws `MIGRATION_SKIPPED` when the database never ran a migration that Drizzle passed over.
  */
 export async function runMigrations(db: Db): Promise<void> {
     // The lock belongs to a connection, so one connection takes it and does all the work.
-    const client = await db.$client.connect();
+    const client = new Client({ ...db.$client.options, connectionTimeoutMillis: 0 });
+    // Losing it fails the query, which is enough. Without a listener it would end the process.
+    client.on("error", () => {});
     try {
+        await client.connect();
         const connection = drizzle(client);
         await connection.execute(sql`select pg_advisory_lock(${MIGRATION_LOCK})`);
 
@@ -43,7 +76,7 @@ export async function runMigrations(db: Db): Promise<void> {
         await requireNoSkippedMigration(connection);
     } finally {
         // Closing the connection frees the lock, even after a failure that left it unusable.
-        client.release(true);
+        await client.end();
     }
 }
 

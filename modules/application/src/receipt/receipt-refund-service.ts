@@ -25,10 +25,14 @@ export class ReceiptRefundService {
         private readonly providers: ReadonlyMap<string, ReceiptProvider>
     ) {}
 
-    /** Polls outside transactions and advances each cursor only after applying its voids. */
-    async reconcile(): Promise<number> {
+    /**
+     * Polls outside transactions and advances each cursor only after applying its voids. Throws the
+     * reason of `signal` before the next refund once that is aborted.
+     */
+    async reconcile(signal?: AbortSignal): Promise<number> {
         let refunded = 0;
         for (const [provider, adapter] of this.providers) {
+            signal?.throwIfAborted();
             const since = await this.unitOfWork.run(({ receipts }) =>
                 receipts.voidCursor(provider)
             );
@@ -39,6 +43,7 @@ export class ReceiptRefundService {
                     left.transactionId.localeCompare(right.transactionId)
             );
             for (const { transactionId, voidedAt } of voids) {
+                signal?.throwIfAborted();
                 if (
                     voidedAt <= through &&
                     (await this.refund({ provider, transactionId }, voidedAt))
@@ -53,7 +58,14 @@ export class ReceiptRefundService {
         return refunded;
     }
 
-    /** Serialises retractions with finalisation and late grants without locking on provider I/O. */
+    /**
+     * Serialises retractions with finalisation and late grants without locking on provider I/O.
+     *
+     * Unlike pruning, it waits for the work in progress as long as any lock may take: refunds are
+     * rare, and giving way each time would leave the points in a ranking that is about to freeze.
+     * When that isn't enough, the error ends the pass before the cursor moves, so the next pass
+     * polls the same refunds again.
+     */
     private refund(key: ReceiptKey, voidedAt: Date): Promise<boolean> {
         return this.unitOfWork.runAlone(async (repositories) => {
             const { receipts, bases, events, accounts } = repositories;

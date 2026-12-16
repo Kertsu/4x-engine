@@ -1,8 +1,10 @@
-import type { Repositories, UnitOfWork, Work } from "@4x-engine/core";
+import { MS_PER_SECOND, type Repositories, type UnitOfWork, type Work } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 
 import { WORK_LOCK } from "../config/advisory-locks.js";
+import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "../config/database-limits.js";
 import type { Db, Executor } from "../config/database.js";
+import { limitReached } from "../error/postgres-errors.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
@@ -19,29 +21,90 @@ import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
+import { inTransaction, setLockLimit } from "./pg-transaction.js";
 import { RetryBaseLocks } from "./retry-base-locks.js";
 
-type AdvisoryLock = "pg_advisory_xact_lock_shared" | "pg_advisory_xact_lock";
+type WorkOptions = {
+    lock: "shared" | "exclusive";
+    /** Allows the longer transaction, and one query to take all of it. */
+    long: boolean;
+    /** How long to wait for the work lock, when that isn't the limit of every other lock. */
+    workLockMs?: number;
+};
 
-/** Runs each unit of work in a Postgres transaction, holding the work lock until it ends. */
+/** Every request that arrives while cleanup waits for the work lock waits too, so keep it short. */
+const CLEANUP_LOCK_MS = MS_PER_SECOND;
+
+/** The work lock wasn't free within `workLockMs`. */
+class WorkLockTaken extends Error {}
+
+const WORK_LOCK_FUNCTION = {
+    shared: "pg_advisory_xact_lock_shared",
+    exclusive: "pg_advisory_xact_lock",
+};
+
+/**
+ * Runs each unit of work in a Postgres transaction under `limits`, holding the work lock until it
+ * ends.
+ */
 export class PgUnitOfWork implements UnitOfWork {
-    constructor(private readonly db: Db) {}
+    constructor(
+        private readonly db: Db,
+        private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS
+    ) {}
 
     run<T>(work: Work<T>): Promise<T> {
-        return this.runLocked("pg_advisory_xact_lock_shared", work);
+        return this.runLocked({ lock: "shared", long: false }, work);
+    }
+
+    runLong<T>(work: Work<T>): Promise<T> {
+        return this.runLocked({ lock: "shared", long: true }, work);
     }
 
     runAlone<T>(work: Work<T>): Promise<T> {
-        return this.runLocked("pg_advisory_xact_lock", work);
+        return this.runLocked({ lock: "exclusive", long: true }, work);
     }
 
-    private async runLocked<T>(lock: AdvisoryLock, work: Work<T>): Promise<T> {
+    async tryAlone<T>(work: Work<T>): Promise<T | null> {
+        const options: WorkOptions = {
+            lock: "exclusive",
+            long: true,
+            // Never above the ordinary limit, or the requests that queue behind it fail first.
+            workLockMs: Math.min(CLEANUP_LOCK_MS, this.limits.lockMs),
+        };
+        try {
+            return await this.runLocked(options, work);
+        } catch (error) {
+            if (error instanceof WorkLockTaken) {
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    private async runLocked<T>({ lock, long, workLockMs }: WorkOptions, work: Work<T>): Promise<T> {
+        const { longTransactionMs } = this.limits;
+        const limits = {
+            ...this.limits,
+            ...(long && { transactionMs: longTransactionMs, queryMs: longTransactionMs }),
+            lockMs: workLockMs ?? this.limits.lockMs,
+        };
         for (;;) {
             try {
-                return await this.db.transaction(async (transaction) => {
-                    await transaction.execute(sql`select ${sql.raw(lock)}(${WORK_LOCK})`);
+                return await inTransaction(this.db.$client, limits, async (executor) => {
+                    const lockWork = sql`select ${sql.raw(WORK_LOCK_FUNCTION[lock])}(${WORK_LOCK})`;
+                    if (workLockMs === undefined) {
+                        await executor.execute(lockWork);
+                    } else {
+                        await executor.execute(lockWork).catch((error: unknown) => {
+                            throw limitReached(error) === "lock_limit"
+                                ? new WorkLockTaken()
+                                : error;
+                        });
+                        await executor.execute(setLockLimit(this.limits.lockMs));
+                    }
 
-                    return work(repositoriesOf(transaction));
+                    return work(repositoriesOf(executor));
                 });
             } catch (error) {
                 if (!(error instanceof RetryBaseLocks)) {

@@ -46,7 +46,9 @@ beforeAll(async () => {
                 };
                 return work(repositories);
             }),
+        runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),
+        tryAlone: (work) => transactions.tryAlone(work),
     };
     app = buildApi(
         createServices({ pack, clock, unitOfWork, authenticator: new DevAuthenticator("test") })

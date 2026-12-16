@@ -45,6 +45,8 @@ export type ApiOptions = {
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
+    /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
+    stopping?: AbortSignal;
 };
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
@@ -90,6 +92,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         registerMaintenanceRoutes(context, {
             maintenanceToken: options.maintenanceToken,
             pruneMarginMs: options.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS,
+            stopping: options.stopping,
         });
     }
 

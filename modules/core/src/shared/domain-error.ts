@@ -11,6 +11,7 @@ export type ErrorKind =
     | "not_found"
     | "conflict"
     | "rate_limited"
+    | "unavailable"
     | "internal";
 
 export class DomainError extends Error {
@@ -40,4 +41,5 @@ export const CommonErrors = defineErrors({
     UNAUTHORIZED: "unauthorized",
     NOT_FOUND: "not_found",
     CONFLICT: "conflict",
+    SERVER_STOPPING: "unavailable",
 });

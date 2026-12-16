@@ -24,6 +24,22 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded.
 
+These limit the server's use of the database:
+
+| Variable                                    | Default | Limits                                                                   |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------ |
+| `DATABASE_POOL_SIZE`                        | 10      | Connections this server opens, at least 2.                               |
+| `DATABASE_CONNECTION_TIMEOUT_SECONDS`       | 5       | Waiting for a connection.                                                |
+| `DATABASE_QUERY_TIMEOUT_SECONDS`            | 10      | One query, except in maintenance or event finalisation.                  |
+| `DATABASE_LOCK_TIMEOUT_SECONDS`             | 5       | Waiting for a lock.                                                      |
+| `DATABASE_TRANSACTION_TIMEOUT_SECONDS`      | 30      | A whole transaction.                                                     |
+| `DATABASE_LONG_TRANSACTION_TIMEOUT_SECONDS` | 300     | A whole transaction, or one query, of maintenance or event finalisation. |
+| `DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS` | 10      | An open transaction that isn't running a query.                          |
+
+A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enforces all of them but the first wait. If it stops answering, the server drops the connection itself, 5 seconds after the transaction's limit. Migrations have no limit. Keep the pool sizes of all servers together under Postgres' `max_connections`. Seconds may have decimals. A number that isn't valid, in any variable, stops the boot with a message that names it.
+
+On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, finishes the ones in progress, lets a maintenance pass finish its current step, closes its database connections and exits with 0. If that takes longer than `SHUTDOWN_TIMEOUT_SECONDS` (default 20), it exits anyway with 1, and Postgres rolls back what was still running. Give it at least that long before you kill it. A server that is still booting exits at once with 0. Signals after the first change nothing.
+
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
 
 Set both variables to enable [Google Play receipts and refunds](content-pack/receipts.md#google-play):
@@ -142,6 +158,14 @@ Each base `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for [
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetBaseId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a base), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
 
+### Busy server
+
+Any route can return `503 SERVER_BUSY` with `Retry-After` (seconds): the work hit a [limit](#setup), or the server couldn't reach the database. Nothing of the stopped work was saved, so the client can send the request again. The server never does that itself. The log says which limit was hit (`reason`).
+
+A server that is stopping answers new requests on open connections with a plain 503, and a maintenance pass it cut short with `503 SERVER_STOPPING`.
+
+A connection that is lost while the server saves returns 500 `INTERNAL`, because the change may have been saved. Read the state before trying again.
+
 ### Base profiles
 
 Map base markers and alliance roster entries have a `profile` with the same shape as the profile endpoint.
@@ -209,4 +233,4 @@ All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that 
 
 `POST /bases/:id/receipts` returns the original credits and `status: "voided"` on a verified replay after a refund. A purchase voided before any grant returns 409 `RECEIPT_VOIDED`.
 
-`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, landed transfers, returned scouts, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements`, `transfers` and `scouts`). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).
+`POST /maintenance/prune` [reconciles receipt voids](content-pack/receipts.md#refunds), [finalises due windows with rank rewards](content-pack/events.md#leaderboards-and-finalisation), then [prunes](content-pack/pruning.md) arrival rows, returned reinforcements, landed transfers, returned scouts, alliance history and old quest periods. It returns `refundedReceipts` (grants newly voided), `finalizedWindows` and the pruning counts (including `reinforcements`, `transfers`, `scouts` and [`skippedSteps`](content-pack/pruning.md)). It exists only when `MAINTENANCE_TOKEN` is set, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise).

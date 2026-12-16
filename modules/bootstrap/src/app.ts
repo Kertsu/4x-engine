@@ -1,7 +1,12 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
-import type { ReceiptProvider } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
+import {
+    connect,
+    DEFAULT_DATABASE_LIMITS,
+    PgUnitOfWork,
+    runMigrations,
+} from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
 import { systemClock } from "./clock/system-clock.js";
@@ -10,6 +15,7 @@ import { loadContentPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
+import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
@@ -18,7 +24,8 @@ export { loadContentPack } from "./content/content-pack-loader.js";
 /**
  * Composition root: validates the pack, migrates the database and wires every layer.
  *
- * Throws `MIGRATION_SKIPPED` when the database missed a migration.
+ * Closing the app finishes the requests in progress, then stops the background work, then closes
+ * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration.
  */
 export async function createApp(
     config: AppConfig,
@@ -37,7 +44,15 @@ export async function createApp(
         );
     }
 
-    const { db, close } = connect(config.databaseUrl);
+    const limits = { ...DEFAULT_DATABASE_LIMITS, ...config.databaseLimits };
+    let app: FastifyInstance | undefined;
+    const { db, close } = connect(config.databaseUrl, {
+        poolSize: config.databasePoolSize,
+        connectionMs: limits.connectionMs,
+        // Only the message: the error also carries the whole client.
+        onIdleConnectionLost: ({ message }) =>
+            app?.log.warn({ reason: message }, "lost an idle database connection"),
+    });
     try {
         await runMigrations(db);
     } catch (error) {
@@ -48,23 +63,36 @@ export async function createApp(
     const services = createServices({
         pack,
         clock,
-        unitOfWork: new PgUnitOfWork(db),
+        unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),
         receiptProviders,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
-    const app = buildApi(services, {
+    const stopping = new AbortController();
+    app = buildApi(services, {
         logger: config.logger,
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,
+        stopping: stopping.signal,
     });
 
-    if (config.pruneIntervalMs) {
-        schedulePruning(app, services.maintenance, config.pruneIntervalMs, pruneMarginMs);
-    }
-    app.addHook("onClose", close);
+    const stopPruning = config.pruneIntervalMs
+        ? schedulePruning(app.log, services.maintenance, {
+              intervalMs: config.pruneIntervalMs,
+              marginMs: pruneMarginMs,
+              stopping: stopping.signal,
+          })
+        : undefined;
+    drainConnections(app);
+    // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
+    // runs onClose. One onClose hook, because several would run last to first.
+    app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
+    app.addHook("onClose", async () => {
+        await stopPruning?.();
+        await close();
+    });
 
     return app;
 }

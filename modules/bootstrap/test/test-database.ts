@@ -1,0 +1,158 @@
+import { createServer, connect as openSocket, type Socket } from "node:net";
+
+import { connect, schema, type Connection, type ConnectOptions } from "@4x-engine/persistence";
+import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { expect, onTestFinished } from "vitest";
+
+/** Long enough that a slow machine doesn't fail a wait that only needs time. */
+export const WAIT = { timeout: 20_000, interval: 20 };
+
+/** A Postgres of the test file's own, where every test gets an empty database. */
+export async function startPostgres() {
+    const container = await new PostgreSqlContainer("postgres:17-alpine").start();
+
+    return {
+        stop: () => container.stop(),
+        async createDatabase(): Promise<string> {
+            const name = `test_${crypto.randomUUID().replaceAll("-", "")}`;
+            const admin = connect(container.getConnectionUri());
+            await admin.db.execute(`create database ${name}`);
+            await admin.close();
+
+            const url = new URL(container.getConnectionUri());
+            url.pathname = name;
+            return url.href;
+        },
+    };
+}
+
+/** A connection pool of the test itself, closed when the test ends. */
+export function connectForTest(url: string, options?: ConnectOptions): Connection["db"] {
+    const { db, close } = connect(url, options);
+    onTestFinished(close);
+
+    return db;
+}
+
+/** Waits until `count` other sessions of this database match the condition on pg_stat_activity. */
+export async function expectSessions(database: Connection["db"], where: string, count: number) {
+    await expect
+        .poll(async () => {
+            const { rows } = await database.execute<{ count: number }>(`
+                select count(*)::int as count from pg_stat_activity
+                where datname = current_database() and pid <> pg_backend_pid() and ${where}
+            `);
+            return rows[0].count;
+        }, WAIT)
+        .toBe(count);
+}
+
+/** Ends every other session of this database that matches, as a database restart would. */
+export async function terminateSessions(
+    database: Connection["db"],
+    where: string
+): Promise<number> {
+    const { rows } = await database.execute(`
+        select pg_terminate_backend(pid) from pg_stat_activity
+        where datname = current_database() and pid <> pg_backend_pid() and ${where}
+    `);
+    return rows.length;
+}
+
+/**
+ * Makes creating an account take as long as its name says: "sleep 5" sleeps 5 seconds in the
+ * insert and "commit 5" in the commit. "fail" fails.
+ */
+export async function slowDownAccounts(database: Connection["db"]) {
+    await database.execute(`
+        create function slow_account() returns trigger language plpgsql as $$ begin
+            if new.name like tg_argv[0] || ' %' then
+                perform pg_sleep(split_part(new.name, ' ', 2)::float);
+            elsif new.name = 'fail' then
+                raise exception 'told to fail';
+            end if;
+            return new;
+        end $$;
+        create trigger slow_insert before insert on accounts
+            for each row execute function slow_account('sleep');
+        create constraint trigger slow_commit after insert on accounts
+            deferrable initially deferred for each row execute function slow_account('commit');
+    `);
+}
+
+/**
+ * A way to the database that can freeze: connections stay open and new ones are accepted, but
+ * nothing gets through in either direction, as when the database hangs or fails over.
+ */
+export async function startProxy(databaseUrl: string) {
+    const target = new URL(databaseUrl);
+    const sockets = new Set<Socket>();
+    let frozen = false;
+
+    const forward = (from: Socket, to: Socket) => {
+        sockets.add(from);
+        from.on("data", (chunk) => to.write(chunk));
+        // Nothing to do: "close" always follows.
+        from.on("error", () => {});
+        from.on("close", () => {
+            sockets.delete(from);
+            to.destroy();
+        });
+        if (frozen) {
+            from.pause();
+        }
+    };
+    const server = createServer((client) => {
+        const upstream = openSocket(Number(target.port), target.hostname);
+        forward(client, upstream);
+        forward(upstream, client);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+        server.close();
+        for (const socket of sockets) {
+            socket.destroy();
+        }
+    });
+
+    const address = server.address();
+    const url = new URL(databaseUrl);
+    url.hostname = "127.0.0.1";
+    url.port = String(address !== null && typeof address === "object" ? address.port : 0);
+
+    return {
+        url: url.href,
+        freeze() {
+            frozen = true;
+            for (const socket of sockets) {
+                socket.pause();
+            }
+        },
+        thaw() {
+            frozen = false;
+            for (const socket of sockets) {
+                socket.resume();
+            }
+        },
+    };
+}
+
+/** Leaves the first step, for spawn-1, one row to delete, and the later memberships step too. */
+export async function insertOldRows(database: Pick<Connection["db"], "insert">, baseId: string) {
+    const [first, second] = [new Date("2020-01-01"), new Date("2020-01-02")];
+    await database.insert(schema.spawnArrivals).values(
+        [first, second].map((arrivesAt) => ({
+            spawnId: "spawn-1",
+            marchId: crypto.randomUUID(),
+            arrivesAt,
+            army: { "unit-a": 1 },
+            modifiers: [],
+        }))
+    );
+    await database.insert(schema.allianceMemberships).values({
+        baseId,
+        allianceId: crypto.randomUUID(),
+        joinedAt: first,
+        leftAt: second,
+    });
+}
