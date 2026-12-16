@@ -47,7 +47,8 @@ beforeAll(async () => {
     const items = JSON.parse(await readFile(itemsFile, "utf8"));
     items.push({ id: "egg", effect: { type: "drop", drop: "egg" } });
     await writeFile(itemsFile, JSON.stringify(items));
-    await writeFile(join(contentPackDir, "drops.json"), JSON.stringify([EGG]));
+    const secret = { id: "secret", showOdds: false, entries: [{ id: "x", weight: 1, reward: {} }] };
+    await writeFile(join(contentPackDir, "drops.json"), JSON.stringify([EGG, secret]));
 }, 120_000);
 
 afterAll(async () => {
@@ -318,5 +319,44 @@ describe("using drop items", () => {
         expect(isRepeat(again)).toBe(true);
         expect(again.json()).not.toHaveProperty("opened");
         expect(again.json().items).toEqual({ "crate-alpha": 1 });
+    });
+});
+
+const chancesOf = (app: FastifyInstance, dropId: string, headers: Record<string, string>) =>
+    app.inject({ method: "GET", url: `/drops/${dropId}`, headers });
+
+describe("the chances of a table", () => {
+    it("are worked out from the weights it rolls with", async () => {
+        const app = await startApp();
+        const { headers } = await player(app);
+
+        const answer = await chancesOf(app, "egg", headers);
+
+        expect(answer.statusCode).toBe(200);
+        expect(answer.json()).toEqual({
+            drop: "egg",
+            entries: [
+                {
+                    entryId: "crate",
+                    reward: { resources: {}, items: { "crate-alpha": 1 } },
+                    chance: 25,
+                },
+                { entryId: "beta", reward: { resources: { beta: 100 }, items: {} }, chance: 25 },
+                { entryId: "nothing", reward: { resources: {}, items: {} }, chance: 50 },
+            ],
+        });
+    });
+
+    it("are refused for a table that hides them, one that doesn't exist, and a stranger", async () => {
+        const app = await startApp();
+        const { headers } = await player(app);
+
+        const hidden = await chancesOf(app, "secret", headers);
+        const unknown = await chancesOf(app, "nest", headers);
+        const stranger = await chancesOf(app, "egg", {});
+
+        expect([hidden.statusCode, hidden.json().error]).toEqual([404, "ODDS_HIDDEN"]);
+        expect([unknown.statusCode, unknown.json().error]).toEqual([404, "UNKNOWN_DROP"]);
+        expect(stranger.statusCode).toBe(401);
     });
 });
