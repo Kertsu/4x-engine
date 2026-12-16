@@ -8,7 +8,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { withActionKeys } from "./test-app.js";
@@ -45,6 +45,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
             pack: loadContentPack(directory),
             packIdentity: unbootedPack,
             clock: { now: () => now },
+            random: cryptoRandom,
             unitOfWork: new PgUnitOfWork(database.db),
             authenticator: new DevAuthenticator("test"),
         });

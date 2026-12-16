@@ -39,6 +39,7 @@ const LIST_KINDS = [
     "quests",
     "store",
     "products",
+    "drops",
 ] as const satisfies ReadonlyArray<Kind>;
 
 const REQUIRED_KINDS: ReadonlyArray<Kind> = ["resources", "buildings"];

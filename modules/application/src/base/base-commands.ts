@@ -10,6 +10,7 @@ import type { PlayerActions, Savable } from "../action/player-actions.js";
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
+import { readBase } from "./read-base.js";
 
 /**
  * A change to a settled base at `now`. It may write other rows through `repositories` (an
@@ -97,6 +98,33 @@ export class BaseCommandRunner {
         );
     }
 
+    /**
+     * The same, answering with the saved base's view and the command's result beside it. Only the
+     * result is saved, so a repeat gets the base as it is now with the same result.
+     */
+    runBesideView<Result extends object>(
+        accountId: string,
+        baseId: string,
+        command: ResultCommand<Result & Savable<Result>>
+    ): Promise<BaseView & Result> {
+        return this.actions.run<BaseView & Result, Result>(
+            async (repositories) => {
+                const { view, result } = await this.execute(
+                    repositories,
+                    accountId,
+                    await this.lockAndLoad(repositories, baseId),
+                    this.besideView(command)
+                );
+
+                return { answer: { ...view, ...result }, saved: result };
+            },
+            async (repositories, saved) => ({
+                ...(await readBase(this.pack, this.clock, repositories, { accountId, baseId })),
+                ...saved,
+            })
+        );
+    }
+
     /** Locks the current alliance, if any, before the base set. Retries changed membership. */
     runWithCurrentAlliance(
         accountId: string,
@@ -144,6 +172,15 @@ export class BaseCommandRunner {
         return async (settled, now, repositories) => {
             const base = await command(settled, now, repositories);
             return { base, result: toBaseView(this.pack, base) };
+        };
+    }
+
+    private besideView<Result>(
+        command: ResultCommand<Result>
+    ): ResultCommand<{ view: BaseView; result: Result }> {
+        return async (settled, now, repositories) => {
+            const { base, result } = await command(settled, now, repositories);
+            return { base, result: { view: toBaseView(this.pack, base), result } };
         };
     }
 

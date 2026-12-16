@@ -162,7 +162,7 @@ describe("alliance build help settings", () => {
     it("does not enable build help from an active perk alone", () => {
         const disabled = packWith();
         const stocked = { ...requested, items: { "build-boost": 1 } };
-        const perked = useItem(disabled, stocked, "build-boost", at(0));
+        const perked = useItem(disabled, stocked, "build-boost", at(0)).base;
         expect(() =>
             helpBuildUpgrade(disabled, perked, original.requestId, "helper", at(0))
         ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
@@ -276,9 +276,9 @@ describe("alliance build help", () => {
             ...requested,
             items: { "build-boost": 1, "support-boost": 1, "queue-perk": 1 },
         };
-        const boosted = useItem(pack, stocked, "build-boost", at(0));
-        const supported = useItem(pack, boosted, "support-boost", at(0));
-        const perked = useItem(pack, supported, "queue-perk", at(0));
+        const boosted = useItem(pack, stocked, "build-boost", at(0)).base;
+        const supported = useItem(pack, boosted, "support-boost", at(0)).base;
+        const perked = useItem(pack, supported, "queue-perk", at(0)).base;
 
         const helped = helpBuildUpgrade(pack, perked, original.requestId, "helper", at(0));
         expect(helped.buildQueue[0].endsAt).toEqual(at(18));
@@ -299,9 +299,9 @@ describe("alliance build help", () => {
             original,
             at(0)
         ).base;
-        const boosted = useItem(multiHelpPack, requestedUpgrade, "large-build-boost", at(0));
+        const boosted = useItem(multiHelpPack, requestedUpgrade, "large-build-boost", at(0)).base;
         expect(boosted.buildQueue[0].endsAt).toEqual(at(120));
-        const replaced = useItem(multiHelpPack, boosted, "build-boost", at(1));
+        const replaced = useItem(multiHelpPack, boosted, "build-boost", at(1)).base;
         expect(replaced.buildQueue[0].endsAt).toEqual(at(120));
 
         const first = helpBuildUpgrade(multiHelpPack, replaced, original.requestId, "first", at(1));
@@ -339,7 +339,7 @@ describe("alliance build help", () => {
     it("does not carry help or stale IDs into a successor started at the same instant", () => {
         const spedUp = useItem(pack, { ...requested, items: { speedup: 1 } }, "speedup", at(0), {
             target: { queue: "build", jobId: "job" },
-        });
+        }).base;
         const successor = startUpgrade(
             pack,
             spedUp,

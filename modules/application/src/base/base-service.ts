@@ -15,6 +15,7 @@ import {
     type Clock,
     type ContentPack,
     type Formation,
+    type RandomSource,
     type UnitOfWork,
     type UseItemOptions,
 } from "@4x-engine/core";
@@ -22,7 +23,7 @@ import {
 import type { PlayerActions } from "../action/player-actions.js";
 import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
 import type { BaseCommandRunner } from "./base-commands.js";
-import { toBaseView, type BaseView } from "./base-view.js";
+import { toBaseView, type BaseView, type ItemUseView } from "./base-view.js";
 import { readBase } from "./read-base.js";
 
 const MAX_FOUNDING_BLOCK_ATTEMPTS = 10;
@@ -38,6 +39,7 @@ export class BaseService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
+        private readonly random: RandomSource,
         private readonly unitOfWork: UnitOfWork,
         private readonly actions: PlayerActions,
         private readonly commands: BaseCommandRunner
@@ -141,15 +143,21 @@ export class BaseService {
         );
     }
 
+    /**
+     * Uses an item. For a drop item the answer adds what its rolls gave, which is saved, so a
+     * repeat shows the same and rolls nothing.
+     */
     useItem(
         accountId: string,
         baseId: string,
         itemId: string,
-        options: UseItemOptions
-    ): Promise<BaseView> {
-        return this.commands.run(accountId, baseId, (base, now) =>
-            useItem(this.pack, base, itemId, now, options)
-        );
+        options: Omit<UseItemOptions, "random">
+    ): Promise<ItemUseView> {
+        return this.commands.runBesideView(accountId, baseId, async (settled, now) => {
+            const use = { ...options, random: this.random };
+            const { base, opened } = useItem(this.pack, settled, itemId, now, use);
+            return { base, result: opened ? { opened } : {} };
+        });
     }
 
     chooseRole(accountId: string, baseId: string, roleId: string): Promise<BaseView> {

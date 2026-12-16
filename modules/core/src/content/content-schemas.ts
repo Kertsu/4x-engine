@@ -408,6 +408,8 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
     z.strictObject({ type: z.literal("vipPoints"), amount: z.number().int().positive() }),
+    /** Rolls once on the drop table `drop` for each item used. */
+    z.strictObject({ type: z.literal("drop"), drop: id }),
     /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
     z.strictObject({
         type: z.literal("speedup"),
@@ -473,6 +475,26 @@ export const RewardSchema = z
         ({ resources, items }) => Object.keys(resources).length + Object.keys(items).length > 0,
         "a reward must grant resources or items"
     );
+
+/**
+ * One possible outcome of a roll on a drop table, picked for its `weight` out of the sum of the
+ * table's weights. Its reward may be empty, for a roll that gives nothing.
+ */
+export const DropEntrySchema = z.strictObject({
+    id,
+    weight: z.number().int().min(1),
+    reward: z.strictObject({
+        resources: z.record(id, z.number().int().positive()).default({}),
+        items: z.record(id, z.number().int().positive()).default({}),
+    }),
+});
+
+/** A named list of rewards with their chances. `showOdds: false` keeps its chances from players. */
+export const DropTableSchema = z.strictObject({
+    id,
+    showOdds: z.boolean().default(true),
+    entries: z.array(DropEntrySchema).min(1, "a drop table needs at least one entry"),
+});
 
 const VipLevelSchema = z.strictObject({
     points: z.number().int().nonnegative(),

@@ -510,6 +510,7 @@ const shield = async (id: string, s: number) =>
     world.set(
         id,
         useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
+            .base
     );
 
 const stint = (baseId: string, from: number, to: number | null = null): Membership => ({

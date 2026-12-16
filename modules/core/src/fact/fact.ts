@@ -19,6 +19,8 @@ export const FACT_KINDS = {
     "unit.trained": { unitId: "string", count: "number" },
     /** Research finished, bringing `researchId` to `level`. */
     "research.completed": { researchId: "string", level: "number" },
+    /** A player used `count` of `itemId` at once, whatever its effect. */
+    "item.used": { itemId: "string", count: "number" },
     /** A store offer was bought for `price` of `currency` (a resource or item id). */
     "purchase.made": { offerId: "string", currency: "string", price: "number" },
     "vip.levelUp": { previousLevel: "number", level: "number", points: "number" },

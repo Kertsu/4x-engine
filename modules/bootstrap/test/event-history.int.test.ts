@@ -25,7 +25,7 @@ import {
 import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack, fixturePack, unbootedPack } from "./content-packs.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
@@ -64,6 +64,7 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
         pack,
         packIdentity: unbootedPack,
         clock: { now: () => now },
+        random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
         authenticator: new DevAuthenticator("test"),
         eventHistoryMs: HISTORY_MS,
