@@ -169,7 +169,7 @@ it("founds alliances in the founder's group and admits only bases of that group"
     ).toBe("WRONG_GROUP");
 });
 
-it("re-checks the group at approval and drops a request from a base that moved", async () => {
+it("drops a base's request when the base moves to another group", async () => {
     const leader = await foundPlayer();
     const mover = await foundPlayer();
     const { id: allianceId } = await found(leader);
@@ -177,11 +177,11 @@ it("re-checks the group at approval and drops a request from a base that moved",
     // A base with only a pending request is in no alliance, so the operator may move it.
     expect((await moveToGroup(mover, "green")).statusCode).toBe(200);
 
-    const approved = await leader.post("/approve", { baseId: mover.id });
-    expect(approved.statusCode).toBe(409);
-    expect(approved.json().error).toBe("WRONG_GROUP");
     expect((await mover.get()).json()).toEqual({ alliance: null, request: null });
     expect((await leader.get("/requests")).json()).toEqual({ requests: [] });
+    const approved = await leader.post("/approve", { baseId: mover.id });
+    expect(approved.statusCode).toBe(404);
+    expect(approved.json().error).toBe("UNKNOWN_REQUEST");
 });
 
 it("refuses to move a base in an alliance to another group", async () => {
@@ -226,7 +226,11 @@ it("reads the requester's group after waiting for its row, so a move just before
     );
 
     expect(approved.json().error).toBe("WRONG_GROUP");
-    expect((await requester.get()).json()).toEqual({ alliance: null, request: null });
+    // A refusal saves nothing.
+    expect((await requester.get()).json()).toMatchObject({
+        alliance: null,
+        request: { allianceId },
+    });
 });
 
 it("reads membership after waiting for the base's row, so a founding just before a move wins", async () => {

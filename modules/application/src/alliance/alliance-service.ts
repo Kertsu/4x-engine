@@ -180,19 +180,17 @@ export class AllianceService {
 
     /**
      * A member with `approveRequests` admits a base that asked to join, under the alliance's lock so two approvals
-     * can't pass the size cap together. A full alliance keeps the request; one from a base that
-     * has since moved to another group is dropped.
+     * can't pass the size cap together. A refusal keeps the request.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_GROUP`,
      * `ALLIANCE_FULL` and `RANK_FULL`.
      */
-    async approveRequest(
+    approveRequest(
         accountId: string,
         baseId: string,
         requesterBaseId: string
     ): Promise<AllianceView> {
-        const wrongGroup = Symbol();
-        const outcome = await this.unitOfWork.run(async (repositories) => {
+        return this.unitOfWork.run(async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const replayIds = await membershipRallyBaseIds(
@@ -204,12 +202,7 @@ export class AllianceService {
             await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
-            const groupId = await repositories.bases.currentGroupOf(requesterBaseId);
-            if (groupId !== alliance.groupId) {
-                // Dropped and committed before the error, so the request doesn't linger.
-                await repositories.alliances.deleteRequest(requesterBaseId);
-                return wrongGroup;
-            }
+            requireSameGroup(alliance, await repositories.bases.currentGroupOf(requesterBaseId));
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
@@ -217,11 +210,6 @@ export class AllianceService {
 
             return this.allianceView(repositories, joined);
         });
-        if (outcome === wrongGroup) {
-            throw AllianceErrors.WRONG_GROUP("the base has moved to another group");
-        }
-
-        return outcome;
     }
 
     /**
