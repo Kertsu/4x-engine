@@ -183,11 +183,12 @@ export const marches = pgTable(
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull().default([]),
-        /** A node march's snapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
+        /** See GatherSnapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
         gather: jsonb("gather").$type<{
             loadPercent: number;
             speedPercent: number;
             recalledAt: string | null;
+            reportedAttackIds?: Array<string>;
         }>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
@@ -406,20 +407,36 @@ export const scouts = pgTable(
     ]
 );
 
-/** Each base's inbox, at most KEPT_REPORTS rows; written as a set with their base. */
+/**
+ * Each base's inbox: rows are added and marked read, never rewritten. An inbox shows the newest
+ * KEPT_REPORTS by `at`, then `id`.
+ *
+ * `base_id` has no foreign key on purpose. Checking one locks the base's row, so adding a report
+ * for a base another transaction holds would wait for it, outside the order `bases.lockByIds`
+ * keeps, and could deadlock.
+ */
 export const reports = pgTable(
     "reports",
     {
-        baseId: uuid("base_id")
-            .notNull()
-            .references(() => bases.id),
+        baseId: uuid("base_id").notNull(),
         id: text("id").notNull(),
+        /**
+         * Counts up as reports are inserted, for "what's new since". Postgres hands it out at the
+         * insert, not at the commit, and reports can be added without their base's lock, so a lower
+         * number can become visible after a higher one. A reader that remembers only the highest
+         * number it has seen misses that report; it has to look a little further back. Numbers can
+         * have gaps.
+         */
+        sequence: bigint("sequence", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
         type: text("type").notNull(),
         at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
         payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
         read: boolean("read").notNull(),
     },
-    (t) => [primaryKey({ columns: [t.baseId, t.id] })]
+    (t) => [
+        primaryKey({ columns: [t.baseId, t.id] }),
+        index("reports_inbox_idx").on(t.baseId, t.at, t.id),
+    ]
 );
 
 /**

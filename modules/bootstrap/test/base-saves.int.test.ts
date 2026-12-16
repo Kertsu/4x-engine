@@ -1,0 +1,289 @@
+import { fileURLToPath } from "node:url";
+
+import { addSeconds, KEPT_REPORTS, type Report } from "@4x-engine/core";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+
+import { createApp } from "../src/app.js";
+import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+const start = new Date("2026-01-01T00:00:00Z");
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let database: Connection["db"];
+let unitOfWork: PgUnitOfWork;
+let app: FastifyInstance;
+let now: Date;
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+}, 120_000);
+
+afterAll(() => postgres?.stop());
+
+beforeEach(async () => {
+    now = start;
+    const databaseUrl = await postgres.createDatabase();
+    app = await createApp({
+        databaseUrl,
+        contentPackDir,
+        authSecret: "test",
+        maintenanceToken: "maintenance",
+        clock: { now: () => now },
+    });
+    onTestFinished(() => app.close());
+    database = connectForTest(databaseUrl);
+    unitOfWork = new PgUnitOfWork(database);
+    await database.execute(`
+        create table row_writes (id serial, write text);
+        create function record_write() returns trigger language plpgsql as $$ begin
+            insert into row_writes (write) values (tg_table_name || ' ' || lower(tg_op));
+            return null;
+        end $$;
+    `);
+    for (const table of ["bases", "marches", "queue_jobs", "reports"]) {
+        // After the write, so a row an insert leaves alone because it exists doesn't count.
+        await database.execute(`
+            create trigger record_write after insert or update or delete on ${table}
+                for each row execute function record_write()
+        `);
+    }
+});
+
+/** The rows `work` writes to the tables of a base, such as `["bases update"]`. */
+async function writesOf(work: () => Promise<unknown>): Promise<Array<string>> {
+    await database.execute("truncate row_writes");
+    await work();
+    const { rows } = await database.execute<{ write: string }>(
+        "select write from row_writes order by write"
+    );
+
+    return rows.map((row) => row.write);
+}
+
+async function player() {
+    const account = await app.inject({
+        method: "POST",
+        url: "/accounts",
+        payload: { name: "player" },
+    });
+    const headers = { authorization: `Bearer ${account.json().token}` };
+    const request = async (method: "GET" | "POST", path: string, payload?: object) => {
+        const answer = await app.inject({ method, url: `/bases${path}`, headers, payload });
+        expect(answer.statusCode).toBeLessThan(300);
+
+        return answer.json();
+    };
+    const { id } = await request("POST", "");
+
+    return {
+        id: String(id),
+        get: (path = "") => request("GET", `/${id}${path}`),
+        post: (path: string, payload: object) => request("POST", `/${id}${path}`, payload),
+        inbox: async (): Promise<Array<{ id: string; read: boolean }>> =>
+            (await request("GET", `/${id}/reports`)).reports,
+    };
+}
+
+const report = (id: string, at = start): Report => ({
+    id,
+    type: "test",
+    at,
+    payload: {},
+    read: false,
+});
+
+/** `count` reports, one a second from `start`: r00, r01, … */
+const reports = (count: number) =>
+    Array.from({ length: count }, (_, index) =>
+        report(`r${String(index).padStart(2, "0")}`, addSeconds(start, index))
+    );
+
+const addReports = (baseId: string, filed: Array<Report>) =>
+    unitOfWork.run((repositories) =>
+        repositories.reports.add(filed.map((entry) => ({ baseId, report: entry })))
+    );
+
+const idsOf = (entries: Array<{ id: string }>) => entries.map(({ id }) => id);
+
+it("leaves a full inbox alone when a build starts", async () => {
+    const base = await player();
+    await addReports(base.id, reports(KEPT_REPORTS));
+
+    const writes = await writesOf(() => base.post("/builds", { buildingId: "storehouse" }));
+
+    expect(writes).toEqual(["bases update", "queue_jobs insert"]);
+    expect(await base.inbox()).toHaveLength(KEPT_REPORTS);
+});
+
+it("keeps a report filed twice once and read, whichever way it is filed again", async () => {
+    const base = await player();
+    const filed = report("twice");
+    await addReports(base.id, [filed]);
+    expect((await base.post("/reports/read", { ids: ["twice"] })).reports).toMatchObject([
+        { id: "twice", read: true },
+    ]);
+
+    const again = { ...filed, type: "changed", payload: { changed: true } };
+    const writes = await writesOf(async () => {
+        await addReports(base.id, [again, again]);
+        await unitOfWork.run(async ({ bases }) => {
+            const loaded = (await bases.findByIdForUpdate(base.id))!;
+            expect(loaded.reports).toEqual([]);
+            await bases.update({ ...loaded, reports: [again] });
+        });
+    });
+
+    expect(writes).toEqual(["bases update"]);
+    expect(await base.inbox()).toEqual([
+        { id: "twice", type: "test", at: start.toISOString(), payload: {}, read: true },
+    ]);
+});
+
+it("marks only the named reports read, then the rest", async () => {
+    const base = await player();
+    await addReports(base.id, reports(3));
+
+    const some = await writesOf(() =>
+        base.post("/reports/read", { ids: ["r00", "r02", "unknown"] })
+    );
+    expect(some).toEqual(["reports update", "reports update"]);
+    expect((await base.inbox()).map(({ read }) => read)).toEqual([true, false, true]);
+
+    const rest = await writesOf(() => base.post("/reports/read", { all: true }));
+    expect(rest).toEqual(["reports update"]);
+    expect((await base.inbox()).every(({ read }) => read)).toBe(true);
+});
+
+it("orders reports of the same time by id, also those one save filed, and numbers each", async () => {
+    const base = await player();
+    await unitOfWork.run(async ({ bases }) => {
+        const loaded = (await bases.findByIdForUpdate(base.id))!;
+        const filed = [report("b"), report("later", addSeconds(start, 1)), report("a")];
+        await bases.update({ ...loaded, reports: filed });
+    });
+    await addReports(base.id, [report("c")]);
+
+    expect(idsOf(await base.inbox())).toEqual(["later", "c", "b", "a"]);
+    const numbered = await database
+        .select({ id: schema.reports.id })
+        .from(schema.reports)
+        .orderBy(schema.reports.sequence);
+    expect(idsOf(numbered)).toEqual(["b", "later", "a", "c"]);
+});
+
+it("shows the newest reports, with the higher ids of those at the same time", async () => {
+    const base = await player();
+    const filed = reports(KEPT_REPORTS + 1);
+    await addReports(base.id, [...filed, report("r01-tie", filed[1].at)]);
+
+    expect(idsOf(await base.inbox())).toEqual([...idsOf(filed.slice(2)).toReversed(), "r01-tie"]);
+});
+
+it("adds a report to a base another transaction holds, without waiting for it", async () => {
+    const base = await player();
+
+    await unitOfWork.run(async ({ bases }) => {
+        await bases.lockByIds([base.id]);
+        await addReports(base.id, [report("meanwhile")]);
+    });
+
+    expect(idsOf(await base.inbox())).toEqual(["meanwhile"]);
+});
+
+it("keeps one report when two servers add it at once", async () => {
+    const base = await player();
+    let second: Promise<void> | undefined;
+
+    await unitOfWork.run(async (repositories) => {
+        await repositories.reports.add([{ baseId: base.id, report: report("same") }]);
+        second = addReports(base.id, [{ ...report("same"), type: "second" }]);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    });
+    await second;
+
+    expect(await base.inbox()).toMatchObject([{ id: "same", type: "test" }]);
+});
+
+/**
+ * A fight on a node the holder couldn't see in time: the attacker's march is sent, but not yet
+ * committed, while the holder saves its base at a time past the fight. Its march is still
+ * gathering when this returns.
+ */
+async function fightCommittedLate() {
+    const [holder, attacker] = [await player(), await player()];
+    // Each 2 tiles, so 20 s, from node-1 at (6, 10).
+    for (const [base, position] of [
+        [holder, { x: 4, y: 10 }],
+        [attacker, { x: 8, y: 10 }],
+    ] as const) {
+        await unitOfWork.run(async ({ bases }) => {
+            const loaded = (await bases.findByIdForUpdate(base.id))!;
+            await bases.update({ ...loaded, position, units: { "unit-a": 4 } });
+        });
+    }
+    const nodeId = "node-1";
+    const held = (await holder.post("/marches", { nodeId, army: { "unit-a": 3 } })).marches[0];
+    now = new Date(held.arrivesAt);
+
+    await database.execute(`
+        create function wait_for_test() returns trigger language plpgsql as $$ begin
+            perform pg_advisory_xact_lock(1);
+            return null;
+        end $$;
+        create trigger wait_for_test after insert on node_arrivals
+            for each row execute function wait_for_test();
+    `);
+    let sent: Promise<{ marches: Array<{ id: string; arrivesAt: string }> }> | undefined;
+    await database.transaction(async (transaction) => {
+        await transaction.execute("select pg_advisory_xact_lock(1)");
+        sent = attacker.post("/marches", { nodeId, army: { "unit-a": 1 } });
+        await expectSessions(database, "wait_event = 'advisory'", 1);
+        now = addSeconds(now, 60);
+        await holder.post("/builds", { buildingId: "storehouse" });
+    });
+    const [attack] = (await sent!).marches;
+    expect(new Date(attack.arrivesAt).getTime()).toBeLessThan(now.getTime());
+
+    return { holder, held, attack };
+}
+
+it("reports a fight on a node that was committed after the holder saved past it", async () => {
+    const { holder, held, attack } = await fightCommittedLate();
+
+    expect(await holder.inbox()).toMatchObject([
+        { id: attack.id, type: "march.attacked", at: attack.arrivesAt, read: false },
+    ]);
+    await holder.post("/reports/read", { all: true });
+    // Nothing is new, so reading the inbox or the base saves nothing, though it still gathers.
+    expect(await writesOf(() => holder.inbox())).toEqual([]);
+    expect((await holder.get()).marches).toMatchObject([{ id: held.id, phase: "gathering" }]);
+
+    now = addSeconds(now, 3600);
+    expect(await holder.inbox()).toMatchObject([
+        { id: held.id, type: "march.gathered", read: false },
+        { id: attack.id, type: "march.attacked", read: true },
+    ]);
+});
+
+it("doesn't report a fight on a node again once maintenance deleted the report", async () => {
+    const { holder, held } = await fightCommittedLate();
+    expect(await holder.inbox()).toHaveLength(1);
+    await database.delete(schema.reports);
+
+    const writes = await writesOf(async () => {
+        await holder.inbox();
+        await unitOfWork.run(async ({ bases }) => {
+            await bases.update((await bases.findByIdForUpdate(holder.id))!);
+        });
+        await holder.inbox();
+    });
+    expect(writes.filter((write) => write.startsWith("reports"))).toEqual([]);
+
+    now = addSeconds(now, 3600);
+    expect(idsOf(await holder.inbox())).toEqual([held.id]);
+});

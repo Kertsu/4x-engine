@@ -39,11 +39,9 @@ import {
     fromBaseRow,
     fromJobRows,
     fromMarchRow,
-    fromReportRow,
     toBaseRow,
     toJobRows,
     toMarchRow,
-    toReportRow,
     type BaseRow,
 } from "../mapper/base-mapper.js";
 import {
@@ -54,6 +52,7 @@ import {
 import * as schema from "../schema.js";
 import { RetryBaseLocks } from "../unit-of-work/retry-base-locks.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
+import { PgReportRepository } from "./pg-report-repository.js";
 import {
     saveScoutResults,
     scoutAfterCheckpoint,
@@ -74,11 +73,6 @@ const profileColumns = {
     renamedAt: schema.bases.renamedAt,
 };
 
-/**
- * Bases and the parts stored in their own tables: marches, reports, queue jobs, and the
- * attacks on them. Marches, reports and jobs are few per base, so they are rewritten as a set
- * on every save rather than diffed.
- */
 /** Reached times by id, leaving out rows saved before they were kept. */
 function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
     return Object.fromEntries(
@@ -86,6 +80,11 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
     );
 }
 
+/**
+ * Bases and the parts stored in their own tables: marches, queue jobs, and the attacks on them.
+ * A save also adds the reports the base filed. Marches and jobs are few per base, so they are
+ * rewritten as a set on every save rather than diffed.
+ */
 export class PgBaseRepository implements BaseRepository {
     constructor(private readonly db: Executor) {}
 
@@ -454,11 +453,6 @@ export class PgBaseRepository implements BaseRepository {
             .from(schema.marches)
             .where(eq(schema.marches.baseId, row.id))
             .orderBy(asc(schema.marches.startedAt), asc(schema.marches.id));
-        const reports = await this.db
-            .select()
-            .from(schema.reports)
-            .where(eq(schema.reports.baseId, row.id))
-            .orderBy(asc(schema.reports.at), asc(schema.reports.id));
         const jobs = await this.db
             .select()
             .from(schema.queueJobs)
@@ -489,7 +483,7 @@ export class PgBaseRepository implements BaseRepository {
             ...fromJobRows(jobs),
             marches: marches.map(fromMarchRow),
             reinforcements: reinforcements.map(fromReinforcementRow),
-            reports: reports.map(fromReportRow),
+            reports: [],
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
@@ -799,7 +793,9 @@ export class PgBaseRepository implements BaseRepository {
         await this.saveLandedAttacks(base);
         await this.saveReinforcements(base);
         await this.saveMarches(base);
-        await this.saveReports(base);
+        await new PgReportRepository(this.db).add(
+            base.reports.map((report) => ({ baseId: base.id, report }))
+        );
         await this.saveJobs(base);
         await this.saveEvents(base, replaceEventClaimsIn);
         await this.saveQuestProgress(base);
@@ -898,17 +894,6 @@ export class PgBaseRepository implements BaseRepository {
             await this.db
                 .insert(schema.marches)
                 .values(base.marches.map((march) => toMarchRow(base.id, march)));
-        }
-    }
-
-    /** Same as saveMarches: the inbox is capped at KEPT_REPORTS rows, so a rewrite is cheap. */
-    private async saveReports(base: Base) {
-        await this.db.delete(schema.reports).where(eq(schema.reports.baseId, base.id));
-
-        if (base.reports.length > 0) {
-            await this.db
-                .insert(schema.reports)
-                .values(base.reports.map((report) => toReportRow(base.id, report)));
         }
     }
 

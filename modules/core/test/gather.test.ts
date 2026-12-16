@@ -46,6 +46,8 @@ const gather = (c: Base, army: Record<string, number>, now = t0, id = `m${++ids}
 const rows = (...cs: Array<Base>): Array<NodeArrival> =>
     cs.flatMap((c) => c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m)));
 const beta = (c: Base) => c.resources.beta;
+/** A settled base as it is after saving and loading it: loading leaves out its reports. */
+const reload = (c: Base): Base => ({ ...c, reports: [] });
 
 describe("gathering", () => {
     it("rejects an unknown node", () => {
@@ -190,6 +192,36 @@ describe("gathering", () => {
         expect(settle(pack, strong, at(400), { nodeArrivals: all }).marches).toEqual(
             settle(pack, strong, at(400), { nodeArrivals: all.toReversed() }).marches
         );
+    });
+
+    it("reports a fight once, whenever its arrival becomes visible", () => {
+        const a = gather(base("a", { "unit-a": 2 }), { "unit-a": 2 });
+        const weak = gather(base("b", { "unit-a": 1 }), { "unit-a": 1 }, at(40), "w1");
+        const all = { nodeArrivals: rows(a, weak) };
+        // a settles past the fight at 100 before b's arrival row is committed.
+        const unaware = reload(settle(pack, a, at(110), { nodeArrivals: rows(a) }));
+        // Without a fight there is nothing to note, so it isn't a change to save.
+        expect(unaware.marches[0].gather).toEqual(a.marches[0].gather);
+
+        const aware = settle(pack, unaware, at(120), all);
+        expect(aware.reports.map((r) => [r.id, r.at])).toEqual([["w1", at(100)]]);
+
+        const later = settle(pack, reload(aware), at(120), all);
+        expect(later).toEqual(reload(aware));
+        const recalled = recallMarch(
+            pack,
+            later,
+            a.marches[0].id,
+            at(130),
+            "walk",
+            all.nodeArrivals
+        );
+        expect(recalled.marches[0].result).toMatchObject({ outcome: "gathered" });
+        expect(recalled.reports).toEqual([]);
+        // What a march has reported stays off its arrival row.
+        expect(nodeArrivalOf("a", aware.marches[0])).toEqual(nodeArrivalOf("a", a.marches[0]));
+        const end = settle(pack, reload(aware), at(400), all);
+        expect(end.reports.map((r) => r.id)).toEqual([a.marches[0].id]);
     });
 
     it("lets an allied march find the node occupied instead of fighting", () => {

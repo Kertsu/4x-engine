@@ -1,11 +1,10 @@
-import type { Base, IncomingAttack, March, Report } from "@4x-engine/core";
+import type { Base, IncomingAttack, March } from "@4x-engine/core";
 
 import type * as schema from "../schema.js";
 
 export type BaseRow = typeof schema.bases.$inferSelect;
 export type JobRow = typeof schema.queueJobs.$inferSelect;
 export type MarchRow = typeof schema.marches.$inferSelect;
-export type ReportRow = typeof schema.reports.$inferSelect;
 export type AttackRow = typeof schema.baseAttacks.$inferSelect;
 
 /** Parts of a base stored in their own tables. */
@@ -233,17 +232,6 @@ export function toMarchRow(baseId: string, march: March): MarchRow {
         targetY: target.y,
         baseId,
     };
-}
-
-export function fromReportRow(row: ReportRow): Report {
-    return { id: row.id, type: row.type, at: row.at, payload: row.payload, read: row.read };
-}
-
-export function toReportRow(baseId: string, report: Report): ReportRow {
-    if (report.profileBaseIds) {
-        throw new Error(`Report ${report.id} has unresolved profiles`);
-    }
-    return { ...report, baseId };
 }
 
 export function fromAttackRow(row: AttackRow): IncomingAttack {

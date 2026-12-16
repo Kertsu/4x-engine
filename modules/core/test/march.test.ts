@@ -15,8 +15,7 @@ import {
     marchPhase,
     placeBase,
     recallMarch,
-    KEPT_REPORTS,
-    markReportsRead,
+    fileReport,
     arrivalOf,
     replaySpawn,
     travelSeconds,
@@ -658,17 +657,14 @@ describe("reports", () => {
         });
     });
 
-    it("keeps only the newest reports and marks them read", () => {
-        let c = withUnits({ "unit-a": 1000 });
-        for (let i = 0; i < KEPT_REPORTS + 2; i++) {
-            c = settle(pack, march(c, 1, { "unit-a": 5 }, at(i * 400)), at(i * 400 + 120));
-        }
-        expect(c.reports).toHaveLength(KEPT_REPORTS);
-        expect(c.reports[0].at).toEqual(at(2 * 400 + 120));
-        expect(c.reports.at(-1)!.at).toEqual(at((KEPT_REPORTS + 1) * 400 + 120));
-
-        const one = markReportsRead(c, [c.reports[0].id, "nope"]);
-        expect(one.reports.filter((r) => r.read).map((r) => r.id)).toEqual([c.reports[0].id]);
-        expect(markReportsRead(c, "all").reports.every((r) => r.read)).toBe(true);
+    it("keeps the first report of an id, as it was", () => {
+        const first = { id: "r", type: "first", at: t0, payload: {} };
+        const filed = fileReport([], first).map((report) => ({ ...report, read: true }));
+        const again = fileReport(filed, { ...first, type: "again", at: at(1) });
+        expect(again).toEqual([{ ...first, read: true }]);
+        expect(fileReport(again, { ...first, id: "s" }).map((report) => report.id)).toEqual([
+            "r",
+            "s",
+        ]);
     });
 });
