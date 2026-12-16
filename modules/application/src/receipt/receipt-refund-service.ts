@@ -53,7 +53,14 @@ export class ReceiptRefundService {
         return refunded;
     }
 
-    /** Serialises retractions with finalisation and late grants without locking on provider I/O. */
+    /**
+     * Serialises retractions with finalisation and late grants without locking on provider I/O.
+     *
+     * Unlike pruning, it waits for the work in progress as long as any lock may take: refunds are
+     * rare, and giving way each time would leave the points in a ranking that is about to freeze.
+     * When that isn't enough, the error ends the pass before the cursor moves, so the next pass
+     * polls the same refunds again.
+     */
     private refund(key: ReceiptKey, voidedAt: Date): Promise<boolean> {
         return this.unitOfWork.runAlone(async (repositories) => {
             const { receipts, bases, events, accounts } = repositories;

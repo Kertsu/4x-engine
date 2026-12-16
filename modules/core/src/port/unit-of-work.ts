@@ -54,8 +54,14 @@ export type UnitOfWork = {
     runLong<T>(work: Work<T>): Promise<T>;
     /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
-     * ones wait for it. For pruning and receipt refunds. It may run as long as runLong, but
-     * keep it short: every request waits meanwhile.
+     * ones wait for it. For receipt refunds. It may run as long as runLong, but keep it short:
+     * every request waits meanwhile.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
+    /**
+     * Like runAlone, but gives up and returns null when the work in progress hasn't ended after
+     * about a second, because requests already queue behind the wait. For pruning, which can
+     * always be left to the next pass.
+     */
+    tryAlone<T>(work: Work<T>): Promise<T | null>;
 };

@@ -1,6 +1,6 @@
 import { createServer, connect as openSocket, type Socket } from "node:net";
 
-import { connect, type Connection, type ConnectOptions } from "@4x-engine/persistence";
+import { connect, schema, type Connection, type ConnectOptions } from "@4x-engine/persistence";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { expect, onTestFinished } from "vitest";
 
@@ -135,4 +135,24 @@ export async function startProxy(databaseUrl: string) {
             }
         },
     };
+}
+
+/** Leaves the first step, for spawn-1, one row to delete, and the later memberships step too. */
+export async function insertOldRows(database: Connection["db"], baseId: string) {
+    const [first, second] = [new Date("2020-01-01"), new Date("2020-01-02")];
+    await database.insert(schema.spawnArrivals).values(
+        [first, second].map((arrivesAt) => ({
+            spawnId: "spawn-1",
+            marchId: crypto.randomUUID(),
+            arrivesAt,
+            army: { "unit-a": 1 },
+            modifiers: [],
+        }))
+    );
+    await database.insert(schema.allianceMemberships).values({
+        baseId,
+        allianceId: crypto.randomUUID(),
+        joinedAt: first,
+        leftAt: second,
+    });
 }

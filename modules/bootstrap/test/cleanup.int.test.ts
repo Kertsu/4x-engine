@@ -1,0 +1,232 @@
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+    DEFAULT_DATABASE_LIMITS,
+    PgUnitOfWork,
+    schema,
+    type Connection,
+} from "@4x-engine/persistence";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+
+import { createApp, type AppConfig } from "../src/app.js";
+import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { connectForTest, expectSessions, insertOldRows, startPostgres } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+
+/** The fixture's three spawns and one node, and a step for each other table. */
+const STEPS = 3 + 1 + 7;
+
+/** A session that waits for the work lock alone, as cleanup and refunds do. */
+const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let databaseUrl: string;
+let database: Connection["db"];
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+}, 120_000);
+
+afterAll(() => postgres?.stop());
+
+beforeEach(async () => {
+    databaseUrl = await postgres.createDatabase();
+    database = connectForTest(databaseUrl);
+});
+
+async function startApp(
+    config: Partial<AppConfig> = {},
+    receipts?: FakeReceiptProvider
+): Promise<FastifyInstance> {
+    const app = await createApp(
+        {
+            databaseUrl,
+            contentPackDir,
+            authSecret: "test",
+            maintenanceToken: "maintenance",
+            ...config,
+        },
+        receipts
+    );
+    onTestFinished(() => app.close());
+
+    return app;
+}
+
+const prune = (app: FastifyInstance) =>
+    app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+
+const signUp = (app: FastifyInstance) =>
+    app.inject({ method: "POST", url: "/accounts", payload: { name: "player" } });
+
+/** A player with a base. */
+async function player(app: FastifyInstance) {
+    const { accountId, token } = (await signUp(app)).json();
+    const headers = { authorization: `Bearer ${token}` };
+    const { id } = (await app.inject({ method: "POST", url: "/bases", headers })).json();
+
+    return {
+        id: String(id),
+        accountId: String(accountId),
+        headers,
+        read: () => app.inject({ method: "GET", url: `/bases/${id}`, headers }),
+    };
+}
+
+/** A sign-up that stays in progress, holding its share of the work lock, until `finish`. */
+async function startSlowRequest(app: FastifyInstance) {
+    const blocker = await database.$client.connect();
+    await blocker.query("begin; lock table accounts in exclusive mode");
+    let finished = false;
+    const request = signUp(app).then((answer) => {
+        finished = true;
+        return answer;
+    });
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    return {
+        isRunning: () => !finished,
+        async finish() {
+            await blocker.query("rollback");
+            blocker.release();
+            expect((await request).statusCode).toBe(201);
+        },
+    };
+}
+
+it("gives way to a slow request, then carries on with the later steps", async () => {
+    const app = await startApp({ databaseLimits: { lockMs: 30_000 } });
+    const { id, read } = await player(app);
+    await insertOldRows(database, id);
+    const slow = await startSlowRequest(app);
+
+    const pass = prune(app);
+    await expectSessions(database, WAITS_ALONE, 1);
+    // It queues behind the first step, the one for spawn-1, so its answer means that gave up.
+    expect((await read()).statusCode).toBe(200);
+    expect(slow.isRunning()).toBe(true);
+    await slow.finish();
+
+    const counts = await pass;
+    expect(counts.statusCode).toBe(200);
+    expect(counts.json()).toMatchObject({ spawnArrivals: 0, memberships: 1 });
+    expect(counts.json().skippedSteps).toBeGreaterThanOrEqual(1);
+    expect(counts.json().skippedSteps).toBeLessThan(STEPS);
+
+    expect((await prune(app)).json()).toMatchObject({
+        spawnArrivals: 1,
+        memberships: 0,
+        skippedSteps: 0,
+    });
+});
+
+it("finishes a pass that gave way at every step", async () => {
+    const app = await startApp({ databaseLimits: { lockMs: 200 } });
+    await insertOldRows(database, (await player(app)).id);
+    const holder = await database.$client.connect();
+    await holder.query("select pg_advisory_lock_shared(4000000001)");
+
+    const answer = await prune(app);
+    await holder.query("select pg_advisory_unlock_shared(4000000001)");
+    holder.release();
+
+    expect(answer.statusCode).toBe(200);
+    expect(answer.json()).toMatchObject({
+        spawnArrivals: 0,
+        memberships: 0,
+        skippedSteps: STEPS,
+    });
+});
+
+it("shortens only the wait for the work lock", async () => {
+    const lockLimit = await new PgUnitOfWork(database).tryAlone(async ({ accounts }) => {
+        const db: Connection["db"] = Reflect.get(accounts, "db");
+        return (await db.execute("show lock_timeout")).rows;
+    });
+
+    expect(lockLimit).toEqual([{ lock_timeout: "5s" }]);
+});
+
+it("lets one query take as long as the transaction may", async () => {
+    const limits = { ...DEFAULT_DATABASE_LIMITS, queryMs: 300 };
+
+    const done = await new PgUnitOfWork(database, limits).tryAlone(async ({ accounts }) => {
+        const db: Connection["db"] = Reflect.get(accounts, "db");
+        await db.execute("select pg_sleep(1)");
+        return true;
+    });
+
+    expect(done).toBe(true);
+});
+
+/** A shop on the fake provider, with a buyer who has bought and voided each of `orders`. */
+async function startShop(orders: Array<string>) {
+    const packDir = await mkdtemp(join(tmpdir(), "refund-pack-"));
+    onTestFinished(() => rm(packDir, { recursive: true, force: true }));
+    await cp(contentPackDir, packDir, { recursive: true });
+    await writeFile(
+        join(packDir, "products.json"),
+        JSON.stringify([{ id: "pack", reward: { resources: { alpha: 5 } } }])
+    );
+    const receipts = new FakeReceiptProvider();
+    const start = (lockMs?: number) =>
+        startApp(
+            {
+                contentPackDir: packDir,
+                receiptsFake: true,
+                databaseLimits: lockMs === undefined ? {} : { lockMs },
+            },
+            receipts
+        );
+
+    const app = await start(1000);
+    const { id, headers } = await player(app);
+    for (const transactionId of orders) {
+        const granted = await app.inject({
+            method: "POST",
+            url: `/bases/${id}/receipts`,
+            headers,
+            payload: { provider: "fake", receipt: { transactionId, productId: "pack" } },
+        });
+        expect(granted.statusCode).toBe(200);
+        receipts.void(transactionId, new Date());
+    }
+
+    return { app, start };
+}
+
+async function receiptStatuses(): Promise<Array<string>> {
+    const { receipts } = schema;
+    const rows = await database
+        .select({ status: receipts.status })
+        .from(receipts)
+        .orderBy(receipts.transactionId);
+    return rows.map(({ status }) => status);
+}
+
+it("keeps a refund that timed out for the next pass", async () => {
+    const { app } = await startShop(["order-1"]);
+    const holder = await database.$client.connect();
+    await holder.query("select pg_advisory_lock_shared(4000000001)");
+
+    const busy = await prune(app);
+    await holder.query("select pg_advisory_unlock_shared(4000000001)");
+    holder.release();
+
+    expect(busy.json()).toMatchObject({ error: "SERVER_BUSY" });
+    expect(await receiptStatuses()).toEqual(["granted"]);
+    expect((await prune(app)).json()).toMatchObject({ refundedReceipts: 1 });
+    expect(await receiptStatuses()).toEqual(["voided"]);
+    expect((await prune(app)).json()).toMatchObject({ refundedReceipts: 0 });
+});

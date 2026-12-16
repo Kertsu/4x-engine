@@ -10,6 +10,7 @@ import {
     type ContentPack,
     type Repositories,
     type UnitOfWork,
+    type Work,
 } from "@4x-engine/core";
 
 import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
@@ -28,6 +29,15 @@ export type PruneCounts = {
     memberships: number;
     roleStints: number;
     questProgress: number;
+    /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
+    skippedSteps: number;
+};
+
+/** One run over every step. */
+type PrunePass = {
+    /** Rows needed after this are kept. */
+    horizon: Date;
+    skippedSteps: number;
 };
 
 /**
@@ -35,10 +45,10 @@ export type PruneCounts = {
  * docs/content-pack/pruning.md). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
  * limited to `margin` before now and to the earliest arrival of any saved march that has no
  * result yet; an attack goes once both sides have saved past it. Each step (one target, or the
- * attacks) runs alone (see UnitOfWork.runAlone), so no request is part-way through a read when
+ * attacks) runs alone (see UnitOfWork.tryAlone), so no request is part-way through a read when
  * rows it loads go: one that loaded a march without a result, just before another saved it,
- * finishes first. Requests wait only for one short step. Safe to run at any time and from
- * several servers.
+ * finishes first. Requests wait only for one short step, and a step that can't start within about
+ * a second is skipped. Safe to run at any time and from several servers.
  */
 export class PruneService {
     constructor(
@@ -48,33 +58,33 @@ export class PruneService {
     ) {}
 
     async pruneArrivals(marginMs: number): Promise<PruneCounts> {
-        const horizon = new Date(this.clock.now().getTime() - marginMs);
+        const pass: PrunePass = {
+            horizon: new Date(this.clock.now().getTime() - marginMs),
+            skippedSteps: 0,
+        };
+        const { horizon } = pass;
 
         const settledBases = await this.settleStaleBases(horizon);
-        const spawnArrivals = await this.pruneSpawnArrivals(horizon);
-        const nodeArrivals = await this.pruneNodeArrivals(horizon);
-        const memberships = await this.pruneMemberships(horizon);
-        const roleStints = await this.unitOfWork.runAlone((repositories) =>
-            repositories.alliances.pruneRoleStints(
-                allianceRewardCutoff(this.pack, this.clock.now())
-            )
+        const spawnArrivals = await this.pruneSpawnArrivals(pass);
+        const nodeArrivals = await this.pruneNodeArrivals(pass);
+        const memberships = await this.pruneMemberships(pass);
+        const roleStints = await this.runStep(pass, ({ alliances }) =>
+            alliances.pruneRoleStints(allianceRewardCutoff(this.pack, this.clock.now()))
         );
 
         // An attack stays until its defender and every attacker have saved their results.
-        const baseAttacks = await this.unitOfWork.runAlone((repositories) =>
-            repositories.attacks.prune(horizon)
-        );
-        const reinforcements = await this.unitOfWork.runAlone((repositories) =>
+        const baseAttacks = await this.runStep(pass, ({ attacks }) => attacks.prune(horizon));
+        const reinforcements = await this.runStep(pass, (repositories) =>
             repositories.reinforcements.prune(horizon)
         );
-        const transfers = await this.unitOfWork.runAlone((repositories) =>
+        const transfers = await this.runStep(pass, (repositories) =>
             repositories.transfers.prune(horizon)
         );
-        const scouts = await this.unitOfWork.runAlone((repositories) =>
+        const scouts = await this.runStep(pass, (repositories) =>
             repositories.scouts.prune(horizon)
         );
-        const questProgress = await this.unitOfWork.runAlone((repositories) =>
-            repositories.bases.pruneQuestProgress(horizon)
+        const questProgress = await this.runStep(pass, ({ bases }) =>
+            bases.pruneQuestProgress(horizon)
         );
 
         return {
@@ -88,7 +98,18 @@ export class PruneService {
             memberships,
             roleStints,
             questProgress,
+            skippedSteps: pass.skippedSteps,
         };
+    }
+
+    /** Runs one step alone and returns how many rows it deleted: none when it gave way. */
+    private async runStep(pass: PrunePass, step: Work<number>): Promise<number> {
+        const removed = await this.unitOfWork.tryAlone(step);
+        if (removed === null) {
+            pass.skippedSteps += 1;
+        }
+
+        return removed ?? 0;
     }
 
     /**
@@ -120,12 +141,12 @@ export class PruneService {
         return settledCount;
     }
 
-    private async pruneSpawnArrivals(horizon: Date): Promise<number> {
+    private async pruneSpawnArrivals(pass: PrunePass): Promise<number> {
         let removedCount = 0;
 
         for (const spawn of this.pack.map.spawns) {
-            removedCount += await this.unitOfWork.runAlone(async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "spawn", spawn.id, horizon);
+            removedCount += await this.runStep(pass, async (repositories) => {
+                const limit = await this.pruneLimit(repositories, "spawn", spawn.id, pass.horizon);
                 const arrivals = await repositories.spawns.arrivals(limit, [spawn.id]);
                 const rallies = await rallyReplaysFor(settleSourcesOf(repositories), arrivals);
                 const cut = spawnPruneBefore(this.pack, spawn.id, arrivals, limit, rallies);
@@ -137,12 +158,12 @@ export class PruneService {
         return removedCount;
     }
 
-    private async pruneNodeArrivals(horizon: Date): Promise<number> {
+    private async pruneNodeArrivals(pass: PrunePass): Promise<number> {
         let removedCount = 0;
 
         for (const node of this.pack.map.nodes) {
-            removedCount += await this.unitOfWork.runAlone(async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "node", node.id, horizon);
+            removedCount += await this.runStep(pass, async (repositories) => {
+                const limit = await this.pruneLimit(repositories, "node", node.id, pass.horizon);
                 const arrivals = await repositories.nodes.arrivals(limit, [node.id]);
                 const allied = await alliesAt(settleSourcesOf(repositories), arrivals);
                 const cut = nodePruneBefore(this.pack, node.id, arrivals, limit, allied);
@@ -155,10 +176,10 @@ export class PruneService {
     }
 
     /** Deletes the stints no replay or cooldown can ask about again (see membershipPruneBefore). */
-    private pruneMemberships(horizon: Date): Promise<number> {
-        return this.unitOfWork.runAlone(async (repositories) => {
+    private pruneMemberships(pass: PrunePass): Promise<number> {
+        return this.runStep(pass, async (repositories) => {
             const before = membershipPruneBefore(this.pack, this.clock.now(), {
-                horizon,
+                horizon: pass.horizon,
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
