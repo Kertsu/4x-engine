@@ -126,7 +126,11 @@ export type Base = {
  */
 export function foundBase(
     pack: ContentPack,
-    { id, accountId, name = defaultBaseName(id) }: { id: string; accountId: string; name?: string },
+    {
+        id,
+        accountId,
+        name = defaultBaseName(pack.profile, id),
+    }: { id: string; accountId: string; name?: string },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {

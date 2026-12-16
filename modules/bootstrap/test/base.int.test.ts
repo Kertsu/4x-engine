@@ -798,7 +798,7 @@ describe("base flow against Postgres", () => {
                 result: { outcome: "fought" },
                 profiles: {
                     [attacker.id]: {
-                        name: expect.stringMatching(/^tester-/),
+                        name: `Base-${attacker.id.slice(0, 8)}`,
                         avatar: "default",
                         allianceTag: null,
                     },
