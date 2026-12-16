@@ -4,12 +4,13 @@ import { MS_PER_SECOND } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { Client, Pool } from "pg";
+import { Pool } from "pg";
 
 import { MigrationErrors } from "../error/migration-errors.js";
 import { readJournal } from "../migration/migration-journal.js";
 import * as schema from "../schema.js";
 import { MIGRATION_LOCK } from "./advisory-locks.js";
+import { takeBootTurn } from "./boot-turn.js";
 import { DEFAULT_DATABASE_LIMITS, DEFAULT_POOL_SIZE } from "./database-limits.js";
 
 export type Db = NodePgDatabase<typeof schema> & { $client: Pool };
@@ -57,27 +58,15 @@ export function connect(
 
 /**
  * Applies every migration in `drizzle/` that the database hasn't run yet. Servers starting together
- * take turns, and the later ones find nothing to do. Works on a connection of its own, outside the
- * pool, because no time limit may apply to it.
+ * take turns, and the later ones find nothing to do.
  *
  * Throws `MIGRATION_SKIPPED` when the database never ran a migration that Drizzle passed over.
  */
 export async function runMigrations(db: Db): Promise<void> {
-    // The lock belongs to a connection, so one connection takes it and does all the work.
-    const client = new Client({ ...db.$client.options, connectionTimeoutMillis: 0 });
-    // Losing it fails the query, which is enough. Without a listener it would end the process.
-    client.on("error", () => {});
-    try {
-        await client.connect();
-        const connection = drizzle(client);
-        await connection.execute(sql`select pg_advisory_lock(${MIGRATION_LOCK})`);
-
+    await takeBootTurn(db.$client, MIGRATION_LOCK, async (connection) => {
         await migrate(connection, { migrationsFolder: MIGRATIONS_FOLDER });
         await requireNoSkippedMigration(connection);
-    } finally {
-        // Closing the connection frees the lock, even after a failure that left it unusable.
-        await client.end();
-    }
+    });
 }
 
 /**
