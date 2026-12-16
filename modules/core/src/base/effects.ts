@@ -23,16 +23,26 @@ export function baseEffects(pack: ContentPack, base: EffectHolder): Array<BaseEf
     ];
 }
 
-/** The summed percent of one effect type from all of the base's sources (see baseEffects). */
+/**
+ * The summed percent of one effect type from all of the base's sources (see baseEffects). An
+ * effect limited to a resource counts only when `resourceId` is that resource.
+ */
 export function baseEffectPercent(
     pack: ContentPack,
     base: EffectHolder,
-    type: BaseEffect["type"]
+    type: BaseEffect["type"],
+    resourceId?: string
 ): number {
     return baseEffects(pack, base).reduce(
-        (sum, effect) => sum + (effect.type === type ? effect.percent : 0),
+        (sum, effect) =>
+            sum + (effect.type === type && appliesTo(effect, resourceId) ? effect.percent : 0),
         0
     );
+}
+
+function appliesTo(effect: BaseEffect, resourceId: string | undefined): boolean {
+    const resource = "resource" in effect ? effect.resource : undefined;
+    return resource === undefined || resource === resourceId;
 }
 
 export function baseTravelSpeed(

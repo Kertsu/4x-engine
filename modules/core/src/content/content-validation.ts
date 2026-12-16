@@ -6,6 +6,7 @@ import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
 import type {
     AllianceReward,
+    BaseEffect,
     DropEntry,
     DropTable,
     EventTemplate,
@@ -577,6 +578,22 @@ function requireKnownResources(
     }
 }
 
+/** Effects of any source: one limited to a resource names a known one. */
+function validateEffects(
+    effects: ReadonlyArray<BaseEffect>,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    effects.forEach((effect, index) => {
+        if ("resource" in effect && effect.resource !== undefined) {
+            if (!known.resources.has(effect.resource)) {
+                report([...path, index, "resource"], `unknown resource "${effect.resource}"`);
+            }
+        }
+    });
+}
+
 function requireKnownClasses(
     modifiers: Array<z.infer<typeof CombatModifierSchema>>,
     known: KnownIds,
@@ -637,6 +654,8 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
             }
             const modifiersPath = ["buildings", buildingIndex, "levels", levelIndex, "modifiers"];
             requireKnownClasses(level.modifiers, known, modifiersPath, report);
+            const effectsPath = ["buildings", buildingIndex, "levels", levelIndex, "effects"];
+            validateEffects(level.effects, known, effectsPath, report);
         });
     });
 
@@ -717,6 +736,8 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
 
             const modifiersPath = ["research", researchIndex, "levels", levelIndex, "modifiers"];
             requireKnownClasses(level.modifiers, known, modifiersPath, report);
+            const effectsPath = ["research", researchIndex, "levels", levelIndex, "effects"];
+            validateEffects(level.effects, known, effectsPath, report);
         });
     });
 }
@@ -767,6 +788,7 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     pack.roles.forEach((role, roleIndex) => {
         trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
         requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
+        validateEffects(role.effects, known, ["roles", roleIndex, "effects"], report);
     });
 }
 
@@ -780,6 +802,7 @@ function validateVip(vip: VipPack, known: KnownIds, report: ReportIssue) {
             report([...path, "points"], "VIP point thresholds must increase strictly");
         }
         requireKnownClasses(level.modifiers, known, [...path, "modifiers"], report);
+        validateEffects(level.effects, known, [...path, "effects"], report);
         validateReward(level.dailyReward, known, [...path, "dailyReward"], report);
     });
 
