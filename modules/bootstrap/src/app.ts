@@ -15,7 +15,11 @@ export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
 export { loadContentPack } from "./content/content-pack-loader.js";
 
-/** Composition root: validates the pack, migrates the database and wires every layer. */
+/**
+ * Composition root: validates the pack, migrates the database and wires every layer.
+ *
+ * Throws `MIGRATION_SKIPPED` when the database missed a migration.
+ */
 export async function createApp(
     config: AppConfig,
     fakeReceipts = new FakeReceiptProvider()
@@ -34,7 +38,12 @@ export async function createApp(
     }
 
     const { db, close } = connect(config.databaseUrl);
-    await runMigrations(db);
+    try {
+        await runMigrations(db);
+    } catch (error) {
+        await close();
+        throw error;
+    }
 
     const services = createServices({
         pack,

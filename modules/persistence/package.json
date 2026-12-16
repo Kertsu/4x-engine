@@ -10,7 +10,9 @@
         ".": "./dist/index.js"
     },
     "scripts": {
-        "db:generate": "drizzle-kit generate --name"
+        "db:generate": "drizzle-kit generate --name",
+        "db:check": "node dist/migration/check-migrations.js",
+        "test": "vitest run"
     },
     "dependencies": {
         "@4x-engine/core": "workspace:*",
