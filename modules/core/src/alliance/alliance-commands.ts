@@ -2,7 +2,7 @@ import type { Base } from "../base/base.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
-import { fileReport } from "../report/report.js";
+import type { Report } from "../report/report.js";
 import type { Alliance } from "./alliance.js";
 
 /**
@@ -44,25 +44,20 @@ export function chargeIdentityChange(
 }
 
 /** Tells a member that `byBaseId` changed the alliance's tag from `oldTag` at `at`. */
-export function fileTagChangedReport(
-    base: Base,
-    details: {
-        reportId: string;
-        alliance: Alliance;
-        oldTag: string | null;
-        byBaseId: string;
-        at: Date;
-    }
-): Base {
+export function tagChangedReport(details: {
+    reportId: string;
+    alliance: Alliance;
+    oldTag: string | null;
+    byBaseId: string;
+    at: Date;
+}): Report {
     const { reportId, alliance, oldTag, byBaseId, at } = details;
 
     return {
-        ...base,
-        reports: fileReport(base.reports, {
-            id: reportId,
-            type: "alliance.tagChanged",
-            at,
-            payload: { allianceId: alliance.id, oldTag, newTag: alliance.tag, byBaseId },
-        }),
+        id: reportId,
+        type: "alliance.tagChanged",
+        at,
+        payload: { allianceId: alliance.id, oldTag, newTag: alliance.tag, byBaseId },
+        read: false,
     };
 }
