@@ -45,6 +45,43 @@ const code = (use: () => unknown) => {
     return undefined;
 };
 
+const guaranteed = (guarantee: Record<string, unknown>) => [{ ...egg, guarantee }];
+
+/** A guarantee that boot refuses, on `egg`. */
+function guaranteeRefusals(): Array<[string, unknown, RegExp]> {
+    return [
+        ["a guarantee within 1 roll", guaranteed({ within: 1, entries: ["rare"] }), /within/],
+        ["a guarantee within 2.5 rolls", guaranteed({ within: 2.5, entries: ["rare"] }), /within/],
+        [
+            "a guarantee within more rolls than a count holds",
+            guaranteed({ within: 2 ** 31, entries: ["rare"] }),
+            /within/,
+        ],
+        ["a guarantee without within", guaranteed({ entries: ["rare"] }), /within/],
+        ["a guarantee without entries", guaranteed({ within: 30, entries: [] }), /at least one/],
+        [
+            "a guarantee of an entry the table doesn't have",
+            guaranteed({ within: 30, entries: ["rare", "relic"] }),
+            /"egg" has no entry "relic"/,
+        ],
+        [
+            "a guarantee that names an entry twice",
+            guaranteed({ within: 30, entries: ["rare", "rare"] }),
+            /"rare" is named twice/,
+        ],
+        [
+            "an unknown count",
+            guaranteed({ within: 30, entries: ["rare"], count: "alliance" }),
+            /count/,
+        ],
+        [
+            "another field in a guarantee",
+            guaranteed({ within: 30, entries: ["rare"], expires: 7 }),
+            /expires/,
+        ],
+    ];
+}
+
 const withDrops = (drops: unknown) => () => parseContentPack({ ...files, drops });
 const tableOf = (drops: unknown): DropTable => withDrops(drops)().drops[0];
 
@@ -115,8 +152,7 @@ describe("drop tables in the pack", () => {
             ],
             /at most 900719925474, so that 10000 rolls stay a whole number/,
         ],
-        // The guarantee is a later feature; until then it is a field like any unknown one.
-        ["a guarantee", [{ ...egg, guarantee: { within: 30, entries: ["rare"] } }], /guarantee/],
+        ...guaranteeRefusals(),
         [
             "weights that add up to more than a random source rolls",
             [
