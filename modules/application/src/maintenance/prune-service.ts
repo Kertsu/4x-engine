@@ -89,6 +89,7 @@ export class PruneService {
         const questProgress = await this.runStep(pass, ({ bases }) =>
             bases.pruneQuestProgress(horizon)
         );
+        await this.pruneReports(pass);
 
         return {
             settledBases,
@@ -194,6 +195,15 @@ export class PruneService {
 
             return repositories.alliances.pruneMemberships(before);
         });
+    }
+
+    /**
+     * Deletes the reports past the newest KEPT_REPORTS of each inbox. No replay reads a report, so
+     * this runs beside requests instead of alone.
+     */
+    private async pruneReports({ signal }: PrunePass): Promise<void> {
+        signal?.throwIfAborted();
+        await this.unitOfWork.runLong(({ reports }) => reports.pruneHidden());
     }
 
     /** No row from the earliest arrival of a target's saved marches without a result may go. */

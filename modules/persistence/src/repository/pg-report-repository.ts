@@ -4,7 +4,7 @@ import {
     type Report,
     type ReportRepository,
 } from "@4x-engine/core";
-import { and, desc, eq, inArray, not } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, not, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { fromReportRow, toReportRow } from "../mapper/report-mapper.js";
@@ -48,6 +48,37 @@ export class PgReportRepository implements ReportRepository {
                     ids === "all" ? undefined : inArray(reports.id, [...ids])
                 )
             );
+    }
+
+    /**
+     * Runs beside requests, so it passes over rows one of them has locked (it is marking them
+     * read) instead of waiting, and leaves them for the next pass.
+     */
+    async pruneHidden(): Promise<number> {
+        const crowded = this.db
+            .select({ baseId: reports.baseId })
+            .from(reports)
+            .groupBy(reports.baseId)
+            .having(gt(count(), KEPT_REPORTS))
+            .as("crowded");
+        const hidden = this.db
+            .select({ baseId: reports.baseId, id: reports.id })
+            .from(reports)
+            .where(eq(reports.baseId, crowded.baseId))
+            .orderBy(desc(reports.at), desc(reports.id))
+            .offset(KEPT_REPORTS)
+            .as("hidden");
+        const removable = this.db
+            .select({ baseId: reports.baseId, id: reports.id })
+            .from(crowded)
+            .innerJoinLateral(hidden, sql`true`)
+            .innerJoin(reports, and(eq(reports.baseId, hidden.baseId), eq(reports.id, hidden.id)))
+            .for("update", { of: reports, skipLocked: true });
+
+        const { rowCount } = await this.db
+            .delete(reports)
+            .where(sql`(${reports.baseId}, ${reports.id}) in ${removable}`);
+        return rowCount ?? 0;
     }
 }
 

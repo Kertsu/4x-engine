@@ -15,4 +15,9 @@ export type ReportRepository = {
     add(filed: ReadonlyArray<FiledReport>): Promise<void>;
     /** Marks the base's reports with these ids read, or every one with "all". Ignores unknown ids. */
     markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void>;
+    /**
+     * Deletes the reports no inbox shows any more and returns how many. An inbox never gets
+     * shorter, so one that is filed again after this stays hidden too.
+     */
+    pruneHidden(): Promise<number>;
 };

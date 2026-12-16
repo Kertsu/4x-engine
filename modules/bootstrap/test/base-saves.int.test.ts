@@ -89,6 +89,15 @@ async function player() {
     };
 }
 
+const prune = async () => {
+    const answer = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(answer.statusCode).toBe(200);
+};
+
 const report = (id: string, at = start): Report => ({
     id,
     type: "test",
@@ -286,4 +295,34 @@ it("doesn't report a fight on a node again once maintenance deleted the report",
 
     now = addSeconds(now, 3600);
     expect(idsOf(await holder.inbox())).toEqual([held.id]);
+});
+
+it("deletes the reports an inbox hides, and keeps them hidden when filed again", async () => {
+    const [base, other] = [await player(), await player()];
+    const filed = reports(KEPT_REPORTS + 3);
+    await addReports(base.id, filed);
+    await addReports(other.id, filed.slice(3));
+    const shown = await base.inbox();
+    expect(idsOf(shown)).toEqual(idsOf(filed.slice(3)).toReversed());
+
+    expect(await writesOf(prune)).toEqual(Array(3).fill("reports delete"));
+    expect(await base.inbox()).toEqual(shown);
+    expect(await other.inbox()).toHaveLength(KEPT_REPORTS);
+
+    // A replay that files a deleted one again doesn't bring it back as unread.
+    await addReports(base.id, [filed[0]]);
+    expect(await base.inbox()).toEqual(shown);
+    expect(await writesOf(prune)).toEqual(["reports delete"]);
+});
+
+it("passes over a report that is being marked read, without waiting for it", async () => {
+    const base = await player();
+    await addReports(base.id, reports(KEPT_REPORTS + 2));
+
+    await unitOfWork.run(async (repositories) => {
+        await repositories.reports.markRead(base.id, ["r00"]);
+        expect(await unitOfWork.run((others) => others.reports.pruneHidden())).toBe(1);
+    });
+
+    expect(await writesOf(prune)).toEqual(["reports delete"]);
 });

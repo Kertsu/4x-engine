@@ -31,3 +31,7 @@ The pass settles any base still waiting on its side of a [transfer](transfers.md
 ## Scouting
 
 The pass settles any unsaved [scout](scouting.md) arrivals older than the margin. These arrivals also limit the alliance history cut. A scout goes once its return is older than the margin and both bases have saved through the landing. A recalled scout has no landing to save and goes after the return margin alone.
+
+## Reports
+
+The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter, so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
