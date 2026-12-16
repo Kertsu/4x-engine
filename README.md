@@ -25,6 +25,7 @@ Each file covers one topic, so read only the one you need.
 | Game days, weeks and months                            | [docs/content-pack/time.md](docs/content-pack/time.md)                                     |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
+| Drop tables and their chances                          | [docs/content-pack/drops.md](docs/content-pack/drops.md)                                   |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |

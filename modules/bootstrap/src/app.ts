@@ -14,11 +14,13 @@ import { systemClock } from "./clock/system-clock.js";
 import type { AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
+import { cryptoRandom } from "./random/crypto-random.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
 import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
+export { cryptoRandom } from "./random/crypto-random.js";
 export type { AppConfig } from "./config/app-config.js";
 export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
@@ -69,6 +71,7 @@ export async function createApp(
         pack: pack.content,
         packIdentity: { packId, version, hash },
         clock,
+        random: config.random ?? cryptoRandom,
         unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),
         eventHistoryMs: config.eventHistoryMs,

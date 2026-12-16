@@ -151,6 +151,7 @@ it("lists the ids of every content file", async () => {
         matches: [{ id: "week", victoryPoints: [1] }],
         vip: { levels: [{ points: 0 }] },
         time: { weekStartsOn: "sunday" },
+        drops: [{ id: "egg", entries: [{ id: "food", weight: 1, reward: {} }] }],
     });
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     await mkdir(join(directory, "roles"));
@@ -167,6 +168,7 @@ it("lists the ids of every content file", async () => {
         "matches.json": ["week"],
         "vip.json": [],
         "time.json": [],
+        "drops.json": ["egg"],
         "roles/a.json": ["scout"],
         "roles/b.json": ["smith", "miner"],
     });

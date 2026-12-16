@@ -7,6 +7,10 @@ import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
+import { openDrop, type DropOpening } from "../drop/drop-commands.js";
+import { getDropTable, MAX_DROP_ROLLS } from "../drop/drop.js";
+import { recordBaseFact } from "../fact/record-fact.js";
+import type { RandomSource } from "../port/random-source.js";
 import { unlockCosmetic } from "../profile/base-profile.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
@@ -20,10 +24,13 @@ export type QueueKind = "build" | "training" | "heal" | "research";
 export type JobTarget = { queue: QueueKind; jobId: string };
 
 /**
- * How many items to use at once (default 1; every one asked for is spent), and for a speed-up
- * the running job it targets.
+ * How many items to use at once (default 1; every one asked for is spent), for a speed-up the
+ * running job it targets, and for a drop item the source of its rolls.
  */
-export type UseItemOptions = { count?: number; target?: JobTarget };
+export type UseItemOptions = { count?: number; target?: JobTarget; random?: RandomSource };
+
+/** The base after an item was used, and for a drop item what its rolls gave. */
+export type ItemUse = { base: Base; opened: DropOpening | null };
 
 type SpeedupEffect = Extract<ItemEffect, { type: "speedup" }>;
 
@@ -35,21 +42,23 @@ const QUEUE_FIELDS = {
 } as const satisfies Record<QueueKind, keyof Base>;
 
 /**
- * Uses `count` of an item from a base's inventory, settled to `now`, and applies its effect
- * `count` times. A speed-up needs `target`, a running job in its queue, and ends it
- * `count × seconds` sooner.
+ * Uses `count` of an item from a base's inventory, settled to `now`, applies its effect `count`
+ * times and records an `item.used` fact at `now`. A speed-up needs `target`, a running job in its
+ * queue, and ends it `count × seconds` sooner. A drop item needs `random` and rolls `count` times
+ * on its table.
  *
- * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for perks and
- * unlocks), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for a cosmetic already usable, and
- * `INVALID_TARGET` for a speed-up without a running job to target, also when that job has ended.
+ * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (1 for perks and
+ * unlocks, at most `MAX_DROP_ROLLS` for drop items), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for
+ * a cosmetic already usable, and `INVALID_TARGET` for a speed-up without a running job to target,
+ * also when that job has ended.
  */
 export function useItem(
     pack: ContentPack,
     base: Base,
     itemId: string,
     now: Date,
-    { count = 1, target }: UseItemOptions = {}
-): Base {
+    { count = 1, target, random }: UseItemOptions = {}
+): ItemUse {
     const item = getItem(pack, itemId);
 
     if (!isValidCount(count)) {
@@ -59,26 +68,61 @@ export function useItem(
     if ((effect.type === "perk" || effect.type === "unlock") && count > 1) {
         throw CombatErrors.INVALID_COUNT(`${effect.type} items are used one at a time`);
     }
+    if (effect.type === "drop" && count > MAX_DROP_ROLLS) {
+        throw CombatErrors.INVALID_COUNT(`at most ${MAX_DROP_ROLLS} drop items at once`);
+    }
 
     const settled = settle(pack, base, now);
+    const used = applyEffect(pack, settled, itemId, effect, now, { count, target, random });
+
+    return {
+        base: recordBaseFact(pack, used.base, {
+            kind: "item.used",
+            occurredAt: now,
+            attributes: { itemId, count },
+        }),
+        opened: used.opened,
+    };
+}
+
+/** Spends `count` of the item from a settled base and applies its effect `count` times. */
+function applyEffect(
+    pack: ContentPack,
+    settled: Base,
+    itemId: string,
+    effect: ItemEffect,
+    now: Date,
+    { count, target, random }: { count: number; target?: JobTarget; random?: RandomSource }
+): ItemUse {
     if (effect.type === "unlock") {
         const profile = unlockCosmetic(pack, settled.profile, effect.slot, effect.id);
-        return { ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) };
+        return fixed({ ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) });
     }
     const spent = { ...settled, items: deductItems(settled.items, { [itemId]: 1 }, count) };
 
+    if (effect.type === "drop") {
+        if (!random) {
+            throw new Error("a drop item needs a random source");
+        }
+        return openDrop(pack, spent, getDropTable(pack, effect.drop), count, random);
+    }
     if (effect.type === "speedup") {
-        return speedUp(pack, spent, effect, count, target, now);
+        return fixed(speedUp(pack, spent, effect, count, target, now));
     }
     if (effect.type === "perk") {
-        return startPerk(pack, spent, itemId, effect, now);
+        return fixed(startPerk(pack, spent, itemId, effect, now));
     }
     if (effect.type === "vipPoints") {
-        return awardVipPoints(pack, spent, effect.amount * count, now);
+        return fixed(awardVipPoints(pack, spent, effect.amount * count, now));
     }
 
     const amounts = mapValues(effect.amounts, (amount) => amount * count);
-    return creditResources(pack, spent, amounts).base;
+    return fixed(creditResources(pack, spent, amounts).base);
+}
+
+/** The use of an item whose effect is the same every time. */
+function fixed(base: Base): ItemUse {
+    return { base, opened: null };
 }
 
 /** Throws `UNKNOWN_ITEM` for an item the pack doesn't have. */

@@ -1,4 +1,4 @@
-import type { Clock } from "@4x-engine/core";
+import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
@@ -14,6 +14,8 @@ export type AppConfig = {
     allowPackDowngrade?: boolean;
     authSecret: string;
     clock?: Clock;
+    /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
+    random?: RandomSource;
     logger?: boolean;
     /** Enables `POST /maintenance/prune` with this bearer token. */
     maintenanceToken?: string;

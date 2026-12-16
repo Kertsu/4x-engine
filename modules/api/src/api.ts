@@ -8,6 +8,7 @@ import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alli
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
+import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
@@ -78,6 +79,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerQuestRoutes(context);
     registerGroupRoutes(context);
     registerStoreRoutes(context);
+    registerDropRoutes(context);
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
