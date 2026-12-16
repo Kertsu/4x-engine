@@ -1,7 +1,5 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type {
     AllianceAnnouncementView,
@@ -27,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 
 class FakeClock {
@@ -53,10 +52,7 @@ const MAP_SIZE = 22;
 
 /** A copy of the fixture pack on a MAP_SIZE map. */
 async function largerMapPack(): Promise<string> {
-    const directory = await mkdtemp(joinPath(tmpdir(), "larger-map-pack-"));
-    await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
-        recursive: true,
-    });
+    const directory = await copyFixturePack();
     const mapPath = joinPath(directory, "map.json");
     const map = JSON.parse(await readFile(mapPath, "utf8"));
     await writeFile(mapPath, JSON.stringify({ ...map, width: MAP_SIZE, height: MAP_SIZE }));
@@ -1563,15 +1559,8 @@ describe("alliance build help against Postgres", () => {
     afterAll(async () => enabled?.close());
 
     async function createBuildHelpApp(maxHelpers: number) {
-        const directory = await mkdtemp(joinPath(tmpdir(), "build-help-pack-"));
+        const directory = await copyFixturePack();
         try {
-            await cp(
-                fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
-                directory,
-                {
-                    recursive: true,
-                }
-            );
             const settingsPath = joinPath(directory, "base.json");
             const settings = JSON.parse(await readFile(settingsPath, "utf8"));
             await writeFile(
@@ -3287,34 +3276,29 @@ describe("store", () => {
     });
 
     it("credits premium rewards without a cap and accepts them as payment", async () => {
-        const directory = await mkdtemp(joinPath(tmpdir(), "premium-pack-"));
+        const directory = await createPack({
+            resources: [
+                { id: "gems", premium: true },
+                { id: "supply", starting: 5, defaultStorage: 10 },
+            ],
+            buildings: [],
+            store: [
+                {
+                    id: "earn",
+                    currency: "supply",
+                    price: 1,
+                    reward: { resources: { gems: 1000000 } },
+                },
+                {
+                    id: "spend",
+                    currency: "gems",
+                    price: 100,
+                    reward: { resources: { supply: 20 } },
+                },
+            ],
+        });
         let premiumApp: FastifyInstance | undefined;
         try {
-            await writeFile(
-                joinPath(directory, "resources.json"),
-                JSON.stringify([
-                    { id: "gems", premium: true },
-                    { id: "supply", starting: 5, defaultStorage: 10 },
-                ])
-            );
-            await writeFile(joinPath(directory, "buildings.json"), "[]");
-            await writeFile(
-                joinPath(directory, "store.json"),
-                JSON.stringify([
-                    {
-                        id: "earn",
-                        currency: "supply",
-                        price: 1,
-                        reward: { resources: { gems: 1000000 } },
-                    },
-                    {
-                        id: "spend",
-                        currency: "gems",
-                        price: 100,
-                        reward: { resources: { supply: 20 } },
-                    },
-                ])
-            );
             const api = await createApp({
                 databaseUrl,
                 contentPackDir: directory,
@@ -3693,8 +3677,7 @@ describe("receipts", () => {
         );
         expect((await request(receiptApp, "/items/crate-alpha/use", "POST")).statusCode).toBe(200);
 
-        const changed = await mkdtemp(joinPath(tmpdir(), "refund-products-"));
-        await cp(directory, changed, { recursive: true });
+        const changed = await copyPack(directory);
         await writeFile(
             joinPath(changed, "products.json"),
             JSON.stringify([
@@ -4093,10 +4076,9 @@ describe("receipts", () => {
         expect(rejected.statusCode).toBe(400);
         expect(rejected.json()).toMatchObject({ error: "UNKNOWN_PRODUCT" });
 
-        const fixedDirectory = await mkdtemp(joinPath(tmpdir(), "fixed-receipt-pack-"));
+        const fixedDirectory = await copyPack(directory);
         let fixedApp: FastifyInstance | undefined;
         try {
-            await cp(directory, fixedDirectory, { recursive: true });
             await writeFile(
                 joinPath(fixedDirectory, "products.json"),
                 JSON.stringify([{ id: pending.productId, reward: { resources: { gems: 15 } } }])

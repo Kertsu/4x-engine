@@ -19,7 +19,7 @@ import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
-export { loadContentPack } from "./content/content-pack-loader.js";
+export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
 /**
  * Composition root: validates the pack, migrates the database and wires every layer.

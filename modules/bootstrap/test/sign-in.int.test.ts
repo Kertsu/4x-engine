@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
@@ -9,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
+import { createPack, writePackInfo } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
 const files = {
@@ -50,14 +50,9 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
     connection = connect(databaseUrl);
-    const directory = await mkdtemp(join(tmpdir(), "4x-sign-in-"));
+    const { signIn, ...filesWithoutSignIn } = files;
+    const directory = await createPack(filesWithoutSignIn);
     try {
-        const { signIn, ...filesWithoutSignIn } = files;
-        await Promise.all(
-            Object.entries(filesWithoutSignIn).map(([name, value]) =>
-                writeFile(join(directory, `${name}.json`), JSON.stringify(value))
-            )
-        );
         const config = {
             databaseUrl,
             authSecret: "test",
@@ -66,6 +61,7 @@ beforeAll(async () => {
         };
         withoutSignIn = await createApp(config);
         await writeFile(join(directory, "signIn.json"), JSON.stringify(signIn));
+        await writePackInfo(directory);
         api = await createApp(config);
     } finally {
         await rm(directory, { recursive: true, force: true });

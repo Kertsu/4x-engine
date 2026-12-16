@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { joinRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
@@ -11,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
+import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
 
 const waitSeconds = 300;
@@ -27,11 +26,8 @@ let transactions: PgUnitOfWork;
 
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const directory = await mkdtemp(join(tmpdir(), "4x-rallies-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
-            recursive: true,
-        });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(

@@ -1,5 +1,4 @@
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 
 import { createApp, type AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { copyFixturePack } from "./content-packs.js";
 import {
     connectForTest,
     expectSessions,
@@ -179,9 +179,8 @@ it("lets one query take as long as the transaction may", async () => {
 
 /** A shop on the fake provider, with a buyer who has bought and voided each of `orders`. */
 async function startShop(orders: Array<string>) {
-    const packDir = await mkdtemp(join(tmpdir(), "refund-pack-"));
+    const packDir = await copyFixturePack();
     onTestFinished(() => rm(packDir, { recursive: true, force: true }));
-    await cp(contentPackDir, packDir, { recursive: true });
     await writeFile(
         join(packDir, "products.json"),
         JSON.stringify([{ id: "pack", reward: { resources: { alpha: 5 } } }])
