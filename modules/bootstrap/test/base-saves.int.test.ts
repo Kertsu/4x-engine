@@ -460,6 +460,19 @@ it("keeps the order of a queue through an end in the middle and a new job", asyn
     expect((await queue()).map(({ unitId }) => unitId)).toEqual(["e", "a", "c", "d"]);
 });
 
+it("keeps the level of every instance of a building, and shows them", async () => {
+    const owner = await player();
+    const buildings = { "alpha-producer": [2, 0, 1], storehouse: [0], processor: [] };
+    await change(owner.id, (base) => ({ ...base, buildings }));
+
+    expect((await load(owner.id)).buildings).toEqual(buildings);
+    expect(await owner.get()).toMatchObject({
+        buildings,
+        // A producer at level 2 and one at level 1: 720 + 360 an hour.
+        resources: { alpha: { perHour: 1080 } },
+    });
+});
+
 it("keeps the jobs of two queues apart", async () => {
     const base = await player();
     const healing = job("wounded", 200);

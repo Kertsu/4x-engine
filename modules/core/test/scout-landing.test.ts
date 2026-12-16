@@ -156,7 +156,7 @@ it.each([
             ...basicIntel,
             level: 3,
             garrison: exactGarrison,
-            buildings: { mill: 2 },
+            buildings: { mill: [2] },
             research: { screen: 1 },
             marchesOut: 2,
         },
@@ -172,7 +172,7 @@ it.each([
 
         expect(landed?.result).toEqual({ outcome: "scouted", intel });
         settledTarget.resources.wood = 0;
-        settledTarget.buildings.mill = 1;
+        settledTarget.buildings.mill[0] = 1;
         settledTarget.research.screen = 0;
         settledTarget.units.guard = 0;
         settledTarget.reinforcements[0].army.guard = 0;

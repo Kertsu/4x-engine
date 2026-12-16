@@ -26,7 +26,8 @@ export function startUpgrade(pack: ContentPack, base: Base, buildingId: string, 
         throw QueueErrors.ALREADY_QUEUED(`${buildingId} is already being built`);
     }
 
-    const targetLevel = (settled.buildings[buildingId] ?? 0) + 1;
+    const [currentLevel = 0] = settled.buildings[buildingId] ?? [];
+    const targetLevel = currentLevel + 1;
     const level = building.levels[targetLevel - 1];
     if (!level) {
         throw BaseErrors.MAX_LEVEL_REACHED();

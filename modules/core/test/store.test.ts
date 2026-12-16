@@ -143,7 +143,7 @@ describe("buying an offer", () => {
             ],
         });
         const eligible = ready({
-            buildings: { "alpha-producer": 1 },
+            buildings: { "alpha-producer": [1] },
             research: { "research-a": 1 },
             vipPoints: 5,
         });

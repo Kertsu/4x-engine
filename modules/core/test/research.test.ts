@@ -50,7 +50,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 const ready = (id = "c1", extra: Partial<Base> = {}): Base => ({
     ...foundBase(pack, { id, accountId: id }, t0),
     resources: { alpha: 1000, beta: 1000 },
-    buildings: { "alpha-producer": 1, processor: 0, storehouse: 1 },
+    buildings: { "alpha-producer": [1], processor: [0], storehouse: [1] },
     ...extra,
 });
 
@@ -92,7 +92,7 @@ describe("research in the pack", () => {
 describe("research", () => {
     it("enforces requires, completes lazily and grants", () => {
         const bare = ready("c1", {
-            buildings: { "alpha-producer": 1, processor: 0, storehouse: 0 },
+            buildings: { "alpha-producer": [1], processor: [0], storehouse: [0] },
         });
         expect(code(() => startResearch(pack, bare, "research-a", t0))).toBe(
             "PREREQUISITE_NOT_MET"
@@ -170,7 +170,7 @@ describe("research", () => {
         expect(settled.buildQueue).toEqual([]);
         expect(settled.trainingQueue).toEqual([]);
         expect(settled.units["unit-a"]).toBe(2);
-        expect(settled.buildings).toMatchObject({ "alpha-producer": 2, processor: 1 });
+        expect(settled.buildings).toMatchObject({ "alpha-producer": [2], processor: [1] });
     });
 });
 

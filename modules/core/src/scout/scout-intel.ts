@@ -74,7 +74,7 @@ export function scoutIntel(
         ...commonIntel,
         level: MAX_SCOUT_DETAIL,
         garrison: breakdown,
-        buildings: { ...target.buildings },
+        buildings: mapValues(target.buildings, (levels) => [...levels]),
         research: { ...target.research },
         marchesOut: marchSlotsUsed(target),
     };

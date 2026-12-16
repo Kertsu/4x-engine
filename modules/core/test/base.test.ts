@@ -96,10 +96,10 @@ describe("base rules", () => {
         const c = fresh(new FakeClock());
         expect(c.resources).toEqual({ alpha: 500, beta: 200 });
         expect(c.buildings).toEqual({
-            "alpha-producer": 1,
-            storehouse: 0,
-            processor: 0,
-            hospital: 0,
+            "alpha-producer": [1],
+            storehouse: [0],
+            processor: [0],
+            hospital: [0],
         });
     });
 
@@ -138,7 +138,7 @@ describe("base rules", () => {
 
         clock.advance(120); // done at 60s: 60s at 0.1/s + 60s at 0.2/s = 18
         const s = settle(pack, c, clock.now());
-        expect(s.buildings["alpha-producer"]).toBe(2);
+        expect(s.buildings["alpha-producer"]).toEqual([2]);
         expect(s.buildQueue).toEqual([]);
         expect(s.resources.alpha).toBeCloseTo(418);
     });
@@ -161,7 +161,7 @@ describe("base rules", () => {
             code(() =>
                 startUpgrade(
                     pack,
-                    { ...c, buildings: { ...c.buildings, storehouse: 1 } },
+                    { ...c, buildings: { ...c.buildings, storehouse: [1] } },
                     "storehouse",
                     clock.now()
                 )
@@ -187,7 +187,7 @@ describe("prerequisites", () => {
     it("blocks an upgrade until the required level is settled", () => {
         const clock = new FakeClock();
         const rich = { ...fresh(clock), resources: { alpha: 1000, beta: 1000 } };
-        const lvl2 = { ...rich, buildings: { ...rich.buildings, "alpha-producer": 2 } };
+        const lvl2 = { ...rich, buildings: { ...rich.buildings, "alpha-producer": [2] } };
         expect(code(() => startUpgrade(pack, lvl2, "alpha-producer", clock.now()))).toBe(
             "PREREQUISITE_NOT_MET"
         );
@@ -235,7 +235,7 @@ describe("processing", () => {
         const c = {
             ...fresh(clock),
             resources: { alpha: 0.1, beta: 0 },
-            buildings: { "alpha-producer": 0, storehouse: 0, processor: 1 },
+            buildings: { "alpha-producer": [0], storehouse: [0], processor: [1] },
         };
         clock.advance(3600);
         const s = settle(pack, c, clock.now());
@@ -248,7 +248,7 @@ describe("processing", () => {
         const c = {
             ...fresh(clock),
             resources: { alpha: 1000, beta: 990 },
-            buildings: { "alpha-producer": 1, storehouse: 0, processor: 1 },
+            buildings: { "alpha-producer": [1], storehouse: [0], processor: [1] },
         };
         clock.advance(100); // beta caps after 50s (alpha 990), then alpha refills at 0.1/s
         const s = settle(pack, c, clock.now());
@@ -260,7 +260,7 @@ describe("processing", () => {
 // unit-a: 50 alpha + 20 beta, 30s each, trained in storehouse. unit-b also needs processor 1.
 const withStorehouse = (clock: FakeClock) => {
     const c = fresh(clock);
-    return { ...c, buildings: { ...c.buildings, storehouse: 1 } };
+    return { ...c, buildings: { ...c.buildings, storehouse: [1] } };
 };
 
 describe("training", () => {
@@ -297,7 +297,7 @@ describe("training", () => {
         );
         expect(startTraining(pack, c, "unit-a", 5, now).trainingQueue[0]?.count).toBe(5);
         expect(code(() => startTraining(pack, c, "unit-b", 1, now))).toBe("PREREQUISITE_NOT_MET");
-        const ready = { ...c, buildings: { ...c.buildings, processor: 1 } };
+        const ready = { ...c, buildings: { ...c.buildings, processor: [1] } };
         expect(startTraining(pack, ready, "unit-b", 1, now).resources.beta).toBe(100);
         expect(code(() => startTraining(pack, ready, "unit-b", 3, now))).toBe(
             "INSUFFICIENT_RESOURCES"
@@ -314,7 +314,7 @@ describe("training", () => {
             clock.advance(120);
             const s = settle(pack, c, clock.now());
             expect(s.units).toEqual({ "unit-a": count });
-            expect(s.buildings["alpha-producer"]).toBe(2);
+            expect(s.buildings["alpha-producer"]).toEqual([2]);
             expect(s.buildQueue).toEqual([]);
             expect(s.trainingQueue).toEqual([]);
             // 60s at 0.1/s, then 60s at 0.2/s.
@@ -345,7 +345,7 @@ describe("queue limits", () => {
     const rich = (p = pack) => ({
         ...foundBase(p, { id: "c1", accountId: "a1" }, t0),
         resources: { alpha: 1000, beta: 1000 },
-        buildings: { "alpha-producer": 1, processor: 1, storehouse: 1 },
+        buildings: { "alpha-producer": [1], processor: [1], storehouse: [1] },
     });
 
     it("default to one job per queue and come from grants", () => {
@@ -361,7 +361,7 @@ describe("queue limits", () => {
         });
         const noStore = {
             ...rich(two),
-            buildings: { "alpha-producer": 1, processor: 1, storehouse: 0 },
+            buildings: { "alpha-producer": [1], processor: [1], storehouse: [0] },
         };
         const both = startUpgrade(
             two,
@@ -373,7 +373,7 @@ describe("queue limits", () => {
         expect(code(() => startUpgrade(two, both, "processor", t0))).toBe("QUEUE_BUSY");
         const done = settle(two, both, new Date(t0.getTime() + 3600_000));
         expect(done.buildQueue).toEqual([]);
-        expect(done.buildings).toMatchObject({ "alpha-producer": 2, storehouse: 1 });
+        expect(done.buildings).toMatchObject({ "alpha-producer": [2], storehouse: [1] });
     });
 
     it("add extra grant sources the caller passes", () => {

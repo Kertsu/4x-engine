@@ -48,7 +48,7 @@ it("sums transfer grants across active sources, preserving an explicit zero cap"
     expect(
         grantsFor(
             pack,
-            { ...base, role: "carrier", buildings: { depot: 2 }, research: { shipping: 1 } },
+            { ...base, role: "carrier", buildings: { depot: [2] }, research: { shipping: 1 } },
             [grants]
         )
     ).toMatchObject({ transfers: 4, transferLoad: 40 });

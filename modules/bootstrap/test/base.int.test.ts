@@ -224,7 +224,7 @@ describe("base flow against Postgres", () => {
 
         clock.advance(120);
         const after = (await app.inject({ method: "GET", url: `/bases/${id}`, headers })).json();
-        expect(after.buildings["alpha-producer"]).toBe(2);
+        expect(after.buildings["alpha-producer"]).toEqual([2]);
         expect(after.buildQueue).toEqual([]);
         expect(after.resources.alpha.amount).toBe(478);
         expect(after.resources.alpha.perHour).toBe(720);
@@ -509,9 +509,9 @@ describe("base flow against Postgres", () => {
         const sped = await use({ target: { queue: "build", index: 0 } });
         expect(sped.statusCode).toBe(200);
         expect(sped.json().buildQueue).toEqual([]);
-        expect(sped.json().buildings["alpha-producer"]).toBe(2);
+        expect(sped.json().buildings["alpha-producer"]).toEqual([2]);
         expect(sped.json().items["speedup-1m"]).toBe(0);
-        expect((await get()).buildings["alpha-producer"]).toBe(2);
+        expect((await get()).buildings["alpha-producer"]).toEqual([2]);
     });
 
     it("recalls a march so it never reaches its spawn", async () => {
@@ -1734,7 +1734,7 @@ describe("alliance build help against Postgres", () => {
 
         clock.advance(30);
         expect((await list(helper)).json().requests).toEqual([]);
-        expect((await read(owner)).json().buildings[buildTarget.buildingId]).toBe(2);
+        expect((await read(owner)).json().buildings[buildTarget.buildingId]).toEqual([2]);
         expect((await help(helper, request.id)).json().error).toBe("UNKNOWN_BUILD_HELP_REQUEST");
         expect((await build(owner, "hospital")).statusCode).toBe(201);
         expect((await help(helper, request.id)).statusCode).toBe(404);
@@ -1834,13 +1834,13 @@ describe("alliance build help against Postgres", () => {
 
             clock.advance(bonusBuildSeconds);
             expect((await read(owner, api)).json()).toMatchObject({
-                buildings: { [buildHelpBuildingId]: 1 },
+                buildings: { [buildHelpBuildingId]: [1] },
                 buildQueue: [{ ...target, endsAt: afterFirstHelp.endsAt }],
             });
             expect((await help(second, request.id)).statusCode).toBe(204);
             const endsAt = new Date(firstEnd - 45_000).toISOString();
             expect((await read(owner, api)).json()).toMatchObject({
-                buildings: { [buildHelpBuildingId]: 1 },
+                buildings: { [buildHelpBuildingId]: [1] },
                 research: { [buildHelpResearchId]: 1 },
                 buildQueue: [{ ...target, endsAt }],
             });

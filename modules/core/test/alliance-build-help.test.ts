@@ -148,7 +148,7 @@ describe("alliance build help settings", () => {
     });
 
     it("does not enable build help from buildings alone", () => {
-        const built = { ...requested, buildings: { ...requested.buildings, workshop: 2 } };
+        const built = { ...requested, buildings: { ...requested.buildings, workshop: [2] } };
         expect(() =>
             helpBuildUpgrade(packWith(), built, original.requestId, "helper", at(0))
         ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
@@ -188,7 +188,7 @@ describe("alliance build help", () => {
         const settled = settle(pack, requested, at(45));
         const helped = helpBuildUpgrade(pack, settled, original.requestId, "helper", at(45));
         expect(helped.buildQueue).toEqual([]);
-        expect(helped.buildings.producer).toBe(2);
+        expect(helped.buildings.producer).toEqual([2]);
         expect(helped.resources.resource).toBeCloseTo(4.5);
         expect(settle(pack, helped, at(55)).resources.resource).toBeCloseTo(6.5);
     });
@@ -211,7 +211,7 @@ describe("alliance build help", () => {
         ({ level, endsAt }) => {
             const built = {
                 ...requested,
-                buildings: { ...requested.buildings, workshop: level, office: 1 },
+                buildings: { ...requested.buildings, workshop: [level], office: [1] },
                 research: { "help-a": 1 },
             };
             const helped = helpBuildUpgrade(pack, built, original.requestId, "helper", at(0));

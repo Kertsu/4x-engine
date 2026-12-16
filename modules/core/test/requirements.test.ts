@@ -82,7 +82,7 @@ const window = {
 };
 const baseWith = (levels: Partial<Pick<Base, "buildings" | "research">>): Base => ({
     ...foundBase(pack, { id: "base", accountId: "account" }, now),
-    buildings: { hall: 1 },
+    buildings: { hall: [1] },
     events: [emptyProgress(window)],
     ...levels,
 });
@@ -90,7 +90,7 @@ const notMet = expect.objectContaining({ code: "PREREQUISITE_NOT_MET" });
 
 /** Each option alone, and a base that has neither. */
 const bases = [
-    ["the first option", baseWith({ buildings: { hall: 2 } }), true],
+    ["the first option", baseWith({ buildings: { hall: [2] } }), true],
     ["the second option", baseWith({ research: { study: 1 } }), true],
     ["no option", baseWith({}), false],
 ] as const;
@@ -146,11 +146,11 @@ describe("anyOf", () => {
 
         expect(unmet({ buildings: {}, research: {} })).toEqual(requirements);
         expect(unmet({ buildings: {}, research: { study: 1 } })).toEqual([first]);
-        expect(unmet({ buildings: { hall: 2 }, research: {} })).toEqual([other]);
-        expect(unmet({ buildings: { hall: 1 }, research: { study: 1 } })).toEqual([]);
-        expect(() => requireLevels({ buildings: { hall: 2 }, research: {} }, requirements)).toThrow(
-            "requires building gated level 1 or research study level 1"
-        );
+        expect(unmet({ buildings: { hall: [2] }, research: {} })).toEqual([other]);
+        expect(unmet({ buildings: { hall: [1] }, research: { study: 1 } })).toEqual([]);
+        expect(() =>
+            requireLevels({ buildings: { hall: [2] }, research: {} }, requirements)
+        ).toThrow("requires building gated level 1 or research study level 1");
     });
 });
 

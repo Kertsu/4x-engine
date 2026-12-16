@@ -56,7 +56,7 @@ function base(id: string, y: number, units: Army = {}): Base {
     const created = {
         ...founded,
         units,
-        buildings: { ...founded.buildings, hospital: 1 },
+        buildings: { ...founded.buildings, hospital: [1] },
         formations: [{ army: units, defends: true }],
     };
     world.set(id, created);

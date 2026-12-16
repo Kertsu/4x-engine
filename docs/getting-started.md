@@ -166,6 +166,8 @@ commit;
 
 Each base `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for [premium resources](content-pack/README.md#resources), which have no storage limit. The base's `debt` map contains only amounts still owed, by resource id. Resource gains pay it before increasing `amount`.
 
+`buildings` is `{ buildingId: [level, …] }`: the finished level of every instance of a building, in a fixed order. Level 0 means not built, and so does a missing building. Every building has one instance for now, so each list holds one level. Before, it was a plain number; clients must read a list now. `POST /bases/:id/builds` raises the first one.
+
 `buildQueue`, `trainingQueue` and `researchQueue` are lists of running jobs, oldest first: `{ buildingId, targetLevel, startedAt, endsAt }`, `{ unitId, count, startedAt, endsAt }` and `{ researchId, targetLevel, startedAt, endsAt }`. An empty queue is `[]`. Before queue grants, `buildQueue` and `trainingQueue` were one job or `null`; clients must read them as lists now. `research` is `{ researchId: level }` for finished levels, and `queueLimits` is `{ build, training, research }`, the jobs each queue may run at once (`training` is per training building).
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetBaseId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a base), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
