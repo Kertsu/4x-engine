@@ -34,6 +34,12 @@ beforeAll(async () => {
             basePath,
             JSON.stringify({ ...settings, scoutSpeed: 3600, scoutCost: { beta: 20 } })
         );
+        const resourcePath = join(directory, "resources.json");
+        const resources = JSON.parse(await readFile(resourcePath, "utf8"));
+        await writeFile(
+            resourcePath,
+            JSON.stringify([...resources, { id: "gamma", starting: 50, premium: true }])
+        );
         const rolePath = join(directory, "roles.json");
         const roles = JSON.parse(await readFile(rolePath, "utf8"));
         await writeFile(
