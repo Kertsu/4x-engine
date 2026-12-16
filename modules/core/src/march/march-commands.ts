@@ -154,8 +154,9 @@ export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloB
 }
 
 /**
- * Sends units from a settled base to gather at a resource node, like startMarch. The march
- * carries the role's `load` and `gatherSpeed` percents with it. The caller records
+ * Sends units from a base to gather at a resource node, like startMarch. The march carries the
+ * base's `load` percent and its `gatherSpeed` percent for the node's resource at `now` with it
+ * (see baseEffectPercent), so levels that finish later don't change them. The caller records
  * `nodeArrivalOf` for it.
  *
  * Throws `UNKNOWN_NODE` for a node the map doesn't have, and what launch throws.
@@ -172,6 +173,7 @@ export function startGather(
         throw GatherErrors.UNKNOWN_NODE(`unknown node "${march.nodeId}"`);
     }
 
+    const settled = settle(pack, base, now);
     const destination: MarchDestination = {
         id: march.id,
         spawnId: null,
@@ -180,14 +182,14 @@ export function startGather(
         targetBaseId: null,
         nodeId: node.id,
         gather: {
-            loadPercent: baseEffectPercent(pack, base, "load"),
-            speedPercent: baseEffectPercent(pack, base, "gatherSpeed"),
+            loadPercent: baseEffectPercent(pack, settled, "load"),
+            speedPercent: baseEffectPercent(pack, settled, "gatherSpeed", node.resource),
             recalledAt: null,
         },
         target: { x: node.x, y: node.y },
     };
 
-    return launch(pack, base, destination, army, now);
+    return launch(pack, settled, destination, army, now);
 }
 
 /**

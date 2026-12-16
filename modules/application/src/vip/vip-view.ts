@@ -2,17 +2,17 @@ import {
     hasClaimedVipDaily,
     vipStatus,
     type Base,
+    type BaseEffect,
     type CombatModifier,
     type ContentPack,
     type GrantSource,
-    type RoleEffect,
 } from "@4x-engine/core";
 
 export type VipView = {
     level: number;
     points: number;
     nextLevelPoints: number | null;
-    bonuses: { grants: GrantSource; modifiers: Array<CombatModifier>; effects: Array<RoleEffect> };
+    bonuses: { grants: GrantSource; modifiers: Array<CombatModifier>; effects: Array<BaseEffect> };
     dailyClaimed: boolean;
 };
 

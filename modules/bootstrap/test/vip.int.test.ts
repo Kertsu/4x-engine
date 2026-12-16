@@ -17,7 +17,10 @@ const vipOne = {
     points: 5,
     grants: { marches: 2 },
     modifiers: [{ stat: "atk", percent: 10 }],
-    effects: [{ type: "load", percent: 25 }],
+    effects: [
+        { type: "load", percent: 25 },
+        { type: "hospitalCapacity", percent: 55 },
+    ],
     dailyReward: { resources: { food: 5 }, items: { "vip-token": 1 } },
 };
 const productId = "vip.perks";
@@ -28,7 +31,14 @@ const files = {
         { id: "food", defaultStorage: 100, starting: 30 },
         { id: "gems", premium: true, starting: 30 },
     ],
-    buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],
+    buildings: [
+        { id: "hall", levels: [{ buildSeconds: 60 }] },
+        {
+            id: "ward",
+            startingLevel: 1,
+            levels: [{ buildSeconds: 0, hospital: { capacity: 10, woundedPercent: 50 } }],
+        },
+    ],
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: 8 } }],
     time: { dayStartsAtHourUtc: 4 },
     vip: {
@@ -194,6 +204,19 @@ it("serializes item use and premium spend, retaining both awards and only one tr
     expect(statuses.find(({ questId }) => questId === "reach-vip")).toMatchObject({
         steps: [{ points: 1, reached: true }],
     });
+});
+
+it("shows the hospital's capacity with the VIP level's hospitalCapacity effect", async () => {
+    const { root, headers } = await found();
+    expect((await api.inject({ url: root, headers })).json().hospitalCapacity).toBe(10);
+    const purchase = api.inject({ method: "POST", url: `${root}/store/starter/purchase`, headers });
+    expect((await purchase).statusCode).toBe(200);
+
+    // 10 × 1.55 is 15.5, rounded down.
+    const used = await api.inject({ method: "POST", url: `${root}/items/vip-token/use`, headers });
+    expect(used.statusCode).toBe(200);
+    expect(used.json().hospitalCapacity).toBe(15);
+    expect((await api.inject({ url: root, headers })).json().hospitalCapacity).toBe(15);
 });
 
 it("claims only the current level once per game day, without catch-up", async () => {
