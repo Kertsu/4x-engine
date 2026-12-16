@@ -18,6 +18,8 @@ import {
     startHeal,
     DomainError,
     startMarch,
+    startResearch,
+    startUpgrade,
     useItem,
     type Army,
     type Base,
@@ -73,8 +75,12 @@ const code = (fn: () => unknown) => {
 describe("hospitals", () => {
     it("sums every building's capacity and caps the percent at 100", () => {
         const pack = packWith(7, 60);
-        expect(hospitalFor(pack, { hospital: [1] })).toEqual({ capacity: 7, woundedPercent: 60 });
-        expect(hospitalFor(pack, { hospital: [0] })).toEqual({ capacity: 0, woundedPercent: 0 });
+        const built = (level: number) => ({
+            ...base(pack, "h", 0, {}),
+            buildings: { hospital: [level] },
+        });
+        expect(hospitalFor(pack, built(1))).toEqual({ capacity: 7, woundedPercent: 60 });
+        expect(hospitalFor(pack, built(0))).toEqual({ capacity: 0, woundedPercent: 0 });
     });
 
     it("admits each owner's rally losses when they reach their own hospital", () => {
@@ -222,6 +228,149 @@ describe("hospitals", () => {
             t0
         );
         expect(settle(pack, sent, at(1000)).wounded).toEqual({});
+    });
+});
+
+const effect = (percent: number) => [{ type: "hospitalCapacity", percent }];
+
+/** The capacity of a base whose only building is a hospital for `total`, with `effects`. */
+const largeCapacity = (total: number, effects: Array<unknown> = []) => {
+    const bigPack = parseContentPack({
+        resources: load("resources.json"),
+        buildings: [
+            {
+                id: "hospital",
+                startingLevel: 1,
+                levels: [
+                    {
+                        buildSeconds: 0,
+                        hospital: { capacity: total, woundedPercent: 50 },
+                        effects,
+                    },
+                ],
+            },
+        ],
+    });
+    return hospitalFor(bigPack, foundBase(bigPack, { id: "h", accountId: "h" }, t0)).capacity;
+};
+
+describe("hospitalCapacity effects", () => {
+    const pack = parseContentPack({
+        resources: load("resources.json"),
+        buildings: [
+            ...load("buildings.json").filter((b: { id: string }) => b.id !== "hospital"),
+            {
+                id: "hospital",
+                startingLevel: 1,
+                levels: [{ buildSeconds: 0, hospital: { capacity: 7, woundedPercent: 100 } }],
+            },
+            {
+                id: "ward",
+                levels: [
+                    { buildSeconds: 10, effects: effect(25) },
+                    { buildSeconds: 10, effects: effect(-100) },
+                ],
+            },
+        ],
+        research: [
+            { id: "triage", levels: [{ researchSeconds: 10, effects: effect(50) }] },
+            { id: "slow-triage", levels: [{ researchSeconds: 5000, effects: effect(50) }] },
+        ],
+        roles: [
+            { id: "medic", effects: effect(10) },
+            { id: "quack", effects: effect(-60) },
+        ],
+        units: load("units.json"),
+        encounters: load("encounters.json"),
+        items: load("items.json"),
+        map: { ...load("map.json"), baseSize: 1 },
+    });
+    const army = { "unit-a": 6 };
+    const lost = resolveCombat(pack, army, { "unit-a": 5 }).attackerLosses["unit-a"];
+    const withChanges = (changes: Partial<Base>): Base => ({
+        ...base(pack, "c1", 4, army),
+        ...changes,
+    });
+    const capacity = (changes: Partial<Base>) => hospitalFor(pack, withChanges(changes)).capacity;
+    /** Sends `army` to spawn-2, back at 1000 s, and settles the base to `seconds`. */
+    const marchHome = (sender: Base, seconds = 1000) =>
+        settle(
+            pack,
+            startMarch(pack, sender, { id: "m1", spawnId: "spawn-2" }, army, t0),
+            at(seconds)
+        );
+
+    it("scales the summed capacity once and rounds it down", () => {
+        expect(capacity({})).toBe(7);
+        // Two hospitals hold 14; +25 % is 17.5. Rounding each copy first would give 16.
+        expect(capacity({ buildings: { hospital: [1, 1], ward: [1] } })).toBe(17);
+        // A building, a research and a role add up: 14 × 1.85 is 25.9.
+        expect(
+            capacity({
+                buildings: { hospital: [1, 1], ward: [1] },
+                research: { triage: 1 },
+                role: "medic",
+            })
+        ).toBe(25);
+        expect(capacity({ buildings: { hospital: [0], ward: [1] } })).toBe(0);
+    });
+
+    it("scales a large capacity exactly, with and without effects", () => {
+        // In floating point, capacity × 100 / 100 gives each of these one more or one less.
+        for (const total of [9_007_199_254_740_953, 360_289_791_195_533, 6_751_027_051_675_943]) {
+            expect(largeCapacity(total)).toBe(total);
+        }
+        // × 1.125 is 7 594 905 433 135 435.875.
+        expect(largeCapacity(6_751_027_051_675_943, effect(12.5))).toBe(7_594_905_433_135_435);
+    });
+
+    it("stays a finite number with the largest effects on the largest capacity", () => {
+        // A thousand effects of the largest percent: × (100 + 10^9) / 100.
+        const largest = Array.from({ length: 1000 }, () => effect(1_000_000)[0]);
+        const scaled = largeCapacity(Number.MAX_SAFE_INTEGER, largest);
+        expect(Number.isFinite(scaled)).toBe(true);
+        expect(scaled).toBe(Number((BigInt(Number.MAX_SAFE_INTEGER) * 1_000_000_100n) / 100n));
+    });
+
+    it("never goes below 0, however far below -100 % the sum goes", () => {
+        expect(capacity({ buildings: { hospital: [1], ward: [2] } })).toBe(0);
+        expect(capacity({ buildings: { hospital: [1], ward: [2] }, role: "quack" })).toBe(0);
+        expect(hospitalFor(pack, withChanges({ buildings: { hospital: [1], ward: [2] } }))).toEqual(
+            {
+                capacity: 0,
+                woundedPercent: 100,
+            }
+        );
+        // With no room, every loss dies.
+        expect(marchHome(withChanges({ buildings: { hospital: [1], ward: [2] } })).wounded).toEqual(
+            {}
+        );
+    });
+
+    it("keeps the wounded it holds when the capacity shrinks below them", () => {
+        const full = withChanges({
+            buildings: { hospital: [1], ward: [2] },
+            wounded: { "unit-c": 5 },
+        });
+        const home = marchHome(full);
+        expect(home.wounded).toEqual({ "unit-c": 5 });
+        expect(home.units["unit-a"]).toBe(6 - lost);
+    });
+
+    it("reads the capacity when the wounded arrive, after levels finished in the same settle", () => {
+        expect(lost).toBeGreaterThan(3);
+        // 9 wounded in a hospital for 7, say after a capacity effect was lost: no room.
+        const nearlyFull = withChanges({ wounded: { "unit-c": 9 } });
+        expect(marchHome(nearlyFull).wounded).toEqual({ "unit-c": 9 });
+
+        // Research and ward done at 10, long before the return at 1000: 7 × 1.75 is 12.25.
+        const researching = startResearch(pack, nearlyFull, { id: "r", researchId: "triage" }, t0);
+        const building = startUpgrade(pack, researching, { id: "b", buildingId: "ward" }, t0);
+        expect(marchHome(building).wounded).toEqual({ "unit-c": 9, "unit-a": 3 });
+
+        // A research that finishes after the return doesn't count for it.
+        const late = startResearch(pack, nearlyFull, { id: "r", researchId: "slow-triage" }, t0);
+        expect(marchHome(late, 6000).wounded).toEqual({ "unit-c": 9 });
     });
 });
 

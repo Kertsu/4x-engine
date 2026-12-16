@@ -1,10 +1,10 @@
 # Wounded and hospitals
 
-A building level can set `hospital: { capacity, woundedPercent }`. Like `storage`, each building's current level counts and they add up; the percent is capped at 100. A pack with no `hospital` keeps every combat loss permanent, exactly as before.
+A building level can set `hospital: { capacity, woundedPercent }`. Like `storage`, each building's current level counts and they add up; the percent is capped at 100. The base's `hospitalCapacity` [effects](roles.md), from its role, VIP level, buildings and research, scale the summed capacity: `floor(capacity × (100 + Σ percent) / 100)`, never below 0. `GET /bases/:id` shows that total as `hospitalCapacity`. A pack with no `hospital` keeps every combat loss permanent, exactly as before.
 
-Whenever the base loses units in a fight, `woundedPercent` % of each unit's losses, rounded down, are wounded instead of killed, while the hospital has room: `capacity` is the most wounded the base holds at once, and filling goes in unit-id order. The rest die. Wounded units are kept in `base.wounded`; they don't fight, march or defend.
+Whenever the base loses units in a fight, `woundedPercent` % of each unit's losses, rounded down, are wounded instead of killed, while the hospital has room: `capacity` is the most wounded the base holds at once, and filling goes in unit-id order. The rest die. If the capacity drops below the wounded already there, they stay; only new wounded find no room. Wounded units are kept in `base.wounded`; they don't fight, march or defend.
 
-Every fight counts, and the hospital is the base's own, read when the wounded reach it:
+Every fight counts, and the hospital is the base's own, read when the wounded reach it, with the levels and effects the base has at that moment:
 
 - A march's losses (against a spawn, a base or at a node, whether it attacked or held the node) come home with the survivors at `returnsAt`, and are admitted then.
 - A garrison's losses are admitted when the attack lands.
