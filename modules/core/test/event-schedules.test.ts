@@ -169,6 +169,7 @@ describe("scheduled windows at settle", () => {
             position: { x: 6, y: 4 },
             buildQueue: [
                 {
+                    id: "job",
                     startedAt: monday,
                     endsAt: hours(2.5),
                     buildingId: "storehouse",

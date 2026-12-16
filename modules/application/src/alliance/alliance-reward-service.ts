@@ -12,6 +12,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toAllianceRewardsView, type AllianceRewardsView } from "./alliance-view.js";
 
@@ -21,7 +22,8 @@ export class AllianceRewardService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     /** Lists eligible rewards without crediting them. Throws `NOT_FOUND` for an unowned base. */
@@ -56,7 +58,7 @@ export class AllianceRewardService {
         baseId: string,
         selection: AllianceRewardSelection
     ): Promise<AllianceRewardAmounts> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const cutoff = allianceRewardCutoff(this.pack, this.clock.now());
             const stints = await repositories.alliances.roleStints(baseId, cutoff, true);

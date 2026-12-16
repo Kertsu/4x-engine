@@ -76,7 +76,8 @@ export class GroupService {
 
     /**
      * Puts the base in `groupId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old group. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
+     * before counts for its old group. A move drops its request to join an alliance, which can only
+     * be one of its old group. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
      * for a move out of its group while it is in an alliance, or `NAME_TAKEN` if its name already
      * exists in the destination group.
      */
@@ -90,9 +91,12 @@ export class GroupService {
 
             const settled = await settleBase(this.pack, repositories, base, now);
             const moved = assignGroup(settled, groupId, now);
-            // Read under the base's lock: joining and founding lock it too.
-            if (moved !== settled && (await repositories.alliances.allianceOf(baseId))) {
-                throw GroupErrors.IN_ALLIANCE("leave the alliance first");
+            if (moved !== settled) {
+                // Under the base's lock: joining, founding and asking to join lock it too.
+                if (await repositories.alliances.allianceOf(baseId)) {
+                    throw GroupErrors.IN_ALLIANCE("leave the alliance first");
+                }
+                await repositories.alliances.deleteRequest(baseId);
             }
             await repositories.bases.update(moved);
 

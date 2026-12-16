@@ -41,6 +41,7 @@ import {
     type WindowRequest,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
 import {
     toBaseEventView,
@@ -88,7 +89,8 @@ export class EventService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     /**
@@ -133,7 +135,7 @@ export class EventService {
         tier: number,
         scope: TierScope = "personal"
     ): Promise<EventClaimView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const base = requireOwnedBase(
                 await repositories.bases.findByIdForUpdate(baseId),
                 accountId

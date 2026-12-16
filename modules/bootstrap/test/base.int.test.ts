@@ -22,11 +22,11 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
+import { createApp } from "./test-app.js";
 
 class FakeClock {
     t = Date.parse("2026-01-01T00:00:00Z");
@@ -496,7 +496,7 @@ describe("base flow against Postgres", () => {
             headers,
             payload: { buildingId: "alpha-producer" },
         });
-        expect(build.json().buildQueue).toHaveLength(1);
+        const [job] = build.json().buildQueue;
         clock.advance(10);
         const use = (payload: object) =>
             app.inject({
@@ -506,7 +506,10 @@ describe("base flow against Postgres", () => {
                 payload,
             });
         expect((await use({})).json().error).toBe("INVALID_TARGET");
-        const sped = await use({ target: { queue: "build", index: 0 } });
+        // Its first answer already names the job as the saved one is named.
+        expect((await get()).buildQueue[0].id).toBe(job.id);
+        const target = { queue: "build", jobId: job.id };
+        const sped = await use({ target });
         expect(sped.statusCode).toBe(200);
         expect(sped.json().buildQueue).toEqual([]);
         expect(sped.json().buildings["alpha-producer"]).toEqual([2]);

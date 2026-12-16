@@ -54,7 +54,7 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
     endsAt,
     createdAt: t0,
 });
-const job = (endsAt: Date) => ({ startedAt: t0, endsAt });
+const job = (endsAt: Date) => ({ id: "job", startedAt: t0, endsAt });
 const withWindows = (base: Base, ...windows: Array<EventWindow>): Base => ({
     ...base,
     events: windows.map(emptyProgress),

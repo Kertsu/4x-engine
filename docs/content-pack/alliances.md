@@ -10,7 +10,7 @@ An alliance is a named group of bases that don't fight each other. A base is in 
 
 ## Groups
 
-An alliance belongs to the [group](groups.md) its founder is in when founding it. An ungrouped founder founds an ungrouped alliance; ungrouped alliances are one more namespace, which suits a game with a single world. A base can ask to join only an alliance of its current group, ungrouped with ungrouped (`WRONG_GROUP`, 409). Approval checks again, since the base may have moved since it asked: a mismatch fails with `WRONG_GROUP` and drops the request. An alliance never changes group, and an operator can't move a base in an alliance to another group (`IN_ALLIANCE`, 409); nobody is kicked, the base leaves first. The check reads membership under the base's row lock, which founding and approval take too, so a move and a join can't both pass.
+An alliance belongs to the [group](groups.md) its founder is in when founding it. An ungrouped founder founds an ungrouped alliance; ungrouped alliances are one more namespace, which suits a game with a single world. A base can ask to join only an alliance of its current group, ungrouped with ungrouped (`WRONG_GROUP`, 409). A move to another group drops the base's request, so approving it then fails with `UNKNOWN_REQUEST` (404). An alliance never changes group, and an operator can't move a base in an alliance to another group (`IN_ALLIANCE`, 409); nobody is kicked, the base leaves first. The check reads membership under the base's row lock, which founding and approval take too, so a move and a join can't both pass.
 
 ## Identity
 

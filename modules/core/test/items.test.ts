@@ -119,7 +119,7 @@ const building = () =>
     startUpgrade(
         pack,
         ready({ items: { "speedup-1m": 2, "speedup-build-1h": 1 } }),
-        "alpha-producer",
+        { id: "job", buildingId: "alpha-producer" },
         t0
     );
 
@@ -128,7 +128,7 @@ describe("speed-ups", () => {
         const c = building();
         expect(c.buildQueue[0].endsAt).toEqual(at(60));
         const sped = useItem(pack, c, "speedup-1m", at(10), {
-            target: { queue: "build", index: 0 },
+            target: { queue: "build", jobId: "job" },
         });
         expect(sped.items["speedup-1m"]).toBe(1);
         // 60 s sooner than 60 s is now, so it is done at once.
@@ -136,9 +136,9 @@ describe("speed-ups", () => {
         expect(sped.buildings["alpha-producer"]).toEqual([2]);
 
         // 5 × 30 s of training ends at 150 s; 60 s sooner is 90 s, picked up lazily.
-        const long = startTraining(pack, c, "unit-a", 5, t0);
+        const long = startTraining(pack, c, { id: "job", unitId: "unit-a", count: 5 }, t0);
         const shorter = useItem(pack, long, "speedup-1m", t0, {
-            target: { queue: "training", index: 0 },
+            target: { queue: "training", jobId: "job" },
         });
         expect(shorter.trainingQueue[0].endsAt).toEqual(at(90));
         expect(settle(pack, shorter, at(89)).units["unit-a"]).toBeUndefined();
@@ -146,17 +146,17 @@ describe("speed-ups", () => {
     });
     it("uses several at once, spending all of them even past the end", () => {
         // 5 × 30 s of training ends at 150 s; two 60 s speed-ups make it 30 s.
-        const c = startTraining(pack, building(), "unit-a", 5, t0);
+        const c = startTraining(pack, building(), { id: "job", unitId: "unit-a", count: 5 }, t0);
         const two = useItem(pack, c, "speedup-1m", t0, {
             count: 2,
-            target: { queue: "training", index: 0 },
+            target: { queue: "training", jobId: "job" },
         });
         expect(two.trainingQueue[0].endsAt).toEqual(at(30));
         expect(two.items["speedup-1m"]).toBe(0);
         const rich = { ...c, items: { "speedup-1m": 300 } };
         const all = useItem(pack, rich, "speedup-1m", t0, {
             count: 300,
-            target: { queue: "training", index: 0 },
+            target: { queue: "training", jobId: "job" },
         });
         expect(all.items["speedup-1m"]).toBe(0);
         expect(all.units["unit-a"]).toBe(5);
@@ -164,7 +164,7 @@ describe("speed-ups", () => {
     it("never ends a job before now, and finishes it on the next settle", () => {
         const c = building();
         const sped = useItem(pack, c, "speedup-build-1h", at(30), {
-            target: { queue: "build", index: 0 },
+            target: { queue: "build", jobId: "job" },
         });
         expect(sped.buildQueue).toEqual([]);
         expect(sped.resourcesAt).toEqual(at(30));
@@ -174,18 +174,33 @@ describe("speed-ups", () => {
         const c = building();
         for (const target of [
             undefined,
-            { queue: "build" as const, index: 1 },
-            { queue: "training" as const, index: 0 },
+            { queue: "build" as const, jobId: "gone" },
+            { queue: "training" as const, jobId: "job" },
         ]) {
             expect(code(() => useItem(pack, c, "speedup-1m", t0, { target }))).toBe(
                 "INVALID_TARGET"
             );
         }
-        const research = startResearch(pack, c, "research-a", t0);
-        const wrong = { queue: "research" as const, index: 0 };
+        const research = startResearch(pack, c, { id: "job", researchId: "research-a" }, t0);
+        const wrong = { queue: "research" as const, jobId: "job" };
         expect(code(() => useItem(pack, research, "speedup-build-1h", t0, { target: wrong }))).toBe(
             "INVALID_TARGET"
         );
+    });
+    it("refuses a job that has ended instead of taking the one that moved up", () => {
+        const job = { unitId: "unit-a", count: 5, startedAt: t0 };
+        const c = ready({
+            items: { "speedup-1m": 1 },
+            trainingQueue: [
+                { ...job, id: "first", endsAt: at(30) },
+                { ...job, id: "second", endsAt: at(600) },
+            ],
+        });
+        const use = (jobId: string) => () =>
+            useItem(pack, c, "speedup-1m", at(40), { target: { queue: "training", jobId } });
+
+        expect(code(use("first"))).toBe("INVALID_TARGET");
+        expect(use("second")().trainingQueue).toMatchObject([{ id: "second", endsAt: at(540) }]);
     });
 });
 
@@ -194,13 +209,15 @@ const h = (n: number) => at(n * 3600);
 describe("perks", () => {
     it("raise a queue limit while active and expire lazily", () => {
         const c = ready({ items: { "builder-1h": 1 } });
-        const one = startUpgrade(pack, c, "alpha-producer", t0);
-        expect(code(() => startUpgrade(pack, one, "processor", t0))).toBe("QUEUE_BUSY");
+        const one = startUpgrade(pack, c, { id: "job", buildingId: "alpha-producer" }, t0);
+        expect(
+            code(() => startUpgrade(pack, one, { id: "job", buildingId: "processor" }, t0))
+        ).toBe("QUEUE_BUSY");
 
         const perked = useItem(pack, one, "builder-1h", t0);
         expect(perked.perks).toEqual([{ itemId: "builder-1h", startedAt: t0, endsAt: h(1) }]);
         expect(grantsFor(pack, perked, perkGrants(pack, perked, t0)).buildQueues).toBe(2);
-        const two = startUpgrade(pack, perked, "processor", t0);
+        const two = startUpgrade(pack, perked, { id: "job", buildingId: "processor" }, t0);
         expect(two.buildQueue).toHaveLength(2);
 
         // Expired: ignored on read, dropped by the next settle, and the limit is back to 1.
@@ -222,13 +239,15 @@ describe("perks", () => {
         };
         const two = startUpgrade(
             slow,
-            startUpgrade(slow, perked, "alpha-producer", t0),
-            "processor",
+            startUpgrade(slow, perked, { id: "job", buildingId: "alpha-producer" }, t0),
+            { id: "job", buildingId: "processor" },
             t0
         );
         const after = settle(slow, two, h(1.5));
         expect(after.buildQueue).toHaveLength(2);
-        expect(code(() => startUpgrade(slow, after, "storehouse", h(1.5)))).toBe("QUEUE_BUSY");
+        expect(
+            code(() => startUpgrade(slow, after, { id: "job", buildingId: "storehouse" }, h(1.5)))
+        ).toBe("QUEUE_BUSY");
         expect(settle(slow, after, h(2)).buildings).toMatchObject({
             "alpha-producer": [2],
             processor: [1],
@@ -324,19 +343,31 @@ describe("item costs", () => {
 
     it("are deducted with cost, and refused without enough items", () => {
         const c = ready({ items: { "crate-alpha": 3 } });
-        const built = startUpgrade(costly, c, "alpha-producer", t0);
+        const built = startUpgrade(costly, c, { id: "job", buildingId: "alpha-producer" }, t0);
         expect(built.items["crate-alpha"]).toBe(2);
-        const researched = startResearch(costly, built, "research-a", t0);
+        const researched = startResearch(
+            costly,
+            built,
+            { id: "job", researchId: "research-a" },
+            t0
+        );
         expect(researched.items["crate-alpha"]).toBe(1);
         // Per unit, like trainCost.
-        expect(code(() => startTraining(costly, researched, "unit-a", 2, t0))).toBe(
-            "INSUFFICIENT_ITEMS"
+        expect(
+            code(() =>
+                startTraining(costly, researched, { id: "job", unitId: "unit-a", count: 2 }, t0)
+            )
+        ).toBe("INSUFFICIENT_ITEMS");
+        const trained = startTraining(
+            costly,
+            researched,
+            { id: "job", unitId: "unit-a", count: 1 },
+            t0
         );
-        const trained = startTraining(costly, researched, "unit-a", 1, t0);
         expect(trained.items["crate-alpha"]).toBe(0);
-        expect(code(() => startUpgrade(costly, trained, "processor", h(1)))).toBe(
-            "INSUFFICIENT_ITEMS"
-        );
+        expect(
+            code(() => startUpgrade(costly, trained, { id: "job", buildingId: "processor" }, h(1)))
+        ).toBe("INSUFFICIENT_ITEMS");
     });
     it("must name existing items", () => {
         const bad = [{ ...files.units[0], itemCost: { nope: 1 } }, ...files.units.slice(1)];

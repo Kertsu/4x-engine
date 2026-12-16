@@ -20,10 +20,11 @@ import {
     type UseItemOptions,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { withAvailableProfileName } from "../profile/profile-name-retry.js";
 import type { BaseCommandRunner } from "./base-commands.js";
-import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
+import { readBase } from "./read-base.js";
 
 const MAX_FOUNDING_BLOCK_ATTEMPTS = 10;
 
@@ -39,6 +40,7 @@ export class BaseService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions,
         private readonly commands: BaseCommandRunner
     ) {}
 
@@ -46,6 +48,7 @@ export class BaseService {
      * Founds the account's base on a free tile.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
+     * A repeat gets the base that the first request founded, as it is now.
      * Throws `CONFLICT` after ten lost blocks, `MAP_FULL` when no block is free,
      * `BASE_LIMIT_REACHED` when the account already has a base, or `NOT_FOUND` for a missing account.
      */
@@ -70,41 +73,43 @@ export class BaseService {
     }
 
     private foundBaseOnce(accountId: string, id: string, nameAttempt: number): Promise<BaseView> {
-        return this.unitOfWork.run(async (repositories) => {
-            const account = await repositories.accounts.findById(accountId);
-            if (!account) {
-                throw CommonErrors.NOT_FOUND("account not found");
-            }
-            const name = profileNameCandidate(
-                foundingProfileName(this.pack, id, account.name),
-                nameAttempt
-            );
-            const base = foundBase(
-                this.pack,
-                { id, accountId, name },
-                this.clock.now(),
-                await repositories.bases.positions()
-            );
+        return this.actions.run(
+            async (repositories) => {
+                const account = await repositories.accounts.findById(accountId);
+                if (!account) {
+                    throw CommonErrors.NOT_FOUND("account not found");
+                }
+                const name = profileNameCandidate(
+                    foundingProfileName(this.pack, id, account.name),
+                    nameAttempt
+                );
+                const base = foundBase(
+                    this.pack,
+                    { id, accountId, name },
+                    this.clock.now(),
+                    await repositories.bases.positions()
+                );
 
-            await repositories.bases.insert(base);
+                await repositories.bases.insert(base);
 
-            return toBaseView(this.pack, base);
-        });
+                return { answer: toBaseView(this.pack, base), saved: { baseId: id } };
+            },
+            (repositories, { baseId }) =>
+                readBase(this.pack, this.clock, repositories, { accountId, baseId })
+        );
     }
 
     /** Read-only: state is derived on read and not written back. */
     getBase(accountId: string, baseId: string): Promise<BaseView> {
-        return this.unitOfWork.run(async (repositories) => {
-            const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
-            const settled = await settleBase(this.pack, repositories, base, this.clock.now());
-
-            return toBaseView(this.pack, settled);
-        });
+        return this.unitOfWork.run((repositories) =>
+            readBase(this.pack, this.clock, repositories, { accountId, baseId })
+        );
     }
 
     startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, buildingId, now)
+            startUpgrade(this.pack, base, { id, buildingId }, now)
         );
     }
 
@@ -114,20 +119,23 @@ export class BaseService {
         unitId: string,
         count: number
     ): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startTraining(this.pack, base, unitId, count, now)
+            startTraining(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startHeal(accountId: string, baseId: string, unitId: string, count: number): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startHeal(this.pack, base, unitId, count, now)
+            startHeal(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startResearch(accountId: string, baseId: string, researchId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startResearch(this.pack, base, researchId, now)
+            startResearch(this.pack, base, { id, researchId }, now)
         );
     }
 

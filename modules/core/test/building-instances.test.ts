@@ -85,9 +85,9 @@ const baseWith = (buildings: Base["buildings"]): Base => ({ ...founded, building
 /** Two built mines with an unbuilt slot between them. */
 const twoMines = { mine: [1, 0, 2], smelter: [0] };
 const buildGated = (mine: Array<number>) => () =>
-    startUpgrade(pack, baseWith({ mine }), "gated", now);
+    startUpgrade(pack, baseWith({ mine }), { id: "job", buildingId: "gated" }, now);
 const trainUnits = (mine: Array<number>, count: number) => () =>
-    startTraining(pack, baseWith({ mine }), "unit", count, now);
+    startTraining(pack, baseWith({ mine }), { id: "job", unitId: "unit", count }, now);
 
 describe("a base with several instances of a building", () => {
     it("is founded with one instance of each building at its starting level", () => {
@@ -135,7 +135,12 @@ describe("a base with several instances of a building", () => {
 
     it("adds the build help bonus of each instance", () => {
         const target = { buildingId: "smelter", targetLevel: 1 };
-        const building = startUpgrade(pack, baseWith(twoMines), target.buildingId, now);
+        const building = startUpgrade(
+            pack,
+            baseWith(twoMines),
+            { id: "job", buildingId: target.buildingId },
+            now
+        );
         const request = { requestId: "request", requesterMembershipId: "membership" };
         const requested = requestBuildHelp(building, target, request, now).base;
         const helped = helpBuildUpgrade(pack, requested, "request", "helper", now);
@@ -186,7 +191,7 @@ describe("a base with several instances of a building", () => {
 
     it("upgrades the first instance and leaves the others and the loaded base alone", () => {
         const base = baseWith(twoMines);
-        const building = startUpgrade(pack, base, "mine", now);
+        const building = startUpgrade(pack, base, { id: "job", buildingId: "mine" }, now);
         expect(building.buildQueue).toMatchObject([{ buildingId: "mine", targetLevel: 2 }]);
 
         const done = settle(pack, building, at(60));
@@ -195,7 +200,12 @@ describe("a base with several instances of a building", () => {
     });
 
     it("builds a building the base was saved without", () => {
-        const building = startUpgrade(pack, baseWith({ mine: [1] }), "smelter", now);
+        const building = startUpgrade(
+            pack,
+            baseWith({ mine: [1] }),
+            { id: "job", buildingId: "smelter" },
+            now
+        );
 
         expect(settle(pack, building, at(60)).buildings).toEqual({ mine: [1], smelter: [1] });
     });

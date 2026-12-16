@@ -53,8 +53,8 @@ it("scores the same filtered training facts as events and pays each reached step
     const base = {
         ...found(pack),
         trainingQueue: [
-            { unitId: "unit-b", count: 10, startedAt: start, endsAt },
-            { unitId: "unit-a", count: 3, startedAt: start, endsAt },
+            { id: "b", unitId: "unit-b", count: 10, startedAt: start, endsAt },
+            { id: "a", unitId: "unit-a", count: 3, startedAt: start, endsAt },
         ],
     };
     expect(() => claimQuestStep(pack, base, "train", 0, start)).toThrow(
@@ -122,7 +122,9 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
         pack,
         {
             ...found(pack),
-            buildQueue: [{ buildingId: "storehouse", targetLevel: 1, startedAt: start, endsAt }],
+            buildQueue: [
+                { id: "job", buildingId: "storehouse", targetLevel: 1, startedAt: start, endsAt },
+            ],
         },
         endsAt
     );
@@ -190,7 +192,8 @@ it("delivers only the unclaimed steps scored before a daily reset", () => {
     const now = at("02T00:01:00");
     const base = {
         ...found(pack),
-        trainingQueue: [first, at("01T23:59:59"), boundary].map((endsAt) => ({
+        trainingQueue: [first, at("01T23:59:59"), boundary].map((endsAt, index) => ({
+            id: `job-${index}`,
             unitId: "unit-a",
             count: 1,
             startedAt: start,
@@ -287,7 +290,13 @@ it("uses the configured weekly boundary and live levels just before it", () => {
     const base = {
         ...found(pack, foundedAt),
         buildQueue: [
-            { buildingId: "storehouse", targetLevel: 1, startedAt: foundedAt, endsAt: first },
+            {
+                id: "job",
+                buildingId: "storehouse",
+                targetLevel: 1,
+                startedAt: foundedAt,
+                endsAt: first,
+            },
         ],
     };
 
@@ -329,9 +338,16 @@ it("keeps a weekly quest unlocked across resets after its permanent predecessor 
     const base = {
         ...found(pack),
         buildQueue: [
-            { buildingId: "storehouse", targetLevel: 1, startedAt: start, endsAt: buildEnd },
+            {
+                id: "job",
+                buildingId: "storehouse",
+                targetLevel: 1,
+                startedAt: start,
+                endsAt: buildEnd,
+            },
         ],
-        trainingQueue: trainEnds.map((endsAt) => ({
+        trainingQueue: trainEnds.map((endsAt, index) => ({
+            id: `job-${index}`,
             unitId: "unit-a",
             count: 1,
             startedAt: start,

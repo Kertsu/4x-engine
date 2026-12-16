@@ -16,8 +16,8 @@ import { activePerks, perkEffectOf, type PerkEffect } from "./perk.js";
 
 export type QueueKind = "build" | "training" | "heal" | "research";
 
-/** A running job: its queue and its index in that queue, oldest first. */
-export type JobTarget = { queue: QueueKind; index: number };
+/** A running job: its queue and its id. Its place in the queue changes when another job ends. */
+export type JobTarget = { queue: QueueKind; jobId: string };
 
 /**
  * How many items to use at once (default 1; every one asked for is spent), and for a speed-up
@@ -41,7 +41,7 @@ const QUEUE_FIELDS = {
  *
  * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for perks and
  * unlocks), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for a cosmetic already usable, and
- * `INVALID_TARGET` for a speed-up without a running job to target.
+ * `INVALID_TARGET` for a speed-up without a running job to target, also when that job has ended.
  */
 export function useItem(
     pack: ContentPack,
@@ -110,12 +110,12 @@ function speedUp(
     }
 
     const field = QUEUE_FIELDS[target.queue];
-    const job = base[field][target.index];
+    const job = base[field].find(({ id }) => id === target.jobId);
     if (!job) {
         throw ItemErrors.INVALID_TARGET("no such job");
     }
 
-    return speedUpQueuedJob(pack, base, field, target.index, job, effect.seconds * count, now);
+    return speedUpQueuedJob(pack, base, field, job, effect.seconds * count, now);
 }
 
 /** One perk per group: re-using an active one restarts it, never stacks or extends it. */

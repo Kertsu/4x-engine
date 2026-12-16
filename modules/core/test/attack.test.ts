@@ -166,7 +166,14 @@ function rallyOnBase(leaderCount = 1, joinerCount = 1, defenders = 0) {
 describe("base rally settlement", () => {
     it("applies a building's garrisoning bonus when the host defends a rally", async () => {
         rallyOnBase(1, 1, 2);
-        save(startUpgrade(pack, await read("target", 60), "garrison-hall", at(60)));
+        save(
+            startUpgrade(
+                pack,
+                await read("target", 60),
+                { id: "job", buildingId: "garrison-hall" },
+                at(60)
+            )
+        );
 
         const landing = (await read("target", 120)).incoming[0];
         expect(fought(landing.result)).toMatchObject({
@@ -432,7 +439,14 @@ describe("attacking a base", () => {
             save(setFormation(pack, defender, 0, { army, defends: true }, t0));
 
             await attack("attacker", "defender", army, 0);
-            save(startUpgrade(pack, await read("defender", startAt), buildingId, at(startAt)));
+            save(
+                startUpgrade(
+                    pack,
+                    await read("defender", startAt),
+                    { id: "job", buildingId },
+                    at(startAt)
+                )
+            );
 
             const landing = (await read("defender", 60)).incoming[0];
             expect(fought(landing.result).winner).toBe(winner);

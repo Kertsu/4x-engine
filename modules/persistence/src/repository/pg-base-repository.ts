@@ -3,6 +3,7 @@ import {
     BaseErrors,
     CommonErrors,
     ProfileErrors,
+    RetryWork,
     type ArrivalTarget,
     type Base,
     type BasePosition,
@@ -51,7 +52,6 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
-import { RetryBaseLocks } from "../unit-of-work/retry-base-locks.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import {
@@ -215,7 +215,7 @@ export class PgBaseRepository implements BaseRepository {
 
         const locked = new Set(required);
         if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
-            throw new RetryBaseLocks();
+            throw new RetryWork();
         }
     }
 

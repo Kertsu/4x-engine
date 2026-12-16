@@ -1,5 +1,12 @@
-import type { Clock, Base, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
+import {
+    RetryWork,
+    type Clock,
+    type Base,
+    type ContentPack,
+    type Repositories,
+} from "@4x-engine/core";
 
+import type { PlayerActions, Savable } from "../action/player-actions.js";
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
@@ -36,13 +43,13 @@ type CommandLocks = { lockAlso: AdditionalBaseIds };
 
 /**
  * Runs player commands on a base: each one locks the base, settles it, applies the change
- * and saves it in one unit of work.
+ * and saves it in the one unit of work of a player's action.
  */
 export class BaseCommandRunner {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly actions: PlayerActions
     ) {}
 
     /**
@@ -60,17 +67,27 @@ export class BaseCommandRunner {
         command: BaseCommand,
         locks?: CommandLocks
     ): Promise<BaseView> {
-        return this.runReturning(accountId, baseId, this.returningView(command), locks);
+        return this.actions.runForBase(accountId, baseId, async (repositories) =>
+            this.execute(
+                repositories,
+                accountId,
+                await this.lockAndLoad(repositories, baseId, locks),
+                this.returningView(command)
+            )
+        );
     }
 
-    /** Same command transaction, with a feature result instead of the base view. */
+    /**
+     * The same, with the command's own result instead of the base's view. The result is saved, so
+     * a repeat gets the same one.
+     */
     runReturning<Result>(
         accountId: string,
         baseId: string,
-        command: ResultCommand<Result>,
+        command: ResultCommand<Result & Savable<Result>>,
         locks?: CommandLocks
     ): Promise<Result> {
-        return this.unitOfWork.run(async (repositories) =>
+        return this.actions.runForResult<Result>(accountId, baseId, async (repositories) =>
             this.execute(
                 repositories,
                 accountId,
@@ -81,37 +98,31 @@ export class BaseCommandRunner {
     }
 
     /** Locks the current alliance, if any, before the base set. Retries changed membership. */
-    async runWithCurrentAlliance(
+    runWithCurrentAlliance(
         accountId: string,
         baseId: string,
         command: AllianceBaseCommand,
         locks: CommandLocks
     ): Promise<BaseView> {
-        const retry = Symbol();
-        for (;;) {
-            const outcome = await this.unitOfWork.run(async (repositories) => {
-                const { alliances, bases } = repositories;
-                const { id } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
-                const initial = await alliances.allianceOf(id);
-                const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
-                const base = await this.lockAndLoad(repositories, id, locks);
-                if ((await alliances.allianceOf(id)) !== allianceId) {
-                    return retry;
-                }
-
-                return this.execute(
-                    repositories,
-                    accountId,
-                    base,
-                    this.returningView((settled, now) =>
-                        command(settled, now, repositories, allianceId)
-                    )
-                );
-            });
-            if (outcome !== retry) {
-                return outcome;
+        return this.actions.runForBase(accountId, baseId, async (repositories) => {
+            const { alliances, bases } = repositories;
+            const { id } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            const initial = await alliances.allianceOf(id);
+            const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
+            const base = await this.lockAndLoad(repositories, id, locks);
+            if ((await alliances.allianceOf(id)) !== allianceId) {
+                throw new RetryWork();
             }
-        }
+
+            return this.execute(
+                repositories,
+                accountId,
+                base,
+                this.returningView((settled, now) =>
+                    command(settled, now, repositories, allianceId)
+                )
+            );
+        });
     }
 
     /** Runs a command in the caller's transaction, after it has locked all affected bases. */

@@ -12,9 +12,10 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, type AppConfig } from "../src/app.js";
+import type { AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack } from "./content-packs.js";
+import { createApp } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,

@@ -21,7 +21,7 @@ const UseItemRequest = z
         target: z
             .object({
                 queue: z.enum(["build", "training", "heal", "research"]),
-                index: z.number().int().nonnegative(),
+                jobId: IdSchema,
             })
             .optional(),
     })

@@ -11,6 +11,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase } from "../base/base-settlement.js";
 import {
     toAllianceAnnouncementView,
@@ -24,7 +25,8 @@ export class AllianceAnnouncementService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     /** Throws `NOT_FOUND` for an unowned base, or `NOT_IN_ALLIANCE` for a nonmember. */
@@ -68,7 +70,7 @@ export class AllianceAnnouncementService {
         baseId: string,
         text: string
     ): Promise<AllianceAnnouncementView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const allianceId = await repositories.alliances.allianceOf(baseId);
             const alliance = allianceId

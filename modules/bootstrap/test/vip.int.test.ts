@@ -6,10 +6,10 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { createApp } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { createPack, fixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 const vipOne = {
     points: 5,

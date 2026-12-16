@@ -8,9 +8,10 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 const troops = { "unit-a": 10 };
 const army = { "unit-a": 3 };

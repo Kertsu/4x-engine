@@ -29,6 +29,7 @@ import {
     doublePrecision,
     index,
     integer,
+    json,
     unique,
     uniqueIndex,
     jsonb,
@@ -45,6 +46,29 @@ export const accounts = pgTable("accounts", {
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     refundCount: integer("refund_count").notNull().default(0),
 });
+
+/**
+ * The actions players asked for in the last day, so that one sent twice runs once. Each row is
+ * saved in the transaction that makes the change. `result` is what a repeat answers: `json`, not
+ * `jsonb`, because it is only ever given back, as it was. It is null when there is nothing to keep,
+ * as for a base, which a repeat reads again.
+ *
+ * `account_id` has no foreign key: the key is saved before anything looks at the account.
+ */
+export const actionKeys = pgTable(
+    "action_keys",
+    {
+        accountId: uuid("account_id").notNull(),
+        key: uuid("key").notNull(),
+        requestHash: text("request_hash").notNull(),
+        result: json("result").$type<unknown>(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.accountId, t.key] }),
+        index("action_keys_created_at_idx").on(t.createdAt),
+    ]
+);
 
 export const BASE_NAME_INDEX = "bases_profile_name_key";
 

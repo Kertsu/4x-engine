@@ -37,6 +37,10 @@ export * from "./port/authenticator.js";
 export * from "./port/clock.js";
 export * from "./port/unit-of-work.js";
 
+export * from "./action/action-errors.js";
+export * from "./action/action-key-repository.js";
+export * from "./action/player-action.js";
+
 export * from "./account/account.js";
 export * from "./account/account-repository.js";
 

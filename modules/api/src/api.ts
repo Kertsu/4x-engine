@@ -3,6 +3,7 @@ import { CommonErrors } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
+import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
@@ -52,9 +53,11 @@ export type ApiOptions = {
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
     const app = Fastify({ logger: options.logger ?? false });
-    const context: RouteContext = { app, services, callers: new CallerResolver(services.accounts) };
+    const callers = new CallerResolver(services.accounts);
+    const context: RouteContext = { app, services, callers };
 
     registerErrorHandler(app);
+    requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);
     registerBaseRoutes(context);

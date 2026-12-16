@@ -13,6 +13,7 @@ import {
     requireLeader,
     requireRequestTo,
     requireSameGroup,
+    RetryWork,
     setDescription,
     setMemberRank,
     setMemberTitle,
@@ -26,6 +27,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyBaseIds } from "../rally/rally-locks.js";
@@ -48,7 +50,8 @@ export class AllianceService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     /** Throws `UNKNOWN_ALLIANCE` for an alliance that doesn't exist. */
@@ -90,7 +93,7 @@ export class AllianceService {
         baseId: string,
         identity: { name: string; tag?: string }
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             await repositories.bases.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
@@ -122,7 +125,7 @@ export class AllianceService {
      * past stint.
      */
     requestToJoin(accountId: string, baseId: string, allianceId: string): Promise<JoinRequestView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = (await repositories.alliances.lockById(allianceId))
                 ? await repositories.alliances.findById(allianceId)
@@ -147,7 +150,7 @@ export class AllianceService {
 
     /** Withdraws the base's request. Throws `UNKNOWN_REQUEST` if it has none. */
     cancelRequest(accountId: string, baseId: string): Promise<MembershipView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             await repositories.bases.lockByIds([ownedId]);
             if (!(await repositories.alliances.deleteRequest(ownedId))) {
@@ -179,19 +182,17 @@ export class AllianceService {
 
     /**
      * A member with `approveRequests` admits a base that asked to join, under the alliance's lock so two approvals
-     * can't pass the size cap together. A full alliance keeps the request; one from a base that
-     * has since moved to another group is dropped.
+     * can't pass the size cap together. A refusal keeps the request.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_GROUP`,
      * `ALLIANCE_FULL` and `RANK_FULL`.
      */
-    async approveRequest(
+    approveRequest(
         accountId: string,
         baseId: string,
         requesterBaseId: string
     ): Promise<AllianceView> {
-        const wrongGroup = Symbol();
-        const outcome = await this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             const replayIds = await membershipRallyBaseIds(
@@ -203,12 +204,7 @@ export class AllianceService {
             await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
-            const groupId = await repositories.bases.currentGroupOf(requesterBaseId);
-            if (groupId !== alliance.groupId) {
-                // Dropped and committed before the error, so the request doesn't linger.
-                await repositories.alliances.deleteRequest(requesterBaseId);
-                return wrongGroup;
-            }
+            requireSameGroup(alliance, await repositories.bases.currentGroupOf(requesterBaseId));
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
@@ -216,11 +212,6 @@ export class AllianceService {
 
             return this.allianceView(repositories, joined);
         });
-        if (outcome === wrongGroup) {
-            throw AllianceErrors.WRONG_GROUP("the base has moved to another group");
-        }
-
-        return outcome;
     }
 
     /**
@@ -233,7 +224,7 @@ export class AllianceService {
         baseId: string,
         requesterBaseId: string
     ): Promise<JoinRequestsView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, requesterBaseId]);
@@ -251,13 +242,14 @@ export class AllianceService {
      *
      * Throws `NOT_IN_ALLIANCE` for a base in none.
      */
-    async leaveAlliance(accountId: string, baseId: string): Promise<MembershipView> {
-        return this.removeMembers(
-            accountId,
-            baseId,
-            (alliance) => leaveAlliance(this.pack, alliance, baseId),
-            () => ({ alliance: null, request: null })
-        );
+    leaveAlliance(accountId: string, baseId: string): Promise<MembershipView> {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            await this.removeMembers(repositories, accountId, baseId, (alliance) =>
+                leaveAlliance(this.pack, alliance, baseId)
+            );
+
+            return { alliance: null, request: null };
+        });
     }
 
     /**
@@ -266,12 +258,16 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_MEMBER`.
      */
     kickMember(accountId: string, baseId: string, memberBaseId: string): Promise<AllianceView> {
-        return this.removeMembers(
-            accountId,
-            baseId,
-            (alliance) => kickMember(this.pack, alliance, baseId, memberBaseId),
-            (repositories, remaining) => this.allianceView(repositories, remaining)
-        );
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            const remaining = await this.removeMembers(
+                repositories,
+                accountId,
+                baseId,
+                (alliance) => kickMember(this.pack, alliance, baseId, memberBaseId)
+            );
+
+            return this.allianceView(repositories, remaining);
+        });
     }
 
     /**
@@ -360,7 +356,7 @@ export class AllianceService {
         baseId: string,
         changes: AllianceIdentityChanges
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
@@ -405,78 +401,67 @@ export class AllianceService {
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
     disbandAlliance(accountId: string, baseId: string): Promise<MembershipView> {
-        return this.removeMembers(
-            accountId,
-            baseId,
-            (alliance) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            await this.removeMembers(repositories, accountId, baseId, (alliance) => {
                 requireLeader(alliance, baseId);
                 return null;
-            },
-            () => ({ alliance: null, request: null })
-        );
+            });
+
+            return { alliance: null, request: null };
+        });
     }
 
-    private async removeMembers<Remaining extends Alliance | null, Result>(
+    /**
+     * Saves the alliance that `change` leaves, or removes it for null, and sends the departed
+     * members' reinforcements home.
+     */
+    private async removeMembers<Remaining extends Alliance | null>(
+        repositories: Repositories,
         accountId: string,
         baseId: string,
-        change: (alliance: Alliance) => Remaining,
-        result: (repositories: Repositories, remaining: Remaining) => Result | Promise<Result>
-    ): Promise<Result> {
-        const retry = Symbol();
-        for (;;) {
-            const outcome = await this.unitOfWork.run(async (repositories) => {
-                const { bases, reinforcements, alliances } = repositories;
-                const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-                const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-                const remaining = change(alliance);
-                const kept = new Set(remaining?.members.map((member) => member.baseId));
-                const departed = alliance.members
-                    .map((member) => member.baseId)
-                    .filter((id) => !kept.has(id));
-                const replayIds = await membershipRallyBaseIds(
-                    repositories.rallies,
-                    alliance.id,
-                    departed,
-                    this.clock.now()
-                );
-                const planned = await reinforcements.activeInvolving(departed);
-                await bases.lockByIds([
-                    ownedId,
-                    ...departed,
-                    ...replayIds,
-                    ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
-                        ? [remaining.leaderBaseId]
-                        : []),
-                    ...planned.flatMap(({ senderBaseId, hostBaseId }) => [
-                        senderBaseId,
-                        hostBaseId,
-                    ]),
-                ]);
+        change: (alliance: Alliance) => Remaining
+    ): Promise<Remaining> {
+        const { bases, reinforcements, alliances } = repositories;
+        const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+        const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+        const remaining = change(alliance);
+        const kept = new Set(remaining?.members.map((member) => member.baseId));
+        const departed = alliance.members
+            .map((member) => member.baseId)
+            .filter((id) => !kept.has(id));
+        const replayIds = await membershipRallyBaseIds(
+            repositories.rallies,
+            alliance.id,
+            departed,
+            this.clock.now()
+        );
+        const planned = await reinforcements.activeInvolving(departed);
+        await bases.lockByIds([
+            ownedId,
+            ...departed,
+            ...replayIds,
+            ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
+                ? [remaining.leaderBaseId]
+                : []),
+            ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
+        ]);
 
-                const active = await reinforcements.activeInvolving(departed);
-                const plannedIds = new Set(planned.map(({ id }) => id));
-                if (
-                    active.length !== plannedIds.size ||
-                    active.some(({ id }) => !plannedIds.has(id))
-                ) {
-                    return retry;
-                }
-
-                const now = this.clock.now();
-                for (const row of active) {
-                    await reinforcements.recall(recallReinforcement(row, now));
-                }
-                if (remaining) {
-                    await alliances.update(remaining, now);
-                } else {
-                    await alliances.remove(alliance.id, now);
-                }
-                return result(repositories, remaining);
-            });
-            if (outcome !== retry) {
-                return outcome;
-            }
+        const active = await reinforcements.activeInvolving(departed);
+        const plannedIds = new Set(planned.map(({ id }) => id));
+        if (active.length !== plannedIds.size || active.some(({ id }) => !plannedIds.has(id))) {
+            throw new RetryWork();
         }
+
+        const now = this.clock.now();
+        for (const row of active) {
+            await reinforcements.recall(recallReinforcement(row, now));
+        }
+        if (remaining) {
+            await alliances.update(remaining, now);
+        } else {
+            await alliances.remove(alliance.id, now);
+        }
+        return remaining;
     }
 
     /** Applies `change` to the base's locked alliance and saves it. */
@@ -486,7 +471,7 @@ export class AllianceService {
         change: (alliance: Alliance, ownedId: string) => Alliance,
         lockAlso: ReadonlyArray<string> = []
     ): Promise<AllianceView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, ...lockAlso]);

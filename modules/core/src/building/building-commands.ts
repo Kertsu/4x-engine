@@ -1,5 +1,5 @@
 import { BaseErrors, QueueErrors } from "../base/base-errors.js";
-import type { Base } from "../base/base.js";
+import type { Base, BuildJob } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
@@ -15,7 +15,12 @@ import { addSeconds } from "../shared/time.js";
  * level, `PREREQUISITE_NOT_MET` for a level the base may not start yet, and
  * `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS` when it can't pay.
  */
-export function startUpgrade(pack: ContentPack, base: Base, buildingId: string, now: Date): Base {
+export function startUpgrade(
+    pack: ContentPack,
+    base: Base,
+    { id, buildingId }: Pick<BuildJob, "id" | "buildingId">,
+    now: Date
+): Base {
     const settled = settle(pack, base, now);
     const building = getBuilding(pack, buildingId);
 
@@ -42,6 +47,7 @@ export function startUpgrade(pack: ContentPack, base: Base, buildingId: string, 
         buildQueue: [
             ...settled.buildQueue,
             {
+                id,
                 buildingId,
                 targetLevel,
                 startedAt: now,

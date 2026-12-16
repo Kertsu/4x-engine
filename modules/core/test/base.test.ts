@@ -132,9 +132,16 @@ describe("base rules", () => {
 
     it("deducts cost, rejects a busy queue, and completes on read", () => {
         const clock = new FakeClock();
-        let c = startUpgrade(pack, fresh(clock), "alpha-producer", clock.now());
+        let c = startUpgrade(
+            pack,
+            fresh(clock),
+            { id: "job", buildingId: "alpha-producer" },
+            clock.now()
+        );
         expect(c.resources).toEqual({ alpha: 400, beta: 150 });
-        expect(code(() => startUpgrade(pack, c, "storehouse", clock.now()))).toBe("QUEUE_BUSY");
+        expect(
+            code(() => startUpgrade(pack, c, { id: "job", buildingId: "storehouse" }, clock.now()))
+        ).toBe("QUEUE_BUSY");
 
         clock.advance(120); // done at 60s: 60s at 0.1/s + 60s at 0.2/s = 18
         const s = settle(pack, c, clock.now());
@@ -151,18 +158,20 @@ describe("base rules", () => {
                 startUpgrade(
                     pack,
                     { ...c, resources: { alpha: 0, beta: 0 } },
-                    "storehouse",
+                    { id: "job", buildingId: "storehouse" },
                     clock.now()
                 )
             )
         ).toBe("INSUFFICIENT_RESOURCES");
-        expect(code(() => startUpgrade(pack, c, "missing", clock.now()))).toBe("UNKNOWN_BUILDING");
+        expect(
+            code(() => startUpgrade(pack, c, { id: "job", buildingId: "missing" }, clock.now()))
+        ).toBe("UNKNOWN_BUILDING");
         expect(
             code(() =>
                 startUpgrade(
                     pack,
                     { ...c, buildings: { ...c.buildings, storehouse: [1] } },
-                    "storehouse",
+                    { id: "job", buildingId: "storehouse" },
                     clock.now()
                 )
             )
@@ -171,7 +180,12 @@ describe("base rules", () => {
 
     it("raises the cap when storage is built", () => {
         const clock = new FakeClock();
-        const c = startUpgrade(pack, fresh(clock), "storehouse", clock.now());
+        const c = startUpgrade(
+            pack,
+            fresh(clock),
+            { id: "job", buildingId: "storehouse" },
+            clock.now()
+        );
         clock.advance(100_000);
         expect(settle(pack, c, clock.now()).resources.alpha).toBe(2000);
     });
@@ -188,18 +202,35 @@ describe("prerequisites", () => {
         const clock = new FakeClock();
         const rich = { ...fresh(clock), resources: { alpha: 1000, beta: 1000 } };
         const lvl2 = { ...rich, buildings: { ...rich.buildings, "alpha-producer": [2] } };
-        expect(code(() => startUpgrade(pack, lvl2, "alpha-producer", clock.now()))).toBe(
-            "PREREQUISITE_NOT_MET"
+        expect(
+            code(() =>
+                startUpgrade(pack, lvl2, { id: "job", buildingId: "alpha-producer" }, clock.now())
+            )
+        ).toBe("PREREQUISITE_NOT_MET");
+        const queued = startUpgrade(
+            pack,
+            lvl2,
+            { id: "job", buildingId: "storehouse" },
+            clock.now()
         );
-        const queued = startUpgrade(pack, lvl2, "storehouse", clock.now());
         // Still building: queued levels don't count.
         expect(
             code(() =>
-                startUpgrade(pack, { ...queued, buildQueue: [] }, "alpha-producer", clock.now())
+                startUpgrade(
+                    pack,
+                    { ...queued, buildQueue: [] },
+                    { id: "job", buildingId: "alpha-producer" },
+                    clock.now()
+                )
             )
         ).toBe("PREREQUISITE_NOT_MET");
         clock.advance(120);
-        const c = startUpgrade(pack, queued, "alpha-producer", clock.now());
+        const c = startUpgrade(
+            pack,
+            queued,
+            { id: "job", buildingId: "alpha-producer" },
+            clock.now()
+        );
         expect(c.buildQueue.at(-1)?.targetLevel).toBe(3);
     });
 
@@ -214,7 +245,12 @@ describe("processing", () => {
     // alpha-producer 1: +0.1 alpha/s. processor: -0.3 alpha/s, +0.2 beta/s. Net alpha -0.2/s.
     it("switches rates when a build completes mid-read and stops when the input runs out", () => {
         const clock = new FakeClock();
-        const c = startUpgrade(pack, fresh(clock), "processor", clock.now());
+        const c = startUpgrade(
+            pack,
+            fresh(clock),
+            { id: "job", buildingId: "processor" },
+            clock.now()
+        );
         expect(c.resources).toEqual({ alpha: 400, beta: 200 });
 
         clock.advance(60); // build done: alpha 406, beta 200
@@ -266,12 +302,24 @@ const withStorehouse = (clock: FakeClock) => {
 describe("training", () => {
     it("deducts count × cost, rejects a busy queue and completes on read", () => {
         const clock = new FakeClock();
-        const c = startTraining(pack, withStorehouse(clock), "unit-a", 3, clock.now());
+        const c = startTraining(
+            pack,
+            withStorehouse(clock),
+            { id: "job", unitId: "unit-a", count: 3 },
+            clock.now()
+        );
         expect(c.resources).toEqual({ alpha: 350, beta: 140 });
         expect(c.trainingQueue[0]?.endsAt.getTime()).toBe(clock.now().getTime() + 90_000);
-        expect(code(() => startTraining(pack, c, "unit-a", 1, clock.now()))).toBe("TRAINING_BUSY");
+        expect(
+            code(() =>
+                startTraining(pack, c, { id: "job", unitId: "unit-a", count: 1 }, clock.now())
+            )
+        ).toBe("TRAINING_BUSY");
         // The build queue is separate.
-        expect(startUpgrade(pack, c, "alpha-producer", clock.now()).buildQueue).toHaveLength(1);
+        expect(
+            startUpgrade(pack, c, { id: "job", buildingId: "alpha-producer" }, clock.now())
+                .buildQueue
+        ).toHaveLength(1);
 
         clock.advance(89);
         expect(settle(pack, c, clock.now()).units).toEqual({});
@@ -279,37 +327,59 @@ describe("training", () => {
         const s = settle(pack, c, clock.now());
         expect(s.units).toEqual({ "unit-a": 3 });
         expect(s.trainingQueue).toEqual([]);
-        expect(startTraining(pack, s, "unit-a", 1, clock.now()).trainingQueue[0]?.count).toBe(1);
+        expect(
+            startTraining(pack, s, { id: "job", unitId: "unit-a", count: 1 }, clock.now())
+                .trainingQueue[0]?.count
+        ).toBe(1);
     });
 
     it("rejects unknown units, bad counts, missing buildings, capacity, prerequisites and cost", () => {
         const clock = new FakeClock();
         const c = withStorehouse(clock);
         const now = clock.now();
-        expect(code(() => startTraining(pack, c, "missing", 1, now))).toBe("UNKNOWN_UNIT");
-        expect(code(() => startTraining(pack, c, "unit-a", 0, now))).toBe("INVALID_COUNT");
-        expect(code(() => startTraining(pack, fresh(clock), "unit-a", 1, now))).toBe(
-            "TRAINING_BUILDING_NOT_BUILT"
-        );
+        expect(
+            code(() => startTraining(pack, c, { id: "job", unitId: "missing", count: 1 }, now))
+        ).toBe("UNKNOWN_UNIT");
+        expect(
+            code(() => startTraining(pack, c, { id: "job", unitId: "unit-a", count: 0 }, now))
+        ).toBe("INVALID_COUNT");
+        expect(
+            code(() =>
+                startTraining(pack, fresh(clock), { id: "job", unitId: "unit-a", count: 1 }, now)
+            )
+        ).toBe("TRAINING_BUILDING_NOT_BUILT");
         // storehouse level 1 has trainCapacity 5.
-        expect(code(() => startTraining(pack, c, "unit-a", 6, now))).toBe(
-            "TRAINING_CAPACITY_EXCEEDED"
-        );
-        expect(startTraining(pack, c, "unit-a", 5, now).trainingQueue[0]?.count).toBe(5);
-        expect(code(() => startTraining(pack, c, "unit-b", 1, now))).toBe("PREREQUISITE_NOT_MET");
+        expect(
+            code(() => startTraining(pack, c, { id: "job", unitId: "unit-a", count: 6 }, now))
+        ).toBe("TRAINING_CAPACITY_EXCEEDED");
+        expect(
+            startTraining(pack, c, { id: "job", unitId: "unit-a", count: 5 }, now).trainingQueue[0]
+                ?.count
+        ).toBe(5);
+        expect(
+            code(() => startTraining(pack, c, { id: "job", unitId: "unit-b", count: 1 }, now))
+        ).toBe("PREREQUISITE_NOT_MET");
         const ready = { ...c, buildings: { ...c.buildings, processor: [1] } };
-        expect(startTraining(pack, ready, "unit-b", 1, now).resources.beta).toBe(100);
-        expect(code(() => startTraining(pack, ready, "unit-b", 3, now))).toBe(
-            "INSUFFICIENT_RESOURCES"
-        );
+        expect(
+            startTraining(pack, ready, { id: "job", unitId: "unit-b", count: 1 }, now).resources
+                .beta
+        ).toBe(100);
+        expect(
+            code(() => startTraining(pack, ready, { id: "job", unitId: "unit-b", count: 3 }, now))
+        ).toBe("INSUFFICIENT_RESOURCES");
     });
 
     it("applies a build and a training job finishing in the same read in time order", () => {
         for (const count of [1, 3]) {
             // count 1 finishes at 30s (before the build at 60s); count 3 at 90s (after it).
             const clock = new FakeClock();
-            let c = startTraining(pack, withStorehouse(clock), "unit-a", count, clock.now());
-            c = startUpgrade(pack, c, "alpha-producer", clock.now());
+            let c = startTraining(
+                pack,
+                withStorehouse(clock),
+                { id: "job", unitId: "unit-a", count },
+                clock.now()
+            );
+            c = startUpgrade(pack, c, { id: "job", buildingId: "alpha-producer" }, clock.now());
             const alpha = c.resources.alpha;
             clock.advance(120);
             const s = settle(pack, c, clock.now());
@@ -350,8 +420,10 @@ describe("queue limits", () => {
 
     it("default to one job per queue and come from grants", () => {
         expect(grantsFor(pack, rich())).toMatchObject({ buildQueues: 1, trainingQueues: 1 });
-        const one = startUpgrade(pack, rich(), "alpha-producer", t0);
-        expect(code(() => startUpgrade(pack, one, "storehouse", t0))).toBe("QUEUE_BUSY");
+        const one = startUpgrade(pack, rich(), { id: "job", buildingId: "alpha-producer" }, t0);
+        expect(
+            code(() => startUpgrade(pack, one, { id: "job", buildingId: "storehouse" }, t0))
+        ).toBe("QUEUE_BUSY");
 
         const two = parseContentPack({
             resources: load("resources.json"),
@@ -365,12 +437,14 @@ describe("queue limits", () => {
         };
         const both = startUpgrade(
             two,
-            startUpgrade(two, noStore, "alpha-producer", t0),
-            "storehouse",
+            startUpgrade(two, noStore, { id: "job", buildingId: "alpha-producer" }, t0),
+            { id: "job", buildingId: "storehouse" },
             t0
         );
         expect(both.buildQueue.map((j) => j.buildingId)).toEqual(["alpha-producer", "storehouse"]);
-        expect(code(() => startUpgrade(two, both, "processor", t0))).toBe("QUEUE_BUSY");
+        expect(
+            code(() => startUpgrade(two, both, { id: "job", buildingId: "processor" }, t0))
+        ).toBe("QUEUE_BUSY");
         const done = settle(two, both, new Date(t0.getTime() + 3600_000));
         expect(done.buildQueue).toEqual([]);
         expect(done.buildings).toMatchObject({ "alpha-producer": [2], storehouse: [1] });
@@ -386,8 +460,10 @@ describe("queue limits", () => {
             buildings: load("buildings.json"),
             base: { grants: { buildQueues: 2 } },
         });
-        const once = startUpgrade(two, rich(two), "alpha-producer", t0);
-        expect(code(() => startUpgrade(two, once, "alpha-producer", t0))).toBe("ALREADY_QUEUED");
+        const once = startUpgrade(two, rich(two), { id: "job", buildingId: "alpha-producer" }, t0);
+        expect(
+            code(() => startUpgrade(two, once, { id: "job", buildingId: "alpha-producer" }, t0))
+        ).toBe("ALREADY_QUEUED");
     });
 
     it("run one training queue per training building", () => {
@@ -397,10 +473,14 @@ describe("queue limits", () => {
             buildings: load("buildings.json"),
             units: [...load("units.json"), other],
         });
-        const busy = startTraining(two, rich(two), "unit-a", 1, t0);
-        expect(code(() => startTraining(two, busy, "unit-b", 1, t0))).toBe("TRAINING_BUSY");
-        const both = startTraining(two, busy, "unit-d", 1, t0);
+        const busy = startTraining(two, rich(two), { id: "job", unitId: "unit-a", count: 1 }, t0);
+        expect(
+            code(() => startTraining(two, busy, { id: "job", unitId: "unit-b", count: 1 }, t0))
+        ).toBe("TRAINING_BUSY");
+        const both = startTraining(two, busy, { id: "job", unitId: "unit-d", count: 1 }, t0);
         expect(both.trainingQueue.map((j) => j.unitId)).toEqual(["unit-a", "unit-d"]);
-        expect(code(() => startTraining(two, both, "unit-d", 1, t0))).toBe("TRAINING_BUSY");
+        expect(
+            code(() => startTraining(two, both, { id: "job", unitId: "unit-d", count: 1 }, t0))
+        ).toBe("TRAINING_BUSY");
     });
 });

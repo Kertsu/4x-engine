@@ -108,8 +108,12 @@ function targetAtArrival(): Base {
         pack,
         {
             ...target,
-            buildQueue: [{ buildingId: "mill", targetLevel: 2, startedAt: now, endsAt: at }],
-            researchQueue: [{ researchId: "screen", targetLevel: 1, startedAt: now, endsAt: at }],
+            buildQueue: [
+                { id: "job", buildingId: "mill", targetLevel: 2, startedAt: now, endsAt: at },
+            ],
+            researchQueue: [
+                { id: "job", researchId: "screen", targetLevel: 1, startedAt: now, endsAt: at },
+            ],
             units: { guard: 12, reserve: 20 },
             formations: [{ defends: true, army: { guard: 7 } }],
             marches: [march, { ...march, id: "home", returned: true }],
@@ -213,7 +217,9 @@ function senderAtArrival(): Base {
         pack,
         {
             ...dispatched,
-            researchQueue: [{ researchId: "survey", targetLevel: 1, startedAt: now, endsAt: at }],
+            researchQueue: [
+                { id: "job", researchId: "survey", targetLevel: 1, startedAt: now, endsAt: at },
+            ],
             events: [progress],
         },
         at

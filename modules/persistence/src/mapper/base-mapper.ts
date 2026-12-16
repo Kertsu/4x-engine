@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import type { Base, IncomingAttack, March, QueuedJob } from "@4x-engine/core";
 
 import type * as schema from "../schema.js";
@@ -112,15 +110,14 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
 }
 
 /**
- * Every queue's jobs as queue_jobs rows, with an id for each job that has none. A job keeps its
- * position in `saved` unless the jobs before it have reached that, so one that ends or joins the
- * queue changes no other row.
+ * Every queue's jobs as queue_jobs rows. A job keeps its position in `saved` unless the jobs before
+ * it have reached that, so one that ends or joins the queue changes no other row.
  */
 export function toJobRows(base: Base, saved: ReadonlyArray<JobRow>): Array<JobRow> {
     const savedPositions = new Map(saved.map((row) => [row.id, row.position]));
     const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> => {
         let position = -1;
-        return jobs.map(({ id = randomUUID(), buildHelp = null, ...job }) => {
+        return jobs.map(({ id, buildHelp = null, ...job }) => {
             position = Math.max(position + 1, savedPositions.get(id) ?? 0);
             return { id, baseId: base.id, kind, position, buildHelp, ...job };
         });
