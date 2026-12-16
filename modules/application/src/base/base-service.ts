@@ -6,7 +6,6 @@ import {
     CommonErrors,
     foundBase,
     foundingProfileName,
-    profileNameCandidate,
     setFormation,
     startHeal,
     startResearch,
@@ -21,7 +20,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
-import { withAvailableProfileName } from "../profile/profile-name-retry.js";
+import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
 import type { BaseCommandRunner } from "./base-commands.js";
 import { toBaseView, type BaseView } from "./base-view.js";
 import { readBase } from "./read-base.js";
@@ -45,20 +44,22 @@ export class BaseService {
     ) {}
 
     /**
-     * Founds the account's base on a free tile.
+     * Founds the account's base on a free tile, named after the account's label when a player
+     * rename would accept it, else the fallback name; a taken name gets the next suffix.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
      * A repeat gets the base that the first request founded, as it is now.
-     * Throws `CONFLICT` after ten lost blocks, `MAP_FULL` when no block is free,
-     * `BASE_LIMIT_REACHED` when the account already has a base, or `NOT_FOUND` for a missing account.
+     * Throws `CONFLICT` after ten lost blocks or when no name a rename accepts is left,
+     * `MAP_FULL` when no block is free, `BASE_LIMIT_REACHED` when the account already has a
+     * base, or `NOT_FOUND` for a missing account.
      */
     foundBase(accountId: string): Promise<BaseView> {
         const id = randomUUID();
         let lostBlocks = 0;
-        return withAvailableProfileName(async (nameAttempt) => {
+        return withAvailableProfileName(this.pack.profile, id, async (pickName) => {
             for (;;) {
                 try {
-                    return await this.foundBaseOnce(accountId, id, nameAttempt);
+                    return await this.foundBaseOnce(accountId, id, pickName);
                 } catch (error) {
                     if (!(error instanceof BaseBlockTaken)) {
                         throw error;
@@ -72,17 +73,18 @@ export class BaseService {
         });
     }
 
-    private foundBaseOnce(accountId: string, id: string, nameAttempt: number): Promise<BaseView> {
+    private foundBaseOnce(
+        accountId: string,
+        id: string,
+        pickName: PickProfileName
+    ): Promise<BaseView> {
         return this.actions.run(
             async (repositories) => {
                 const account = await repositories.accounts.findById(accountId);
                 if (!account) {
                     throw CommonErrors.NOT_FOUND("account not found");
                 }
-                const name = profileNameCandidate(
-                    foundingProfileName(this.pack, id, account.name),
-                    nameAttempt
-                );
+                const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
                 const base = foundBase(
                     this.pack,
                     { id, accountId, name },

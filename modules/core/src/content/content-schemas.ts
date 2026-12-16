@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+    FALLBACK_NAME_PREFIX,
+    findBannedFallbackName,
+    findBannedSuffixNumbers,
+    SHORTEST_FALLBACK_LENGTH,
+} from "../profile/base-profile.js";
 import { PERCENT } from "../shared/percent.js";
 import { HOURS_PER_DAY } from "../shared/time.js";
 
@@ -107,8 +113,25 @@ export const ProfileSchema = z
             message: "at least one default avatar is required",
         }),
         frames: z.array(cosmetic).default([]),
-        nameMinLength: z.number().int().positive().default(3),
-        nameMaxLength: z.number().int().positive().default(16),
+        // The limits must allow the shortest fallback name, `Base-` and one id character. The
+        // checks of the names below need that, so they only run when it holds.
+        nameMinLength: z
+            .number()
+            .int()
+            .positive()
+            .max(SHORTEST_FALLBACK_LENGTH, {
+                abort: true,
+                error: `must be at most ${SHORTEST_FALLBACK_LENGTH}, the length of "${FALLBACK_NAME_PREFIX}" and one id character`,
+            })
+            .default(3),
+        nameMaxLength: z
+            .number()
+            .int()
+            .min(SHORTEST_FALLBACK_LENGTH, {
+                abort: true,
+                error: `must be at least ${SHORTEST_FALLBACK_LENGTH}, the length of "${FALLBACK_NAME_PREFIX}" and one id character`,
+            })
+            .default(16),
         mottoMaxLength: z.number().int().positive().optional(),
         bannedNamePatterns: z.array(namePattern).default([]),
         renameCost: z
@@ -116,9 +139,19 @@ export const ProfileSchema = z
             .prefault({}),
         renameCooldownSeconds: z.number().int().nonnegative().default(0),
     })
-    .refine((profile) => profile.nameMinLength <= profile.nameMaxLength, {
-        path: ["nameMaxLength"],
-        message: "must be at least nameMinLength",
+    .refine((profile) => findBannedFallbackName(profile.bannedNamePatterns) === null, {
+        path: ["bannedNamePatterns"],
+        message: `must not match "${FALLBACK_NAME_PREFIX}0" to "${FALLBACK_NAME_PREFIX}f", the shortest fallback names`,
+    })
+    .superRefine((profile, ctx) => {
+        const banned = findBannedSuffixNumbers(profile);
+        if (banned) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["bannedNamePatterns"],
+                message: `must allow a clash name with a ${banned.kind} number (${banned.from} to ${banned.to}) for "${banned.name}"`,
+            });
+        }
     })
     .prefault({ avatars: [{ id: "default", default: true }] });
 

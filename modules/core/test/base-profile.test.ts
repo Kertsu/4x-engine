@@ -1,8 +1,12 @@
 import { expect, it } from "vitest";
 
 import {
+    defaultBaseName,
+    findProfileNameProblem,
     foundBase,
+    foundingProfileName,
     parseContentPack,
+    profileNameCandidate,
     profileUnlocks,
     questStatuses,
     resetBaseProfile,
@@ -162,10 +166,121 @@ it("resets without granting, charging, or changing cooldown", () => {
     const pack = parseContentPack(files);
     const base = founded(pack);
     const moderated = { ...base, profile: { ...base.profile, motto: "Hello", renamedAt: now } };
-    const reset = resetBaseProfile(moderated, new Date(1), { reportId: "reset", attempt: 1 });
+    const reset = resetBaseProfile(moderated, new Date(1), {
+        reportId: "reset",
+        name: "Base-abcdefgh",
+    });
 
     expect(reset.profile).toEqual({ ...moderated.profile, name: "Base-abcdefgh", motto: null });
     expect(reset.items).toEqual(base.items);
     expect(reset.resources).toEqual(base.resources);
     expect(reset.reports).toMatchObject([{ id: "reset", type: "base.profile.reset", read: false }]);
+});
+
+const id = "0123abcd-4567-89ef-0123-456789abcdef";
+const rulesOf = (profile: object) =>
+    parseContentPack({ ...files, profile: { ...files.profile, ...profile } }).profile;
+const candidateIn = (profile: object, name: string, attempt: number) =>
+    profileNameCandidate(rulesOf(profile), { name, baseId: id, attempt });
+
+it.each([
+    ["🏰 Castle", "an emoji"],
+    ["me@home", "an @"],
+    ["A label much too long", "too many code points"],
+    ["Ab", "too few code points"],
+    ["   ", "a blank label"],
+    ["a bad label", "a banned pattern"],
+])("founds with the fallback name for %j (%s)", (label) => {
+    expect(foundingProfileName(rulesOf({}), id, label)).toBe("Base-0123abcd");
+});
+
+it("founds with a trimmed label a player rename would accept", () => {
+    expect(foundingProfileName(rulesOf({}), id, "  Élan_九-3 ")).toBe("Élan_九-3");
+    expect(foundingProfileName(rulesOf({}), id, "Sixteen chars ok")).toBe("Sixteen chars ok");
+});
+
+it("fits the fallback name to a small nameMaxLength and avoids a banned id prefix", () => {
+    expect(defaultBaseName(rulesOf({ nameMinLength: 1, nameMaxLength: 6 }), id)).toBe("Base-0");
+    expect(defaultBaseName(rulesOf({ nameMaxLength: 9 }), id)).toBe("Base-0123");
+    expect(defaultBaseName(rulesOf({ bannedNamePatterns: ["3ab"] }), id)).toBe("Base-0123a");
+    const shortest = { nameMinLength: 6, bannedNamePatterns: ["0\\d"] };
+    expect(defaultBaseName(rulesOf(shortest), id)).toBe("Base-0");
+});
+
+it("suffixes a clash with a space and the attempt, cutting the name to fit", () => {
+    const rules = rulesOf({});
+    const candidate = (name: string, attempt: number) =>
+        profileNameCandidate(rules, { name, baseId: id, attempt }).name;
+
+    expect(candidate("North", 1)).toBe("North");
+    expect(candidate("North", 2)).toBe("North 2");
+    expect(candidate("Sixteen chars ok", 2)).toBe("Sixteen chars 2");
+    expect(candidate("Sixteen chars ok", 10)).toBe("Sixteen chars 10");
+    expect(candidate("Sixteen chars ok", 100)).toBe("Sixteen char 100");
+    expect(candidate("Abcdefghijklm op", 2)).toBe("Abcdefghijklm 2");
+    const syllable = "\u1100\u1161"; // one visible character, two code points
+    expect(candidate(`Abcdefghijklm${syllable}`, 2)).toBe("Abcdefghijklm 2");
+    for (const attempt of [2, 9, 10, 99, 100, 9999]) {
+        const name = candidate("Sixteen chars ok", attempt);
+        expect(name).toMatch(new RegExp(`\\S ${attempt}$`, "u"));
+        expect(findProfileNameProblem(rules, name)).toBeNull();
+    }
+});
+
+it("cuts a clashing name shorter, or uses the fallback, until a rename would accept it", () => {
+    const bad = { nameMaxLength: 7, bannedNamePatterns: ["\\bbad\\b"] };
+    expect(candidateIn(bad, "Badgers", 100)).toEqual({ name: "Ba 100", attempt: 100 });
+    const tight = { nameMinLength: 6, nameMaxLength: 6 };
+    expect(candidateIn(tight, "Abc  d", 2)).toEqual({ name: "Base 2", attempt: 2 });
+    const fallbackCut = { bannedNamePatterns: ["^w.*\\d$", "d 2$"] };
+    expect(candidateIn(fallbackCut, "Word", 2)).toEqual({ name: "Base-0123abc 2", attempt: 2 });
+});
+
+it("skips an attempt without a name a rename would accept", () => {
+    const banned69 = { bannedNamePatterns: ["69"] };
+    expect(candidateIn(banned69, "Player", 68)).toEqual({ name: "Player 68", attempt: 68 });
+    expect(candidateIn(banned69, "Player", 69)).toEqual({ name: "Player 70", attempt: 70 });
+    const tight = { ...banned69, nameMinLength: 6, nameMaxLength: 6 };
+    expect(candidateIn(tight, "Base-0", 69)).toEqual({ name: "Bas 70", attempt: 70 });
+});
+
+it("fails with CONFLICT after a thousand skipped attempts or once the suffix leaves no room", () => {
+    // Pack loading refuses these patterns; the limit still guards against ones it can't foresee.
+    const banning = (pattern: RegExp) => ({ ...rulesOf({}), bannedNamePatterns: [pattern] });
+    const upTo1000 = banning(/ ([2-9]|[1-9]\d|[1-9]\d\d|1000)$/u);
+    const upTo1001 = banning(/ ([2-9]|[1-9]\d|[1-9]\d\d|100[01])$/u);
+    expect(profileNameCandidate(upTo1000, { name: "Player", baseId: id, attempt: 2 })).toEqual({
+        name: "Player 1001",
+        attempt: 1001,
+    });
+    expect(() =>
+        profileNameCandidate(upTo1001, { name: "Player", baseId: id, attempt: 2 })
+    ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+
+    // A pack banning `\d{4}` boots; the 1000th base wanting one name gets no number left.
+    const fourDigits = rulesOf({ bannedNamePatterns: ["\\d{4}"] });
+    expect(profileNameCandidate(fourDigits, { name: "Player", baseId: id, attempt: 999 })).toEqual({
+        name: "Player 999",
+        attempt: 999,
+    });
+    expect(() =>
+        profileNameCandidate(fourDigits, { name: "Player", baseId: id, attempt: 1000 })
+    ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+
+    const small = rulesOf({ nameMinLength: 3, nameMaxLength: 6 });
+    expect(profileNameCandidate(small, { name: "Base-0", baseId: id, attempt: 9999 })).toEqual({
+        name: "B 9999",
+        attempt: 9999,
+    });
+    expect(() =>
+        profileNameCandidate(small, { name: "Base-0", baseId: id, attempt: 10_000 })
+    ).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+});
+
+it("fits the fallback name of a reset to a small nameMaxLength, suffixed on a clash", () => {
+    const rules = rulesOf({ nameMaxLength: 8 });
+    const name = defaultBaseName(rules, id);
+
+    expect(name).toBe("Base-012");
+    expect(profileNameCandidate(rules, { name, baseId: id, attempt: 2 }).name).toBe("Base-0 2");
 });

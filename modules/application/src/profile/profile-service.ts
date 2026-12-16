@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     CommonErrors,
+    defaultBaseName,
     profileIdentity,
     profileUnlocks,
     resetBaseProfile,
@@ -66,10 +67,13 @@ export class ProfileService {
         );
     }
 
-    /** Operator-only; no HTTP route. Throws `NOT_FOUND` for an unknown base. */
+    /**
+     * Operator-only; no HTTP route. Throws `NOT_FOUND` for an unknown base, or `CONFLICT` when
+     * no fallback name a rename accepts is left.
+     */
     resetProfile(baseId: string): Promise<ProfileView> {
         const reportId = randomUUID();
-        return withAvailableProfileName((attempt) =>
+        return withAvailableProfileName(this.pack.profile, baseId, (pick) =>
             this.unitOfWork.run(async (repositories) => {
                 const found = await repositories.bases.findByIdForUpdate(baseId);
                 if (!found) {
@@ -77,7 +81,8 @@ export class ProfileService {
                 }
                 const now = this.clock.now();
                 const settled = await settleBase(this.pack, repositories, found, now);
-                const base = resetBaseProfile(settled, now, { reportId, attempt });
+                const name = pick(defaultBaseName(this.pack.profile, found.id));
+                const base = resetBaseProfile(settled, now, { reportId, name });
 
                 await this.recordReplacement(repositories.bases, settled, base, now);
                 await repositories.bases.update(base);

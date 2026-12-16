@@ -136,7 +136,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
     const owner = await foundPlayer("  North  ");
     const viewer = await foundPlayer("nOrTh");
 
-    expect((await get(viewer)).json().name).toBe("nOrTh#2");
+    expect((await get(viewer)).json().name).toBe("nOrTh 2");
     expect((await app.inject({ url: `${owner.url}/profile` })).statusCode).toBe(401);
     const visitor = { ...owner, headers: viewer.headers };
     expect((await get(visitor)).json()).toEqual({
@@ -290,13 +290,16 @@ it("applies the unique name rule on group moves and frees old names immediately"
     expect((await group(right, "red")).statusCode).toBe(200);
 });
 
-it("does not publish a banned login label when founding a base", async () => {
-    const owner = await foundPlayer("forbidden label");
-    expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
-    await expect(
-        transactions.run(({ accounts }) => accounts.findById(owner.accountId))
-    ).resolves.toMatchObject({ name: "forbidden label" });
-});
+it.each(["forbidden label", "🏰 Castle", "me@home", "A label much too long", "Ab"])(
+    "founds with the fallback name for a label a rename would reject: %j",
+    async (label) => {
+        const owner = await foundPlayer(label);
+        expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
+        await expect(
+            transactions.run(({ accounts }) => accounts.findById(owner.accountId))
+        ).resolves.toMatchObject({ name: label });
+    }
+);
 
 it("persists store unlocks, consumes only one concurrent token, and scores the rename", async () => {
     const owner = await foundPlayer("Collector");
@@ -373,7 +376,7 @@ it("resets by service only, reports the reset, and keeps an active rename cooldo
 
     await services.profiles.resetProfile(owner.id);
 
-    expect((await get(owner)).json()).toMatchObject({ name: `${replacement}#2`, motto: null });
+    expect((await get(owner)).json()).toMatchObject({ name: `${replacement} 2`, motto: null });
     expect((await get(owner, "")).json().resources.supply.amount).toBe(17);
     expect((await get(owner, "/quests")).json().quests[0].steps[0].points).toBe(1);
     expect((await patch(owner, { name: "Third Name" })).json().error).toBe("RENAME_COOLDOWN");
