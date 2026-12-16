@@ -197,6 +197,8 @@ export const BaseEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("transferTax"), percent: effectPercent }),
     z.strictObject({ type: z.literal("transferSpeed"), percent: changePercent }),
     z.strictObject({ type: z.literal("scoutSpeed"), percent: changePercent }),
+    /** Scales the summed `hospital.capacity` of the base's buildings. */
+    z.strictObject({ type: z.literal("hospitalCapacity"), percent: changePercent }),
 ]);
 
 const effects = z.array(BaseEffectSchema).default([]);
@@ -261,7 +263,8 @@ export const BuildingLevelSchema = z.object({
     /**
      * While this is the building's current level, `woundedPercent` % of the base's combat losses
      * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
-     * up; the percent is capped at 100. No hospital means every loss is permanent.
+     * up; the percent is capped at 100. `hospitalCapacity` effects scale the summed capacity. No
+     * hospital means every loss is permanent.
      */
     hospital: z
         .object({

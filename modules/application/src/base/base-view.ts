@@ -152,7 +152,7 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         })),
         units: base.units,
         wounded: base.wounded,
-        hospitalCapacity: hospitalFor(pack, base.buildings).capacity,
+        hospitalCapacity: hospitalFor(pack, base).capacity,
         healQueue: base.healQueue.map((job) => ({
             id: job.id,
             unitId: job.unitId,
