@@ -33,6 +33,9 @@ export type RankingPage = {
     own: RankedStanding | null;
 };
 
+/** One base's progress in one window. */
+export type ProgressKey = { baseId: string; windowId: string };
+
 /** The event schedule. A base's progress is loaded and saved with the base. */
 export type EventRepository = {
     insertWindow(window: EventWindow): Promise<void>;
@@ -81,4 +84,26 @@ export type EventRepository = {
      * carries its claimEndsAt.
      */
     finalize(window: Required<EventWindow>, at: Date): Promise<boolean>;
+    /** Windows with saved progress and no result. */
+    unfinalizedWindowIds(): Promise<Array<string>>;
+    /**
+     * Up to `limit` progresses nothing needs any more: their window is finalised, its claim period
+     * ended before `before`, and the base was saved past that end with its tiers delivered. None
+     * of that can change back.
+     */
+    finishedProgress(before: Date, limit: number): Promise<Array<ProgressKey>>;
+    /** Deletes progresses with their points and claims. Returns how many. */
+    deleteProgress(keys: Array<ProgressKey>): Promise<number>;
+    /** Results of windows that ended by `endedBy` whose leaderboards can still be read. */
+    resultsWithRankings(endedBy: Date): Promise<Array<EventResult>>;
+    /** Closes the leaderboards of these windows for good, so their rankings can go. */
+    closeRankings(windowIds: Array<string>): Promise<void>;
+    /** Windows whose leaderboards are closed and whose rankings aren't all gone. */
+    closedRankingIds(): Promise<Array<string>>;
+    /**
+     * Deletes up to `limit` ranks of a window whose leaderboards are closed, and returns how many.
+     * Alliance totals stay: they pay members who return later. So do the group totals of a window
+     * that a match counts, as a match and its season are worked out from them when they are read.
+     */
+    deleteRanks(windowId: string, limit: number): Promise<number>;
 };

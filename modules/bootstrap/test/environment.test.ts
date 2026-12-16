@@ -22,6 +22,7 @@ it("uses the defaults for what is unset or empty", () => {
         databaseLimits: DEFAULT_DATABASE_LIMITS,
         pruneIntervalMs: undefined,
         pruneMarginMs: undefined,
+        eventHistoryMs: undefined,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -37,6 +38,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS", "6");
     vi.stubEnv("PRUNE_INTERVAL_MINUTES", "7");
     vi.stubEnv("PRUNE_MARGIN_HOURS", "0");
+    vi.stubEnv("EVENT_HISTORY_DAYS", "1.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -50,6 +52,7 @@ it("reads each limit in seconds", () => {
         },
         pruneIntervalMs: 420_000,
         pruneMarginMs: 0,
+        eventHistoryMs: 129_600_000,
     });
 });
 
@@ -68,6 +71,10 @@ it.each([
     // Past what a timer can hold, Node would prune every millisecond.
     ["PRUNE_INTERVAL_MINUTES", "40000"],
     ["PRUNE_MARGIN_HOURS", "a day"],
+    // No history at all would close a leaderboard the moment it can be final.
+    ["EVENT_HISTORY_DAYS", "0"],
+    ["EVENT_HISTORY_DAYS", "40000"],
+    ["EVENT_HISTORY_DAYS", "a month"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

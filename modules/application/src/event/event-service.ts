@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 
 import {
+    addMilliseconds,
     addSeconds,
     allianceAt,
     claimEndsAt,
     chooseSlotTemplate,
     createSchedule,
     findScheduledWindow,
+    historyEndsAt,
     scheduledWindows,
     scheduleIdOf,
     stopSchedule,
@@ -20,10 +22,12 @@ import {
     lastRewardedRank,
     rankRewardOf,
     rewardRanking,
+    type EventResult,
     type GroupBoard,
     type RankedStanding,
     type RankingCursor,
     maxClaimSeconds,
+    MS_PER_DAY,
     requireUpcoming,
     scheduleWindow,
     templateOf,
@@ -57,12 +61,15 @@ import {
 const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
 
 /**
- * How long after a window ends maintenance still finalises it. A leaderboard read finalises a
- * window at any age.
+ * How long after a window ends maintenance still finalises it when nobody scored in it. One with
+ * points is finalised at any age.
  */
 export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
 
 const LEADERBOARD_PAGE_SIZE = 50;
+
+/** How long leaderboards can be read after their window could be finalised, unless configured. */
+export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
 
 /** Which page of a leaderboard to read: the one after `after`, or the first. */
 export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor };
@@ -102,7 +109,8 @@ export class EventService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly actions: PlayerActions
+        private readonly actions: PlayerActions,
+        private readonly historyMs: number
     ) {}
 
     /**
@@ -180,22 +188,23 @@ export class EventService {
      * finalised. One that scores meanwhile can move to a page the client already has. Ranks are
      * those at each read.
      *
-     * Throws `UNKNOWN_EVENT` for an unknown window.
+     * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
+     * (historyEndsAt), which it never finalises.
      */
     async leaderboard(
         accountId: string,
         eventId: string,
         { scope, after }: LeaderboardRequest
     ): Promise<LeaderboardView> {
-        const window = await this.unitOfWork.run((repositories) =>
-            this.getWindow(repositories, eventId)
+        const { window, result } = await this.unitOfWork.run((repositories) =>
+            this.getReadableWindow(repositories, eventId)
         );
-        if (isFinalizable(this.pack, window, this.clock.now())) {
+        if (!result && isFinalizable(this.pack, window, this.clock.now())) {
             await this.finalizeWindow(window);
         }
 
         return this.unitOfWork.run(async (repositories) => {
-            const saved = await repositories.events.findResult(eventId);
+            const { result: saved } = await this.getReadableWindow(repositories, eventId);
             const { entries, own } = await repositories.events.ranking({
                 windowId: eventId,
                 scope,
@@ -219,7 +228,10 @@ export class EventService {
         });
     }
 
-    /** The window's whole group ranking, for a match, after finalising the window if it is due. */
+    /**
+     * The window's whole group ranking, for a match, after finalising the window if it is due.
+     * Unlike a leaderboard it has no end: the groups' points of a match's windows are kept.
+     */
     async groupBoard(window: EventWindow): Promise<GroupBoard> {
         if (isFinalizable(this.pack, window, this.clock.now())) {
             await this.finalizeWindow(window);
@@ -238,26 +250,26 @@ export class EventService {
     }
 
     /**
-     * Maintenance: finalises every window with rank rewards that could be finalised (within
-     * FINALIZE_LOOKBACK_SECONDS of its end) and has not been. Returns how many it finalised. Safe
-     * to run at any time and from several servers; nothing depends on it running. Throws the
-     * reason of `signal` before the next transaction once that is aborted.
+     * Maintenance: finalises every window that could be finalised and has not been, if it has
+     * rank rewards and ended within FINALIZE_LOOKBACK_SECONDS, or if bases have points in it and
+     * its claim period ended `marginMs` ago, so cleanup can delete those. Returns how many it
+     * finalised. Safe to run at any time and from several servers. Throws the reason of `signal`
+     * before the next transaction once that is aborted.
      */
-    async finalizeDueWindows(signal?: AbortSignal): Promise<number> {
+    async finalizeDueWindows(marginMs: number, signal?: AbortSignal): Promise<number> {
         signal?.throwIfAborted();
         const now = this.clock.now();
-        const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
         const due = await this.unitOfWork.runLong(async (repositories) => {
-            const windows = (await this.windowsBetween(repositories, since, now)).filter(
-                (window) =>
-                    isFinalizable(this.pack, window, now) &&
-                    hasRankRewards(templateOf(this.pack, window)!)
-            );
-            const finalized = new Set(
-                await repositories.events.finalizedWindowIds(windows.map((window) => window.id))
-            );
+            const windows = [
+                ...(await this.recentRewardedWindows(repositories, now)),
+                ...(await this.unfinalizedWindows(repositories, addMilliseconds(now, -marginMs))),
+            ].filter((window) => isFinalizable(this.pack, window, now));
+            const byId = new Map(windows.map((window) => [window.id, window]));
+            for (const id of await repositories.events.finalizedWindowIds([...byId.keys()])) {
+                byId.delete(id);
+            }
 
-            return windows.filter((window) => !finalized.has(window.id));
+            return [...byId.values()];
         });
 
         let finalizedCount = 0;
@@ -266,6 +278,32 @@ export class EventService {
         }
 
         return finalizedCount;
+    }
+
+    /** Windows with rank rewards that ended within FINALIZE_LOOKBACK_SECONDS. */
+    private async recentRewardedWindows(
+        repositories: Repositories,
+        now: Date
+    ): Promise<Array<EventWindow>> {
+        const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
+
+        return (await this.windowsBetween(repositories, since, now)).filter((window) => {
+            const template = templateOf(this.pack, window);
+            return template !== undefined && hasRankRewards(template);
+        });
+    }
+
+    /** Windows with points and no result whose claim period ended before `before`. */
+    private async unfinalizedWindows(
+        repositories: Repositories,
+        before: Date
+    ): Promise<Array<EventWindow>> {
+        const ids = await repositories.events.unfinalizedWindowIds();
+
+        return [...(await this.windowsIn(repositories, ids)).values()].filter((window) => {
+            const template = templateOf(this.pack, window);
+            return template !== undefined && claimEndsAt(template, window) < before;
+        });
     }
 
     /**
@@ -379,14 +417,17 @@ export class EventService {
         }
     }
 
-    /** The windows by id, in that order. Throws `UNKNOWN_EVENT` for an unknown window. */
-    async getWindows(ids: Array<string>): Promise<Array<EventWindow>> {
-        const windows = await this.findWindows(ids);
-        if (windows.includes(null)) {
-            throw EventErrors.UNKNOWN_EVENT();
+    /**
+     * The windows by id, in that order, for a match to count from now on. Throws `UNKNOWN_EVENT`
+     * for an unknown window, and for one past the event history, whose points may be gone.
+     */
+    async getWindows(repositories: Repositories, ids: Array<string>): Promise<Array<EventWindow>> {
+        const windows: Array<EventWindow> = [];
+        for (const id of ids) {
+            windows.push((await this.getReadableWindow(repositories, id)).window);
         }
 
-        return windows.filter((window) => window !== null);
+        return windows;
     }
 
     /**
@@ -534,6 +575,27 @@ export class EventService {
         }
 
         return window;
+    }
+
+    /**
+     * The window and its result, null before it is finalised. Throws `UNKNOWN_EVENT` for an
+     * unknown window, and for one past the event history: from then on its rows may be gone. A
+     * longer history doesn't bring back one whose leaderboards were already closed.
+     */
+    private async getReadableWindow(
+        repositories: Repositories,
+        id: string
+    ): Promise<{ window: EventWindow; result: EventResult | null }> {
+        const result = await repositories.events.findResult(id);
+        const window = result?.window ?? (await this.getWindow(repositories, id));
+        const isClosed =
+            result?.hasRankings === false ||
+            this.clock.now() >= historyEndsAt(this.pack, window, this.historyMs);
+        if (isClosed) {
+            throw EventErrors.UNKNOWN_EVENT();
+        }
+
+        return { window, result };
     }
 
     /**

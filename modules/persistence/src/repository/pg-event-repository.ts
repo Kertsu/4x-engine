@@ -6,22 +6,26 @@ import type {
     EventSchedule,
     EventScope,
     EventWindow,
+    ProgressKey,
     RankingPage,
     RankingQuery,
     SlotChoice,
 } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, ne, sql, sum, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, lte, ne, sql, sum, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
 
 const {
+    bases,
     eventAlliancePoints,
+    eventClaims,
     eventGroupPoints,
     eventProgress,
     eventRankings,
     eventResults,
     eventWindows,
+    matches,
 } = schema;
 
 /** A window in the result of a hand-written query, which returns times as text. */
@@ -83,6 +87,16 @@ const ranked = (standings: SQL) => sql`
     )::integer as rank, id, points, reached_at
     from (${standings}) as standings`;
 
+/** A rank of a window that closed leaderboards leave for deletion; see deleteRanks. */
+const unneededRank = (windowId: string) => sql`
+    ${eventRankings.windowId} = ${windowId} and (
+        ${eventRankings.scope} = 'personal'
+        or ${eventRankings.scope} = 'group' and not exists (
+            select 1 from ${matches}
+            where ${matches.windowIds} @> to_jsonb(${eventRankings.windowId})
+        )
+    )`;
+
 const toWindow = ({ claimEndsAt, ...row }: WindowRow): EventWindow => ({
     id: row.id,
     templateId: row.templateId,
@@ -102,6 +116,7 @@ const toResult = (row: typeof eventResults.$inferSelect): EventResult => ({
         claimEndsAt: row.claimEndsAt,
     },
     finalizedAt: row.finalizedAt,
+    hasRankings: row.rankings === "kept",
 });
 
 /** Event windows and schedules; base progress is stored by PgBaseRepository. */
@@ -423,5 +438,100 @@ export class PgEventRepository implements EventRepository {
         `);
 
         return true;
+    }
+
+    async unfinalizedWindowIds(): Promise<Array<string>> {
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            select distinct ${eventProgress.windowId} as "id" from ${eventProgress}
+            where not exists (
+                select 1 from ${eventResults}
+                where ${eventResults.windowId} = ${eventProgress.windowId}
+            )
+        `);
+
+        return rows.map((row) => row.id);
+    }
+
+    finishedProgress(before: Date, limit: number): Promise<Array<ProgressKey>> {
+        return this.db
+            .select({ baseId: eventProgress.baseId, windowId: eventProgress.windowId })
+            .from(eventProgress)
+            .innerJoin(eventResults, eq(eventResults.windowId, eventProgress.windowId))
+            .innerJoin(bases, eq(bases.id, eventProgress.baseId))
+            .where(
+                and(
+                    // As in the partial index.
+                    sql`${eventProgress.delivered}`,
+                    lt(eventResults.claimEndsAt, before),
+                    gte(bases.resourcesAt, eventResults.claimEndsAt)
+                )
+            )
+            .limit(limit);
+    }
+
+    async deleteProgress(keys: Array<ProgressKey>): Promise<number> {
+        const baseIds = sql.param(keys.map((key) => key.baseId));
+        const windowIds = sql.param(keys.map((key) => key.windowId));
+        let removedCount = 0;
+        for (const table of [eventAlliancePoints, eventGroupPoints, eventClaims, eventProgress]) {
+            const { rowCount } = await this.db.execute(sql`
+                delete from ${table}
+                using unnest(${baseIds}::uuid[], ${windowIds}::text[]) as gone(base_id, window_id)
+                where ${table.baseId} = gone.base_id and ${table.windowId} = gone.window_id
+            `);
+            removedCount = rowCount ?? 0;
+        }
+
+        return removedCount;
+    }
+
+    async resultsWithRankings(endedBy: Date): Promise<Array<EventResult>> {
+        const rows = await this.db
+            .select()
+            .from(eventResults)
+            .where(and(eq(eventResults.rankings, "kept"), lte(eventResults.endsAt, endedBy)));
+
+        return rows.map(toResult);
+    }
+
+    async closeRankings(windowIds: Array<string>): Promise<void> {
+        await this.db
+            .update(eventResults)
+            .set({ rankings: "deleting" })
+            .where(
+                and(inArray(eventResults.windowId, windowIds), eq(eventResults.rankings, "kept"))
+            );
+    }
+
+    async closedRankingIds(): Promise<Array<string>> {
+        const rows = await this.db
+            .select({ windowId: eventResults.windowId })
+            .from(eventResults)
+            .where(eq(eventResults.rankings, "deleting"))
+            .orderBy(asc(eventResults.endsAt));
+
+        return rows.map((row) => row.windowId);
+    }
+
+    async deleteRanks(windowId: string, limit: number): Promise<number> {
+        // Skips the ranks another server is deleting, so the two don't wait for each other.
+        const { rowCount } = await this.db.execute(sql`
+            delete from ${eventRankings} where ctid = any(array(
+                select ctid from ${eventRankings} where ${unneededRank(windowId)}
+                limit ${limit} for update skip locked
+            ))
+        `);
+        const removedCount = rowCount ?? 0;
+
+        if (removedCount < limit) {
+            await this.db.execute(sql`
+                update ${eventResults} set rankings = 'deleted'
+                where ${eventResults.windowId} = ${windowId} and not exists (
+                    select 1 from ${eventRankings} where ${unneededRank(windowId)}
+                )
+            `);
+        }
+
+        return removedCount;
     }
 }

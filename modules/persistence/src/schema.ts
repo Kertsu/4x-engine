@@ -724,6 +724,9 @@ export const eventProgress = pgTable(
             .where(sql`${t.delivered} = false`),
         // Finds a window's rows, and the latest end among them.
         index("event_progress_window_idx").on(t.windowId, t.windowEndsAt),
+        index("event_progress_delivered_idx")
+            .on(t.windowId)
+            .where(sql`${t.delivered}`),
     ]
 );
 
@@ -854,23 +857,41 @@ export const seasons = pgTable("seasons", {
 
 /**
  * A finalised window: the primary key lets exactly one finalisation save it, and that one freezes
- * the rankings and pays the rank rewards in the same transaction.
+ * the rankings and pays the rank rewards in the same transaction. The row is never deleted, so a
+ * window is never finalised again after cleanup took its progress.
  *
  * It keeps the window as it was then, also one from `event_windows`, and when claiming ends.
  */
-export const eventResults = pgTable("event_results", {
-    windowId: text("window_id").primaryKey(),
-    templateId: text("template_id").notNull(),
-    startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
-    endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-    claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
-    finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
-});
+export const eventResults = pgTable(
+    "event_results",
+    {
+        windowId: text("window_id").primaryKey(),
+        templateId: text("template_id").notNull(),
+        startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
+        endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * `kept`: the leaderboards can be read. `deleting`: they can't, and cleanup takes their
+         * ranks in batches. `deleted`: it is done.
+         */
+        rankings: text("rankings")
+            .$type<"kept" | "deleting" | "deleted">()
+            .notNull()
+            .default("kept"),
+    },
+    (t) => [
+        index("event_results_rankings_idx")
+            .on(t.rankings, t.endsAt)
+            .where(sql`${t.rankings} <> 'deleted'`),
+    ]
+);
 
 /**
- * A finalised window's frozen rankings: one row per base, alliance or group with points.
- * `claimEndsAt` (the window's) lets a settle find by index the alliance totals it can still pay.
+ * A finalised window's frozen rankings: one row per base, alliance or group with points. Alliance
+ * rows are never deleted, as they pay members who return later; `claimEndsAt` (the window's) lets
+ * a settle find by index those it can still pay.
  */
 export const eventRankings = pgTable(
     "event_rankings",

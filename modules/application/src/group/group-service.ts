@@ -105,12 +105,14 @@ export class GroupService {
     }
 
     /**
-     * Creates a match. Throws `UNKNOWN_EVENT` for an unknown window, and what createMatch throws.
+     * Creates a match. Throws `UNKNOWN_EVENT` for an unknown window or one past the event
+     * history, and what createMatch throws.
      */
-    async createMatch(request: MatchRequest): Promise<MatchView> {
-        const windows = await this.events.getWindows(request.windowIds);
-
+    createMatch(request: MatchRequest): Promise<MatchView> {
+        // The windows are checked with the insert: cleanup keeps the groups' points of a window
+        // only if it sees the match.
         return this.unitOfWork.run(async (repositories) => {
+            const windows = await this.events.getWindows(repositories, request.windowIds);
             const match = createMatch(this.pack, randomUUID(), request, windows, this.clock.now());
             await repositories.matches.insert(match);
 

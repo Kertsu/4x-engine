@@ -71,6 +71,7 @@ export async function createApp(
         clock,
         unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),
+        eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;

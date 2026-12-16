@@ -6,6 +6,7 @@ import {
     claimEventTier,
     emptyProgress,
     finalizesAt,
+    historyEndsAt,
     isFinalizable,
     lastRewardedRank,
     rankRewardOf,
@@ -582,6 +583,12 @@ describe("rankings", () => {
         expect(isFinalizable(pack, w, at(3659))).toBe(false);
         expect(isFinalizable(pack, w, at(3660))).toBe(true);
         expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
+    });
+
+    it("ends the history that long after the window can be finalised", () => {
+        expect(historyEndsAt(pack, w, 10_000)).toEqual(at(3670));
+        // Without its template, the window can't be finalised.
+        expect(historyEndsAt(pack, { ...w, templateId: "gone" }, 10_000)).toEqual(at(3610));
     });
 
     it("finds the reward for a rank among the ranges", () => {

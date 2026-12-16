@@ -2,7 +2,7 @@ import type { Base } from "../base/base.js";
 import { creditRewards } from "../base/reward.js";
 import type { ContentPack, EventTemplate, RankReward } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
-import { addSeconds } from "../shared/time.js";
+import { addMilliseconds, addSeconds } from "../shared/time.js";
 import { templateOf, type EventWindow, type TierScope } from "./event.js";
 
 /** A base's (alliance's or group's) points in one window. */
@@ -25,16 +25,31 @@ export type RankedStanding = Standing & { rank: number };
  */
 export type RankingCursor = Standing & { reachedAt: Date | null };
 
-/** A finalised window, saved once and for good. */
+/**
+ * A finalised window, saved once and for good, so a window is never finalised a second time from
+ * the rows cleanup has left.
+ */
 export type EventResult = {
     /** As it was when it was finalised, with its claimEndsAt. */
     window: EventWindow;
     finalizedAt: Date;
+    /** Whether its leaderboards can still be read. Set to false for good before any of it goes. */
+    hasRankings: boolean;
 };
 
 /** When the window can be finalised: `settleSeconds` after it ends. */
 export function finalizesAt(template: EventTemplate, window: EventWindow): Date {
     return addSeconds(window.endsAt, template.settleSeconds);
+}
+
+/**
+ * When the window's leaderboards stop being readable: `historyMs` after it can be finalised. A
+ * window whose template is gone from the pack has no settle time, so then it counts from its end.
+ */
+export function historyEndsAt(pack: ContentPack, window: EventWindow, historyMs: number): Date {
+    const template = templateOf(pack, window);
+
+    return addMilliseconds(template ? finalizesAt(template, window) : window.endsAt, historyMs);
 }
 
 /** Whether the window's template is in the pack and its finalisation time has come. */

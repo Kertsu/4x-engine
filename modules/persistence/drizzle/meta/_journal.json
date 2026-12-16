@@ -421,6 +421,13 @@
       "when": 1797431751805,
       "tag": "20261216143551_event_history",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797431819540,
+      "tag": "20261216143659_event_cleanup",
+      "breakpoints": true
     }
   ]
 }

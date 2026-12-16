@@ -17,9 +17,9 @@ export class MaintenanceService {
      */
     async run(marginMs: number, signal?: AbortSignal) {
         const refundedReceipts = await this.refunds.reconcile(signal);
-        const finalizedWindows = await this.events.finalizeDueWindows(signal);
+        const finalizedWindows = await this.events.finalizeDueWindows(marginMs, signal);
         return {
-            ...(await this.prune.pruneArrivals(marginMs, signal)),
+            ...(await this.prune.prune(marginMs, signal)),
             finalizedWindows,
             refundedReceipts,
         };

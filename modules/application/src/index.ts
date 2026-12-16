@@ -6,7 +6,7 @@ import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
-import { EventService } from "./event/event-service.js";
+import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
 import { GroupService } from "./group/group-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
@@ -105,12 +105,13 @@ export function createServices({
     clock,
     unitOfWork: anyWork,
     authenticator,
+    eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
     const actions = new PlayerActions(pack, clock, anyWork);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
-    const events = new EventService(pack, clock, unitOfWork, actions);
+    const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
 
     return {
         actions,
@@ -139,7 +140,7 @@ export function createServices({
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
             events,
-            new PruneService(pack, clock, unitOfWork)
+            new PruneService(pack, clock, unitOfWork, eventHistoryMs)
         ),
     };
 }

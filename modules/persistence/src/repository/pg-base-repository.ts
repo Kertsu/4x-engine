@@ -662,7 +662,8 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Saves progress where the base scored or claimed, even if a refund removed all points.
+     * Saves progress where the base scored or claimed, even if a refund removed all points. Such
+     * a row is still marked delivered, so it is not loaded forever and cleanup can take it.
      */
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
         for (const progress of base.events) {
@@ -675,7 +676,7 @@ export class PgBaseRepository implements BaseRepository {
                 alliancePoints.length === 0 &&
                 groupPoints.length === 0
             ) {
-                if (replaceEventClaimsIn.has(progress.window.id)) {
+                if (progress.delivered || replaceEventClaimsIn.has(progress.window.id)) {
                     await this.db
                         .update(schema.eventProgress)
                         .set({

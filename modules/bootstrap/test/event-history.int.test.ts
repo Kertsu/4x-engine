@@ -1,25 +1,33 @@
 import { randomUUID } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import {
     createServices,
+    PruneService,
+    type EventClaimView,
     type LeaderboardView,
     type ServiceDependencies,
 } from "@4x-engine/application";
 import {
+    addMilliseconds,
     addSeconds,
+    MS_PER_DAY,
     MS_PER_HOUR,
     scheduleIdOf,
     type ContentPack,
     type EventTemplate,
     type EventWindow,
+    type TierScope,
     type Work,
 } from "@4x-engine/core";
 import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { fixturePack, unbootedPack } from "./content-packs.js";
+import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { copyFixturePack, fixturePack, unbootedPack } from "./content-packs.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -29,6 +37,7 @@ const pack = loadContentPack(fixturePack);
 const start = new Date("2026-01-01T00:00:00Z");
 const at = (seconds: number) => addSeconds(start, seconds);
 const DAY = 86_400;
+const HISTORY_MS = 30 * MS_PER_DAY;
 const MARGIN_MS = 24 * MS_PER_HOUR;
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
@@ -57,6 +66,7 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
         clock: { now: () => now },
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
         authenticator: new DevAuthenticator("test"),
+        eventHistoryMs: HISTORY_MS,
         ...changes,
     });
 }
@@ -166,6 +176,27 @@ async function score(
     }
 }
 
+/** A request of the player that settles and saves its base, and nothing else. */
+const visit = (server: Server, player: Player) => server.groups.assignGroup(player.id, null);
+
+/** Claims the first tier as the player's route does, with `key` to tell a repeat by. */
+async function claim(
+    server: Server,
+    { accountId, id }: Player,
+    window: EventWindow,
+    scope: TierScope = "personal",
+    key: string = randomUUID()
+) {
+    let isRepeat = false;
+    const claimed = await server.actions.within(
+        { accountId, key, requestHash: "claim" },
+        () => (isRepeat = true),
+        () => server.events.claimTier(accountId, id, window.id, 0, scope)
+    );
+
+    return { claimed, isRepeat };
+}
+
 const query = async <Row extends Record<string, unknown>>(text: string) =>
     (await database.execute<Row>(text)).rows;
 
@@ -175,6 +206,21 @@ const rewardsOf = ({ id }: Player) =>
         select id, payload from reports where base_id = '${id}' and id like 'event%'
         order by sequence
     `);
+
+/** How many rows of a window each table has that holds what bases did in it. */
+async function progressRows(windowId: string) {
+    const count = (table: string) =>
+        `(select count(*)::int from ${table} where window_id = '${windowId}')`;
+    const [counts] = await query(`
+        select ${count("event_progress")} as "progress", ${count("event_claims")} as "claims",
+            ${count("event_alliance_points")} as "alliancePoints",
+            ${count("event_group_points")} as "groupPoints"
+    `);
+
+    return counts;
+}
+
+const NO_PROGRESS = { progress: 0, claims: 0, alliancePoints: 0, groupPoints: 0 };
 
 /** How many ranks of a window are saved, by scope. */
 async function savedRanks(windowId: string): Promise<Record<string, number>> {
@@ -294,6 +340,290 @@ describe("a settle", () => {
     });
 });
 
+describe("a player who was away", () => {
+    it("still gets personal and alliance tiers after the history ended, once", async () => {
+        const server = startServer();
+        const [away, mate, idle] = await insertPlayers(3);
+        const allianceId = await insertAlliance([away, mate, idle]);
+        const window = await insertWindow();
+        await score(away, window, { points: 30, alliance: { id: allianceId, points: 40 } });
+        await score(mate, window, { points: 12, alliance: { id: allianceId, points: 25 } });
+
+        now = at(2 * DAY);
+        await visit(server, mate);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            finalizedWindows: 1,
+            eventProgress: 1,
+        });
+        now = at(200 * DAY);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            finalizedWindows: 0,
+            eventProgress: 0,
+            eventRankings: 2,
+        });
+
+        // Only what the two who haven't come back are owed is left.
+        expect(await progressRows(window.id)).toMatchObject({ progress: 1, alliancePoints: 1 });
+        expect(await savedRanks(window.id)).toEqual({ alliance: 1 });
+
+        await visit(server, away);
+        await visit(server, idle);
+        const alliance = { allianceId, alliancePoints: 65, allianceTiers: [0, 1] };
+        expect(await rewardsOf(away)).toMatchObject([
+            { id: `event:${window.id}`, payload: { points: 30, tiers: [0, 1], ...alliance } },
+        ]);
+        expect(await rewardsOf(idle)).toMatchObject([
+            { id: `event:${window.id}`, payload: { points: 0, tiers: [], ...alliance } },
+        ]);
+
+        // With everyone paid, the rest goes, and nobody is paid again.
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ eventProgress: 2 });
+        expect(await progressRows(window.id)).toEqual(NO_PROGRESS);
+        for (const player of [away, mate, idle]) {
+            await visit(server, player);
+            expect(await rewardsOf(player)).toHaveLength(1);
+        }
+    });
+
+    it("is paid by its alliance when claiming ended, not the one it has since", async () => {
+        const server = startServer();
+        const [scorer, leaver, joiner] = await insertPlayers(3);
+        const allianceId = await insertAlliance([scorer, leaver]);
+        const window = await insertWindow();
+        await score(scorer, window, { alliance: { id: allianceId, points: 60 } });
+        // The event ends after an hour, and claiming ten minutes later.
+        await query(`
+            update alliance_memberships set left_at = '${at(3700).toISOString()}'
+            where base_id = '${leaver.id}'
+        `);
+        await database
+            .insert(schema.allianceMemberships)
+            .values({ baseId: joiner.id, allianceId, joinedAt: at(3700), leftAt: at(9000) });
+
+        for (const days of [2, 100]) {
+            now = at(days * DAY);
+            await server.maintenance.run(MARGIN_MS);
+        }
+        await visit(server, leaver);
+        await visit(server, joiner);
+
+        expect(await rewardsOf(leaver)).toEqual([]);
+        expect(await rewardsOf(joiner)).toMatchObject([{ payload: { allianceTiers: [0, 1] } }]);
+    });
+
+    it("has its rank rewards, also when no pass ran for longer than the history", async () => {
+        const server = startServer();
+        const [first, second] = await insertPlayers(2);
+        const window = await insertWindow("gather-race");
+        await score(first, window, { points: 20 });
+        await score(second, window, { points: 10 });
+
+        now = at(100 * DAY);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ finalizedWindows: 1 });
+
+        expect(await rewardsOf(first)).toMatchObject([
+            { id: `event-rank:${window.id}`, payload: { rank: 1 } },
+        ]);
+        expect(await rewardsOf(second)).toMatchObject([{ payload: { rank: 2 } }]);
+    });
+});
+
+describe("a claim sent again", () => {
+    it("gets the same answer and is paid once, also after cleanup", async () => {
+        const [one, other] = [startServer(), startServer()];
+        const [player] = await insertPlayers(1);
+        const allianceId = await insertAlliance([player]);
+        const window = await insertWindow();
+        await score(player, window, { points: 30, alliance: { id: allianceId, points: 70 } });
+        const resources = async () =>
+            (await one.bases.getBase(player.accountId, player.id)).resources;
+        const repeats: Array<{ key: string; scope: TierScope; claimed: EventClaimView }> = [];
+        now = at(3660);
+
+        for (const scope of ["personal", "alliance"] as const) {
+            const key = randomUUID();
+            const before = await resources();
+            const answers = await Promise.all([
+                claim(one, player, window, scope, key),
+                claim(other, player, window, scope, key),
+            ]);
+            expect(answers.filter(({ isRepeat }) => isRepeat)).toHaveLength(1);
+            expect(answers[1].claimed).toEqual(answers[0].claimed);
+            const [[resourceId, credited]] = Object.entries(answers[0].claimed.resources);
+            expect(credited).toBeGreaterThan(0);
+            const paid = await resources();
+            expect(paid[resourceId].amount).toBe((before[resourceId]?.amount ?? 0) + credited);
+
+            repeats.push({ key, scope, claimed: answers[0].claimed });
+        }
+
+        // The event is over, and its rows are gone before the keys are.
+        now = at(4201);
+        await visit(one, player);
+        expect(await one.maintenance.run(0)).toMatchObject({ eventProgress: 1, actionKeys: 0 });
+        const left = await resources();
+        for (const { key, scope, claimed } of repeats) {
+            expect(await claim(one, player, window, scope, key)).toEqual({
+                claimed,
+                isRepeat: true,
+            });
+        }
+        expect(await resources()).toEqual(left);
+
+        // Without its key it is a new claim, and those have ended.
+        now = at(2 * DAY);
+        expect(await one.maintenance.run(0)).toMatchObject({ actionKeys: 2 });
+        for (const { key, scope } of repeats) {
+            await expect(claim(one, player, window, scope, key)).rejects.toThrow("EVENT_CLOSED");
+        }
+    });
+});
+
+describe("cleanup", () => {
+    it("deletes nothing of a window that isn't finalised", async () => {
+        const server = startServer();
+        const [player, mate] = await insertPlayers(2);
+        const allianceId = await insertAlliance([player, mate]);
+        const window = await insertWindow();
+        const scored = { points: 30, alliance: { id: allianceId, points: 40 } };
+        await score(player, window, { ...scored, group: { id: "red", points: 3 } });
+        now = at(100 * DAY);
+        await visit(server, player);
+        const before = await progressRows(window.id);
+        expect(before).toEqual({ progress: 1, claims: 3, alliancePoints: 1, groupPoints: 1 });
+
+        const cleanup = new PruneService(
+            pack,
+            { now: () => now },
+            new PgUnitOfWork(database),
+            HISTORY_MS
+        );
+        expect(await cleanup.prune(0)).toMatchObject({ eventProgress: 0, eventRankings: 0 });
+        expect(await progressRows(window.id)).toEqual(before);
+
+        // A pass finalises first, from all of it, and then deletes.
+        expect(await server.maintenance.run(0)).toMatchObject({
+            finalizedWindows: 1,
+            eventProgress: 1,
+        });
+        expect(await progressRows(window.id)).toEqual(NO_PROGRESS);
+        await visit(server, mate);
+        expect(await rewardsOf(mate)).toMatchObject([{ payload: { alliancePoints: 40 } }]);
+    });
+
+    it("keeps what a base did until claiming has been over for the margin", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow();
+        await score(player, window, { points: 30 });
+        now = at(3600);
+        await leaderboardOf(server, player, window);
+
+        // The event is final and the player paid. Claiming ended ten minutes after it.
+        now = addMilliseconds(at(4200), MARGIN_MS);
+        await visit(server, player);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ eventProgress: 0 });
+
+        now = addSeconds(now, 1);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ eventProgress: 1 });
+    });
+
+    it("keeps a window whose template left the pack until it is back and can pay", async () => {
+        const without = startServer({
+            pack: { ...pack, events: pack.events.filter(({ id }) => id !== "gather-sprint") },
+        });
+        const [player] = await insertPlayers(1);
+        const allianceId = await insertAlliance([player]);
+        const window = await insertWindow();
+        await score(player, window, { points: 30, alliance: { id: allianceId, points: 40 } });
+
+        now = at(100 * DAY);
+        await visit(without, player);
+        expect(await without.maintenance.run(0)).toMatchObject({
+            finalizedWindows: 0,
+            eventProgress: 0,
+        });
+
+        const server = startServer();
+        await server.maintenance.run(0);
+        await visit(server, player);
+        expect(await rewardsOf(player)).toMatchObject([
+            { payload: { tiers: [0, 1], alliancePoints: 40, allianceTiers: [0] } },
+        ]);
+    });
+
+    it("gives way to requests in progress, and the next pass does the rest", async () => {
+        const limits = { connectionMs: 5000, queryMs: 10_000, lockMs: 200 };
+        const server = startServer({
+            unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), {
+                ...limits,
+                transactionMs: 15_000,
+                longTransactionMs: 60_000,
+                idleTransactionMs: 10_000,
+            }),
+        });
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow();
+        await score(player, window, { points: 30 });
+        now = at(100 * DAY);
+        await visit(server, player);
+        const request = await holdLock("select pg_advisory_xact_lock_shared(4000000001)");
+
+        expect(await server.maintenance.run(0)).toMatchObject({
+            finalizedWindows: 1,
+            eventProgress: 0,
+            eventRankings: 0,
+        });
+        expect(await progressRows(window.id)).toMatchObject({ progress: 1, claims: 2 });
+        expect(await savedRanks(window.id)).toEqual({ personal: 1 });
+        await request.release();
+
+        expect(await server.maintenance.run(0)).toMatchObject({
+            eventProgress: 1,
+            eventRankings: 1,
+            skippedSteps: 0,
+        });
+    });
+
+    it("deletes more than one batch, once, with another server in the middle of it", async () => {
+        const [one, other] = [startServer(), startServer()];
+        const players = await insertPlayers(2500);
+        const window = await insertWindow();
+        await database.insert(schema.eventProgress).values(
+            players.map(({ id }) => ({
+                baseId: id,
+                windowId: window.id,
+                points: 1,
+                reachedAt: at(60),
+                delivered: true,
+            }))
+        );
+        await database.execute("update bases set resources_at = resources_at + interval '1 day'");
+        now = at(3600);
+        await leaderboardOf(one, players[0], window);
+        now = at(100 * DAY);
+
+        // The other server has deleted 1,000 ranks but not committed yet.
+        const unfinished = await holdLock(`
+            with gone as (
+                select ctid from event_rankings limit 1000
+            ) delete from event_rankings where ctid in (select ctid from gone)
+        `);
+        expect(unfinished.rowCount).toBe(1000);
+        expect(await one.maintenance.run(0)).toMatchObject({
+            eventProgress: 2500,
+            eventRankings: 1500,
+        });
+        expect(await resultsOf(window.id)).toMatchObject([{ rankings: "deleting" }]);
+        await unfinished.release();
+
+        const passes = await Promise.all([one.maintenance.run(0), other.maintenance.run(0)]);
+        expect(passes[0].eventRankings + passes[1].eventRankings).toBe(1000);
+        expect(await savedRanks(window.id)).toEqual({});
+        expect(await resultsOf(window.id)).toMatchObject([{ rankings: "deleted" }]);
+    });
+});
+
 describe("finalising", () => {
     it("freezes a window and pays its ranks once, with two servers at it at once", async () => {
         const [one, other] = [startServer(), startServer()];
@@ -348,6 +678,90 @@ describe("finalising", () => {
         expect(await resultsOf(id)).toMatchObject([
             { templateId: "gather-sprint", startsAt: start, endsAt: at(3600) },
         ]);
+    });
+
+    it("pays nobody twice when a new pack lets players claim for longer", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        const allianceId = await insertAlliance([player]);
+        const window = await insertWindow();
+        await score(player, window, { points: 30, alliance: { id: allianceId, points: 70 } });
+        now = at(3 * DAY);
+        await visit(server, player);
+        await server.maintenance.run(MARGIN_MS);
+        expect(await progressRows(window.id)).toEqual(NO_PROGRESS);
+
+        const longer = startServer({ pack: withEvents({ claimSeconds: 50 * DAY }) });
+        await expect(claim(longer, player, window, "alliance")).rejects.toThrow("EVENT_CLOSED");
+        now = at(60 * DAY);
+        await visit(longer, player);
+
+        expect(await rewardsOf(player)).toHaveLength(1);
+    });
+});
+
+describe("a refund", () => {
+    it("takes points and tiers back until the window is finalised, then cleanup takes the rest", async () => {
+        const packDir = await copyFixturePack();
+        onTestFinished(() => rm(packDir, { recursive: true, force: true }));
+        await writeFile(
+            join(packDir, "products.json"),
+            JSON.stringify([{ id: "pack", reward: { resources: { alpha: 5 } } }])
+        );
+        await writeFile(
+            join(packDir, "events.json"),
+            JSON.stringify([
+                {
+                    id: "gather-sprint",
+                    durationSeconds: 3600,
+                    claimSeconds: 600,
+                    rules: [{ on: "receipt.granted", points: 20 }],
+                    tiers: [{ points: 10, reward: { resources: { beta: 7 } } }],
+                },
+            ])
+        );
+        const receipts = new FakeReceiptProvider();
+        const server = startServer({
+            pack: loadContentPack(packDir),
+            receiptProviders: new Map([["fake", receipts]]),
+        });
+        const [player, early, rival] = await insertPlayers(3);
+        const window = await insertWindow();
+        await score(rival, window, { points: 10 });
+        now = at(60);
+        const buy = ({ accountId, id }: Player, transactionId: string) =>
+            server.receipts.grant(accountId, id, {
+                provider: "fake",
+                receipt: { transactionId, productId: "pack" },
+            });
+        await buy(player, "order");
+        await buy(early, "early order");
+        const beta = async () =>
+            (await server.bases.getBase(player.accountId, player.id)).resources.beta?.amount;
+
+        // One refund comes while the event runs, and leaves a row without points.
+        now = at(1800);
+        receipts.void("early order", now);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ refundedReceipts: 1 });
+
+        // Claiming is over and the tier delivered, but not for as long as the margin.
+        now = at(2 * 3600);
+        await visit(server, early);
+        await visit(server, player);
+        expect(await rewardsOf(player)).toMatchObject([{ payload: { points: 20, tiers: [0] } }]);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ finalizedWindows: 0 });
+        expect(await beta()).toBe(7);
+        receipts.void("order", now);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ refundedReceipts: 1 });
+        expect(await beta()).toBe(0);
+
+        now = at(2 * DAY);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            finalizedWindows: 1,
+            eventProgress: 2,
+        });
+        const board = await leaderboardOf(server, player, window);
+        expect(board).toMatchObject({ entries: [{ id: rival.id, points: 10 }], me: null });
     });
 });
 
@@ -556,5 +970,101 @@ describe("the leaderboard", () => {
         const window = await insertWindow();
 
         expect((await getPage(player, window, { after })).status).toBe(400);
+    });
+});
+
+describe("a leaderboard past the event history", () => {
+    const historyEnd = addMilliseconds(at(3600), HISTORY_MS);
+
+    it("is gone, and reading it never finalises the window", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow();
+        await score(player, window, { points: 30, group: { id: "red", points: 3 } });
+
+        now = historyEnd;
+        for (const scope of ["personal", "alliance", "group"] as const) {
+            await expect(leaderboardOf(server, player, window, scope)).rejects.toThrow(
+                "UNKNOWN_EVENT"
+            );
+        }
+        expect(await resultsOf(window.id)).toEqual([]);
+        expect(await savedRanks(window.id)).toEqual({});
+
+        // Nothing was lost: with a longer history, all of it is finalised.
+        const longer = startServer({ eventHistoryMs: 2 * HISTORY_MS });
+        expect(await leaderboardOf(longer, player, window)).toMatchObject({
+            final: true,
+            entries: [{ rank: 1, id: player.id, points: 30 }],
+        });
+    });
+
+    it("stays gone with a longer history, and is never ranked again from what is left", async () => {
+        const server = startServer();
+        const [player, away] = await insertPlayers(2);
+        const allianceId = await insertAlliance([player, away]);
+        const window = await insertWindow();
+        await score(player, window, { points: 30, alliance: { id: allianceId, points: 9 } });
+        await score(away, window, { points: 10, alliance: { id: allianceId, points: 9 } });
+        now = at(2 * DAY);
+        await visit(server, player);
+        await server.maintenance.run(0);
+        now = addMilliseconds(historyEnd, -1);
+        expect(await leaderboardOf(server, player, window)).toMatchObject({
+            final: true,
+            entries: [{ points: 30 }, { points: 10 }],
+        });
+
+        now = historyEnd;
+        await expect(leaderboardOf(server, player, window)).rejects.toThrow("UNKNOWN_EVENT");
+        expect(await server.maintenance.run(0)).toMatchObject({ eventRankings: 2 });
+        // The away player's own row is still there, and would make a ranking of one.
+        expect(await progressRows(window.id)).toMatchObject({ progress: 1 });
+        const longer = startServer({ eventHistoryMs: 2 * HISTORY_MS });
+        for (const scope of ["personal", "alliance", "group"] as const) {
+            await expect(leaderboardOf(longer, player, window, scope)).rejects.toThrow(
+                "UNKNOWN_EVENT"
+            );
+        }
+        expect(await longer.maintenance.run(0)).toMatchObject({ finalizedWindows: 0 });
+    });
+
+    it("leaves a match its groups' points, and no new match can count the window", async () => {
+        const server = startServer();
+        const [red, blue] = await insertPlayers(2);
+        const windows = [await insertWindow(), await insertWindow(), await insertWindow()];
+        const other = await insertWindow();
+        for (const window of [...windows, other]) {
+            await score(red, window, { points: 1, group: { id: "red", points: 8 } });
+            await score(blue, window, { points: 1, group: { id: "blue", points: 5 } });
+        }
+        const request = {
+            formatId: "weekly",
+            groupIds: ["red", "blue"],
+            windowIds: windows.map(({ id }) => id),
+        };
+        const { id: matchId } = await server.groups.createMatch(request);
+        const standings = async () => {
+            const { windows: played, groups } = await server.groups.matchStandings(matchId);
+            return { played, groups };
+        };
+        now = at(2 * DAY);
+        const before = await standings();
+        expect(before.groups[0]).toEqual({ groupId: "red", victoryPoints: 5 });
+
+        now = historyEnd;
+        await visit(server, red);
+        await visit(server, blue);
+        expect(await server.maintenance.run(0)).toMatchObject({ eventProgress: 8 });
+
+        expect(await savedRanks(windows[0].id)).toEqual({ group: 2 });
+        expect(await savedRanks(other.id)).toEqual({});
+        expect(await standings()).toEqual(before);
+        await expect(
+            server.groups.createMatch({
+                ...request,
+                windowIds: [other.id, ...request.windowIds.slice(1)],
+            })
+        ).rejects.toThrow("UNKNOWN_EVENT");
     });
 });
