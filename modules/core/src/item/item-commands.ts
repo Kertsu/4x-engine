@@ -7,6 +7,7 @@ import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import { unlockCosmetic } from "../profile/base-profile.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
@@ -35,9 +36,9 @@ const QUEUE_FIELDS = {
 } as const satisfies Record<QueueKind, keyof Base>;
 
 /**
- * Uses `count` of an item from a base's inventory, settled to `now`, and applies its effect
- * `count` times. A speed-up needs `target`, a running job in its queue, and ends it
- * `count × seconds` sooner.
+ * Uses `count` of an item from a base's inventory, settled to `now`, applies its effect `count`
+ * times and records an `item.used` fact at `now`. A speed-up needs `target`, a running job in its
+ * queue, and ends it `count × seconds` sooner.
  *
  * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (and 1 for perks and
  * unlocks), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for a cosmetic already usable, and
@@ -61,6 +62,24 @@ export function useItem(
     }
 
     const settled = settle(pack, base, now);
+    const used = applyEffect(pack, settled, itemId, effect, now, { count, target });
+
+    return recordBaseFact(pack, used, {
+        kind: "item.used",
+        occurredAt: now,
+        attributes: { itemId, count },
+    });
+}
+
+/** Spends `count` of the item from a settled base and applies its effect `count` times. */
+function applyEffect(
+    pack: ContentPack,
+    settled: Base,
+    itemId: string,
+    effect: ItemEffect,
+    now: Date,
+    { count, target }: { count: number; target: JobTarget | undefined }
+): Base {
     if (effect.type === "unlock") {
         const profile = unlockCosmetic(pack, settled.profile, effect.slot, effect.id);
         return { ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) };
