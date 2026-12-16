@@ -56,7 +56,8 @@ export class RetryWork extends Error {}
  * Each throws `SERVER_BUSY` when the work hits a time limit or the database can't be reached;
  * nothing was saved then. A connection lost while committing is thrown as it is, because the
  * commit may have gone through. Nothing here tries again after either. Only RetryWork, thrown by
- * the work itself, runs it again in a fresh transaction.
+ * the work itself, runs it again in a fresh transaction. Work that catches the error of a failed
+ * query and returns all the same fails too: the database rolls such a commit back.
  */
 export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;

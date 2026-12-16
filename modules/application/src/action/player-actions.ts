@@ -7,12 +7,12 @@ import {
     type PlayerAction,
     type Repositories,
     type UnitOfWork,
-    type Work,
 } from "@4x-engine/core";
 
 import { requireOwnedBase } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { readBase } from "../base/read-base.js";
+import type { DomainEventBus, DomainEventPublisher } from "../domain-event/domain-event-bus.js";
 
 /** The action a changing route is carrying out. */
 type CurrentAction = PlayerAction & {
@@ -34,6 +34,11 @@ export type Savable<Result> = Result extends BaseView | Date
 /** What the player gets, and the part of it that a repeat needs: null when it needs nothing. */
 export type ActionOutcome<Answer, Saved> = { answer: Answer; saved: Saved & Savable<Saved> };
 
+/** An action's repositories, and where it publishes its domain events (see DomainEventBus). */
+export type ActionRepositories = Repositories & { domainEvents: DomainEventPublisher };
+
+export type ActionWork<Result> = (repositories: ActionRepositories) => Promise<Result>;
+
 /**
  * Carries out what players ask for, each action once. The action's key is the first thing its
  * transaction writes, so the change and the key are saved together or not at all, and a second
@@ -41,6 +46,9 @@ export type ActionOutcome<Answer, Saved> = { answer: Answer; saved: Saved & Sava
  *
  * A changing route runs inside `within`. There, an action has one unit of work, started here, and
  * starting any other fails. So a service that forgets the key can't change anything.
+ *
+ * The action's work publishes domain events through its repositories; a repeat runs no work, so
+ * it publishes nothing and starts no after-commit work.
  */
 export class PlayerActions {
     private readonly current = new AsyncLocalStorage<CurrentAction>();
@@ -51,7 +59,8 @@ export class PlayerActions {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly domainEvents: DomainEventBus
     ) {
         this.otherWork = {
             run: (work) => this.outsideAnAction(() => unitOfWork.run(work)),
@@ -78,7 +87,7 @@ export class PlayerActions {
      * `work` throws. Nothing is saved then, not the key either.
      */
     async run<Answer, Saved>(
-        work: Work<ActionOutcome<Answer, Saved>>,
+        work: ActionWork<ActionOutcome<Answer, Saved>>,
         repeat: (repositories: Repositories, saved: Saved) => Promise<Answer>
     ): Promise<Answer> {
         const action = this.current.getStore();
@@ -89,25 +98,28 @@ export class PlayerActions {
             throw new Error("an action has one unit of work, which saves its key and its change");
         }
 
-        const { answer, repeated } = await this.unitOfWork.run(async (repositories) => {
-            const { actionKeys } = repositories;
-            const earlier = await actionKeys.claim<Saved>(action, this.clock.now());
-            if (earlier) {
-                if (earlier.requestHash !== action.requestHash) {
-                    throw ActionErrors.IDEMPOTENCY_KEY_REUSED(
-                        "this key was used for another action"
-                    );
+        const { answer, repeated } = await this.domainEvents.run(
+            this.unitOfWork,
+            async (repositories, domainEvents) => {
+                const { actionKeys } = repositories;
+                const earlier = await actionKeys.claim<Saved>(action, this.clock.now());
+                if (earlier) {
+                    if (earlier.requestHash !== action.requestHash) {
+                        throw ActionErrors.IDEMPOTENCY_KEY_REUSED(
+                            "this key was used for another action"
+                        );
+                    }
+
+                    return { answer: await repeat(repositories, earlier.result), repeated: true };
                 }
 
-                return { answer: await repeat(repositories, earlier.result), repeated: true };
+                const outcome = await work({ ...repositories, domainEvents });
+                if (outcome.saved !== null) {
+                    await actionKeys.saveResult(action, outcome.saved);
+                }
+                return { answer: outcome.answer, repeated: false };
             }
-
-            const outcome = await work(repositories);
-            if (outcome.saved !== null) {
-                await actionKeys.saveResult(action, outcome.saved);
-            }
-            return { answer: outcome.answer, repeated: false };
-        });
+        );
 
         action.done = true;
         if (repeated) {
@@ -120,7 +132,7 @@ export class PlayerActions {
      * An action whose answer is the account's base. Nothing is saved besides the key: a repeat
      * gets the base as it is now. Throws `NOT_FOUND` for a base the account doesn't own.
      */
-    runForBase(accountId: string, baseId: string, work: Work<BaseView>): Promise<BaseView> {
+    runForBase(accountId: string, baseId: string, work: ActionWork<BaseView>): Promise<BaseView> {
         return this.run<BaseView, null>(
             async (repositories) => ({ answer: await work(repositories), saved: null }),
             (repositories) => readBase(this.pack, this.clock, repositories, { accountId, baseId })
@@ -135,7 +147,7 @@ export class PlayerActions {
     runForResult<Result>(
         accountId: string,
         baseId: string,
-        work: Work<Result & Savable<Result>>
+        work: ActionWork<Result & Savable<Result>>
     ): Promise<Result> {
         return this.run<Result, Result>(
             async (repositories) => {

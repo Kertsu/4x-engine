@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices, type Services } from "@4x-engine/application";
+import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -699,6 +699,7 @@ async function startWithMistake(
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork,
+        domainEvents: new DomainEventBus(() => {}),
         authenticator,
     });
     const app = buildApi(services);

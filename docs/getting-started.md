@@ -50,7 +50,7 @@ These limit the server's use of the database:
 
 A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enforces all of them but the first wait. If it stops answering, the server drops the connection itself, 5 seconds after the transaction's limit. Migrations and the check of the content pack at boot have no limit. Keep the pool sizes of all servers together under Postgres' `max_connections`. Seconds may have decimals. A number that isn't valid, in any variable, stops the boot with a message that names it.
 
-On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, finishes the ones in progress, lets a maintenance pass finish its current step, closes its database connections and exits with 0. If that takes longer than `SHUTDOWN_TIMEOUT_SECONDS` (default 20), it exits anyway with 1, and Postgres rolls back what was still running. Give it at least that long before you kill it. A server that is still booting exits at once with 0. Signals after the first change nothing.
+On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, finishes the ones in progress, lets a maintenance pass finish its current step, lets the after-commit work of domain events finish, closes its database connections and exits with 0. If that takes longer than `SHUTDOWN_TIMEOUT_SECONDS` (default 20), it exits anyway with 1, and Postgres rolls back what was still running. Give it at least that long before you kill it. A server that is still booting exits at once with 0. Signals after the first change nothing.
 
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
 

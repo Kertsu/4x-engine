@@ -39,6 +39,8 @@ export * from "./alliance/alliance-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
+export * from "./domain-event/domain-event-bus.js";
+export * from "./domain-event/domain-events.js";
 export * from "./drop/drop-service.js";
 export * from "./drop/drop-view.js";
 export * from "./event/event-service.js";
@@ -110,11 +112,12 @@ export function createServices({
     clock,
     random,
     unitOfWork: anyWork,
+    domainEvents,
     authenticator,
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
-    const actions = new PlayerActions(pack, clock, anyWork);
+    const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);

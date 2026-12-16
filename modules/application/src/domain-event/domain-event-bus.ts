@@ -1,0 +1,160 @@
+import type { Repositories, UnitOfWork } from "@4x-engine/core";
+
+import type { DomainEvent, DomainEvents, DomainEventType } from "./domain-events.js";
+
+/** Publishes the events of one try of one unit of work. */
+export type DomainEventPublisher = {
+    /** Adds the event to those its listeners get when the work has finished, before the commit. */
+    publish<Type extends DomainEventType>(type: Type, payload: DomainEvents[Type]): void;
+};
+
+/** Work outside the database, such as a live message, that runs once the transaction committed. */
+export type AfterCommit = () => Promise<void> | void;
+
+/** What a listener gets besides the event. */
+export type ListenerContext = {
+    /** Those of the unit of work that published it: its writes commit or roll back with it. */
+    repositories: Repositories;
+    /** Runs `work` once the transaction has committed, and never if it doesn't. */
+    afterCommit: (work: AfterCommit) => void;
+};
+
+export type DomainEventListener<Type extends DomainEventType> = (
+    event: DomainEvent<Type>,
+    context: ListenerContext
+) => Promise<void> | void;
+
+/** Reports after-commit work that failed, with the type of the event that asked for it. */
+export type AfterCommitFailure = (error: unknown, type: DomainEventType) => void;
+
+type PendingWork = { type: DomainEventType; work: AfterCommit };
+
+/**
+ * The in-process, synchronous domain-event bus. Work publishes events while it runs; once it has
+ * finished, still in its transaction, each one goes to its listeners, in the order they were
+ * published, and to each listener in the order it was registered. A listener that throws fails
+ * the unit of work, so nothing is saved.
+ *
+ * The events belong to one try of one unit of work: each try gets a new publisher. So a try that
+ * fails, or that RetryWork runs again, leaves nothing behind, and work that runs at the same time
+ * never sees another's events.
+ *
+ * After-commit work starts once the commit has succeeded, after the connection went back to the
+ * pool, and nobody waits for it: the player has their answer meanwhile. It never runs when the
+ * transaction rolled back, nor when the connection was lost during the commit, since then nobody
+ * knows whether it went through. A failure is reported to `onAfterCommitFailure` and changes
+ * nothing else. `idle` waits for the work in progress, so a server can let it finish.
+ */
+export class DomainEventBus {
+    private readonly listeners = new Map<
+        DomainEventType,
+        ReadonlyArray<DomainEventListener<DomainEventType>>
+    >();
+    private readonly running = new Set<Promise<void>>();
+
+    constructor(private readonly onAfterCommitFailure: AfterCommitFailure) {}
+
+    /** Adds a listener of `type`, after those already registered. */
+    listen<Type extends DomainEventType>(type: Type, listener: DomainEventListener<Type>): void {
+        const ofType: DomainEventListener<DomainEventType> = (event, context) =>
+            isOfType(event, type) ? listener(event, context) : undefined;
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), ofType]);
+    }
+
+    /**
+     * Runs `work` in a unit of work of `unitOfWork`, with a publisher of its own. Delivers what it
+     * published before the commit, and starts the after-commit work it asked for once the commit
+     * succeeded. Throws what the unit of work throws, and what a listener throws.
+     */
+    async run<Result>(
+        unitOfWork: Pick<UnitOfWork, "run">,
+        work: (repositories: Repositories, domainEvents: DomainEventPublisher) => Promise<Result>
+    ): Promise<Result> {
+        const { result, afterCommit } = await unitOfWork.run(async (repositories) => {
+            // Made for each try, so one that is run again starts with nothing.
+            const published = new PublishedEvents();
+            const outcome = await work(repositories, published);
+
+            return {
+                result: outcome,
+                afterCommit: await this.deliver(published.close(), repositories),
+            };
+        });
+
+        this.start(afterCommit);
+        return result;
+    }
+
+    /** Resolves once the after-commit work in progress has finished, also any started meanwhile. */
+    async idle(): Promise<void> {
+        while (this.running.size > 0) {
+            await Promise.all(this.running);
+        }
+    }
+
+    private async deliver(
+        events: ReadonlyArray<DomainEvent>,
+        repositories: Repositories
+    ): Promise<Array<PendingWork>> {
+        const afterCommit: Array<PendingWork> = [];
+        let delivering = true;
+        try {
+            for (const event of events) {
+                const context: ListenerContext = {
+                    repositories,
+                    afterCommit: (work) => {
+                        if (!delivering) {
+                            throw new Error("ask for after-commit work while the listener runs");
+                        }
+                        afterCommit.push({ type: event.type, work });
+                    },
+                };
+                for (const listener of this.listeners.get(event.type) ?? []) {
+                    await listener(event, context);
+                }
+            }
+        } finally {
+            delivering = false;
+        }
+
+        return afterCommit;
+    }
+
+    private start(afterCommit: ReadonlyArray<PendingWork>): void {
+        for (const { type, work } of afterCommit) {
+            // Each on its own, so one that fails or hangs holds up no other.
+            const running: Promise<void> = Promise.resolve()
+                .then(work)
+                .catch((error: unknown) => this.onAfterCommitFailure(error, type))
+                // A report that fails has nobody left to tell.
+                .catch(() => {})
+                .finally(() => this.running.delete(running));
+            this.running.add(running);
+        }
+    }
+}
+
+function isOfType<Type extends DomainEventType>(
+    event: DomainEvent,
+    type: Type
+): event is DomainEvent<Type> {
+    return event.type === type;
+}
+
+/** The events of one try, until it hands them over for delivery. */
+class PublishedEvents implements DomainEventPublisher {
+    private events: Array<DomainEvent> | null = [];
+
+    publish<Type extends DomainEventType>(type: Type, payload: DomainEvents[Type]): void {
+        if (!this.events) {
+            throw new Error("events are published while the work runs, not after");
+        }
+        this.events.push({ type, payload });
+    }
+
+    close(): ReadonlyArray<DomainEvent> {
+        const events = this.events ?? [];
+        this.events = null;
+        return events;
+    }
+}

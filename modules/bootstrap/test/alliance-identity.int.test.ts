@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices } from "@4x-engine/application";
+import { createServices, DomainEventBus } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import {
     connect,
@@ -52,6 +52,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
             clock: { now: () => now },
             random: cryptoRandom,
             unitOfWork: new PgUnitOfWork(database.db),
+            domainEvents: new DomainEventBus(() => {}),
             authenticator: new DevAuthenticator("test"),
         });
         return withActionKeys(buildApi(services, { adminToken: "admin" }));
