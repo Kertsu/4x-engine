@@ -16,7 +16,8 @@ import { addMilliseconds } from "../shared/time.js";
 import type { Completion } from "./completion.js";
 
 /**
- * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
+ * The outcome on arrival, from replaying every arrival at the spawn on the march's map (see
+ * replaySpawn). Pure, so
  * resolving it once and storing it equals resolving it on read. A win records a `spawn.defeated`
  * fact at the arrival, with the level the march set out against.
  */
@@ -30,7 +31,7 @@ export function marchArrives(
     const march = getMarch(base, marchId);
     const result = replaySpawn(
         pack,
-        march.spawnId!,
+        { worldId: march.worldId, spawnId: march.spawnId! },
         spawnArrivals,
         march.arrivesAt,
         rallies
@@ -249,7 +250,13 @@ export function nodeCompletions(
     const ownArrivals = base.marches
         .filter((candidate) => candidate.nodeId !== null && !candidate.result)
         .map((candidate) => nodeArrivalOf(base.id, candidate));
-    const state = replayNode(pack, march.nodeId!, [...ownArrivals, ...otherArrivals], now, allied);
+    const state = replayNode(
+        pack,
+        { worldId: march.worldId, nodeId: march.nodeId! },
+        [...ownArrivals, ...otherArrivals],
+        now,
+        allied
+    );
     const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
 
     const reportedAttackIds = march.gather!.reportedAttackIds ?? [];

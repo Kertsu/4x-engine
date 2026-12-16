@@ -49,10 +49,11 @@ const FILLER_ROWS = {
         select other_id, world_id, alliance_id, '{}', id, '{}', at, at, at`,
     rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at)
         select other_id, id, id, '{}', at, at`,
-    spawn_arrivals: `(spawn_id, march_id, arrives_at, army, modifiers)
-        select 'filler-' || i, id, at, '{}', '[]'`,
-    node_arrivals: `(node_id, march_id, base_id, arrives_at, army, modifiers, load_percent, speed_percent)
-        select 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
+    spawn_arrivals: `(world_id, spawn_id, march_id, arrives_at, army, modifiers)
+        select world_id, 'filler-' || i, id, at, '{}', '[]'`,
+    node_arrivals: `(world_id, node_id, march_id, base_id, arrives_at, army, modifiers,
+            load_percent, speed_percent)
+        select world_id, 'filler-' || i, id, id, at, '{}', '[]', 0, 0`,
     base_attacks: `(march_id, defender_base_id, attacker_base_id, arrives_at, army, modifiers, load_percent)
         select other_id, id, id, at, '{}', '[]', 0`,
     reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at)
@@ -313,6 +314,7 @@ async function insertTravel(
         reachesLeaderAt: savedAt,
     });
     await database.insert(schema.spawnArrivals).values({
+        worldId,
         spawnId: spawn.spawnId,
         marchId: rally.rallyId,
         rallyId: rally.rallyId,
@@ -323,6 +325,7 @@ async function insertTravel(
     await database.insert(schema.nodeArrivals).values({
         ...arrival,
         marchId: gathering.id,
+        worldId,
         nodeId: "node-1",
         baseId: base.id,
         speedPercent: 0,

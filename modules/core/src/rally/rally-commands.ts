@@ -55,6 +55,7 @@ export function startSpawnRally(
     return {
         ...started,
         arrival: {
+            worldId: started.rally.worldId,
             spawnId: request.spawnId,
             marchId: request.id,
             arrivesAt: started.rally.arrivesAt,

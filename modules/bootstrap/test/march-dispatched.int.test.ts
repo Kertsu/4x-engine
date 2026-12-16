@@ -76,12 +76,13 @@ async function player() {
     const headers = { authorization: `Bearer ${account.token}` };
     const base = (await app.inject({ method: "POST", url: "/bases", headers })).json<{
         id: string;
+        mapWorldId: string;
     }>();
     await new PgUnitOfWork(database.db).run(async ({ bases }) => {
         const stored = (await bases.findByIdForUpdate(base.id))!;
         await bases.update({ ...stored, units: { "unit-a": 10 } });
     });
-    return { id: base.id, headers, url: `/bases/${base.id}` };
+    return { id: base.id, mapWorldId: base.mapWorldId, headers, url: `/bases/${base.id}` };
 }
 
 type Player = Awaited<ReturnType<typeof player>>;
@@ -116,6 +117,7 @@ const expected = (
 ): MarchDispatched => ({
     marchId: march.id,
     baseId: sender.id,
+    worldId: sender.mapWorldId,
     target,
     rally,
     arrivesAt: new Date(march.arrivesAt),

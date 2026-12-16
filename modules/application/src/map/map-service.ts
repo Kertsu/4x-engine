@@ -15,7 +15,8 @@ import { toProfileView } from "../profile/profile-view.js";
 import type { MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
- * Responsible for each world's map. Read-only: each spawn's and node's state is replayed on read.
+ * Responsible for each world's map. Read-only: each spawn's and node's state on that map is
+ * replayed on read from that map's arrivals alone.
  */
 export class MapService {
     constructor(
@@ -34,15 +35,16 @@ export class MapService {
                 throw WorldErrors.UNKNOWN_WORLD("world not found");
             }
             const now = this.clock.now();
-            const spawnArrivals = await repositories.spawns.arrivals(now);
-            const nodeArrivals = await repositories.nodes.arrivals(now);
+            const spawnArrivals = await repositories.spawns.worldArrivals(worldId, now);
+            const nodeArrivals = await repositories.nodes.worldArrivals(worldId, now);
             const sources = settleSourcesOf(repositories);
             const allied = await alliesAt(sources, nodeArrivals);
             const rallies = await rallyReplaysFor(sources, spawnArrivals);
             const { width, height, baseSize, spawns, nodes } = this.pack.map;
 
             const spawnViews = spawns.map((spawn): SpawnView => {
-                const state = replaySpawn(this.pack, spawn.id, spawnArrivals, now, rallies);
+                const point = { worldId, spawnId: spawn.id };
+                const state = replaySpawn(this.pack, point, spawnArrivals, now, rallies);
 
                 return {
                     id: spawn.id,
@@ -57,7 +59,8 @@ export class MapService {
             });
 
             const nodeViews = nodes.map((node): NodeView => {
-                const state = replayNode(this.pack, node.id, nodeArrivals, now, allied);
+                const point = { worldId, nodeId: node.id };
+                const state = replayNode(this.pack, point, nodeArrivals, now, allied);
 
                 return {
                     id: node.id,

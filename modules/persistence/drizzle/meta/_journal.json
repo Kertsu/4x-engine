@@ -484,6 +484,13 @@
       "when": 1797468254784,
       "tag": "20261217004414_bases_on_world_maps",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797468273655,
+      "tag": "20261217004433_spawns_and_nodes_per_world",
+      "breakpoints": true
     }
   ]
 }

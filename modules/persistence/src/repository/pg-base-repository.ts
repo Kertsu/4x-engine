@@ -4,14 +4,15 @@ import {
     CommonErrors,
     ProfileErrors,
     RetryWork,
-    type ArrivalTarget,
     type Base,
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
+    type SpawnPoint,
     type EventProgress,
     type QuestProgress,
 } from "@4x-engine/core";
@@ -23,7 +24,6 @@ import {
     gt,
     gte,
     inArray,
-    isNotNull,
     isNull,
     lt,
     lte,
@@ -265,15 +265,18 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    async pendingSince(target: ArrivalTarget): Promise<Map<string, Date>> {
-        const targetId = target === "spawn" ? schema.marches.spawnId : schema.marches.nodeId;
-        const rows = await this.db
-            .select({ targetId, earliest: min(schema.marches.arrivesAt) })
-            .from(schema.marches)
-            .where(and(isNotNull(targetId), isNull(schema.marches.result)))
-            .groupBy(targetId);
+    async pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null> {
+        const { marches } = schema;
+        const atTarget =
+            "spawnId" in point
+                ? eq(marches.spawnId, point.spawnId)
+                : eq(marches.nodeId, point.nodeId);
+        const [row] = await this.db
+            .select({ earliest: min(marches.arrivesAt) })
+            .from(marches)
+            .where(and(eq(marches.worldId, point.worldId), atTarget, isNull(marches.result)));
 
-        return new Map(rows.map((row) => [row.targetId!, row.earliest!]));
+        return row?.earliest ?? null;
     }
 
     async staleIds(before: Date): Promise<Array<string>> {

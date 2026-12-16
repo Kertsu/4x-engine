@@ -1,10 +1,9 @@
+import type { NodePoint } from "../gather/node.js";
+import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
-
-/** Which arrival rows a march without a result still holds back from pruning. */
-export type ArrivalTarget = "spawn" | "node";
 
 export type BasePosition = Tile & { id: string };
 export type ProfileMoment = { baseId: string; at: Date };
@@ -65,10 +64,11 @@ export type BaseRepository = {
         Array<BasePosition & Pick<Base, "homeWorldId" | "profile"> & { allianceTag: string | null }>
     >;
     /**
-     * For each spawn (or node) that saved marches without a result target, the earliest of their
-     * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
+     * The earliest arrival of the saved marches without a result that target this spawn or node on
+     * its world's map, or null for none: no arrival row there from then on may be pruned, as those
+     * marches still replay them.
      */
-    pendingSince(target: ArrivalTarget): Promise<Map<string, Date>>;
+    pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null>;
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
