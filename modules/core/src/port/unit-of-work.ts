@@ -10,6 +10,7 @@ import type { ChatRepository } from "../chat/chat-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
@@ -40,6 +41,7 @@ export type Repositories = {
     worlds: WorldRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;
+    prizes: PrizeRepository;
     receipts: ReceiptRepository;
     reports: ReportRepository;
     actionKeys: ActionKeyRepository;

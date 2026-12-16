@@ -519,6 +519,13 @@
       "when": 1797486600584,
       "tag": "20261217055000_index_event_results_by_end",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797486619960,
+      "tag": "20261217055019_add_prizes",
+      "breakpoints": true
     }
   ]
 }

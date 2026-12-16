@@ -171,7 +171,8 @@ export class BaseCommandRunner {
     private returningView(command: BaseCommand): ResultCommand<BaseView> {
         return async (settled, now, repositories) => {
             const base = await command(settled, now, repositories);
-            return { base, result: toBaseView(this.pack, base) };
+            const unclaimedPrizes = await repositories.prizes.countClaimable(base.id, now);
+            return { base, result: toBaseView(this.pack, base, unclaimedPrizes) };
         };
     }
 
@@ -180,7 +181,8 @@ export class BaseCommandRunner {
     ): ResultCommand<{ view: BaseView; result: Result }> {
         return async (settled, now, repositories) => {
             const { base, result } = await command(settled, now, repositories);
-            return { base, result: { view: toBaseView(this.pack, base), result } };
+            const unclaimedPrizes = await repositories.prizes.countClaimable(base.id, now);
+            return { base, result: { view: toBaseView(this.pack, base, unclaimedPrizes), result } };
         };
     }
 

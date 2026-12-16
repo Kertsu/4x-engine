@@ -60,6 +60,10 @@ The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox 
 
 The pass deletes the [keys of actions](../getting-started.md#sending-a-request-twice) older than 24 hours (`ACTION_KEY_LIFETIME_MS`) by the server's clock, so the margin doesn't apply. `actionKeys` in the result counts them. No replay reads a key, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 keys at a time, each batch in a transaction of its own, and leaves a key that is locked for the next pass. Until a key is deleted, a repeat still gets the first result. Without maintenance, keys stay in the database.
 
+## Prizes
+
+The pass deletes a [prize](prizes.md) once it was claimed, or expired, more than the margin ago. `prizes` in the result counts them. A prize without an expiry that nobody claimed stays for good. A claim only reads prizes it can still credit, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own.
+
 ## Product reservations
 
 The pass deletes a [product reservation](receipts.md#reservations) once it has expired and was last reserved more than 7 days and the margin ago. A base can hold several of one product, one per period of a [limit that resets](receipts.md#limits-that-reset); each goes on its own times. A receipt uses a reservation up to 7 days old by the server's clock, so no receipt can use it then; the margin covers servers whose clocks differ. `productReservations` in the result counts them. A reservation decides nothing a replay reads, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own, and leaves one that a reserve or a receipt holds for the next pass. Without maintenance, old reservations stay in the database, and a receipt still won't use one older than 7 days.
