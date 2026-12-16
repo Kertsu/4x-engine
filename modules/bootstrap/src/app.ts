@@ -12,10 +12,11 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
+import { startLoop } from "./background/background-loop.js";
+import { oneAtATime } from "./background/one-at-a-time.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
-import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { cryptoRandom } from "./random/crypto-random.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
@@ -99,12 +100,13 @@ export async function createApp(
         );
 
     const { packId, version, hash } = pack.version;
-    const services = createServices({
+    const unitOfWork = new PgUnitOfWork(db, limits, analytics);
+    const dependencies = {
         pack: pack.content,
         packIdentity: { packId, version, hash },
         clock,
         random: config.random ?? cryptoRandom,
-        unitOfWork: new PgUnitOfWork(db, limits, analytics),
+        unitOfWork,
         domainEvents,
         auth: {
             secret: config.authSecret,
@@ -114,6 +116,18 @@ export async function createApp(
         },
         eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
+    };
+    const services = createServices(dependencies);
+    // The same, for the loops: together they hold one connection at a time. On the app's unit
+    // of work, so the bases they settle write analytics as a request's would.
+    // With a bus of their own: the services register their listeners on the bus they get, and the
+    // loops carry out no player's action, so they publish nothing.
+    const background = createServices({
+        ...dependencies,
+        unitOfWork: oneAtATime(unitOfWork),
+        domainEvents: new DomainEventBus((error, type) =>
+            app?.log.error({ err: error, type }, "after-commit work failed")
+        ),
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
@@ -126,19 +140,27 @@ export async function createApp(
         stopping: stopping.signal,
     });
 
-    const stopPruning = config.pruneIntervalMs
-        ? schedulePruning(app.log, services.maintenance, {
-              intervalMs: config.pruneIntervalMs,
-              marginMs: pruneMarginMs,
-              stopping: stopping.signal,
-          })
-        : undefined;
+    const loops: Array<() => Promise<void>> = [];
+    if (config.pruneIntervalMs) {
+        const { log } = app;
+        const schedule = {
+            name: "maintenance",
+            intervalMs: config.pruneIntervalMs,
+            stopping: stopping.signal,
+        };
+        loops.push(
+            startLoop(log, schedule, async (signal) => {
+                const counts = await background.maintenance.run(pruneMarginMs, signal);
+                log.info({ counts }, "maintenance complete");
+            })
+        );
+    }
     drainConnections(app);
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
     // runs onClose. One onClose hook, because several would run last to first.
     app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
     app.addHook("onClose", async () => {
-        await stopPruning?.();
+        await Promise.all(loops.map((stop) => stop()));
         // It needs no connection, but may want the time the shutdown gives.
         await domainEvents.idle();
         await close();
