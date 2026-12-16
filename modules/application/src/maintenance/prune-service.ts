@@ -9,10 +9,11 @@ import {
     rallyReplaysFor,
     reservationMatchSince,
     spawnPruneBefore,
-    type ArrivalTarget,
     type Clock,
     type ContentPack,
+    type NodePoint,
     type Repositories,
+    type SpawnPoint,
     type UnitOfWork,
     type Work,
 } from "@4x-engine/core";
@@ -65,13 +66,14 @@ type PrunePass = {
 
 /**
  * Responsible for deleting rows no settle or read can need again, and keys of old actions (see
- * docs/content-pack/pruning.md). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
- * limited to `margin` before now and to the earliest arrival of any saved march that has no
- * result yet; an attack goes once both sides have saved past it. Each step (one target, or the
- * attacks) runs alone (see UnitOfWork.tryAlone), so no request is part-way through a read when
- * rows it loads go: one that loaded a march without a result, just before another saved it,
- * finishes first. Requests wait only for one short step, and a step that can't start within about
- * a second is skipped. Safe to run at any time and from several servers.
+ * docs/content-pack/pruning.md). A spawn's rows on one world's map are cut at spawnPruneBefore
+ * and a node's at nodePruneBefore, each limited to `margin` before now and to the earliest arrival
+ * of any saved march there that has no result yet; an attack goes once both sides have saved past
+ * it. Each step (one target on one map, or the attacks) runs alone (see UnitOfWork.tryAlone), so
+ * no request is part-way through a read when rows it loads go: one that loaded a march without a
+ * result, just before another saved it, finishes first. Requests wait only for one short step,
+ * and a step that can't start within about a second is skipped. Safe to run at any time and from
+ * several servers.
  */
 export class PruneService {
     constructor(
@@ -184,34 +186,45 @@ export class PruneService {
         return settledCount;
     }
 
+    /**
+     * One step per spawn of the pack on each world's map that has rows: each world's are cut by
+     * that world's arrivals and marches alone.
+     */
     private async pruneSpawnArrivals(pass: PrunePass): Promise<number> {
+        pass.signal?.throwIfAborted();
+        const spawnIds = new Set(this.pack.map.spawns.map((spawn) => spawn.id));
+        const points = await this.unitOfWork.runLong(({ spawns }) => spawns.points());
         let removedCount = 0;
 
-        for (const spawn of this.pack.map.spawns) {
+        for (const point of points.filter(({ spawnId }) => spawnIds.has(spawnId))) {
             removedCount += await this.runStep(pass, async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "spawn", spawn.id, pass.horizon);
-                const arrivals = await repositories.spawns.arrivals(limit, [spawn.id]);
+                const limit = await this.pruneLimit(repositories, point, pass.horizon);
+                const arrivals = await repositories.spawns.arrivals(limit, [point]);
                 const rallies = await rallyReplaysFor(settleSourcesOf(repositories), arrivals);
-                const cut = spawnPruneBefore(this.pack, spawn.id, arrivals, limit, rallies);
+                const cut = spawnPruneBefore(this.pack, point, arrivals, limit, rallies);
 
-                return cut ? repositories.spawns.removeBefore(spawn.id, cut) : 0;
+                return cut ? repositories.spawns.removeBefore(point, cut) : 0;
             });
         }
 
         return removedCount;
     }
 
+    /** Like pruneSpawnArrivals: one step per node of the pack on each world's map with rows. */
     private async pruneNodeArrivals(pass: PrunePass): Promise<number> {
+        pass.signal?.throwIfAborted();
+        const nodeIds = new Set(this.pack.map.nodes.map((node) => node.id));
+        const points = await this.unitOfWork.runLong(({ nodes }) => nodes.points());
         let removedCount = 0;
 
-        for (const node of this.pack.map.nodes) {
+        for (const point of points.filter(({ nodeId }) => nodeIds.has(nodeId))) {
             removedCount += await this.runStep(pass, async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "node", node.id, pass.horizon);
-                const arrivals = await repositories.nodes.arrivals(limit, [node.id]);
+                const limit = await this.pruneLimit(repositories, point, pass.horizon);
+                const arrivals = await repositories.nodes.arrivals(limit, [point]);
                 const allied = await alliesAt(settleSourcesOf(repositories), arrivals);
-                const cut = nodePruneBefore(this.pack, node.id, arrivals, limit, allied);
+                const cut = nodePruneBefore(this.pack, point, arrivals, limit, allied);
 
-                return cut ? repositories.nodes.removeBefore(node.id, cut) : 0;
+                return cut ? repositories.nodes.removeBefore(point, cut) : 0;
             });
         }
 
@@ -353,14 +366,16 @@ export class PruneService {
         }
     }
 
-    /** No row from the earliest arrival of a target's saved marches without a result may go. */
+    /**
+     * No row from the earliest arrival of the saved marches without a result at that spawn or node
+     * of that world's map may go.
+     */
     private async pruneLimit(
         repositories: Repositories,
-        target: ArrivalTarget,
-        targetId: string,
+        point: SpawnPoint | NodePoint,
         horizon: Date
     ): Promise<Date> {
-        const pendingSince = (await repositories.bases.pendingSince(target)).get(targetId);
+        const pendingSince = await repositories.bases.pendingSince(point);
 
         return pendingSince && pendingSince < horizon ? pendingSince : horizon;
     }

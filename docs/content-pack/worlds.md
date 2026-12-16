@@ -18,7 +18,9 @@ Each world has a map of its own. The pack's `map.json` lays out every one of the
 
 Anything that walks needs both ends on the same map: an attack, starting a rally on a base and joining a rally, a scout, a reinforcement and a transfer. Between two maps they are refused with `DIFFERENT_MAP` (409). It is checked once the target is known to exist and not to be the sender itself, before anything else about the target (its alliance or its shield, say), so a player learns no more about a base on another map than that map shows. Joining a rally checks the rally's map, the one its leader stood on when it started, after `OWN_RALLY` and `NOT_ALLIED`. A march, rally, scout, reinforcement or transfer already on its way stays on the map it started on: marches and rallies store that map (`world_id`). Anything that doesn't walk works from any map: alliance membership, chat, announcements and build help.
 
-Any signed-in player can read any world's map at any time with `GET /map?worldId=` (see [Getting started](../getting-started.md)), whether it has a base there or not. It shows only the bases standing on that map, each marker with its `homeWorldId`, so a client can tell who is visiting. Spawns and nodes still have one state for all worlds for now: a spawn defeated in one world is defeated in all.
+Any signed-in player can read any world's map at any time with `GET /map?worldId=` (see [Getting started](../getting-started.md)), whether it has a base there or not. It shows only the bases standing on that map, each marker with its `homeWorldId`, so a client can tell who is visiting, and that map's spawns and nodes.
+
+Every world's spawns and nodes have a state of their own, though they have the same ids and tiles everywhere: a spawn defeated in one world is still up in the others, and a node held or emptied in one is untouched in the rest. A march to a spawn or a node goes to the one on its sender's map, and every arrival row records that map, so its replay, its [pruning](pruning.md) and the map's view read only that world's arrivals.
 
 ## Event scope
 

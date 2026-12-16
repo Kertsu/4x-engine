@@ -83,6 +83,8 @@ async function startWorld() {
         contentPackDir: packDirectory,
         authSecret: "test",
         adminToken: "admin",
+        maintenanceToken: "maintenance",
+        pruneMarginMs: 1000,
         clock: { now: () => now },
     });
     onTestFinished(() => app.close());
@@ -156,6 +158,31 @@ async function moveToMap(database: Connection["db"], baseId: string, worldId: st
         `update bases set map_world_id = '${worldId}', x = ${tile.x}, y = ${tile.y}
             where id = '${baseId}'`
     );
+}
+
+const advance = (seconds: number) => {
+    now = new Date(now.getTime() + seconds * 1000);
+};
+
+/** The view of one world's map, as a player with no base there sees it. */
+async function mapOf(app: FastifyInstance, worldId: string) {
+    const map = await app.inject({ url: `/map?worldId=${worldId}`, headers: await signUp(app) });
+    expect(map.statusCode).toBe(200);
+    return map.json<{
+        spawns: Array<{ id: string; up: boolean }>;
+        nodes: Array<{ id: string; left: number; occupiedBy: string | null }>;
+    }>();
+}
+
+/** Sends `units` of unit-a from the base to a spawn or node. */
+async function send(sender: Player, target: object, units: number) {
+    const sent = await sender.post("/marches", { ...target, army: { "unit-a": units } });
+    expect(sent.statusCode).toBe(201);
+}
+
+async function reportsOf(app: FastifyInstance, { id, headers }: Player) {
+    const answer = await app.inject({ url: `/bases/${id}/reports`, headers });
+    return answer.json<{ reports: Array<{ type: string; payload: { result: object } }> }>().reports;
 }
 
 const errorOf = (response: { statusCode: number; json: () => { error: string } }) => ({
@@ -448,6 +475,139 @@ it("refuses to migrate a database with bases or rallies, rather than guess their
             cause: {
                 message:
                     "Bases now stand on their world's map: empty the database before this migration.",
+            },
+        });
+    }
+});
+
+it("keeps a state of each spawn and node per world, and sends troops to the sender's", async () => {
+    const world = await startWorld();
+    const { app, firstWorld } = world;
+    const secondWorld = await openWorld(app);
+    const [hunter, gatherer] = [await player(world, firstWorld), await player(world, firstWorld)];
+    const [rival, settler] = [await player(world, secondWorld), await player(world, secondWorld)];
+
+    // World 1's spawn-1 falls and its node-1 is taken, with nothing on World 2's map.
+    expect(
+        (await hunter.post("/marches", { spawnId: "spawn-1", army: { "unit-a": 5 } })).statusCode
+    ).toBe(201);
+    expect(
+        (await gatherer.post("/marches", { nodeId: "node-1", army: { "unit-a": 3 } })).statusCode
+    ).toBe(201);
+    advance(100);
+    const [first, second] = [await mapOf(app, firstWorld), await mapOf(app, secondWorld)];
+    expect(first.spawns[0]).toMatchObject({ id: "spawn-1", up: false });
+    expect(first.nodes[0]).toMatchObject({ id: "node-1", occupiedBy: gatherer.id });
+    expect(second.spawns[0]).toMatchObject({ id: "spawn-1", up: true });
+    expect(second.nodes[0]).toMatchObject({ id: "node-1", left: 300, occupiedBy: null });
+
+    // World 2's players reach World 2's spawn-1 and node-1: up and free there.
+    expect(
+        (await rival.post("/marches", { spawnId: "spawn-1", army: { "unit-a": 5 } })).statusCode
+    ).toBe(201);
+    expect(
+        (await settler.post("/marches", { nodeId: "node-1", army: { "unit-a": 3 } })).statusCode
+    ).toBe(201);
+    advance(100);
+    expect((await mapOf(app, secondWorld)).nodes[0]).toMatchObject({ occupiedBy: settler.id });
+    expect((await mapOf(app, firstWorld)).nodes[0]).toMatchObject({ occupiedBy: gatherer.id });
+
+    advance(1000);
+    for (const hunting of [hunter, rival]) {
+        expect(await reportsOf(app, hunting)).toEqual([
+            expect.objectContaining({
+                type: "march.fought",
+                payload: expect.objectContaining({
+                    result: expect.objectContaining({ winner: "attacker" }),
+                }),
+            }),
+        ]);
+    }
+    for (const gathering of [gatherer, settler]) {
+        expect((await reportsOf(app, gathering)).map(({ type }) => type)).toEqual([
+            "march.gathered",
+        ]);
+    }
+});
+
+it("prunes each world's spawns and nodes by that world's arrivals alone", async () => {
+    const world = await startWorld();
+    const { app, database, firstWorld } = world;
+    const secondWorld = await openWorld(app);
+    const [hunter, gatherer] = [await player(world, firstWorld), await player(world, firstWorld)];
+    const [rival, latecomer, settler] = [
+        await player(world, secondWorld),
+        await player(world, secondWorld),
+        await player(world, secondWorld),
+    ];
+    const spawn = { spawnId: "spawn-1" };
+    const node = { nodeId: "node-1" };
+
+    // Every leg takes at most 70 seconds. In World 1 the hunter wins at once, and again after
+    // spawn-1 is back; the gatherer empties node-1 and comes back after it refilled. In World 2
+    // the rival wins and the latecomer finds spawn-1 gone; the settler leaves node-1 part full.
+    await send(hunter, spawn, 5);
+    await send(gatherer, node, 3);
+    await send(rival, spawn, 5);
+    await send(settler, node, 1);
+    advance(150);
+    await send(latecomer, spawn, 5);
+    advance(350);
+    await send(hunter, spawn, 5);
+    advance(600);
+    await send(gatherer, node, 1);
+    advance(2000);
+
+    const pruned = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(pruned.statusCode).toBe(200);
+    // Only World 1's first visits go: as one timeline, World 2's rows before them would too.
+    expect(pruned.json()).toMatchObject({ spawnArrivals: 1, nodeArrivals: 1 });
+    const rowsOf = async (table: string, worldId: string) =>
+        (
+            await database.execute(
+                `select march_id from ${table} where world_id = '${worldId}' order by arrives_at`
+            )
+        ).rows.length;
+    expect(await rowsOf("spawn_arrivals", firstWorld)).toBe(1);
+    expect(await rowsOf("spawn_arrivals", secondWorld)).toBe(2);
+    expect(await rowsOf("node_arrivals", firstWorld)).toBe(1);
+    expect(await rowsOf("node_arrivals", secondWorld)).toBe(1);
+    // What World 2's players saw stays as it was.
+    expect((await reportsOf(app, latecomer)).map(({ type }) => type)).toEqual(["march.no-target"]);
+    expect((await reportsOf(app, rival)).map(({ type }) => type)).toEqual(["march.fought"]);
+    expect((await mapOf(app, secondWorld)).nodes[0].left).toBeLessThan(300);
+});
+
+it("refuses to migrate a database with arrivals at spawns or nodes", async () => {
+    const history = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).toSorted();
+    const migration = history.findIndex((name) => name.endsWith("_spawns_and_nodes_per_world.sql"));
+    expect(migration).toBeGreaterThan(0);
+    const id = "00000000-0000-0000-0000-000000000001";
+    const rows = {
+        spawn: `INSERT INTO spawn_arrivals (spawn_id, march_id, arrives_at, army, modifiers)
+            VALUES ('spawn-1', '${id}', now(), '{}', '[]');`,
+        node: `INSERT INTO node_arrivals (node_id, march_id, base_id, arrives_at, army, modifiers,
+                load_percent, speed_percent)
+            VALUES ('node-1', '${id}', '${id}', now(), '{}', '[]', 0, 0);`,
+    };
+
+    for (const statements of Object.values(rows)) {
+        const database = connectForTest(await postgres.createDatabase());
+        for (const file of history.slice(0, migration)) {
+            await database.execute(await readFile(join(migrations, file), "utf8"));
+        }
+        await database.execute(statements);
+
+        await expect(
+            database.execute(await readFile(join(migrations, history[migration]), "utf8"))
+        ).rejects.toMatchObject({
+            cause: {
+                message:
+                    "Spawns and nodes now have a state per world: empty the database before this migration.",
             },
         });
     }

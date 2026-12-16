@@ -5,8 +5,13 @@ import { rallyParticipantsAt, type RallyReplays } from "../rally/rally.js";
 import { dueArrivals } from "../shared/arrival-order.js";
 import { addSeconds } from "../shared/time.js";
 
-type ArrivalAtSpawn = {
-    spawnId: string;
+/**
+ * A spawn on one world's map. Every world has the same spawns (`map.json` is shared), so a spawn
+ * id alone names one in each of them, and each world's has a state of its own.
+ */
+export type SpawnPoint = { worldId: string; spawnId: string };
+
+type ArrivalAtSpawn = SpawnPoint & {
     marchId: string;
     arrivesAt: Date;
 };
@@ -44,8 +49,14 @@ export function levelOf(pack: ContentPack, spawn: SpawnDef): EncounterLevel | un
     ];
 }
 
+/** Whether `arrival` is at `point`: the same spawn on the same world's map. */
+export function isAtSpawn(arrival: SpawnPoint, point: SpawnPoint): boolean {
+    return arrival.worldId === point.worldId && arrival.spawnId === point.spawnId;
+}
+
 /**
- * Replays the arrivals at a spawn up to `now`, in arrival order (ties broken by march id). An
+ * Replays the arrivals at a spawn up to `now`, in arrival order (ties broken by march id). Only
+ * the arrivals on the spawn's own world's map count. An
  * arrival while the spawn is up fights its full army; a win depletes it until
  * `arrivesAt + respawnSeconds`. An arrival while it is gone gets `no-target`. Every arrival is
  * recorded when its march is sent, before it can happen, so every reader replays the same list and
@@ -53,14 +64,14 @@ export function levelOf(pack: ContentPack, spawn: SpawnDef): EncounterLevel | un
  */
 export function replaySpawn(
     pack: ContentPack,
-    spawnId: string,
+    point: SpawnPoint,
     arrivals: Array<SpawnReplayArrival>,
     now: Date,
     rallies?: RallyReplays
 ): SpawnState {
-    const spawn = pack.map.spawns.find((candidate) => candidate.id === spawnId);
+    const spawn = pack.map.spawns.find((candidate) => candidate.id === point.spawnId);
     const level = spawn && levelOf(pack, spawn);
-    const due = dueArrivals(arrivals, (arrival) => arrival.spawnId === spawnId, now);
+    const due = dueArrivals(arrivals, (arrival) => isAtSpawn(arrival, point), now);
 
     const results = new Map<string, MarchResult>();
     let respawnsAt: Date | null = null;
@@ -143,7 +154,8 @@ function resolveArrival(
 }
 
 /**
- * Where a spawn's arrival rows can be cut: every row before the returned time can be deleted
+ * Where a spawn's arrival rows can be cut, on one world's map: every row of that spawn there before
+ * the returned time can be deleted
  * without changing any later replay, if no reader still needs a deleted row's own result. Pass
  * the earliest arrival of a march without a stored result as `limit` (or less): the cut is the
  * latest time up to `limit` at which the spawn was up (see SpawnState.restartAt), so a replay
@@ -151,10 +163,10 @@ function resolveArrival(
  */
 export function spawnPruneBefore(
     pack: ContentPack,
-    spawnId: string,
+    point: SpawnPoint,
     arrivals: Array<SpawnReplayArrival>,
     limit: Date,
     rallies?: RallyReplays
 ): Date | null {
-    return replaySpawn(pack, spawnId, arrivals, limit, rallies).restartAt;
+    return replaySpawn(pack, point, arrivals, limit, rallies).restartAt;
 }

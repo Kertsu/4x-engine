@@ -1,5 +1,5 @@
-import type { NodeArrival, NodeRepository } from "@4x-engine/core";
-import { and, eq, inArray, lt, lte, min } from "drizzle-orm";
+import type { NodeArrival, NodePoint, NodeRepository } from "@4x-engine/core";
+import { and, eq, inArray, lt, lte, min, or, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -22,29 +22,44 @@ export class PgNodeRepository implements NodeRepository {
             .where(eq(schema.nodeArrivals.marchId, marchId));
     }
 
-    async removeBefore(nodeId: string, before: Date): Promise<number> {
+    async removeBefore(point: NodePoint, before: Date): Promise<number> {
         const removed = await this.db
             .delete(schema.nodeArrivals)
-            .where(
-                and(
-                    eq(schema.nodeArrivals.nodeId, nodeId),
-                    lt(schema.nodeArrivals.arrivesAt, before)
-                )
-            )
+            .where(and(atNodes([point]), lt(schema.nodeArrivals.arrivesAt, before)))
             .returning({ marchId: schema.nodeArrivals.marchId });
 
         return removed.length;
     }
 
-    arrivals(upTo: Date, nodeIds?: Array<string>): Promise<Array<NodeArrival>> {
-        if (nodeIds?.length === 0) {
+    arrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>> {
+        if (points.length === 0) {
             return Promise.resolve([]);
         }
 
-        const arrivedByThen = lte(schema.nodeArrivals.arrivesAt, upTo);
-        const atNodes = nodeIds ? inArray(schema.nodeArrivals.nodeId, nodeIds) : undefined;
+        return this.db
+            .select()
+            .from(schema.nodeArrivals)
+            .where(and(lte(schema.nodeArrivals.arrivesAt, upTo), atNodes(points)));
+    }
 
-        return this.db.select().from(schema.nodeArrivals).where(and(arrivedByThen, atNodes));
+    worldArrivals(worldId: string, upTo: Date): Promise<Array<NodeArrival>> {
+        return this.db
+            .select()
+            .from(schema.nodeArrivals)
+            .where(
+                and(
+                    eq(schema.nodeArrivals.worldId, worldId),
+                    lte(schema.nodeArrivals.arrivesAt, upTo)
+                )
+            );
+    }
+
+    points(): Promise<Array<NodePoint>> {
+        const { nodeArrivals } = schema;
+        return this.db
+            .select({ worldId: nodeArrivals.worldId, nodeId: nodeArrivals.nodeId })
+            .from(nodeArrivals)
+            .groupBy(nodeArrivals.worldId, nodeArrivals.nodeId);
     }
 
     async earliest(): Promise<Date | null> {
@@ -54,4 +69,19 @@ export class PgNodeRepository implements NodeRepository {
 
         return row?.earliest ?? null;
     }
+}
+
+/** The rows at any of `points`: each node id only on its own world's map. */
+function atNodes(points: Array<NodePoint>): SQL | undefined {
+    const { nodeArrivals } = schema;
+    const idsByWorld = new Map<string, Array<string>>();
+    for (const { worldId, nodeId } of points) {
+        idsByWorld.set(worldId, [...(idsByWorld.get(worldId) ?? []), nodeId]);
+    }
+
+    return or(
+        ...[...idsByWorld].map(([worldId, ids]) =>
+            and(eq(nodeArrivals.worldId, worldId), inArray(nodeArrivals.nodeId, ids))
+        )
+    );
 }

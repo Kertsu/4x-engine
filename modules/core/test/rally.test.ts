@@ -150,9 +150,15 @@ describe("spawn rallies", () => {
             payload: { rallyId: "rally", reward: { alpha: 7, items: { "crate-alpha": 2 } } },
         });
         expect(settle(pack, joinerHome, at(201), inputs).reports).toEqual(joinerHome.reports);
-        expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), inputs.rallies).up).toBe(
-            false
-        );
+        expect(
+            replaySpawn(
+                pack,
+                { worldId: "world", spawnId: "spawn-1" },
+                [started.arrival],
+                at(120),
+                inputs.rallies
+            ).up
+        ).toBe(false);
     });
 
     it("checks alliance, wait, slot, capacity, once-only and travel at dispatch", () => {
@@ -203,7 +209,15 @@ describe("spawn rallies", () => {
         expect(settle(pack, started.base, at(180), inputs).reports[0].type).toBe("march.fought");
 
         const cancelled = replays(rally, [{ ...stints[0], leftAt: at(50) }, stints[1]]);
-        expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), cancelled).up).toBe(true);
+        expect(
+            replaySpawn(
+                pack,
+                { worldId: "world", spawnId: "spawn-1" },
+                [started.arrival],
+                at(120),
+                cancelled
+            ).up
+        ).toBe(true);
         expect(settle(pack, started.base, at(60), { rallies: cancelled }).units).toEqual({
             "unit-a": 30,
         });
@@ -228,9 +242,15 @@ describe("spawn rallies", () => {
         expect(
             settle(pack, joined.base, at(140), { rallies: replays(turned) }).reports[0]
         ).toMatchObject({ type: "march.recalled", at: at(140) });
-        expect(replaySpawn(pack, "spawn-1", [started.arrival], at(120), replays(turned)).up).toBe(
-            true
-        );
+        expect(
+            replaySpawn(
+                pack,
+                { worldId: "world", spawnId: "spawn-1" },
+                [started.arrival],
+                at(120),
+                replays(turned)
+            ).up
+        ).toBe(true);
     });
 
     it("rejects invalid rally pack options and reward references", () => {
