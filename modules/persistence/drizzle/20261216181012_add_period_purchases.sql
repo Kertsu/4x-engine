@@ -1,0 +1,1 @@
+ALTER TABLE "bases" ADD COLUMN "period_purchases" jsonb DEFAULT '{}'::jsonb NOT NULL;

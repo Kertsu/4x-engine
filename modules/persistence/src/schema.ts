@@ -100,6 +100,11 @@ export const bases = pgTable(
         research: jsonb("research").$type<Record<string, number>>().notNull().default({}),
         items: jsonb("items").$type<Record<string, number>>().notNull().default({}),
         purchases: jsonb("purchases").$type<Record<string, number>>().notNull().default({}),
+        /** Purchases per offer in its game period; times are ISO strings, as in perks. */
+        periodPurchases: jsonb("period_purchases")
+            .$type<Record<string, { since: string; count: number; lastAt: string }>>()
+            .notNull()
+            .default({}),
         /** Perks in use; times are ISO strings, as jsonb has no dates. */
         perks: jsonb("perks")
             .$type<Array<{ itemId: string; startedAt: string; endsAt: string }>>()

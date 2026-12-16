@@ -4,19 +4,22 @@ import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import { creditRewards } from "../base/reward.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
+import { countOnceMore } from "../game-time/period-count.js";
 import { fileReport } from "../report/report.js";
 import { settle } from "../settle/settle.js";
 import { awardVipPurchasePoints } from "../vip/vip-commands.js";
 import { StoreErrors } from "./store-errors.js";
-import { onSale, remainingPurchases } from "./store.js";
+import { offerPurchases, onSale, remainingPurchases } from "./store.js";
 
 /**
  * Buys one of `offerId` for a base settled to `now`: deducts its price in its currency, credits
- * its reward (resources up to the storage caps, items in full), counts the purchase, records a
- * `purchase.made` fact at `now`, files a `store.purchased` report and awards configured VIP points.
+ * its reward (resources up to the storage caps, items in full), counts the purchase for good and
+ * in its game period, records a `purchase.made` fact at `now`, files a `store.purchased` report
+ * and awards configured VIP points. The report's id has the count for good, so no two are alike.
  *
  * Throws `UNKNOWN_OFFER` for an offer the pack doesn't have, `OFFER_UNAVAILABLE` outside its
- * availability, `OFFER_LOCKED` for unmet prerequisites, `PURCHASE_LIMIT_REACHED` once the base bought it `limit` times, and
+ * availability, `OFFER_LOCKED` for unmet prerequisites, `PURCHASE_LIMIT_REACHED` once the base
+ * bought it `limit` times (in the current period with `limitResets`), and
  * `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS` when it can't pay.
  */
 export function purchaseOffer(pack: ContentPack, base: Base, offerId: string, now: Date): Base {
@@ -29,7 +32,7 @@ export function purchaseOffer(pack: ContentPack, base: Base, offerId: string, no
     if (isPurchaseLocked(pack, settled, offer.requires)) {
         throw StoreErrors.OFFER_LOCKED(`offer "${offerId}" has unmet prerequisites`);
     }
-    if (remainingPurchases(settled, offer) === 0) {
+    if (remainingPurchases(offer, offerPurchases(pack, settled, offer, now)) === 0) {
         throw StoreErrors.PURCHASE_LIMIT_REACHED();
     }
 
@@ -40,7 +43,17 @@ export function purchaseOffer(pack: ContentPack, base: Base, offerId: string, no
         : { ...settled, items: deductItems(settled.items, price) };
     const credited = creditRewards(pack, paid, [offer.reward]);
     const count = (paid.purchases[offerId] ?? 0) + 1;
-    const counted = { ...credited.base, purchases: { ...paid.purchases, [offerId]: count } };
+    const periodCount = countOnceMore(
+        pack.time,
+        offer.limitResets,
+        paid.periodPurchases[offerId],
+        now
+    );
+    const counted = {
+        ...credited.base,
+        purchases: { ...paid.purchases, [offerId]: count },
+        periodPurchases: { ...paid.periodPurchases, [offerId]: periodCount },
+    };
 
     const scored = recordBaseFact(pack, counted, {
         kind: "purchase.made",

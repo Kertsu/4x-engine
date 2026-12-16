@@ -428,6 +428,13 @@
       "when": 1797431819540,
       "tag": "20261216143659_event_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797444612789,
+      "tag": "20261216181012_add_period_purchases",
+      "breakpoints": true
     }
   ]
 }
