@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
     alliedBy,
@@ -33,6 +33,10 @@ const files = {
 };
 // spawn-1: 2 × unit-a, back 300 s after a win.
 const pack = parseContentPack(files);
+
+// The property tests replay thousands of cuts and take seconds each on a quiet machine, far more
+// than Vitest's default five on a busy one.
+vi.setConfig({ testTimeout: 120_000 });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
