@@ -576,22 +576,26 @@ export const DEFAULT_MAP = {
     nodes: [],
 };
 
-/**
- * An offer in the store: `price` of `currency` (a resource or an item the base holds) buys
- * `reward`. `limit` caps how often one base may buy it; `availableFrom` and `availableUntil`
- * (ISO times, the end exclusive) bound when it can be bought.
- */
 export const PurchaseRequirementsSchema = z.strictObject({
     levels: requires,
     vipLevel: z.number().int().nonnegative().optional(),
 });
 
+/** The game period after which a purchase limit starts again; without one it holds for good. */
+export const LimitResetsSchema = z.enum(["daily", "weekly", "monthly"]);
+
+/**
+ * An offer in the store: `price` of `currency` (a resource or an item the base holds) buys
+ * `reward`. `limit` caps how often one base may buy it, per game period with `limitResets`;
+ * `availableFrom` and `availableUntil` (ISO times, the end exclusive) bound when it can be bought.
+ */
 export const StoreOfferSchema = z.strictObject({
     id,
     currency: id,
     price: z.number().int().positive(),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
+    limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
     availableFrom: z.iso
         .datetime({ offset: true })

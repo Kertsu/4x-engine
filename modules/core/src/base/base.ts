@@ -4,6 +4,7 @@ import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { EventProgress } from "../event/event.js";
+import type { PeriodCount } from "../game-time/period-count.js";
 import type { GroupStint } from "../group/group.js";
 import { placeBase } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
@@ -89,8 +90,10 @@ export type Base = {
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
     perks: Array<Perk>;
-    /** How many times the base has bought each store offer: `{ offerId: count }`. */
+    /** How many times the base has bought each store offer, ever: `{ offerId: count }`. */
     purchases: Record<string, number>;
+    /** Each offer's purchases in the game period it was last bought in (see offerPurchases). */
+    periodPurchases: Record<string, PeriodCount>;
     /** Saved line-ups by slot; slots past the end are empty and don't defend. */
     formations: Array<Formation>;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
@@ -161,6 +164,7 @@ export function foundBase(
         items: {},
         perks: [],
         purchases: {},
+        periodPurchases: {},
         formations: [],
         marches: [],
         reinforcements: [],

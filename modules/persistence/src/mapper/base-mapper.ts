@@ -62,6 +62,13 @@ export function toBaseRow(base: Base): BaseRow {
         research: base.research,
         items: base.items,
         purchases: base.purchases,
+        // jsonb has no dates, so the times of these counts are stored as ISO strings.
+        periodPurchases: Object.fromEntries(
+            Object.entries(base.periodPurchases).map(([offerId, { since, count, lastAt }]) => [
+                offerId,
+                { since: since.toISOString(), count, lastAt: lastAt.toISOString() },
+            ])
+        ),
         // jsonb has no dates, so perk times are stored as ISO strings.
         perks: base.perks.map((perk) => ({
             itemId: perk.itemId,
@@ -101,6 +108,12 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
         research: row.research,
         items: row.items,
         purchases: row.purchases,
+        periodPurchases: Object.fromEntries(
+            Object.entries(row.periodPurchases).map(([offerId, { since, count, lastAt }]) => [
+                offerId,
+                { since: new Date(since), count, lastAt: new Date(lastAt) },
+            ])
+        ),
         perks: row.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: new Date(perk.startedAt),
