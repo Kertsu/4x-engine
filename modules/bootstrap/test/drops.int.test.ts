@@ -345,6 +345,7 @@ describe("the chances of a table", () => {
                 { entryId: "beta", reward: { resources: { beta: 100 }, items: {} }, chance: 25 },
                 { entryId: "nothing", reward: { resources: {}, items: {} }, chance: 50 },
             ],
+            guarantee: null,
         });
     });
 

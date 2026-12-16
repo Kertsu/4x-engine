@@ -5,6 +5,7 @@ import type {
     Base,
     BuildHelp,
     CombatModifier,
+    DropCount,
     ProfileUnlocks,
     EventContribution,
     EventClaim,
@@ -127,6 +128,11 @@ export const bases = pgTable(
             .$type<Record<string, { since: string; count: number; lastAt: string }>>()
             .notNull()
             .default({}),
+        /**
+         * Rolls in a row without a guaranteed entry, per drop table and roller, as in
+         * `Base.dropCounts`. Only counts above 0 are kept, so a base that never missed has `[]`.
+         */
+        dropCounts: jsonb("drop_counts").$type<Array<DropCount>>().notNull().default([]),
         /** Perks in use; times are ISO strings, as jsonb has no dates. */
         perks: jsonb("perks")
             .$type<Array<{ itemId: string; startedAt: string; endsAt: string }>>()

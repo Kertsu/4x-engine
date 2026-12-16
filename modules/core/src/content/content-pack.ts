@@ -133,6 +133,7 @@ export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type Product = z.infer<typeof ProductSchema>;
 export type DropTable = z.infer<typeof DropTableSchema>;
 export type DropEntry = z.infer<typeof DropEntrySchema>;
+export type DropGuarantee = NonNullable<DropTable["guarantee"]>;
 export type LevelRequirement = z.infer<typeof LevelRequirementSchema>;
 export type Requirement = z.infer<typeof RequirementSchema>;
 export type PurchaseRequirements = z.infer<typeof PurchaseRequirementsSchema>;

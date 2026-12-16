@@ -45,7 +45,7 @@ const QUEUE_FIELDS = {
  * Uses `count` of an item from a base's inventory, settled to `now`, applies its effect `count`
  * times and records an `item.used` fact at `now`. A speed-up needs `target`, a running job in its
  * queue, and ends it `count × seconds` sooner. A drop item needs `random` and rolls `count` times
- * on its table.
+ * on its table, counting towards the table's guarantee one by one.
  *
  * Throws `UNKNOWN_ITEM`, `INVALID_COUNT` unless count is a positive integer (1 for perks and
  * unlocks, at most `MAX_DROP_ROLLS` for drop items), `INSUFFICIENT_ITEMS`, `ALREADY_UNLOCKED` for
@@ -104,7 +104,12 @@ function applyEffect(
         if (!random) {
             throw new Error("a drop item needs a random source");
         }
-        return openDrop(pack, spent, getDropTable(pack, effect.drop), count, random);
+        const table = getDropTable(pack, effect.drop);
+        return openDrop(pack, spent, table, {
+            count,
+            random,
+            roller: { kind: "item", id: itemId },
+        });
     }
     if (effect.type === "speedup") {
         return fixed(speedUp(pack, spent, effect, count, target, now));
