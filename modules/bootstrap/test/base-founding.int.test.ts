@@ -2,7 +2,12 @@ import * as nodeCrypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices, type BaseView, type MapView } from "@4x-engine/application";
+import {
+    createServices,
+    DomainEventBus,
+    type BaseView,
+    type MapView,
+} from "@4x-engine/application";
 import { CommonErrors, foundBase, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
 import {
     connect,
@@ -71,6 +76,7 @@ beforeAll(async () => {
                 clock,
                 random: cryptoRandom,
                 unitOfWork,
+                domainEvents: new DomainEventBus(() => {}),
                 authenticator: new DevAuthenticator("test"),
             })
         )
@@ -82,6 +88,7 @@ beforeAll(async () => {
                 packIdentity: unbootedPack,
                 clock,
                 unitOfWork,
+                domainEvents: new DomainEventBus(() => {}),
                 authenticator: new DevAuthenticator("test"),
             })
         )

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { DevAuthenticator } from "@4x-engine/api";
-import { createServices } from "@4x-engine/application";
+import { createServices, DomainEventBus } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import {
     openFirstWorld,
@@ -121,6 +121,7 @@ it("loads a base without reading a table in full", async () => {
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork,
+        domainEvents: new DomainEventBus(() => {}),
         authenticator: new DevAuthenticator("test"),
         receiptProviders: new Map(),
     });

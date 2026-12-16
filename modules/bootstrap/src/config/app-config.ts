@@ -1,3 +1,4 @@
+import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 
@@ -16,6 +17,8 @@ export type AppConfig = {
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;
+    /** For tests, with listeners of their own. By default one without listeners. */
+    domainEvents?: DomainEventBus;
     logger?: boolean;
     /** Enables `POST /maintenance/prune` with this bearer token. */
     maintenanceToken?: string;
