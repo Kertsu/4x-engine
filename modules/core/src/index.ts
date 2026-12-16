@@ -55,6 +55,7 @@ export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
 export * from "./base/reward.js";
 export * from "./game-time/game-time.js";
+export * from "./game-time/period-count.js";
 export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";
 export * from "./profile/profile-errors.js";
