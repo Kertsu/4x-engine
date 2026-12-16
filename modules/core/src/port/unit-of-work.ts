@@ -39,12 +39,23 @@ export type Work<T> = (repositories: Repositories) => Promise<T>;
 /**
  * Runs a use case's reads and writes in one database transaction: all of its writes commit
  * together or none do. Repositories are only reachable through it, so no write can bypass it.
+ *
+ * Every method holds one database connection until it ends, so never start one inside another.
+ * Each throws `SERVER_BUSY` when the work hits a time limit or the database can't be reached;
+ * nothing was saved then. A connection lost while committing is thrown as it is, because the
+ * commit may have gone through. Nothing here tries again after either.
  */
 export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;
     /**
+     * Like run, with the longer transaction limit, which one query may use up. For maintenance and
+     * for finalising an event, whoever starts them.
+     */
+    runLong<T>(work: Work<T>): Promise<T>;
+    /**
      * Like run, but no other unit of work overlaps it: it waits for those in progress, and new
-     * ones wait for it. For pruning and receipt refunds. Keep it short.
+     * ones wait for it. For pruning and receipt refunds. It may run as long as runLong, but
+     * keep it short: every request waits meanwhile.
      */
     runAlone<T>(work: Work<T>): Promise<T>;
 };

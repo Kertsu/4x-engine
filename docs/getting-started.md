@@ -24,6 +24,20 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded.
 
+These limit the server's use of the database:
+
+| Variable                                    | Default | Limits                                                                   |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------ |
+| `DATABASE_POOL_SIZE`                        | 10      | Connections this server opens, at least 2.                               |
+| `DATABASE_CONNECTION_TIMEOUT_SECONDS`       | 5       | Waiting for a connection.                                                |
+| `DATABASE_QUERY_TIMEOUT_SECONDS`            | 10      | One query, except in maintenance or event finalisation.                  |
+| `DATABASE_LOCK_TIMEOUT_SECONDS`             | 5       | Waiting for a lock.                                                      |
+| `DATABASE_TRANSACTION_TIMEOUT_SECONDS`      | 30      | A whole transaction.                                                     |
+| `DATABASE_LONG_TRANSACTION_TIMEOUT_SECONDS` | 300     | A whole transaction, or one query, of maintenance or event finalisation. |
+| `DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS` | 10      | An open transaction that isn't running a query.                          |
+
+A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enforces all of them but the first wait. If it stops answering, the server drops the connection itself, 5 seconds after the transaction's limit. Migrations have no limit. Keep the pool sizes of all servers together under Postgres' `max_connections`. Seconds may have decimals. A number that isn't valid, in any variable, stops the boot with a message that names it.
+
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
 
 Set both variables to enable [Google Play receipts and refunds](content-pack/receipts.md#google-play):
@@ -141,6 +155,12 @@ Each base `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for [
 `buildQueue`, `trainingQueue` and `researchQueue` are lists of running jobs, oldest first: `{ buildingId, targetLevel, startedAt, endsAt }`, `{ unitId, count, startedAt, endsAt }` and `{ researchId, targetLevel, startedAt, endsAt }`. An empty queue is `[]`. Before queue grants, `buildQueue` and `trainingQueue` were one job or `null`; clients must read them as lists now. `research` is `{ researchId: level }` for finished levels, and `queueLimits` is `{ build, training, research }`, the jobs each queue may run at once (`training` is per training building).
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetBaseId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a base), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
+
+### Busy server
+
+Any route can return `503 SERVER_BUSY` with `Retry-After` (seconds): the work hit a [limit](#setup), or the server couldn't reach the database. Nothing of the stopped work was saved, so the client can send the request again. The server never does that itself. The log says which limit was hit (`reason`).
+
+A connection that is lost while the server saves returns 500 `INTERNAL`, because the change may have been saved. Read the state before trying again.
 
 ### Base profiles
 

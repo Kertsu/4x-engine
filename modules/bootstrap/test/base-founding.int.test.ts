@@ -46,6 +46,7 @@ beforeAll(async () => {
                 };
                 return work(repositories);
             }),
+        runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),
     };
     app = buildApi(

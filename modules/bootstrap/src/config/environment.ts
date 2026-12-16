@@ -1,10 +1,24 @@
 import { MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
+import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { AppConfig } from "./app-config.js";
 
-const MS_PER_MINUTE = 60 * MS_PER_SECOND;
+const SECONDS_PER_MINUTE = 60;
 
-const DEFAULT_PORT = "3000";
+const DEFAULT_PORT = 3000;
+const MAX_PORT = 65_535;
+
+/** Background work may hold one connection at a time, so a request always has another. */
+const MIN_POOL_SIZE = 2;
+
+/** One millisecond, the shortest limit Postgres and Node keep. */
+const MIN_LIMIT_SECONDS = 0.001;
+
+/** Three weeks. Node's timers and Postgres' limits overflow a few days later. */
+const MAX_LIMIT_SECONDS = 1_814_400;
+
+/** A century, far inside what a date can hold. */
+const MAX_MARGIN_HOURS = 876_000;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
@@ -21,20 +35,91 @@ function requireEnv(name: string, fallback?: string): string {
     return value;
 }
 
-/** An environment variable in `unit`s, as milliseconds; undefined when unset or empty. */
-function durationEnv(name: string, msPerUnit: number): number | undefined {
-    const value = process.env[name];
+type NumberRange = {
+    min?: number;
+    max?: number;
+    /** What the number counts, for the message: "seconds". */
+    unit?: string;
+    integer?: boolean;
+};
 
-    return value ? Number(value) * msPerUnit : undefined;
+/**
+ * A number from the environment; undefined when unset or empty. Throws when it isn't a number in
+ * the range, so a typo stops the boot.
+ */
+function numberEnv(
+    name: string,
+    { min = 0, max, unit, integer = false }: NumberRange
+): number | undefined {
+    const text = process.env[name];
+    if (!text) {
+        return undefined;
+    }
+
+    const value = text.trim() === "" ? Number.NaN : Number(text);
+    const valid = integer ? Number.isSafeInteger(value) : Number.isFinite(value);
+    if (!valid || value < min || (max !== undefined && value > max)) {
+        const kind = integer ? "a whole number" : "a number";
+        const range = max === undefined ? `${min} or more` : `from ${min} to ${max}`;
+        throw new Error(
+            `${name} must be ${kind}${unit ? ` of ${unit}` : ""}, ${range}; got "${text}"`
+        );
+    }
+
+    return value;
+}
+
+/** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
+function limitEnv(name: string, fallbackMs: number): number {
+    const seconds = numberEnv(name, {
+        min: MIN_LIMIT_SECONDS,
+        max: MAX_LIMIT_SECONDS,
+        unit: "seconds",
+    });
+
+    return seconds === undefined ? fallbackMs : Math.round(seconds * MS_PER_SECOND);
+}
+
+function databaseLimitsFromEnvironment(): DatabaseLimits {
+    const defaults = DEFAULT_DATABASE_LIMITS;
+
+    return {
+        connectionMs: limitEnv("DATABASE_CONNECTION_TIMEOUT_SECONDS", defaults.connectionMs),
+        queryMs: limitEnv("DATABASE_QUERY_TIMEOUT_SECONDS", defaults.queryMs),
+        lockMs: limitEnv("DATABASE_LOCK_TIMEOUT_SECONDS", defaults.lockMs),
+        transactionMs: limitEnv("DATABASE_TRANSACTION_TIMEOUT_SECONDS", defaults.transactionMs),
+        longTransactionMs: limitEnv(
+            "DATABASE_LONG_TRANSACTION_TIMEOUT_SECONDS",
+            defaults.longTransactionMs
+        ),
+        idleTransactionMs: limitEnv(
+            "DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS",
+            defaults.idleTransactionMs
+        ),
+    };
 }
 
 /** The server's configuration from its environment variables (see docs/getting-started.md). */
 export function appConfigFromEnvironment(): AppConfig {
     const packageName = process.env.GOOGLE_PLAY_PACKAGE_NAME;
     const serviceAccountKeyPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY;
+    const pruneIntervalMinutes = numberEnv("PRUNE_INTERVAL_MINUTES", {
+        max: MAX_LIMIT_SECONDS / SECONDS_PER_MINUTE,
+        unit: "minutes",
+    });
+    const pruneMarginHours = numberEnv("PRUNE_MARGIN_HOURS", {
+        max: MAX_MARGIN_HOURS,
+        unit: "hours",
+    });
 
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
+        databasePoolSize: numberEnv("DATABASE_POOL_SIZE", {
+            min: MIN_POOL_SIZE,
+            unit: "connections",
+            integer: true,
+        }),
+        databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
         logger: true,
@@ -45,11 +130,12 @@ export function appConfigFromEnvironment(): AppConfig {
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }
                 : undefined,
-        pruneIntervalMs: durationEnv("PRUNE_INTERVAL_MINUTES", MS_PER_MINUTE),
-        pruneMarginMs: durationEnv("PRUNE_MARGIN_HOURS", MS_PER_HOUR),
+        pruneIntervalMs:
+            pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
+        pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
     };
 }
 
 export function portFromEnvironment(): number {
-    return Number(requireEnv("PORT", DEFAULT_PORT));
+    return numberEnv("PORT", { max: MAX_PORT, integer: true }) ?? DEFAULT_PORT;
 }

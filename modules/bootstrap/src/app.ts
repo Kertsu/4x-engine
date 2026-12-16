@@ -1,7 +1,12 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
 import type { ReceiptProvider } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import {
+    connect,
+    DEFAULT_DATABASE_LIMITS,
+    PgUnitOfWork,
+    runMigrations,
+} from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
 import { systemClock } from "./clock/system-clock.js";
@@ -37,7 +42,15 @@ export async function createApp(
         );
     }
 
-    const { db, close } = connect(config.databaseUrl);
+    const limits = { ...DEFAULT_DATABASE_LIMITS, ...config.databaseLimits };
+    let app: FastifyInstance | undefined;
+    const { db, close } = connect(config.databaseUrl, {
+        poolSize: config.databasePoolSize,
+        connectionMs: limits.connectionMs,
+        // Only the message: the error also carries the whole client.
+        onIdleConnectionLost: ({ message }) =>
+            app?.log.warn({ reason: message }, "lost an idle database connection"),
+    });
     try {
         await runMigrations(db);
     } catch (error) {
@@ -48,13 +61,13 @@ export async function createApp(
     const services = createServices({
         pack,
         clock,
-        unitOfWork: new PgUnitOfWork(db),
+        unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),
         receiptProviders,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
-    const app = buildApi(services, {
+    app = buildApi(services, {
         logger: config.logger,
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,

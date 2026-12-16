@@ -97,14 +97,14 @@ export class PruneService {
      * next request would: the same results, saved now instead. Returns how many.
      */
     private async settleStaleBases(horizon: Date): Promise<number> {
-        const staleIds = await this.unitOfWork.run((repositories) =>
+        const staleIds = await this.unitOfWork.runLong((repositories) =>
             repositories.bases.staleIds(horizon)
         );
         let settledCount = 0;
 
         for (const baseId of staleIds) {
             // Locked for update, as a player's write path does, so no save races it.
-            settledCount += await this.unitOfWork.run(async (repositories) => {
+            settledCount += await this.unitOfWork.runLong(async (repositories) => {
                 const base = await repositories.bases.findByIdForUpdate(baseId);
                 if (!base) {
                     return 0;

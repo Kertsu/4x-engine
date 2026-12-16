@@ -197,7 +197,7 @@ export class EventService {
     async finalizeDueWindows(): Promise<number> {
         const now = this.clock.now();
         const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
-        const due = await this.unitOfWork.run(async (repositories) => {
+        const due = await this.unitOfWork.runLong(async (repositories) => {
             const scheduled = (await repositories.events.schedules()).flatMap((schedule) =>
                 scheduledWindows(this.pack, schedule, since, now)
             );
@@ -227,7 +227,8 @@ export class EventService {
     /**
      * Finalises a window once: settles every base whose work may still score in it, freezes
      * every ranking and pays the rank rewards. Of several concurrent calls (on any server), only
-     * the one that saves the result pays; the rest return it.
+     * the one that saves the result pays; the rest return it. Runs under the longer transaction
+     * limit, also when a leaderboard read starts it.
      */
     private async finalizeWindow(
         window: EventWindow
@@ -241,7 +242,7 @@ export class EventService {
 
         await this.settleUnsettled(window.endsAt);
 
-        return this.unitOfWork.run(async (repositories) => {
+        return this.unitOfWork.runLong(async (repositories) => {
             const now = this.clock.now();
             const standings = await repositories.events.standings(window.id);
             const result: EventResult = {
@@ -270,12 +271,12 @@ export class EventService {
      * frozen. Each base in its own transaction, as pruning does.
      */
     private async settleUnsettled(endsAt: Date) {
-        const baseIds = await this.unitOfWork.run((repositories) =>
+        const baseIds = await this.unitOfWork.runLong((repositories) =>
             repositories.bases.unsettledIds(endsAt)
         );
 
         for (const baseId of baseIds) {
-            await this.unitOfWork.run(async (repositories) => {
+            await this.unitOfWork.runLong(async (repositories) => {
                 const base = await repositories.bases.findByIdForUpdate(baseId);
                 if (base) {
                     await repositories.bases.update(

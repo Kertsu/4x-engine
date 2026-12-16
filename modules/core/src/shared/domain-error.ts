@@ -11,6 +11,7 @@ export type ErrorKind =
     | "not_found"
     | "conflict"
     | "rate_limited"
+    | "unavailable"
     | "internal";
 
 export class DomainError extends Error {

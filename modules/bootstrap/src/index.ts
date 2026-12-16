@@ -5,6 +5,9 @@ import {
     portFromEnvironment,
 } from "./config/environment.js";
 
-const app = await createApp(appConfigFromEnvironment());
+const config = appConfigFromEnvironment();
+const port = portFromEnvironment();
 
-await app.listen({ host: LISTEN_HOST, port: portFromEnvironment() });
+const app = await createApp(config);
+
+await app.listen({ host: LISTEN_HOST, port });

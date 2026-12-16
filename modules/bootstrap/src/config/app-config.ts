@@ -1,9 +1,14 @@
 import type { Clock } from "@4x-engine/core";
+import type { DatabaseLimits } from "@4x-engine/persistence";
 
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
 export type AppConfig = {
     databaseUrl: string;
+    /** The most connections this server opens; default 10. */
+    databasePoolSize?: number;
+    /** Each one left out keeps its default (see DEFAULT_DATABASE_LIMITS). */
+    databaseLimits?: Partial<DatabaseLimits>;
     contentPackDir: string;
     authSecret: string;
     clock?: Clock;
