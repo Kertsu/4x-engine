@@ -121,6 +121,19 @@ async function splitKind(directory: string, kind: string, entries: Array<object>
     }
 }
 
+it.each([
+    ["quests.json", ["quests.json"]],
+    ["one file of quests/", ["quests/settings.json"]],
+    ["two files of quests/", ["quests/a.json", "quests/b.json"]],
+])("refuses a quest reset in %s and names time.json", async (_, paths) => {
+    const settings = { reset: { offsetSeconds: 3600 }, quests: [] };
+    const directory = await packWith(Object.fromEntries(paths.map((path) => [path, settings])));
+
+    expect(() => loadPack(directory)).toThrow(
+        invalid("reset moved to time.json", "at quests.reset")
+    );
+});
+
 describe("a kind as a folder", () => {
     it("loads the same as one file, for every list kind", async () => {
         const directory = await copyFixturePack();
@@ -184,27 +197,15 @@ describe("a kind as a folder", () => {
         expect(content.items.map(({ id }) => id)).toEqual(["crate"]);
     });
 
-    it("takes the settings of quests from one of the files", async () => {
-        const reset = { offsetSeconds: 3600, weekStartsOn: "friday" };
+    it("may hold files in the form of quests.json", async () => {
         const { content } = loadPack(
             await packWith({
                 "quests/hunts.json": quest("hunts"),
-                "quests/settings.json": { reset, quests: [] },
                 "quests/z.json": { quests: [quest("last")] },
             })
         );
 
-        expect(content.quests.reset).toEqual(reset);
         expect(content.quests.quests.map(({ id }) => id)).toEqual(["hunts", "last"]);
-    });
-
-    it("refuses quest settings in two files", async () => {
-        const settings = { reset: { offsetSeconds: 0 }, quests: [] };
-        const directory = await packWith({ "quests/a.json": settings, "quests/b.json": settings });
-
-        expect(() => loadPack(directory)).toThrow(
-            invalid("quests/a.json and quests/b.json both set reset")
-        );
     });
 
     it("refuses both forms of one kind, even with an empty folder", async () => {
@@ -297,7 +298,7 @@ describe("a kind as a folder", () => {
         expect(() => loadPack(directory)).toThrow(invalid("units/ folder has no files"));
     });
 
-    it.each(["resources", "matches", "map", "base"])("refuses one for %s", async (kind) => {
+    it.each(["resources", "matches", "map", "base", "time"])("refuses one for %s", async (kind) => {
         const directory = await packWith({ [`${kind}/a.json`]: [] });
 
         expect(() => loadPack(directory)).toThrow(invalid(`${kind} can't be a folder`));

@@ -38,6 +38,7 @@ import {
     RoleDefSchema,
     SignInPackSchema,
     StoreOfferSchema,
+    TimeSettingsSchema,
     UnitDefSchema,
     VipPackSchema,
 } from "./content-schemas.js";
@@ -62,6 +63,7 @@ export const ContentPackSchema = z
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
         base: BaseSettingsSchema.prefault({}),
+        time: TimeSettingsSchema,
         profile: ProfileSchema,
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
@@ -105,6 +107,7 @@ export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
 export type RoleEffect = z.infer<typeof RoleEffectSchema>;
+export type TimeSettings = z.infer<typeof TimeSettingsSchema>;
 export type VipPack = z.infer<typeof VipPackSchema>;
 export type SignInPack = z.infer<typeof SignInPackSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
@@ -143,6 +146,8 @@ export type ContentPackFiles = {
     base?: unknown;
     /** Optional: a pack without profile.json uses the engine's profile defaults. */
     profile?: unknown;
+    /** Optional: without time.json days start at midnight UTC and weeks on Monday. */
+    time?: unknown;
     /** Optional: a pack without research.json passes undefined. */
     research?: unknown;
     /** Optional: a pack without items.json passes undefined. */

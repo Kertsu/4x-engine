@@ -15,7 +15,8 @@ const files = {
     resources: [{ id: "food", defaultStorage: 100, starting: 30 }],
     buildings: [],
     items: [{ id: "food-crate", effect: { type: "resources", amounts: { food: 10 } } }],
-    vip: { dayResetHourUtc: 4, levels: [{ points: 0 }, { points: 5 }] },
+    time: { dayStartsAtHourUtc: 4 },
+    vip: { levels: [{ points: 0 }, { points: 5 }] },
     signIn: {
         days: [
             { reward: { resources: { food: 5 }, items: { "food-crate": 1 } }, vipPoints: 5 },

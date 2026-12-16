@@ -16,14 +16,14 @@ export function dueQuestResets(pack: ContentPack, since: Date, now: Date): Array
             continue;
         }
 
-        let period = questPeriod(reset, pack.quests.reset, since);
+        let period = questPeriod(reset, pack.time, since);
         while (period.periodEnd !== null && period.periodEnd <= now) {
             const { periodStart, periodEnd: at } = period;
             due.push({
                 at,
                 apply: (base) => deliverQuests(pack, base, quests, { at, periodStart }),
             });
-            period = questPeriod(reset, pack.quests.reset, at);
+            period = questPeriod(reset, pack.time, at);
         }
     }
     return due;
@@ -39,7 +39,7 @@ function deliverQuests(
     const periodStartIso = periodStart.toISOString();
     let current = base;
     for (const quest of quests) {
-        const status = questStatus(pack.quests, current, quest, beforeReset);
+        const status = questStatus(pack, current, quest, beforeReset);
         const steps = status.steps.flatMap((step, index) =>
             step.reached && !step.claimed ? [index] : []
         );

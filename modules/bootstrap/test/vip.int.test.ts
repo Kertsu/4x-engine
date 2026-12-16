@@ -28,8 +28,8 @@ const files = {
     ],
     buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: 8 } }],
+    time: { dayStartsAtHourUtc: 4 },
     vip: {
-        dayResetHourUtc: 4,
         levels: [{ points: 0, dailyReward: { resources: { food: 2 } } }, vipOne, { points: 25 }],
         pointsPerPremiumSpent: { gems: 2 },
     },

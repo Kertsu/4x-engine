@@ -10,6 +10,7 @@ import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
+import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
 import { registerGroupAdminRoutes, registerGroupRoutes } from "./group/group-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
@@ -71,6 +72,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBuildHelpRoutes(context);
+    registerGameTimeRoutes(context);
     registerMapRoutes(context);
     registerEventRoutes(context);
     registerQuestRoutes(context);

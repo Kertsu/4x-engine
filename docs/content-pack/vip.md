@@ -14,12 +14,11 @@
             "dailyReward": { "items": { "food-crate": 1 } }
         }
     ],
-    "dayResetHourUtc": 4,
     "pointsPerPremiumSpent": { "gems": 2 }
 }
 ```
 
-`dayResetHourUtc` is the shared game-day boundary for VIP daily rewards and sign-in streaks: an integer from 0 to 23 (default 0, midnight UTC). The optional `dailyReward` uses the usual resource and item reward shape. `pointsPerPremiumSpent` maps premium resource ids to nonnegative integer rates and defaults to an empty map.
+The optional `dailyReward` uses the usual resource and item reward shape. It can be claimed once per game day, which starts at the hour set in [`time.json`](time.md). `pointsPerPremiumSpent` maps premium resource ids to nonnegative integer rates and defaults to an empty map.
 
 Bases start at 0 VIP points. Use a [`vipPoints` item](items.md), claim configured [sign-in streak](sign-in.md) points, or spend premium currency on a successful [store purchase](store.md) with a configured rate. Receiving currency does not award points. Points never expire or decrease, and points above the last threshold are kept so an extended ladder applies immediately.
 

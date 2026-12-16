@@ -23,8 +23,8 @@ const files = {
     units: load("units.json"),
     items: load("items.json"),
 };
-const packWith = (quests: Array<object>, reset?: object) =>
-    parseContentPack({ ...files, quests: { reset, quests } });
+const packWith = (quests: Array<object>, time?: object) =>
+    parseContentPack({ ...files, time, quests: { quests } });
 const reward = { items: { "crate-alpha": 1 } };
 const at = (time: string) => new Date(`2026-01-${time}Z`);
 const start = at("01T00:00:00");
@@ -281,7 +281,7 @@ it("uses the configured weekly boundary and live levels just before it", () => {
             { id: "weekly", reset: "weekly", steps: [{ reach, reward }] },
             { id: "permanent", reset: "none", steps: [{ reach, reward }] },
         ],
-        { offsetSeconds: 3600, weekStartsOn: "sunday" }
+        { dayStartsAtHourUtc: 1, weekStartsOn: "sunday" }
     );
     const foundedAt = at("03T23:00:00");
     const first = at("04T01:00:00");

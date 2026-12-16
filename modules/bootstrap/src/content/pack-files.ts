@@ -20,6 +20,7 @@ const FILE_KINDS = [
     "classDamage",
     "base",
     "profile",
+    "time",
     "vip",
     "signIn",
     "map",

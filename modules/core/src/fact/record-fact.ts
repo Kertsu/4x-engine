@@ -29,7 +29,7 @@ export function applyBaseFact(pack: ContentPack, base: Base, fact: BaseFact) {
 
 function applyFact(pack: ContentPack, base: Base, fact: Fact) {
     const events = recordEventFact(pack, base, fact);
-    const quests = recordQuestFact(pack.quests, events.base, fact);
+    const quests = recordQuestFact(pack, events.base, fact);
 
     return {
         base: quests.base,

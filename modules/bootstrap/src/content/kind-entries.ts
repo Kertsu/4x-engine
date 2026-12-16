@@ -12,14 +12,13 @@ const INNER_LISTS: Partial<Record<Kind, ReadonlyArray<string>>> = {
     profile: ["avatars", "frames"],
 };
 
-/** `quests.json`: the quests and the settings for all of them. */
-type QuestFile = { quests: unknown; reset?: unknown };
+/** The form of `quests.json`. */
+type QuestFile = { quests: unknown };
 
 /**
  * Puts the files of a kind together as if they were one, entries in the order of the files.
  *
- * Throws `PACK_DUPLICATE_KIND_SOURCE` when two files have an entry with the same id, and
- * `INVALID_CONTENT_PACK` when two files set the quest reset.
+ * Throws `PACK_DUPLICATE_KIND_SOURCE` when two files have an entry with the same id.
  */
 export function mergeKind({ kind, folder, files }: KindSource): MergedKind {
     if (!folder) {
@@ -30,7 +29,7 @@ export function mergeKind({ kind, folder, files }: KindSource): MergedKind {
     const entries = files.flatMap(({ json }) => entriesOf(kind, json));
 
     return {
-        contents: kind === "quests" ? { ...questSettings(files), quests: entries } : entries,
+        contents: kind === "quests" ? { ...fieldsOfQuestFiles(files), quests: entries } : entries,
         entryFiles: files.flatMap(({ path, json }) => entriesOf(kind, json).map(() => path)),
     };
 }
@@ -80,15 +79,8 @@ function requireOneFilePerId(kind: Kind, files: ReadonlyArray<PackFile>) {
     }
 }
 
-/** What the files set next to their quests. Unknown fields stay, for the validation to refuse. */
-function questSettings(files: ReadonlyArray<PackFile>): Record<string, unknown> {
-    const resets = files.filter(({ json }) => isQuestFile(json) && json.reset !== undefined);
-    if (resets.length > 1) {
-        throw ContentErrors.INVALID_CONTENT_PACK(
-            `invalid content pack: ${resets.map(({ path }) => path).join(" and ")} both set reset`
-        );
-    }
-
+/** Whatever else the files have next to their quests, for the validation to refuse. */
+function fieldsOfQuestFiles(files: ReadonlyArray<PackFile>): Record<string, unknown> {
     return Object.assign({}, ...files.map(({ json }) => (isQuestFile(json) ? json : {})));
 }
 

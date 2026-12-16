@@ -1,5 +1,5 @@
 import type { ContentPack, SignInPack } from "../content/content-pack.js";
-import { gameDayAt } from "../shared/time.js";
+import { gameDaysBetween } from "../game-time/game-time.js";
 
 export type SignInProgress = { streak: number; lastClaimedAt: Date };
 
@@ -20,9 +20,8 @@ export function signInStatus(
         return { streak: 0, claimedToday: false, nextReward: null };
     }
 
-    const resetHour = pack.vip?.dayResetHourUtc;
     const daysSinceClaim = progress
-        ? gameDayAt(now, resetHour) - gameDayAt(progress.lastClaimedAt, resetHour)
+        ? gameDaysBetween(pack.time, progress.lastClaimedAt, now)
         : Infinity;
     const streak = progress && daysSinceClaim - 1 <= signIn.graceDays ? progress.streak : 0;
     const rewardIndex =

@@ -1,5 +1,4 @@
 {
-    "reset": { "offsetSeconds": 0, "weekStartsOn": "monday" },
     "quests": [
         {
             "id": "daily-drills",
