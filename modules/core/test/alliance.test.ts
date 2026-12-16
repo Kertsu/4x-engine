@@ -14,7 +14,7 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
-    requireSameGroup,
+    requireSameWorld,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
     setMemberRank,
@@ -37,7 +37,7 @@ const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
 describe("alliances", () => {
-    const founded = createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0);
+    const founded = createAlliance(pack, { id: "x", name: "X", worldId: "world" }, "a", t0);
 
     it("starts with its founder as leader", () => {
         expect(founded.leaderBaseId).toBe("a");
@@ -53,7 +53,7 @@ describe("alliances", () => {
             },
         });
         const found = (name: string) =>
-            createAlliance(moderated, { id: "n", name, groupId: null }, "a", t0);
+            createAlliance(moderated, { id: "n", name, worldId: "world" }, "a", t0);
 
         expect(found("  Wolves  ").name).toBe("Wolves");
         expect(() => found("   ")).toThrow(expect.objectContaining({ code: "INVALID_NAME" }));
@@ -62,16 +62,14 @@ describe("alliances", () => {
         );
     });
 
-    it("admits only bases of its own group, the ungrouped among themselves", () => {
-        const grouped = createAlliance(pack, { id: "g", name: "G", groupId: "red" }, "a", t0);
-        expect(grouped.groupId).toBe("red");
-        const wrongGroup = expect.objectContaining({ code: "WRONG_GROUP" });
+    it("admits only bases of its own world", () => {
+        const inWorld = createAlliance(pack, { id: "g", name: "G", worldId: "red" }, "a", t0);
+        expect(inWorld.worldId).toBe("red");
+        const wrongWorld = expect.objectContaining({ code: "WRONG_WORLD" });
 
-        expect(() => requireSameGroup(grouped, "red")).not.toThrow();
-        expect(() => requireSameGroup(grouped, "blue")).toThrow(wrongGroup);
-        expect(() => requireSameGroup(grouped, null)).toThrow(wrongGroup);
-        expect(() => requireSameGroup(founded, null)).not.toThrow();
-        expect(() => requireSameGroup(founded, "red")).toThrow(wrongGroup);
+        expect(() => requireSameWorld(inWorld, "red")).not.toThrow();
+        expect(() => requireSameWorld(inWorld, "blue")).toThrow(wrongWorld);
+        expect(() => requireSameWorld(founded, "red")).toThrow(wrongWorld);
     });
 
     it("joins up to the pack's cap", () => {
@@ -278,7 +276,7 @@ describe("alliance ranks", () => {
     /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
     const four = ["b", "c", "d"].reduce(
         (alliance, baseId, index) => joinAlliance(ranked, alliance, baseId, at(index + 1)),
-        createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0)
+        createAlliance(pack, { id: "x", name: "X", worldId: "world" }, "a", t0)
     );
     const promote = (alliance: Alliance, baseId: string, rankId: string) =>
         setMemberRank(ranked, alliance, "a", baseId, rankId);
@@ -310,7 +308,7 @@ describe("alliance ranks", () => {
         });
         const two = joinAlliance(
             tight,
-            createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0),
+            createAlliance(pack, { id: "x", name: "X", worldId: "world" }, "a", t0),
             "b",
             t0
         );

@@ -29,7 +29,7 @@ const reward = { items: { "crate-alpha": 1 } };
 const at = (time: string) => new Date(`2026-01-${time}Z`);
 const start = at("01T00:00:00");
 const found = (pack: ContentPack, now = start) =>
-    foundBase(pack, { id: "base", accountId: "account" }, now);
+    foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
 const status = (pack: ContentPack, base: Base, questId: string, now: Date) =>
     questStatuses(pack, base, now).find((quest) => quest.questId === questId)!;
 
@@ -133,7 +133,7 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
             kind: "attack.won",
             occurredAt,
             allianceId: null,
-            groupId: null,
+            worldId: "world",
             attributes: {},
         });
 

@@ -70,7 +70,7 @@ const at = (seconds: number) => new Date(seconds * 1000);
 const target = { buildingId: "producer", targetLevel: 2 };
 const original = { requestId: "request-1", requesterMembershipId: "membership-1" };
 const replacement = { requestId: "request-2", requesterMembershipId: "membership-2" };
-const owner = foundBase(pack, { id: "owner", accountId: "account" }, at(0));
+const owner = foundBase(pack, { id: "owner", accountId: "account", homeWorldId: "world" }, at(0));
 const building = startUpgrade(pack, owner, { id: "job", buildingId: target.buildingId }, at(0));
 const requested = requestBuildHelp(building, target, original, at(0)).base;
 

@@ -5,7 +5,6 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { EventProgress } from "../event/event.js";
 import type { PeriodCount } from "../game-time/period-count.js";
-import type { GroupStint } from "../group/group.js";
 import { placeBase } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
@@ -59,6 +58,8 @@ export type Formation = { army: Army; defends: boolean };
 export type Base = {
     id: string;
     accountId: string;
+    /** The world the base belongs to, for good: its alliance, name and points are of that world. */
+    homeWorldId: string;
     profile: BaseProfile;
     /** The base's anchor (top-left) tile, fixed when it is founded. See placeBase. */
     position: Tile;
@@ -118,28 +119,28 @@ export type Base = {
     questProgress: Array<QuestProgress>;
     /** The base's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Array<Membership>;
-    /** The base's group stints, so a fact records the group it was in at that moment. */
-    groups: Array<GroupStint>;
     version: number;
 };
 
 /**
- * A new base for the account, with the pack's starting resources and building levels, placed
- * on a tile no base in `occupied` holds (see placeBase).
+ * A new base for the account in its home world, with the pack's starting resources and building
+ * levels, placed on a tile no base in `occupied` holds (see placeBase).
  */
 export function foundBase(
     pack: ContentPack,
     {
         id,
         accountId,
+        homeWorldId,
         name = defaultBaseName(pack.profile, id),
-    }: { id: string; accountId: string; name?: string },
+    }: { id: string; accountId: string; homeWorldId: string; name?: string },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {
     return {
         id,
         accountId,
+        homeWorldId,
         profile: newBaseProfile(name),
         position: placeBase(pack, id, occupied),
         role: null,
@@ -173,7 +174,6 @@ export function foundBase(
         events: [],
         questProgress: [],
         memberships: [],
-        groups: [],
         version: 0,
     };
 }

@@ -2,45 +2,46 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import { EventId } from "../event/event-routes.js";
-import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-/** The longest group id an operator may give. */
-const MAX_GROUP_ID_LENGTH = 100;
+/** The longest name an operator may give a world. */
+const MAX_WORLD_NAME_LENGTH = 100;
 
-const GroupId = z.string().min(1).max(MAX_GROUP_ID_LENGTH);
+const WorldId = z.uuid();
 
 const MatchParams = z.object({ matchId: z.uuid() });
 
 const SeasonParams = z.object({ seasonId: z.uuid() });
 
 /** Matches as players see them. */
-export function registerGroupRoutes({ app, services, callers }: RouteContext) {
+export function registerWorldRoutes({ app, services, callers }: RouteContext) {
     app.get("/matches/:matchId", async (request) => {
         await callers.accountIdOf(request);
         const { matchId } = MatchParams.parse(request.params);
 
-        return services.groups.matchStandings(matchId);
+        return services.worlds.matchStandings(matchId);
     });
 
     app.get("/seasons/:seasonId", async (request) => {
         await callers.accountIdOf(request);
         const { seasonId } = SeasonParams.parse(request.params);
 
-        return services.groups.seasonStandings(seasonId);
+        return services.worlds.seasonStandings(seasonId);
     });
 }
 
-const AssignGroupRequest = z.object({ groupId: GroupId.nullable() });
+const OpenWorldRequest = z
+    .object({ name: z.string().trim().min(1).max(MAX_WORLD_NAME_LENGTH).optional() })
+    .optional();
 
 const CreateMatchRequest = z.object({
     formatId: z.string().min(1),
-    groupIds: z.array(GroupId),
+    worldIds: z.array(WorldId),
     windowIds: z.array(EventId),
 });
 
 const CreateSeasonRequest = z.object({
-    tiers: z.array(z.array(GroupId)),
+    tiers: z.array(z.array(WorldId)),
     promote: z.number().int().nonnegative(),
     demote: z.number().int().nonnegative(),
     matchIds: z.array(z.uuid()),
@@ -54,37 +55,36 @@ const CreateSeasonRequest = z.object({
     ),
 });
 
-/** Groups, matches and seasons, for operators only: they check a token of their own, not an account. */
-export function registerGroupAdminRoutes(
+/** Worlds, matches and seasons, for operators only: they check a token of their own, not an account. */
+export function registerWorldAdminRoutes(
     { app, services }: RouteContext,
     requireAdmin: (authorization: string | undefined) => void
 ) {
-    app.put("/admin/bases/:baseId/group", async (request) => {
+    app.post("/admin/worlds", async (request, reply) => {
         requireAdmin(request.headers.authorization);
-        const { baseId } = BaseParams.parse(request.params);
-        const { groupId } = AssignGroupRequest.parse(request.body);
+        const { name } = OpenWorldRequest.parse(request.body) ?? {};
 
-        return services.groups.assignGroup(baseId, groupId);
+        return reply.status(StatusCodes.CREATED).send(await services.worlds.openWorld(name));
     });
 
     app.post("/admin/matches", async (request, reply) => {
         requireAdmin(request.headers.authorization);
         const body = CreateMatchRequest.parse(request.body);
 
-        return reply.status(StatusCodes.CREATED).send(await services.groups.createMatch(body));
+        return reply.status(StatusCodes.CREATED).send(await services.worlds.createMatch(body));
     });
 
     app.get("/admin/matches", async (request) => {
         requireAdmin(request.headers.authorization);
 
-        return { matches: await services.groups.listMatches() };
+        return { matches: await services.worlds.listMatches() };
     });
 
     app.post("/admin/seasons", async (request, reply) => {
         requireAdmin(request.headers.authorization);
         const body = CreateSeasonRequest.parse(request.body);
 
-        const season = await services.groups.createSeason({
+        const season = await services.worlds.createSeason({
             ...body,
             phases: body.phases.map((phase) => ({
                 ...phase,
@@ -99,13 +99,13 @@ export function registerGroupAdminRoutes(
     app.get("/admin/seasons", async (request) => {
         requireAdmin(request.headers.authorization);
 
-        return { seasons: await services.groups.listSeasons() };
+        return { seasons: await services.worlds.listSeasons() };
     });
 
     app.post("/admin/seasons/:seasonId/close", async (request) => {
         requireAdmin(request.headers.authorization);
         const { seasonId } = SeasonParams.parse(request.params);
 
-        return services.groups.closeSeason(seasonId);
+        return services.worlds.closeSeason(seasonId);
     });
 }

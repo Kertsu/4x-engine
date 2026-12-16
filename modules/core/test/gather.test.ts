@@ -35,7 +35,7 @@ const pack = parseContentPack(files);
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
 const base = (id: string, units: Record<string, number>, role: string | null = null): Base => ({
-    ...foundBase(pack, { id, accountId: id }, t0),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
     position: { x: 6, y: 4 },
     units,
     role,

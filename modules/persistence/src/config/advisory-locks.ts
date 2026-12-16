@@ -8,3 +8,6 @@ export const MIGRATION_LOCK = 4_000_000_002;
 
 /** Held while a booting server checks its content pack and makes it the active one. */
 export const PACK_LOCK = 4_000_000_003;
+
+/** Held while a booting server opens the first world of a new database. */
+export const WORLD_LOCK = 4_000_000_004;

@@ -4,7 +4,7 @@ A reusable backend for mobile 4X / base-builder games. The engine knows how a 4X
 
 ## Principles
 
-- **Generic core, game content as data.** Engine code uses only generic nouns (player, base, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
+- **Generic core, game content as data.** Engine code uses only generic nouns (player, world, base, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
 - **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
 - **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
 - **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
@@ -40,7 +40,7 @@ Each file covers one topic, so read only the one you need.
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
 | Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |
-| Groups and matches                                     | [docs/content-pack/groups.md](docs/content-pack/groups.md)                                 |
+| Worlds and matches                                     | [docs/content-pack/worlds.md](docs/content-pack/worlds.md)                                 |
 | Pruning                                                | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
 | Quests                                                 | [docs/content-pack/quests.md](docs/content-pack/quests.md)                                 |

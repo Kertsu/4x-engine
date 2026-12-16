@@ -19,8 +19,7 @@ export type BaseChildren =
     | "incoming"
     | "events"
     | "questProgress"
-    | "memberships"
-    | "groups";
+    | "memberships";
 
 export type BaseQueues = Pick<Base, "buildQueue" | "trainingQueue" | "healQueue" | "researchQueue">;
 
@@ -37,13 +36,13 @@ export function toBaseRow(base: Base): BaseRow {
     return {
         id: base.id,
         accountId: base.accountId,
+        homeWorldId: base.homeWorldId,
         name: base.profile.name,
         avatar: base.profile.avatar,
         frame: base.profile.frame,
         motto: base.profile.motto,
         unlocks: base.profile.unlocks,
         renamedAt: base.profile.renamedAt,
-        profileGroupId: base.groups.find((stint) => stint.leftAt === null)?.groupId ?? null,
         x: base.position.x,
         y: base.position.y,
         role: base.role,
@@ -82,6 +81,7 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
     return {
         id: row.id,
         accountId: row.accountId,
+        homeWorldId: row.homeWorldId,
         profile: {
             name: row.name,
             avatar: row.avatar,

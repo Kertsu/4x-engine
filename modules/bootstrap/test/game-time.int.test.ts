@@ -14,7 +14,8 @@ const files = {
     buildings: [],
     time: { dayStartsAtHourUtc: 4, weekStartsOn: "sunday" },
 };
-let now: Date;
+// Boot opens World 1 at this time; each test sets its own.
+let now = new Date("2026-01-01T00:00:00Z");
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let app: FastifyInstance;
 

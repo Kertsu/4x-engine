@@ -23,7 +23,7 @@ const now = new Date(0);
 
 it("leaves scouting off and free by default", () => {
     const pack = parseContentPack(files);
-    const base = foundBase(pack, { id: "sender", accountId: "sender" }, now);
+    const base = foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now);
 
     expect(grantsAt(pack, base, now)).toMatchObject({ scouts: 0, scoutDetail: 0, antiScout: 0 });
     expect(pack.base.scoutCost).toEqual({});
@@ -49,7 +49,7 @@ it("adds scout grants from every active source, including extras", () => {
         base: { scoutSpeed: 1, grants },
     });
     const base = {
-        ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
+        ...foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now),
         role: "lookout",
         buildings: { tower: [1] },
         research: { intel: 1 },

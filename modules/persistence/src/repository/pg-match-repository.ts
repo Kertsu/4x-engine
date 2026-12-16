@@ -4,7 +4,7 @@ import { desc, eq } from "drizzle-orm";
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
 
-/** Matches between groups. */
+/** Matches between worlds. */
 export class PgMatchRepository implements MatchRepository {
     constructor(private readonly db: Executor) {}
 

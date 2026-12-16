@@ -9,7 +9,6 @@ import { BaseService } from "./base/base-service.js";
 import { DropService } from "./drop/drop-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
-import { GroupService } from "./group/group-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
@@ -27,6 +26,7 @@ import { SignInService } from "./sign-in/sign-in-service.js";
 import { StoreService } from "./store/store-service.js";
 import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
+import { WorldService } from "./world/world-service.js";
 
 export * from "./account/account-service.js";
 export * from "./action/player-actions.js";
@@ -45,7 +45,7 @@ export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
 export * from "./game-time/game-time-view.js";
-export * from "./group/group-service.js";
+export * from "./world/world-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
 export * from "./profile/profile-service.js";
@@ -95,7 +95,7 @@ export type Services = {
     allianceRewards: AllianceRewardService;
     events: EventService;
     quests: QuestService;
-    groups: GroupService;
+    worlds: WorldService;
     store: StoreService;
     drops: DropService;
     vip: VipService;
@@ -138,7 +138,7 @@ export function createServices({
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         events,
         quests: new QuestService(pack, clock, unitOfWork, actions),
-        groups: new GroupService(pack, clock, unitOfWork, events),
+        worlds: new WorldService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
         drops: new DropService(pack),
         vip: new VipService(pack, clock, unitOfWork, commands),

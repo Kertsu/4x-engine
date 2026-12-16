@@ -14,7 +14,11 @@ describe("premium resources in the pack", () => {
                 { id: "supply", premium: false, defaultStorage: 0 },
             ],
         });
-        const base = foundBase(pack, { id: "base", accountId: "account" }, new Date(0));
+        const base = foundBase(
+            pack,
+            { id: "base", accountId: "account", homeWorldId: "world" },
+            new Date(0)
+        );
 
         expect(base.resources).toEqual({ gems: 5000, supply: 0 });
     });

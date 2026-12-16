@@ -78,7 +78,7 @@ describe("product reservations", () => {
         research: [{ id: "r", levels: [{ researchSeconds: 1 }] }],
         products: [product, limited, gated],
     });
-    const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const base = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
     const reservation = (productId: string, expiresAt: Date) => ({
         baseId: base.id,
         productId,
@@ -169,7 +169,7 @@ describe("receipt scoring", () => {
             kind: "receipt.granted",
             occurredAt: new Date("2026-01-02T00:00:00Z"),
             allianceId: null,
-            groupId: null,
+            worldId: "world",
             attributes: {
                 provider: "fake",
                 productId: product.id,
@@ -203,7 +203,7 @@ describe("granting a verified product", () => {
         const now = new Date("2026-01-02T00:00:00Z");
         const pack = parseContentPack({ ...files, products: [product] });
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             debt: { alpha: 10, premium: 600 },
         };
 
@@ -233,7 +233,7 @@ describe("granting a verified product", () => {
         const pack = parseContentPack({
             ...files,
             products: [product],
-            events: [{ ...event, scopes: { alliance: 2, group: 0.5 } }],
+            events: [{ ...event, scopes: { alliance: 2, world: 0.5 } }],
             quests: {
                 quests: [
                     { id: "daily", reset: "daily", steps: [count(receiptRule.points), count(1)] },
@@ -263,13 +263,13 @@ describe("granting a verified product", () => {
             points: { 0: 7 },
         };
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             resources: { alpha: 80, premium: 10 },
             items: { crate: 1 },
             memberships: [
                 { baseId: "base", allianceId: "alliance", joinedAt: startsAt, leftAt: null },
             ],
-            groups: [{ groupId: "group", joinedAt: startsAt, leftAt: null }],
+            homeWorldId: "world",
             events: [
                 { ...emptyProgress(window), points: 9, alliancePoints: { alliance: 4, old: 7 } },
                 emptyProgress({ ...window, id: "overlap" }),
@@ -291,7 +291,7 @@ describe("granting a verified product", () => {
         expect(base.events[0]).toMatchObject({
             points: 19,
             alliancePoints: { alliance: 24, old: 7 },
-            groupPoints: { group: 5 },
+            worldPoints: { world: 5 },
         });
         expect(base.questProgress).toEqual([
             previousQuest,
@@ -300,7 +300,7 @@ describe("granting a verified product", () => {
         const scores = {
             personalPoints: 10,
             alliance: { id: "alliance", points: 20 },
-            group: { id: "group", points: 5 },
+            world: { id: "world", points: 5 },
         };
         expect(grant).toEqual({
             amounts: { alpha: 20, premium: 500 },
@@ -319,7 +319,7 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
     const now = new Date("2026-01-02T00:00:00Z");
     const pack = parseContentPack(files);
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, now),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
         resources: { alpha: 30, premium: 0 },
         debt: { premium: 20 },
         items: { crate: 1 },
@@ -355,10 +355,10 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
                         on: "receipt.voided",
                         where: { productId: product.id },
                         points: 7,
-                        scopes: { alliance: 0, group: 0 },
+                        scopes: { alliance: 0, world: 0 },
                     },
                 ],
-                scopes: { alliance: 2, group: 3 },
+                scopes: { alliance: 2, world: 3 },
                 tiers: [
                     { points: 5, reward: { resources: { premium: 10 } } },
                     { points: 10, reward: { resources: { premium: 40 } } },
@@ -388,10 +388,10 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         endsAt: new Date("2026-01-02T00:05:00Z"),
     };
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, grantedAt),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, grantedAt),
         events: [emptyProgress(window), emptyProgress({ ...window, id: "frozen", endsAt: at })],
         memberships: [{ baseId: "base", allianceId: "old", joinedAt, leftAt: null }],
-        groups: [{ groupId: "old-group", joinedAt, leftAt: null }],
+        homeWorldId: "old-world",
     };
     const buy = (base: Base) =>
         grantReceipt(pack, base, getProduct(pack, product.id), "fake", grantedAt);
@@ -412,7 +412,7 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
     expect(base.events[0]).toMatchObject({
         points: 5,
         alliancePoints: { old: 10 },
-        groupPoints: { "old-group": 15 },
+        worldPoints: { "old-world": 15 },
         claims: [{ tier: 0 }],
     });
     expect(base.events[1]).toEqual(paid.events[1]);

@@ -27,7 +27,7 @@ const window = (id: string): EventWindow => ({
 });
 const request = {
     formatId: "weekly",
-    groupIds: ["red", "blue"],
+    worldIds: ["red", "blue"],
     windowIds: ["w1", "w2", "w3"],
 };
 const windows = ["w1", "w2", "w3"].map(window);
@@ -49,7 +49,7 @@ describe("matches", () => {
         ).toThrow('duplicate match format "c"');
     });
 
-    it("pairs groups over one window per victory-point entry of the format", () => {
+    it("pairs worlds over one window per victory-point entry of the format", () => {
         expect(createMatch(pack, "m", request, windows, t0)).toEqual({
             id: "m",
             ...request,
@@ -60,18 +60,18 @@ describe("matches", () => {
         );
         const invalid = (changes: object) => () =>
             createMatch(pack, "m", { ...request, ...changes }, windows, t0);
-        expect(invalid({ groupIds: ["red"] })).toThrow("at least 2 groups");
-        expect(invalid({ groupIds: ["red", "red"] })).toThrow("group can't be in a match twice");
+        expect(invalid({ worldIds: ["red"] })).toThrow("at least 2 worlds");
+        expect(invalid({ worldIds: ["red", "red"] })).toThrow("world can't be in a match twice");
         const over = (ids: Array<string>) => () =>
             createMatch(pack, "m", { ...request, windowIds: ids }, ids.map(window), t0);
         expect(over(["w1", "w2"])).toThrow('format "weekly" needs 3 windows');
         expect(over(["w1", "w1", "w2"])).toThrow("window can't be in a match twice");
     });
 
-    it("gives each final window's victory points to the match group with the most points", () => {
+    it("gives each final window's victory points to the match world with the most points", () => {
         const match = createMatch(pack, "m", request, windows, t0);
         const standings = matchStandings(pack, match, [
-            // Groups outside the match don't count, and a group without points isn't listed.
+            // Worlds outside the match don't count, and a world without points isn't listed.
             {
                 final: true,
                 entries: [
@@ -98,26 +98,26 @@ describe("matches", () => {
                 victoryPoints: 1,
                 final: true,
                 points: { red: 20, blue: 30 },
-                winnerGroupId: "blue",
+                winnerWorldId: "blue",
             },
             {
                 windowId: "w2",
                 victoryPoints: 1,
                 final: true,
                 points: { red: 10, blue: 10 },
-                winnerGroupId: null,
+                winnerWorldId: null,
             },
             {
                 windowId: "w3",
                 victoryPoints: 3,
                 final: false,
                 points: { red: 50, blue: 0 },
-                winnerGroupId: null,
+                winnerWorldId: null,
             },
         ]);
-        expect(standings.groups).toEqual([
-            { groupId: "blue", victoryPoints: 1 },
-            { groupId: "red", victoryPoints: 0 },
+        expect(standings.worlds).toEqual([
+            { worldId: "blue", victoryPoints: 1 },
+            { worldId: "red", victoryPoints: 0 },
         ]);
     });
 });
