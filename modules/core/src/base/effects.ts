@@ -54,7 +54,7 @@ function appliesTo(effect: BaseEffect, resourceId: string | undefined): boolean 
 export function scaledByEffect(
     pack: ContentPack,
     base: EffectHolder,
-    type: "hospitalCapacity",
+    type: "hospitalCapacity" | "transferLoad",
     amount: number
 ): number {
     const percent = Math.max(0, PERCENT + baseEffectPercent(pack, base, type));
