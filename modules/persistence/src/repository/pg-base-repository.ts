@@ -100,7 +100,7 @@ export class PgBaseRepository implements BaseRepository {
             if (constraint === schema.BASE_NAME_INDEX) {
                 throw ProfileErrors.NAME_TAKEN();
             }
-            if (constraint !== null) {
+            if (constraint === schema.BASE_ACCOUNT_WORLD_KEY) {
                 throw BaseErrors.BASE_LIMIT_REACHED();
             }
             throw error;
@@ -131,15 +131,6 @@ export class PgBaseRepository implements BaseRepository {
             .from(bases)
             .where(eq(bases.id, id));
         return identity ?? null;
-    }
-
-    async findIdByAccount(accountId: string): Promise<string | null> {
-        const { bases } = schema;
-        const [base] = await this.db
-            .select({ id: bases.id })
-            .from(bases)
-            .where(eq(bases.accountId, accountId));
-        return base?.id ?? null;
     }
 
     async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {

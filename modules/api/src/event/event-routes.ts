@@ -39,6 +39,7 @@ const RankingCursor = z
 const LeaderboardQuery = z.object({
     scope: z.enum(["personal", "alliance", "world"]).default("personal"),
     after: RankingCursor.optional(),
+    baseId: z.uuid().optional(),
 });
 
 const ClaimTierRequest = z.object({

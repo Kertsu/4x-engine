@@ -90,13 +90,15 @@ export const worlds = pgTable(
 
 export const BASE_NAME_INDEX = "bases_profile_name_key";
 
+/** One base per account in each world. */
+export const BASE_ACCOUNT_WORLD_KEY = "bases_account_world_key";
+
 export const bases = pgTable(
     "bases",
     {
         id: uuid("id").primaryKey(),
         accountId: uuid("account_id")
             .notNull()
-            .unique()
             .references(() => accounts.id),
         name: text("name").notNull(),
         avatar: text("avatar"),
@@ -146,6 +148,7 @@ export const bases = pgTable(
     // One base per tile; two bases founded at once on the same tile: one fails, retries.
     (t) => [
         unique("bases_position_key").on(t.x, t.y),
+        unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(
             t.homeWorldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`

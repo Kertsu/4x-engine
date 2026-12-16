@@ -35,7 +35,7 @@ The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row reco
 
 ## Submitting a receipt
 
-Send `POST /bases/:id/receipts` with `{ provider, receipt }` and the player's bearer token. The provider verifies the opaque receipt and returns its transaction id, product id and account UUID. A binding that does not match the caller is rejected.
+Send `POST /bases/:id/receipts` with `{ provider, receipt }` and the player's bearer token. The provider verifies the opaque receipt and returns its transaction id, product id and account UUID. A binding that does not match the caller is rejected. The receipt is bound to the account, and its product goes only to the base in the route: an account with a base in several [worlds](worlds.md#home-world) picks which one gets it.
 
 The server saves the base and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant rejects a later submission with `RECEIPT_VOIDED`. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
 
