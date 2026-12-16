@@ -11,6 +11,7 @@ import {
     getReservableProduct,
     grantReceipt,
     parseContentPack,
+    productsOf,
     recordReceiptVoid,
     requireReservable,
     reservationMatchSince,
@@ -78,6 +79,13 @@ describe("product reservations", () => {
         products: [product, limited, gated],
     });
     const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const reservation = (productId: string, expiresAt: Date) => ({
+        baseId: base.id,
+        productId,
+        firstReservedAt: now,
+        reservedAt: now,
+        expiresAt,
+    });
 
     it("validates an optional reservation lifetime of up to 7 days that defaults to 15 minutes", () => {
         expect(DEFAULT_RESERVATION_SECONDS).toBe(900);
@@ -93,6 +101,34 @@ describe("product reservations", () => {
                 /reservationSeconds/
             );
         }
+    });
+
+    it("counts the base's active reservation toward the limit, and shows until when it holds", () => {
+        const later = new Date(now.getTime() + 60_000);
+        const entries = (granted: number, expiresAt: Date) =>
+            productsOf(
+                pack,
+                base,
+                new Map([["limited", granted]]),
+                [reservation("limited", expiresAt)],
+                now
+            );
+
+        expect(entries(1, later)[1]).toMatchObject({
+            id: "limited",
+            reservationSeconds: 60,
+            soldOut: true,
+            reservedUntil: later,
+        });
+        expect(entries(0, later)[1]).toMatchObject({ soldOut: false, reservedUntil: later });
+        // An expired reservation holds nothing, even at the moment it ends.
+        expect(entries(1, now)[1]).toMatchObject({ soldOut: false, reservedUntil: null });
+        expect(entries(2, now)[1]).toMatchObject({ soldOut: true, reservedUntil: null });
+        expect(productsOf(pack, base, new Map(), [], now)).toMatchObject([
+            { id: product.id, reservationSeconds: 900, soldOut: false, reservedUntil: null },
+            { id: "limited", soldOut: false },
+            { id: "gated", locked: true, soldOut: false },
+        ]);
     });
 
     it("refuses a reservation for unknown or locked products, and once grants fill the limit", () => {

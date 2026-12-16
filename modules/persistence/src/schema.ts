@@ -160,6 +160,8 @@ export const receipts = pgTable(
             .notNull()
             .references(() => bases.id),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** No reservation matched the grant: for abuse review. */
+        unreserved: boolean("unreserved").notNull().default(false),
         amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
         debtPaid: jsonb("debt_paid").$type<Receipt["debtPaid"]>().notNull().default({}),
         voidedAt: timestamp("voided_at", { withTimezone: true, mode: "date" }),
@@ -176,6 +178,30 @@ export const receipts = pgTable(
     (table) => [
         primaryKey({ columns: [table.provider, table.transactionId] }),
         index("receipts_base_product_status_idx").on(table.baseId, table.productId, table.status),
+    ]
+);
+
+/**
+ * A base's hold on a slot of a product, one per base and product. Deleted when a receipt uses it,
+ * or by maintenance once no receipt can match it.
+ */
+export const productReservations = pgTable(
+    "product_reservations",
+    {
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        productId: text("product_id").notNull(),
+        firstReservedAt: timestamp("first_reserved_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+        reservedAt: timestamp("reserved_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.baseId, table.productId] }),
+        index("product_reservations_reserved_at_idx").on(table.reservedAt),
     ]
 );
 
