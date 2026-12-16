@@ -3550,6 +3550,8 @@ describe("receipts", () => {
                 adminToken: "receipts-admin",
                 maintenanceToken: "receipt-maintenance",
                 clock: receiptClock,
+                // The tests go back to the first pack after trying a changed one.
+                allowPackDowngrade: true,
                 logger: false,
             };
         } finally {

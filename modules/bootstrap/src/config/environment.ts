@@ -72,6 +72,22 @@ function numberEnv(
     return value;
 }
 
+/**
+ * Whether a switch that only development may use is "true". Throws when it is on in production, and
+ * for anything but "true" and "false", so a typo stops the boot.
+ */
+function developmentSwitchEnv(name: string): boolean {
+    const text = process.env[name] || "false";
+    if (text !== "true" && text !== "false") {
+        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    }
+    if (text === "true" && process.env.NODE_ENV === "production") {
+        throw new Error(`${name} must not be "true" with NODE_ENV=production`);
+    }
+
+    return text === "true";
+}
+
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
 function limitEnv(name: string, fallbackMs: number): number {
     const seconds = numberEnv(name, {
@@ -124,6 +140,7 @@ export function appConfigFromEnvironment(): AppConfig {
         }),
         databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
+        allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,

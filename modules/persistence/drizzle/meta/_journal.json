@@ -393,6 +393,13 @@
       "when": 1797417806619,
       "tag": "20261216104326_add_membership_base_index",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797422937955,
+      "tag": "20261216120857_add_pack_versions",
+      "breakpoints": true
     }
   ]
 }

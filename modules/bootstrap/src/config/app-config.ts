@@ -10,6 +10,8 @@ export type AppConfig = {
     /** Each one left out keeps its default (see DEFAULT_DATABASE_LIMITS). */
     databaseLimits?: Partial<DatabaseLimits>;
     contentPackDir: string;
+    /** Lets a pack run again that is older than the active one, for development. */
+    allowPackDowngrade?: boolean;
     authSecret: string;
     clock?: Clock;
     logger?: boolean;

@@ -1,0 +1,256 @@
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { schema, type Connection } from "@4x-engine/persistence";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+
+import { createApp, type AppConfig } from "../src/app.js";
+import { createPack, writePackInfo } from "./content-packs.js";
+import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/** PACK_LOCK, which the engine keeps to itself. */
+const PACK_LOCK = 4_000_000_003;
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let databaseUrl: string;
+let database: Connection["db"];
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+}, 120_000);
+
+afterAll(() => postgres?.stop());
+
+beforeEach(async () => {
+    databaseUrl = await postgres.createDatabase();
+    database = connectForTest(databaseUrl);
+});
+
+/** A pack folder with this version. `starting` is a number to change its content with. */
+async function packOf(version: string, { starting = 0, id = "my-game" } = {}): Promise<string> {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100, starting }],
+        buildings: [],
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id, version });
+
+    return directory;
+}
+
+/** Boots a server on the pack and stops it when the test ends. */
+async function boot(contentPackDir: string, config: Partial<AppConfig> = {}) {
+    const app = await createApp({ databaseUrl, contentPackDir, authSecret: "test", ...config });
+    onTestFinished(() => app.close());
+}
+
+/** Every pack the database has run, in the order it first ran them. */
+async function history() {
+    const rows = await database.select().from(schema.packVersions);
+
+    return rows.toSorted((left, right) => Number(left.firstBootedAt) - Number(right.firstBootedAt));
+}
+
+const versions = async () =>
+    (await history()).map(({ version, active }) => `${version}${active ? " active" : ""}`);
+
+/** Starts servers while another one has its turn, and lets them go once all of them wait for it. */
+async function bootTogether(
+    directories: Array<string>,
+    config: Partial<AppConfig> = {},
+    waiting = "true"
+) {
+    const turn = await database.$client.connect();
+    await turn.query(`select pg_advisory_lock(${PACK_LOCK})`);
+    const boots = Promise.allSettled(directories.map((directory) => boot(directory, config)));
+    try {
+        await expectSessions(
+            database,
+            `wait_event = 'advisory' and query like '%pg_advisory_lock(%' and ${waiting}`,
+            directories.length
+        );
+    } finally {
+        await turn.query(`select pg_advisory_unlock(${PACK_LOCK})`);
+        turn.release();
+    }
+
+    return (await boots).map((result) =>
+        result.status === "fulfilled" ? "booted" : result.reason.code
+    );
+}
+
+it("records the first pack and leaves it alone when it boots again", async () => {
+    const directory = await packOf("1");
+    // The game's clock has no say in the history.
+    await boot(directory, { clock: { now: () => new Date("2001-01-01") } });
+
+    const first = await history();
+    expect(first).toEqual([
+        {
+            hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+            packId: "my-game",
+            version: "1",
+            fileHashes: {
+                "pack.json": expect.stringMatching(/^[0-9a-f]{64}$/),
+                "resources.json": expect.stringMatching(/^[0-9a-f]{64}$/),
+                "buildings.json": expect.stringMatching(/^[0-9a-f]{64}$/),
+            },
+            idManifest: { "resources.json": ["food"], "buildings.json": [] },
+            firstBootedAt: expect.any(Date),
+            active: true,
+        },
+    ]);
+    const {
+        rows: [{ recent }],
+    } = await database.execute<{ recent: boolean }>(
+        "select first_booted_at > now() - interval '5 minutes' as recent from pack_versions"
+    );
+    expect(recent).toBe(true);
+
+    // The same pack, written another way.
+    await writeFile(
+        join(directory, "resources.json"),
+        '[\r\n{ "starting": 0.0, "defaultStorage": 1e2, "id": "food" }\r\n]'
+    );
+    await boot(directory);
+    expect(await history()).toEqual(first);
+});
+
+it("makes a new version the active one and keeps the ones before it", async () => {
+    await boot(await packOf("2026-02"));
+    // Free text: it doesn't have to sort after the one before it.
+    await boot(await packOf("2026-01"));
+    await boot(await packOf("3", { starting: 5 }));
+
+    expect(await versions()).toEqual(["2026-02", "2026-01", "3 active"]);
+});
+
+it.each([
+    ["PACK_ID_MISMATCH", { version: "3", id: "other-game" }],
+    ["PACK_VERSION_REUSED", { version: "2", starting: 5 }],
+    ["PACK_VERSION_REUSED", { version: "1", starting: 5 }],
+    ["PACK_DOWNGRADE", { version: "1" }],
+])("refuses to boot with %s and changes nothing: %o", async (code, { version, ...changes }) => {
+    await boot(await packOf("1"));
+    await boot(await packOf("2"));
+    const before = await history();
+    const refused = await packOf(version, changes);
+
+    await expect(boot(refused)).rejects.toThrow(
+        expect.objectContaining({ code, message: expect.stringMatching(`^${code}: .*pack\\.json`) })
+    );
+
+    expect(await history()).toEqual(before);
+    expect(before.map((row) => row.active)).toEqual([false, true]);
+});
+
+it("goes back to an older pack when that is allowed, and forward again without it", async () => {
+    const [one, two] = [await packOf("1"), await packOf("2")];
+    await boot(one);
+    await boot(two);
+    const [first, second] = await history();
+
+    await boot(one, { allowPackDowngrade: true });
+    expect(await history()).toEqual([
+        { ...first, active: true },
+        { ...second, active: false },
+    ]);
+
+    await boot(two);
+    expect(await history()).toEqual([first, second]);
+});
+
+it("doesn't let a downgrade past the other rules", async () => {
+    const config = { allowPackDowngrade: true };
+    await boot(await packOf("1"));
+
+    await expect(boot(await packOf("1", { starting: 5 }), config)).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_VERSION_REUSED" })
+    );
+    await expect(boot(await packOf("2", { id: "other-game" }), config)).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_ID_MISMATCH" })
+    );
+});
+
+it("records one pack once when several servers start with it together", async () => {
+    const directory = await packOf("1");
+
+    expect(await bootTogether([directory, directory, directory])).toEqual(Array(3).fill("booted"));
+
+    expect(await versions()).toEqual(["1 active"]);
+});
+
+it("leaves the last one active when servers start with different packs together", async () => {
+    await boot(await packOf("0"));
+    const directories = await Promise.all(["1", "2", "3", "4"].map((version) => packOf(version)));
+
+    expect(await bootTogether(directories)).toEqual(Array(4).fill("booted"));
+
+    const rows = await history();
+    expect(new Set(rows.map(({ version }) => version))).toEqual(new Set(["0", "1", "2", "3", "4"]));
+    expect(rows.map(({ active }) => active)).toEqual([false, false, false, false, true]);
+    expect(new Set(rows.map(({ firstBootedAt }) => Number(firstBootedAt))).size).toBe(5);
+});
+
+it("checks each of several servers against what the one before it left", async () => {
+    const directories = [await packOf("1"), await packOf("1", { starting: 5 })];
+
+    const results = await bootTogether(directories);
+
+    expect(results).toHaveLength(2);
+    expect(new Set(results)).toEqual(new Set(["booted", "PACK_VERSION_REUSED"]));
+    expect(await versions()).toEqual(["1 active"]);
+});
+
+it("waits for its turn longer than any limit on the database", async () => {
+    const databaseLimits = { connectionMs: 2000, queryMs: 100, lockMs: 100, transactionMs: 100 };
+
+    const results = await bootTogether(
+        [await packOf("1")],
+        { databaseLimits },
+        "clock_timestamp() - query_start > interval '1 second'"
+    );
+
+    expect(results).toEqual(["booted"]);
+});
+
+it("keeps the old pack active when the new one can't be recorded", async () => {
+    await boot(await packOf("1"));
+    await database.execute(`
+        create function refuse() returns trigger language plpgsql as $$ begin
+            raise exception 'told to fail';
+        end $$;
+        create trigger refuse before insert on pack_versions
+            for each row execute function refuse();
+    `);
+
+    await expect(boot(await packOf("2"))).rejects.toThrow();
+
+    expect(await versions()).toEqual(["1 active"]);
+});
+
+it("orders packs by when they first ran, even if the database's clock goes back", async () => {
+    const [one, two] = [await packOf("1"), await packOf("2")];
+    await boot(one);
+    await database.execute("update pack_versions set first_booted_at = now() + interval '1 day'");
+
+    await boot(two);
+
+    expect(await versions()).toEqual(["1", "2 active"]);
+    await expect(boot(one)).rejects.toThrow(expect.objectContaining({ code: "PACK_DOWNGRADE" }));
+});
+
+it("has a database that refuses a second active pack", async () => {
+    await boot(await packOf("1"));
+    const [row] = await history();
+
+    await expect(
+        database.insert(schema.packVersions).values({ ...row, hash: "other", version: "2" })
+    ).rejects.toThrow(
+        expect.objectContaining({
+            cause: expect.objectContaining({ constraint: "pack_versions_active_key" }),
+        })
+    );
+});
