@@ -81,6 +81,16 @@ Several rolls in one use count one by one, so using 30 at once always gives at l
 
 The count never expires. It is saved with the base in the transaction of the use, together with the items and the [result](#drop-items) the rolls gave, so a request sent again counts nothing, and a transaction that starts over counts from the saved count again. Uses on one base wait for each other's lock, also on two servers, so each counts on from the one before. A base keeps only counts above 0, so one that never missed keeps none.
 
+**What a player really gets.** The chances that [`GET /drops/:dropId`](#chances) shows are those of a normal roll, from the table's weights. The guarantee is shown beside them, as `{ within, entries }`, and never mixed in, because a guaranteed roll isn't a normal one. Together they give more than the chance says. With `rare-hero` at 3% and `within: 30`:
+
+|                                          | Without the guarantee | With it      |
+| ---------------------------------------- | --------------------- | ------------ |
+| At least one `rare-hero` in 30 rolls     | 59.9% of players      | Every player |
+| On average, one `rare-hero` per          | 33.3 rolls            | 20.0 rolls   |
+| Share of all rolls that give `rare-hero` | 3%                    | About 5.0%   |
+
+**A player's counts** are listed by [`GET /bases/:id/drops`](../getting-started.md#api), for the base's owner only: `[{ drop, itemId, count, guaranteedIn }]`, one for each item that rolls on the table, in pack order, or one with `itemId: null` for a `"shared"` count. Counts at 0 are listed too, so a player sees "guaranteed in 30" before the first roll. `guaranteedIn` is the roll that will be guaranteed: 1 means the next one, never less. A table that hides its chances is left out here, from `GET /drops/:dropId` (`404 ODDS_HIDDEN`), from the `opened` of a use, and from every answer about a base: its guarantee and its counts stay on the server, although they still work. A table that nothing rolls on is left out too.
+
 ### Pack updates
 
 A [pack update](versioning.md) takes effect at the next roll. Counts stay with the base whatever changes, so nothing a player has counted is lost by a change that is undone later.
@@ -98,7 +108,7 @@ A [pack update](versioning.md) takes effect at the next roll. Counts stay with t
 
 ## Chances
 
-Players read a table's chances with [`GET /drops/:dropId`](../getting-started.md#api), which answers `404 ODDS_HIDDEN` for a table with `showOdds: false`. The chance the engine shows for an entry is its weight out of the sum of the table's weights, in percent, rounded half up to 4 decimals: 1 out of 3 is `33.3333`. It is worked out from the same weights that are rolled, so it can't drift from them. The chances of a table add up to 100 within that rounding.
+Players read a table's chances with [`GET /drops/:dropId`](../getting-started.md#api), which answers `404 ODDS_HIDDEN` for a table with `showOdds: false`. They are the chances of a normal roll; a [guarantee](#guarantees) is shown beside them. The chance the engine shows for an entry is its weight out of the sum of the table's weights, in percent, rounded half up to 4 decimals: 1 out of 3 is `33.3333`. It is worked out from the same weights that are rolled, so it can't drift from them. The chances of a table add up to 100 within that rounding.
 
 An entry whose chance would round to `0` can still come up, so a table that shows its chances may not have one: its weight must be at least one two-millionth of the sum (a chance of 0.00005% shows as `0.0001`). Boot fails otherwise. A table with `showOdds: false` may have such an entry.
 
@@ -110,7 +120,7 @@ An entry whose chance would round to `0` can still come up, so a table that show
 HIDDEN_ODDS_FOR_SALE: drop table "golden-egg" hides its chances but is for sale: product "starter.pack" gives item "ticket", offer "egg-deal", priced in item "ticket", gives item "golden-egg", item "golden-egg" rolls on drop table "golden-egg"
 ```
 
-A [guarantee](#guarantees) changes none of this: it picks only among entries of the table, whose weights are at least 1 and whose chances are checked like any other.
+A [guarantee](#guarantees) changes none of this: it picks only among entries of the table, whose weights are at least 1 and whose chances are checked like any other, and a table that hides its chances also hides its guarantee.
 
 What counts as bought starts from what is sold: the rewards of every real-money [product](receipts.md) and of every [store offer](store.md) priced in a [premium resource](README.md#resources). From there the engine follows, step by step, the table each drop item rolls on and what that table's entries give, the resources that a `resources` item gives, and the offers priced in any item or resource found this way: a ticket bought with gems, or an egg bought with gold that a product sells. It goes on until it finds nothing new, so circles end, and it names one way to buy the table, starting with the seller. The other item effects give nothing to follow: speed-ups, perks and unlocks, and VIP points, which count as a reward for paying (below).
 
