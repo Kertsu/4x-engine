@@ -1,16 +1,18 @@
 import type { z } from "zod";
 
-import type { Requirement } from "../base/requirements.js";
+import { targetOf } from "../base/requirements.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import type {
     AllianceReward,
     EventTemplate,
     FactRule,
     GrantSource,
+    LevelRequirement,
     MatchFormat,
     Product,
     PurchaseRequirements,
     QuestPack,
+    Requirement,
     ResourceDef,
     SignInPack,
     StoreOffer,
@@ -300,21 +302,57 @@ function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, repo
     }
 }
 
+/**
+ * Every id in `requirements` exists, also inside `anyOf`. For the requirements of a building or
+ * research level, `ownLevel` is that level: an entry that only it or a higher one can meet is
+ * rejected, since the level could never start.
+ */
 function validateRequirements(
     requirements: Array<Requirement>,
     known: KnownIds,
     path: IssuePath,
-    report: ReportIssue
+    report: ReportIssue,
+    ownLevel?: LevelRequirement
 ) {
     requirements.forEach((requirement, index) => {
-        const [kind, ids, requiredId] =
-            "buildingId" in requirement
-                ? ["building", known.buildings, requirement.buildingId]
-                : ["research", known.research, requirement.researchId];
-        if (!ids.has(requiredId)) {
-            report([...path, index], `unknown ${kind} "${requiredId}"`);
+        const entryPath = [...path, index];
+
+        if ("anyOf" in requirement) {
+            requirement.anyOf.forEach((option, optionIndex) =>
+                requireKnownLevel(option, known, [...entryPath, "anyOf", optionIndex], report)
+            );
+        } else {
+            requireKnownLevel(requirement, known, entryPath, report);
+        }
+
+        const options = "anyOf" in requirement ? requirement.anyOf : [requirement];
+        if (ownLevel && options.every((option) => needsLevel(option, ownLevel))) {
+            const { kind } = targetOf(ownLevel);
+            report(entryPath, `a level cannot require its own ${kind} at that level or higher`);
         }
     });
+}
+
+function requireKnownLevel(
+    requirement: LevelRequirement,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const { kind, id } = targetOf(requirement);
+    const ids = kind === "building" ? known.buildings : known.research;
+
+    if (!ids.has(id)) {
+        report(path, `unknown ${kind} "${id}"`);
+    }
+}
+
+/** Whether `requirement` asks for the same building or research as `level`, as high or higher. */
+function needsLevel(requirement: LevelRequirement, level: LevelRequirement): boolean {
+    const required = targetOf(requirement);
+    const own = targetOf(level);
+
+    return required.kind === own.kind && required.id === own.id && requirement.level >= level.level;
 }
 
 function validatePurchaseRequirements(
@@ -531,25 +569,13 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
 function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     pack.buildings.forEach((building, buildingIndex) => {
         building.levels.forEach((level, levelIndex) => {
-            level.requires.forEach((requirement, requirementIndex) => {
-                const path = [
-                    "buildings",
-                    buildingIndex,
-                    "levels",
-                    levelIndex,
-                    "requires",
-                    requirementIndex,
-                ];
-
-                if (!known.buildings.has(requirement.buildingId)) {
-                    report(path, `unknown building "${requirement.buildingId}"`);
-                } else if (
-                    requirement.buildingId === building.id &&
-                    requirement.level >= levelIndex + 1
-                ) {
-                    report(path, "a level cannot require its own building at that level or higher");
-                }
-            });
+            validateRequirements(
+                level.requires,
+                known,
+                ["buildings", buildingIndex, "levels", levelIndex, "requires"],
+                report,
+                { buildingId: building.id, level: levelIndex + 1 }
+            );
         });
     });
 }
@@ -569,14 +595,7 @@ function validateUnits(pack: UncheckedPack, known: KnownIds, report: ReportIssue
             reportUnit(["trainedIn"], `unknown building "${unit.trainedIn}"`);
         }
 
-        unit.requires.forEach((requirement, requirementIndex) => {
-            if (!known.buildings.has(requirement.buildingId)) {
-                reportUnit(
-                    ["requires", requirementIndex],
-                    `unknown building "${requirement.buildingId}"`
-                );
-            }
-        });
+        validateRequirements(unit.requires, known, ["units", unitIndex, "requires"], report);
     });
 
     return unitIds;
@@ -601,9 +620,6 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
     const seenResearchIds = new Set<string>();
 
     pack.research.forEach((research, researchIndex) => {
-        const reportResearch: ReportIssue = (path, message) =>
-            report(["research", researchIndex, ...path], message);
-
         trackId(seenResearchIds, research.id, "research", ["research", researchIndex], report);
 
         research.levels.forEach((level, levelIndex) => {
@@ -614,25 +630,13 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
                 report
             );
 
-            level.requires.forEach((requirement, requirementIndex) => {
-                const path = ["levels", levelIndex, "requires", requirementIndex];
-
-                if ("buildingId" in requirement) {
-                    if (!known.buildings.has(requirement.buildingId)) {
-                        reportResearch(path, `unknown building "${requirement.buildingId}"`);
-                    }
-                } else if (!known.research.has(requirement.researchId)) {
-                    reportResearch(path, `unknown research "${requirement.researchId}"`);
-                } else if (
-                    requirement.researchId === research.id &&
-                    requirement.level >= levelIndex + 1
-                ) {
-                    reportResearch(
-                        path,
-                        "a level cannot require its own research at that level or higher"
-                    );
-                }
-            });
+            validateRequirements(
+                level.requires,
+                known,
+                ["research", researchIndex, "levels", levelIndex, "requires"],
+                report,
+                { researchId: research.id, level: levelIndex + 1 }
+            );
 
             const modifiersPath = ["research", researchIndex, "levels", levelIndex, "modifiers"];
             requireKnownClasses(level.modifiers, known, modifiersPath, report);

@@ -1,7 +1,7 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
 import type { Base } from "../base/base.js";
-import { unmetRequirements, type Requirement } from "../base/requirements.js";
+import { unmetRequirements } from "../base/requirements.js";
 import {
     clawBackRewards,
     creditRewards,
@@ -9,7 +9,12 @@ import {
     type RewardClawback,
     type RewardCredit,
 } from "../base/reward.js";
-import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
+import type {
+    ContentPack,
+    EventTemplate,
+    EventTier,
+    Requirement,
+} from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";

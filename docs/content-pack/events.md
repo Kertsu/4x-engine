@@ -70,7 +70,7 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 
 - `durationSeconds`: a window's default length.
 - `claimSeconds` (default 0): how long after a window ends its tiers can still be claimed.
-- `requires` (optional): building or research levels, the same shape as research requirements. A fact scores only if the base meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
+- `requires` (optional): a list of [requirements](README.md#requirements). A fact scores only if the base meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
 - `rules`: each is `{ on, where?, points }`. `on` is a fact kind. `where` keys are attributes, all ANDed; a value is a scalar (exact match), an array (one of) or `{ min?, max? }` (inclusive, numbers only). `points` is a number (flat per fact) or `{ per, each = 1, points }`, worth `floor(fact[per] / each) × points`, floored per fact with no carry to the next. Every matching rule adds.
 - For `receipt.granted`, use `amounts.<resourceId>` as a numeric attribute in `where` or `per`. The resource id must exist in the pack. An absent credit is zero.
 - `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the base's own), `alliance` and `group` (see [Groups](groups.md#event-scope)). A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
