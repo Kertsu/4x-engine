@@ -266,9 +266,12 @@ export class PgEventRepository implements EventRepository {
                 where ${eventAlliancePoints.allianceId} = any(${sql.param(allianceIds)}::uuid[])
                     and ${eventAlliancePoints.windowEndsAt} >= ${endedSince.toISOString()}
                     and ${eventAlliancePoints.baseId} <> ${exceptBaseId}
+                    -- A window's result ends with it, so only the recent results can match:
+                    -- Postgres finds those by index instead of reading them all.
                     and not exists (
                         select 1 from ${eventResults}
                         where ${eventResults.windowId} = ${eventAlliancePoints.windowId}
+                            and ${eventResults.endsAt} >= ${endedSince.toISOString()}
                     )
                 group by ${eventAlliancePoints.windowId}, ${eventAlliancePoints.allianceId}
             )
@@ -281,14 +284,23 @@ export class PgEventRepository implements EventRepository {
                 and ${eventRankings.claimEndsAt} >= ${claimableSince.toISOString()}
             union all
             select live.window_id,
-                coalesce(${eventWindows.templateId}, scheduled.template_id),
-                coalesce(${eventWindows.startsAt}, scheduled.starts_at),
-                coalesce(${eventWindows.endsAt}, scheduled.ends_at),
-                coalesce(${eventWindows.createdAt}, scheduled.created_at),
+                coalesce(one_off.template_id, scheduled.template_id),
+                coalesce(one_off.starts_at, scheduled.starts_at),
+                coalesce(one_off.ends_at, scheduled.ends_at),
+                coalesce(one_off.created_at, scheduled.created_at),
                 null, live.alliance_id::text, live.points, false
             from live
-            left join ${eventWindows} on ${eventWindows.id} =
-                case when position(':' in live.window_id) = 0 then live.window_id::uuid end
+            -- Looked up by id for each of the few live windows, never by reading them all.
+            left join lateral (
+                select ${eventWindows.templateId} as template_id,
+                    ${eventWindows.startsAt} as starts_at, ${eventWindows.endsAt} as ends_at,
+                    ${eventWindows.createdAt} as created_at
+                from ${eventWindows}
+                where ${eventWindows.id} = case
+                    when position(':' in live.window_id) = 0 then live.window_id::uuid
+                end
+                limit 1
+            ) as one_off on true
             left join lateral (${progressWindow(sql`live.window_id`)}) as scheduled on true
         `);
 

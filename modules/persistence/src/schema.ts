@@ -1053,6 +1053,8 @@ export const eventResults = pgTable(
         index("event_results_rankings_idx")
             .on(t.rankings, t.endsAt)
             .where(sql`${t.rankings} <> 'deleted'`),
+        // Finds the results of windows that ended recently, those a settle can still see live.
+        index("event_results_ends_at_idx").on(t.endsAt),
     ]
 );
 

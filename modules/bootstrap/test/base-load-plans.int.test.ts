@@ -88,9 +88,10 @@ const READ_IN_FULL = [
 
 /**
  * Indexes a load may read a stretch of. Events that haven't ended count for every base, so it needs
- * every row it finds there; finished ones, which only ever grow in number, come before them.
+ * every row it finds there; finished ones, which only ever grow in number, come before them. The
+ * same goes for the results of windows that ended within the longest claim period.
  */
-const READ_BY_TIME = ["event_windows_ends_at_idx"];
+const READ_BY_TIME = ["event_windows_ends_at_idx", "event_results_ends_at_idx"];
 
 type PlanNode = {
     "Node Type": string;
