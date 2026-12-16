@@ -27,6 +27,8 @@ It answers `{ productId, reservedUntil }`. A base has at most one reservation of
 
 A receipt for the product uses the base's reservation if it was last reserved at most 7 days before the receipt arrives, active or expired, so a slow or pending payment isn't flagged. It deletes it, so one reservation serves one receipt: of two receipts for one reservation, the first to get the base's lock uses it. A receipt without one is still granted, since the player paid, and its ledger row is marked `unreserved` for review. Nothing tells the player. The 7 days are counted by the server's clock when the receipt arrives; the store's purchase time isn't read, so a purchase made more than 7 days ago that arrives now only matches a reservation made since. A replay changes nothing, also its flag.
 
+Maintenance deletes a reservation once it has expired and was last reserved more than 7 days and the [margin](pruning.md#product-reservations) ago.
+
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
 The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
