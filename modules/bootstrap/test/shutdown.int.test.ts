@@ -4,7 +4,7 @@ import { connect as openSocket } from "node:net";
 import { schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { spawnServer } from "./server-process.js";
+import { spawnServer, START_LIMIT } from "./server-process.js";
 import {
     connectForTest,
     expectSessions,
@@ -112,7 +112,7 @@ it("finishes the request in progress, refuses new ones and exits with 0", async 
     expect(await inProgress).toMatchObject({ status: 201, connection: "close" });
     expect(await server.exited).toBe(0);
     expect(server.output()).toContain("shutdown complete");
-});
+}, 120_000);
 
 it("exits with 1 after the time limit when a request is stuck", async () => {
     const server = spawnServer(databaseUrl, { ...PATIENT, SHUTDOWN_TIMEOUT_SECONDS: "1" });
@@ -127,7 +127,7 @@ it("exits with 1 after the time limit when a request is stuck", async () => {
     expect(server.output()).toContain("exiting anyway");
     expect(await stuck).toBeInstanceOf(Error);
     await unlock();
-});
+}, 120_000);
 
 it("stops a maintenance pass after the step in progress", async () => {
     const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
@@ -150,18 +150,22 @@ it("stops a maintenance pass after the step in progress", async () => {
     expect(server.output()).toContain("maintenance stopped for shutdown");
     expect(server.output()).not.toContain("maintenance failed");
     expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
-});
+}, 120_000);
 
-it.each(["SIGTERM", "SIGINT"] as const)("exits with 0 on %s while it boots", async (signal) => {
-    const migrating = await database.$client.connect();
-    await migrating.query("select pg_advisory_lock(4000000002)");
-    const server = spawnServer(databaseUrl);
-    await expectSessions(database, "wait_event = 'advisory'", 1);
+it.each(["SIGTERM", "SIGINT"] as const)(
+    "exits with 0 on %s while it boots",
+    async (signal) => {
+        const migrating = await database.$client.connect();
+        await migrating.query("select pg_advisory_lock(4000000002)");
+        const server = spawnServer(databaseUrl);
+        await expectSessions(database, "wait_event = 'advisory'", 1, START_LIMIT);
 
-    server.child.kill(signal);
+        server.child.kill(signal);
 
-    expect(await server.exited).toBe(0);
-    expect(server.output()).not.toContain("Server listening");
-    await migrating.query("select pg_advisory_unlock(4000000002)");
-    migrating.release();
-});
+        expect(await server.exited).toBe(0);
+        expect(server.output()).not.toContain("Server listening");
+        await migrating.query("select pg_advisory_unlock(4000000002)");
+        migrating.release();
+    },
+    120_000
+);

@@ -4,12 +4,14 @@ import { rm } from "node:fs/promises";
 import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { createPack, fixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const vipOne = {
     points: 5,

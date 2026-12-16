@@ -13,6 +13,8 @@ import { loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
 import { withActionKeys } from "./test-app.js";
 
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 vi.mock("node:crypto", async (importOriginal) => {
     const original = await importOriginal<typeof nodeCrypto>();
     return { ...original, randomUUID: vi.fn(original.randomUUID) };

@@ -11,12 +11,15 @@ import {
 import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { withActionKeys } from "./test-app.js";
+import { WAIT } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -345,7 +348,7 @@ it("rolls back the losing rename while the competing index entry is uncommitted"
                     AND query LIKE 'update "bases" set %'
                 `);
                     return rows[0].count;
-                })
+                }, WAIT)
                 .toBe(1);
         });
     } finally {

@@ -35,7 +35,12 @@ export function connectForTest(url: string, options?: ConnectOptions): Connectio
 }
 
 /** Waits until `count` other sessions of this database match the condition on pg_stat_activity. */
-export async function expectSessions(database: Connection["db"], where: string, count: number) {
+export async function expectSessions(
+    database: Connection["db"],
+    where: string,
+    count: number,
+    limit = WAIT
+) {
     await expect
         .poll(async () => {
             const { rows } = await database.execute<{ count: number }>(`
@@ -43,7 +48,7 @@ export async function expectSessions(database: Connection["db"], where: string, 
                 where datname = current_database() and pid <> pg_backend_pid() and ${where}
             `);
             return rows[0].count;
-        }, WAIT)
+        }, limit)
         .toBe(count);
 }
 

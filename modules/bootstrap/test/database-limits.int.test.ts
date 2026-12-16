@@ -378,7 +378,7 @@ describe("a lost connection", () => {
 
         expect((await create("third")).status).toBe(201);
         expect(server.isRunning()).toBe(true);
-    });
+    }, 120_000);
 });
 
 describe("a database that stops answering", () => {

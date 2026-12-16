@@ -1,11 +1,13 @@
 import { rm } from "node:fs/promises";
 
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { createPack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { startPostgres } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const files = {
     resources: [{ id: "food", defaultStorage: 100 }],

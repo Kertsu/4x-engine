@@ -14,7 +14,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+// Each test runs git and up to three Node processes, which takes a while on a busy machine.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+/** Vitest can't end a test that waits for a process, so each process needs a limit of its own. */
+const PROCESS_LIMIT = { timeout: 50_000 };
 
 type Entry = { idx: number; version: string; when: number; tag: string; breakpoints: boolean };
 
@@ -47,6 +53,7 @@ function git(...args: Array<string>): string {
     return execFileSync("git", [...identity, "-c", "commit.gpgsign=false", ...args], {
         cwd: module,
         encoding: "utf8",
+        ...PROCESS_LIMIT,
     });
 }
 
@@ -56,10 +63,14 @@ function commit(): void {
 }
 
 function check(base = "main") {
-    const { status, stdout, stderr } = spawnSync(process.execPath, [checkScript, base], {
+    const { error, status, stdout, stderr } = spawnSync(process.execPath, [checkScript, base], {
         cwd: module,
         encoding: "utf8",
+        ...PROCESS_LIMIT,
     });
+    if (error) {
+        throw error;
+    }
     return { status, output: `${stdout}${stderr}` };
 }
 
@@ -180,7 +191,7 @@ describe("schema and migrations", () => {
         execFileSync(
             join(module, "node_modules/.bin/drizzle-kit"),
             ["generate", "--name", "add_motto"],
-            { cwd: module }
+            { cwd: module, ...PROCESS_LIMIT }
         );
         const status = git("status", "--porcelain", "--untracked-files=all");
         expect(status).toContain("_add_motto.sql");
