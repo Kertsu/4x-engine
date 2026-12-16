@@ -21,6 +21,7 @@ Each file covers one topic, so read only the one you need.
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
+| Pack identity and versions                             | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |

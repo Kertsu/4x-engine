@@ -43,7 +43,10 @@ import {
 } from "./content-schemas.js";
 import { validateContentPack } from "./content-validation.js";
 
-export const ContentErrors = defineErrors({ INVALID_CONTENT_PACK: "internal" });
+export const ContentErrors = defineErrors({
+    INVALID_CONTENT_PACK: "internal",
+    PACK_DUPLICATE_KIND_SOURCE: "internal",
+});
 
 export const ContentPackSchema = z
     .object({
@@ -162,19 +165,38 @@ export type ContentPackFiles = {
     products?: unknown;
 };
 
+/** For a kind whose entries come from several files: the file of each entry, in the same order. */
+export type EntryFiles = Partial<Record<keyof ContentPackFiles, ReadonlyArray<string>>>;
+
 /**
  * Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O).
  *
- * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation.
+ * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation. A problem
+ * in an entry that `entryFiles` knows names its file.
  */
-export function parseContentPack(files: ContentPackFiles): ContentPack {
+export function parseContentPack(
+    files: ContentPackFiles,
+    entryFiles: EntryFiles = {}
+): ContentPack {
     const result = ContentPackSchema.safeParse(files);
 
     if (!result.success) {
+        const issues = result.error.issues.map((issue) => {
+            const file = fileOfEntry(issue.path, entryFiles);
+            return file ? { ...issue, message: `${issue.message} (in ${file})` } : issue;
+        });
         throw ContentErrors.INVALID_CONTENT_PACK(
-            `invalid content pack:\n${z.prettifyError(result.error)}`
+            `invalid content pack:\n${z.prettifyError({ issues })}`
         );
     }
 
     return result.data;
+}
+
+/** The first number in the path of a problem is the entry's index: `["quests", "quests", 3]`. */
+function fileOfEntry(path: ReadonlyArray<PropertyKey>, entryFiles: EntryFiles): string | undefined {
+    const files = new Map(Object.entries(entryFiles)).get(String(path[0]));
+    const index = path.find((key) => typeof key === "number");
+
+    return index === undefined ? undefined : files?.[index];
 }

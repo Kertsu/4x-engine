@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
@@ -11,9 +9,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
+import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 
-const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -25,9 +23,8 @@ let pack: ContentPack;
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
-    const directory = await mkdtemp(join(tmpdir(), "4x-scouts-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(fixture, directory, { recursive: true });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(

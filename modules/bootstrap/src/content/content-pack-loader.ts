@@ -1,38 +1,77 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+    parseContentPack,
+    parsePackInfo,
+    type ContentPack,
+    type ContentPackFiles,
+    type EntryFiles,
+    type PackInfo,
+    type PackVersion,
+} from "@4x-engine/core";
 
-import { parseContentPack, type ContentPack } from "@4x-engine/core";
+import { hashJson } from "./json-hash.js";
+import { definedIds, mergeKind } from "./kind-entries.js";
+import { readPackFiles, type KindSource } from "./pack-files.js";
+
+/** A content pack that passed validation. */
+export type LoadedPack = {
+    info: PackInfo;
+    content: ContentPack;
+    version: PackVersion;
+};
 
 /**
- * Reads a content pack's JSON files from `directory` and validates them. resources.json and
- * buildings.json are required; every other file is optional.
+ * Reads a content pack's JSON files from `directory` and validates them. pack.json, resources.json
+ * and the buildings are required; everything else is optional.
  *
- * Throws `INVALID_CONTENT_PACK` for a pack that fails validation, so a broken pack stops the boot.
+ * Throws `INVALID_CONTENT_PACK` for a pack that fails validation and `PACK_DUPLICATE_KIND_SOURCE`
+ * for one that defines something in two places, so a broken pack stops the boot.
  */
-export function loadContentPack(directory: string): ContentPack {
-    const readJson = (file: string): unknown =>
-        JSON.parse(readFileSync(join(directory, file), "utf8"));
-    const readOptionalJson = (file: string) =>
-        existsSync(join(directory, file)) ? readJson(file) : undefined;
+export function loadPack(directory: string): LoadedPack {
+    const pack = readPackFiles(directory);
+    const files = pack.kinds.flatMap((source) => source.files);
 
-    return parseContentPack({
-        resources: readJson("resources.json"),
-        buildings: readJson("buildings.json"),
-        units: readOptionalJson("units.json"),
-        classDamage: readOptionalJson("classDamage.json"),
-        encounters: readOptionalJson("encounters.json"),
-        base: readOptionalJson("base.json"),
-        profile: readOptionalJson("profile.json"),
-        research: readOptionalJson("research.json"),
-        items: readOptionalJson("items.json"),
-        roles: readOptionalJson("roles.json"),
-        vip: readOptionalJson("vip.json"),
-        signIn: readOptionalJson("signIn.json"),
-        map: readOptionalJson("map.json"),
-        events: readOptionalJson("events.json"),
-        quests: readOptionalJson("quests.json"),
-        matches: readOptionalJson("matches.json"),
-        store: readOptionalJson("store.json"),
-        products: readOptionalJson("products.json"),
-    });
+    const info = parsePackInfo(
+        pack.info.json,
+        files.map(({ path }) => path)
+    );
+    const content = parseKinds(pack.kinds);
+
+    const fileHashes = Object.fromEntries(
+        [pack.info, ...files].map(({ path, json }) => [path, hashJson(json)])
+    );
+    const idManifest = Object.fromEntries(
+        pack.kinds.flatMap(({ kind, files: ofKind }) =>
+            ofKind.map(({ path, json }) => [path, definedIds(kind, json)])
+        )
+    );
+    const version = {
+        packId: info.id,
+        version: info.version,
+        // The paths count too: entries that move to another file make another version.
+        hash: hashJson(fileHashes),
+        fileHashes,
+        idManifest,
+    };
+
+    return { info, content, version };
+}
+
+/** Only the content of the pack in `directory`; fails like `loadPack`. */
+export function loadContentPack(directory: string): ContentPack {
+    return loadPack(directory).content;
+}
+
+function parseKinds(kinds: ReadonlyArray<KindSource>): ContentPack {
+    const contents: Partial<ContentPackFiles> = {};
+    const entryFiles: EntryFiles = {};
+    for (const source of kinds) {
+        const merged = mergeKind(source);
+        contents[source.kind] = merged.contents;
+        entryFiles[source.kind] = merged.entryFiles;
+    }
+
+    return parseContentPack(
+        { ...contents, resources: contents.resources, buildings: contents.buildings },
+        entryFiles
+    );
 }

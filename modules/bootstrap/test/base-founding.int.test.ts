@@ -10,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { unbootedPack } from "./content-packs.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
     const original = await importOriginal<typeof nodeCrypto>();
@@ -51,7 +52,13 @@ beforeAll(async () => {
         tryAlone: (work) => transactions.tryAlone(work),
     };
     app = buildApi(
-        createServices({ pack, clock, unitOfWork, authenticator: new DevAuthenticator("test") })
+        createServices({
+            pack,
+            packIdentity: unbootedPack,
+            clock,
+            unitOfWork,
+            authenticator: new DevAuthenticator("test"),
+        })
     );
 }, 120_000);
 

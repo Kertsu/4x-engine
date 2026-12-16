@@ -5,3 +5,6 @@ export const WORK_LOCK = 4_000_000_001;
 
 /** Held while migrating, so servers starting together take turns. */
 export const MIGRATION_LOCK = 4_000_000_002;
+
+/** Held while a booting server checks its content pack and makes it the active one. */
+export const PACK_LOCK = 4_000_000_003;

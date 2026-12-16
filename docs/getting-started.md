@@ -24,6 +24,18 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded.
 
+The server checks its [content pack](content-pack/versioning.md) while it boots. These errors stop it:
+
+| Error                        | Meaning                                                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `INVALID_CONTENT_PACK`       | A file is missing, isn't JSON or breaks a rule. The message lists every problem it found.                |
+| `PACK_DUPLICATE_KIND_SOURCE` | A kind is both a file and a folder, or two files of a folder have the same id.                           |
+| `PACK_ID_MISMATCH`           | The database belongs to a game with another `id`.                                                        |
+| `PACK_VERSION_REUSED`        | Files changed, but `pack.json` still has a version that this database ran before. Give it a new one.     |
+| `PACK_DOWNGRADE`             | The database has run a newer pack. To go back to the old content, give it a new version and deploy that. |
+
+`PACK_ALLOW_DOWNGRADE=true` (default `false`) turns off only the last one, for development. With `NODE_ENV=production` the server refuses to boot with it, so set `NODE_ENV=production` wherever players play.
+
 These limit the server's use of the database:
 
 | Variable                                    | Default | Limits                                                                   |
@@ -36,7 +48,7 @@ These limit the server's use of the database:
 | `DATABASE_LONG_TRANSACTION_TIMEOUT_SECONDS` | 300     | A whole transaction, or one query, of maintenance or event finalisation. |
 | `DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS` | 10      | An open transaction that isn't running a query.                          |
 
-A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enforces all of them but the first wait. If it stops answering, the server drops the connection itself, 5 seconds after the transaction's limit. Migrations have no limit. Keep the pool sizes of all servers together under Postgres' `max_connections`. Seconds may have decimals. A number that isn't valid, in any variable, stops the boot with a message that names it.
+A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enforces all of them but the first wait. If it stops answering, the server drops the connection itself, 5 seconds after the transaction's limit. Migrations and the check of the content pack at boot have no limit. Keep the pool sizes of all servers together under Postgres' `max_connections`. Seconds may have decimals. A number that isn't valid, in any variable, stops the boot with a message that names it.
 
 On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, finishes the ones in progress, lets a maintenance pass finish its current step, closes its database connections and exits with 0. If that takes longer than `SHUTDOWN_TIMEOUT_SECONDS` (default 20), it exits anyway with 1, and Postgres rolls back what was still running. Give it at least that long before you kill it. A server that is still booting exits at once with 0. Signals after the first change nothing.
 

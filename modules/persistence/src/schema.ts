@@ -8,6 +8,7 @@ import type {
     EventContribution,
     EventClaim,
     MarchResult,
+    PackVersion,
     QuestContribution,
     QuestProgress,
     RallyDeployment,
@@ -832,3 +833,25 @@ export const eventResults = pgTable("event_results", {
     alliance: jsonb("alliance").$type<Array<RankedStanding>>().notNull(),
     group: jsonb("group").$type<Array<RankedStanding>>().notNull().default([]),
 });
+
+/**
+ * Every content pack this database has run. `firstBootedAt` orders them: no two are the same, and
+ * a pack that first ran later always has a later one.
+ */
+export const packVersions = pgTable(
+    "pack_versions",
+    {
+        hash: text("hash").primaryKey(),
+        packId: text("pack_id").notNull(),
+        version: text("version").notNull(),
+        fileHashes: jsonb("file_hashes").$type<PackVersion["fileHashes"]>().notNull(),
+        idManifest: jsonb("id_manifest").$type<PackVersion["idManifest"]>().notNull(),
+        firstBootedAt: timestamp("first_booted_at", { withTimezone: true, mode: "date" }).notNull(),
+        active: boolean("active").notNull(),
+    },
+    (t) => [
+        uniqueIndex("pack_versions_active_key")
+            .on(t.active)
+            .where(sql`${t.active}`),
+    ]
+);

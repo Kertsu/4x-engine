@@ -1,6 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
@@ -11,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
@@ -37,15 +36,11 @@ const files = {
 
 /** Builds an app on the shared database from the base pack with `overrides` applied. */
 async function appWith(overrides: Partial<Record<keyof typeof files | "quests", unknown>> = {}) {
-    const directory = await mkdtemp(join(tmpdir(), "4x-alliance-identity-"));
+    const directory = await createPack({ ...files, ...overrides });
     try {
-        await Promise.all(
-            Object.entries({ ...files, ...overrides }).map(([file, contents]) =>
-                writeFile(join(directory, `${file}.json`), JSON.stringify(contents))
-            )
-        );
         const services = createServices({
             pack: loadContentPack(directory),
+            packIdentity: unbootedPack,
             clock: { now: () => now },
             unitOfWork: new PgUnitOfWork(database.db),
             authenticator: new DevAuthenticator("test"),

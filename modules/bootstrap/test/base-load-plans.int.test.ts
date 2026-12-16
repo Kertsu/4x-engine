@@ -8,6 +8,7 @@ import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { unbootedPack } from "./content-packs.js";
 import { connectForTest, startPostgres } from "./test-database.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
@@ -103,6 +104,7 @@ it("loads a base without reading a table in full", async () => {
     const unitOfWork = new PgUnitOfWork(database);
     const { bases } = createServices({
         pack: loadContentPack(contentPackDir),
+        packIdentity: unbootedPack,
         clock: { now: () => now },
         unitOfWork,
         authenticator: new DevAuthenticator("test"),

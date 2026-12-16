@@ -1,6 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices, type Services } from "@4x-engine/application";
@@ -16,6 +14,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
@@ -27,58 +26,53 @@ let services: Services;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-    const directory = await mkdtemp(join(tmpdir(), "4x-profiles-"));
-    try {
-        const files = {
-            resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
-            buildings: [],
-            base: { scoutSpeed: 3600 },
-            roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
-            profile: {
-                avatars: [
-                    { id: "basic", default: true },
-                    { id: "second", default: true },
-                    { id: "badge" },
-                ],
-                frames: [{ id: "border" }],
-                mottoMaxLength: 24,
-                bannedNamePatterns: ["forbidden"],
-                renameCost: { resources: { supply: 3 } },
-                renameCooldownSeconds: 60,
-            },
-            items: [
-                { id: "badge-token", effect: { type: "unlock", avatar: "badge" } },
-                { id: "frame-token", effect: { type: "unlock", frame: "border" } },
+    const files = {
+        resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
+        buildings: [],
+        base: { scoutSpeed: 3600 },
+        roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
+        profile: {
+            avatars: [
+                { id: "basic", default: true },
+                { id: "second", default: true },
+                { id: "badge" },
             ],
-            store: [
+            frames: [{ id: "border" }],
+            mottoMaxLength: 24,
+            bannedNamePatterns: ["forbidden"],
+            renameCost: { resources: { supply: 3 } },
+            renameCooldownSeconds: 60,
+        },
+        items: [
+            { id: "badge-token", effect: { type: "unlock", avatar: "badge" } },
+            { id: "frame-token", effect: { type: "unlock", frame: "border" } },
+        ],
+        store: [
+            {
+                id: "cosmetics",
+                currency: "supply",
+                price: 1,
+                reward: { items: { "badge-token": 2, "frame-token": 1 } },
+            },
+        ],
+        quests: {
+            quests: [
                 {
-                    id: "cosmetics",
-                    currency: "supply",
-                    price: 1,
-                    reward: { items: { "badge-token": 2, "frame-token": 1 } },
+                    id: "rename",
+                    reset: "none",
+                    steps: [
+                        {
+                            count: { on: "base.renamed", points: 1 },
+                            target: 2,
+                            reward: { resources: { supply: 1 } },
+                        },
+                    ],
                 },
             ],
-            quests: {
-                quests: [
-                    {
-                        id: "rename",
-                        reset: "none",
-                        steps: [
-                            {
-                                count: { on: "base.renamed", points: 1 },
-                                target: 2,
-                                reward: { resources: { supply: 1 } },
-                            },
-                        ],
-                    },
-                ],
-            },
-        };
-        await Promise.all(
-            Object.entries(files).map(([file, contents]) =>
-                writeFile(join(directory, `${file}.json`), JSON.stringify(contents))
-            )
-        );
+        },
+    };
+    const directory = await createPack(files);
+    try {
         pack = loadContentPack(directory);
     } finally {
         await rm(directory, { force: true, recursive: true });
@@ -90,6 +84,7 @@ beforeAll(async () => {
     transactions = new PgUnitOfWork(database.db);
     services = createServices({
         pack,
+        packIdentity: unbootedPack,
         clock: { now: () => now },
         unitOfWork: transactions,
         authenticator: new DevAuthenticator("test"),

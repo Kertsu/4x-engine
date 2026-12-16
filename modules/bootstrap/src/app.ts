@@ -2,6 +2,7 @@ import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/
 import { createServices } from "@4x-engine/application";
 import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
 import {
+    activatePack,
     connect,
     DEFAULT_DATABASE_LIMITS,
     PgUnitOfWork,
@@ -11,7 +12,7 @@ import type { FastifyInstance } from "fastify";
 
 import { systemClock } from "./clock/system-clock.js";
 import type { AppConfig } from "./config/app-config.js";
-import { loadContentPack } from "./content/content-pack-loader.js";
+import { loadPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
@@ -19,19 +20,21 @@ import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
-export { loadContentPack } from "./content/content-pack-loader.js";
+export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
 /**
- * Composition root: validates the pack, migrates the database and wires every layer.
+ * Composition root: validates the pack, migrates the database, makes the pack its active one and
+ * wires every layer.
  *
  * Closing the app finishes the requests in progress, then stops the background work, then closes
- * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration.
+ * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of
+ * `loadPack` for a broken pack, and those of `activatePack` for one that this database refuses.
  */
 export async function createApp(
     config: AppConfig,
     fakeReceipts = new FakeReceiptProvider()
 ): Promise<FastifyInstance> {
-    const pack = loadContentPack(config.contentPackDir);
+    const pack = loadPack(config.contentPackDir);
     const clock = config.clock ?? systemClock;
     const receiptProviders = new Map<string, ReceiptProvider>();
     if (config.receiptsFake) {
@@ -55,13 +58,16 @@ export async function createApp(
     });
     try {
         await runMigrations(db);
+        await activatePack(db, pack.version, { allowDowngrade: config.allowPackDowngrade });
     } catch (error) {
         await close();
         throw error;
     }
 
+    const { packId, version, hash } = pack.version;
     const services = createServices({
-        pack,
+        pack: pack.content,
+        packIdentity: { packId, version, hash },
         clock,
         unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),

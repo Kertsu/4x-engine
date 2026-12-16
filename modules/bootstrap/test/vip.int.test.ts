@@ -1,8 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { rm } from "node:fs/promises";
 
 import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -11,9 +8,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createPack, fixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
-const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const vipOne = {
     points: 5,
     grants: { marches: 2 },
@@ -90,18 +87,13 @@ beforeAll(async () => {
     const databaseUrl = container.getConnectionUri();
     const config = { databaseUrl, authSecret: "test", clock: { now: () => now } };
     connection = connect(databaseUrl);
-    const directory = await mkdtemp(join(tmpdir(), "4x-vip-"));
+    const directory = await createPack(files);
     try {
-        await Promise.all(
-            Object.entries(files).map(([name, value]) =>
-                writeFile(join(directory, `${name}.json`), JSON.stringify(value))
-            )
-        );
         api = await createApp(
             { ...config, contentPackDir: directory, receiptsFake: true, maintenanceToken },
             fakeReceipts
         );
-        withoutVip = await createApp({ ...config, contentPackDir: fixture });
+        withoutVip = await createApp({ ...config, contentPackDir: fixturePack });
     } finally {
         await rm(directory, { recursive: true, force: true });
     }

@@ -87,3 +87,33 @@ it("refuses a shutdown without a time limit", () => {
 
     expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
 });
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["false", false],
+    ["true", true],
+])("reads PACK_ALLOW_DOWNGRADE=%s", (value, allowPackDowngrade) => {
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade });
+});
+
+it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value) => {
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `PACK_ALLOW_DOWNGRADE must be "true" or "false"; got "${value}"`
+    );
+});
+
+it("refuses a pack downgrade in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
+    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade: false });
+
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+    );
+});
