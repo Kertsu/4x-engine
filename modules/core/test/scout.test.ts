@@ -35,11 +35,11 @@ const pack = parseContentPack({
 });
 const now = new Date(0);
 const sender = {
-    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now),
     position: { x: 0, y: 0 },
 };
 const target = {
-    ...foundBase(pack, { id: "target", accountId: "target" }, now),
+    ...foundBase(pack, { id: "target", accountId: "target", homeWorldId: "world" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "scout", target, allied: false, scouts: [] };

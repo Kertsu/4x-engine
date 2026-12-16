@@ -15,8 +15,8 @@ const EventParams = BaseParams.extend({ eventId: EventId });
 const LeaderboardParams = z.object({ eventId: EventId });
 
 /**
- * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. A world's id may hold
- * any character but the one Postgres can't store.
+ * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. The id may hold any
+ * character but the one Postgres can't store.
  */
 const RankingCursor = z
     .string()

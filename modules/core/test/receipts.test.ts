@@ -78,7 +78,7 @@ describe("product reservations", () => {
         research: [{ id: "r", levels: [{ researchSeconds: 1 }] }],
         products: [product, limited, gated],
     });
-    const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const base = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
     const reservation = (productId: string, expiresAt: Date) => ({
         baseId: base.id,
         productId,
@@ -169,7 +169,7 @@ describe("receipt scoring", () => {
             kind: "receipt.granted",
             occurredAt: new Date("2026-01-02T00:00:00Z"),
             allianceId: null,
-            worldId: null,
+            worldId: "world",
             attributes: {
                 provider: "fake",
                 productId: product.id,
@@ -203,7 +203,7 @@ describe("granting a verified product", () => {
         const now = new Date("2026-01-02T00:00:00Z");
         const pack = parseContentPack({ ...files, products: [product] });
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             debt: { alpha: 10, premium: 600 },
         };
 
@@ -263,13 +263,13 @@ describe("granting a verified product", () => {
             points: { 0: 7 },
         };
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             resources: { alpha: 80, premium: 10 },
             items: { crate: 1 },
             memberships: [
                 { baseId: "base", allianceId: "alliance", joinedAt: startsAt, leftAt: null },
             ],
-            worlds: [{ worldId: "world", joinedAt: startsAt, leftAt: null }],
+            homeWorldId: "world",
             events: [
                 { ...emptyProgress(window), points: 9, alliancePoints: { alliance: 4, old: 7 } },
                 emptyProgress({ ...window, id: "overlap" }),
@@ -319,7 +319,7 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
     const now = new Date("2026-01-02T00:00:00Z");
     const pack = parseContentPack(files);
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, now),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
         resources: { alpha: 30, premium: 0 },
         debt: { premium: 20 },
         items: { crate: 1 },
@@ -388,10 +388,10 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         endsAt: new Date("2026-01-02T00:05:00Z"),
     };
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, grantedAt),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, grantedAt),
         events: [emptyProgress(window), emptyProgress({ ...window, id: "frozen", endsAt: at })],
         memberships: [{ baseId: "base", allianceId: "old", joinedAt, leftAt: null }],
-        worlds: [{ worldId: "old-world", joinedAt, leftAt: null }],
+        homeWorldId: "old-world",
     };
     const buy = (base: Base) =>
         grantReceipt(pack, base, getProduct(pack, product.id), "fake", grantedAt);

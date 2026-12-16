@@ -660,7 +660,7 @@ export class EventService {
     }
 }
 
-/** Whose entry on a leaderboard is the account's: its base, or the base's alliance or world now. */
+/** Whose entry on a leaderboard is the account's: its base, its alliance now, or its home world. */
 async function rankedIdOf(
     { bases, alliances }: Repositories,
     accountId: string,
@@ -671,7 +671,9 @@ async function rankedIdOf(
         return baseId;
     }
 
-    return scope === "alliance" ? alliances.allianceOf(baseId) : bases.currentWorldOf(baseId);
+    return scope === "alliance"
+        ? alliances.allianceOf(baseId)
+        : ((await bases.findIdentity(baseId))?.homeWorldId ?? null);
 }
 
 /** The text form of an entry's place: `<points>/<reachedAt ISO, or nothing>/<id>`. */

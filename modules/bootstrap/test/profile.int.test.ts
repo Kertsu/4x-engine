@@ -8,7 +8,7 @@ import {
     type ContentPack,
     type ProfileChanges,
 } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { connect, openFirstWorld, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -85,6 +85,7 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
+    await openFirstWorld(database.db, new Date());
     transactions = new PgUnitOfWork(database.db);
     services = createServices({
         pack,
@@ -121,13 +122,17 @@ const patch = (player: Player, payload: ProfileChanges) =>
     app.inject({ method: "PATCH", url: `${player.url}/profile`, headers: player.headers, payload });
 const post = (player: Player, path: string, payload?: object) =>
     app.inject({ method: "POST", url: `${player.url}${path}`, headers: player.headers, payload });
-const world = (player: Player, worldId: string | null) =>
-    app.inject({
-        method: "PUT",
-        url: `/admin${player.url}/world`,
-        headers: { authorization: "Bearer admin" },
-        payload: { worldId },
-    });
+/** Opens the next world: from now on, bases are founded there. */
+const openWorld = async () =>
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: "/admin/worlds",
+                headers: { authorization: "Bearer admin" },
+            })
+        ).statusCode
+    ).toBe(201);
 
 async function allowRename(player: Player) {
     expect((await post(player, "/role", { roleId: "writer" })).statusCode).toBe(200);
@@ -278,17 +283,22 @@ it("snapshots scout identities at arrival even when the other inbox settles afte
     ]);
 });
 
-it("applies the unique name rule on world moves and frees old names immediately", async () => {
+it("keeps names unique per world: another world may reuse one, a rename in the same may not", async () => {
     const left = await foundPlayer("Pioneer");
-    expect((await world(left, "red")).statusCode).toBe(200);
+    await openWorld();
     const right = await foundPlayer("pIoNeEr");
     expect((await get(right)).json().name).toBe("pIoNeEr");
-    expect((await world(right, "blue")).statusCode).toBe(200);
-    expect((await world(right, "red")).json().error).toBe("NAME_TAKEN");
-    await allowRename(left);
-    expect((await patch(left, { name: "Explorer" })).statusCode).toBe(200);
+    const neighbour = await foundPlayer("PIONEER");
+    expect((await get(neighbour)).json().name).toBe("PIONEER 2");
+
+    await allowRename(neighbour);
+    const clash = await patch(neighbour, { name: "pioneer" });
+    expect(clash.json().error).toBe("NAME_TAKEN");
+    await allowRename(right);
+    expect((await patch(right, { name: "Explorer" })).statusCode).toBe(200);
     now = addSeconds(now, 1);
-    expect((await world(right, "red")).statusCode).toBe(200);
+    expect((await patch(neighbour, { name: "pioneer" })).statusCode).toBe(200);
+    expect((await get(left)).json().name).toBe("Pioneer");
 });
 
 it.each(["forbidden label", "🏰 Castle", "me@home", "A label much too long", "Ab"])(

@@ -62,18 +62,18 @@ const withWindows = (base: Base, ...windows: Array<EventWindow>): Base => ({
     events: windows.map(emptyProgress),
 });
 const base = (units: Record<string, number> = { "unit-a": 2 }): Base => ({
-    ...foundBase(pack, { id: "a", accountId: "a" }, t0),
+    ...foundBase(pack, { id: "a", accountId: "a", homeWorldId: "world" }, t0),
     position: { x: 6, y: 4 },
     units,
 });
 const rows = (c: Base): Array<NodeArrival> =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
-/** `amount` of `resourceId` gathered at 100 by a base in no alliance and no world. */
+/** `amount` of `resourceId` gathered at 100 by a base of `world` in no alliance. */
 const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
-    worldId: null,
+    worldId: "world",
     attributes: { resourceId, amount, nodeLevel },
 });
 /** 200 beta gathered at 100 by a base in `allianceId`. */
@@ -407,9 +407,9 @@ describe("alliance scope", () => {
             (current, next) => recordFact(pack, current, next),
             c
         );
-        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; no world.
+        // Personal 25 each; alliance (20 × 2) + (5 × 0) per fact; the home world all of it.
         expect(scored.events[0]).toMatchObject({ points: 75, alliancePoints: { x: 40, y: 40 } });
-        expect(scored.events[0].worldPoints).toEqual({});
+        expect(scored.events[0].worldPoints).toEqual({ world: 75 });
     });
 
     it("lets each member claim its own copy of a tier its alliance reached", () => {
@@ -675,7 +675,7 @@ describe("combat facts", () => {
 
     it("records attack.won when the attacker wins, at the landing, from the result it is given", () => {
         const defender = {
-            ...foundBase(hunt, { id: "b", accountId: "b" }, t0),
+            ...foundBase(hunt, { id: "b", accountId: "b", homeWorldId: "world" }, t0),
             position: { x: 6, y: 10 },
         };
         const sent = withWindows(

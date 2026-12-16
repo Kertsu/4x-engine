@@ -2006,6 +2006,12 @@ const admin = (
     });
 /** `offsetSeconds` from the fake clock's now, as ISO. */
 const iso = (offsetSeconds: number) => new Date(clock.t + offsetSeconds * 1000).toISOString();
+/** Opens the next world and returns its id: from now on, bases are founded there. */
+const openWorld = async (): Promise<string> => {
+    const opened = await admin("POST", "/admin/worlds");
+    expect(opened.statusCode).toBe(201);
+    return opened.json().id;
+};
 
 type EventJson = {
     eventId: string;
@@ -2611,10 +2617,8 @@ describe("timed events", () => {
                 .id;
             bases.push({ id, headers });
         }
-        // The base with the higher id, in the later world name, scores first.
+        // The base with the higher id scores first.
         const [late, early] = bases.toSorted((left, right) => (left.id < right.id ? -1 : 1));
-        await admin("PUT", `/admin/bases/${early.id}/world`, { worldId: "tie-b" });
-        await admin("PUT", `/admin/bases/${late.id}/world`, { worldId: "tie-a" });
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2645,9 +2649,43 @@ describe("timed events", () => {
             { id: early.id, points: 10, rank: 1 },
             { id: late.id, points: 10, rank: 2 },
         ]);
-        expect(await board("world")).toEqual([
-            { id: "tie-b", points: 10, rank: 1 },
-            { id: "tie-a", points: 10, rank: 2 },
+
+        // Worlds tie the same way: the one with the higher id scores first.
+        const worlds = [];
+        for (let index = 0; index < 2; index++) {
+            const worldId = await openWorld();
+            const headers = await signUp();
+            const id: string = (await app.inject({ method: "POST", url: "/bases", headers })).json()
+                .id;
+            worlds.push({ worldId, id, headers });
+        }
+        const [lower, higher] = worlds.toSorted((left, right) =>
+            left.worldId < right.worldId ? -1 : 1
+        );
+        clock.advance(1);
+        const later = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "spend-drive",
+                startsAt: iso(0),
+            })
+        ).json();
+        for (const c of [higher, lower]) {
+            const bought = await app.inject({
+                method: "POST",
+                url: `/bases/${c.id}/store/crate-deal/purchase`,
+                headers: c.headers,
+            });
+            expect(bought.statusCode).toBe(200);
+            clock.advance(60);
+        }
+        const worldBoard = await app.inject({
+            method: "GET",
+            url: `/events/${later.id}/leaderboard?scope=world`,
+            headers: lower.headers,
+        });
+        expect(worldBoard.json().entries).toEqual([
+            { id: higher.worldId, points: 10, rank: 1 },
+            { id: lower.worldId, points: 10, rank: 2 },
         ]);
     });
 
@@ -2686,19 +2724,26 @@ describe("timed events", () => {
 });
 
 describe("worlds and matches", () => {
-    it("assigns worlds behind ADMIN_TOKEN and ranks worlds by their bases' facts", async () => {
+    it("opens worlds behind ADMIN_TOKEN and ranks worlds by their bases' facts", async () => {
         clock.advance(7200);
-        const red = await armedBase();
-        const blue = await armedBase();
-        const assign = (baseId: string, worldId: string | null, token?: string) =>
-            admin("PUT", `/admin/bases/${baseId}/world`, { worldId }, token);
+        const open = (payload?: object, token?: string) =>
+            admin("POST", "/admin/worlds", payload, token);
 
-        expect((await assign(red.id, "red", "wrong")).statusCode).toBe(401);
-        expect((await assign(crypto.randomUUID(), "red")).statusCode).toBe(404);
-        expect((await assign(red.id, "")).statusCode).toBe(400);
-        expect((await assign(red.id, "red")).json()).toEqual({ baseId: red.id, worldId: "red" });
-        expect((await assign(blue.id, "blue")).statusCode).toBe(200);
-        // A stint covers (joinedAt, leftAt]: the world counts from just after the assignment.
+        expect((await open({}, "wrong")).statusCode).toBe(401);
+        expect((await open({ name: " " })).statusCode).toBe(400);
+        const named = await open({ name: " Red " });
+        expect(named.statusCode).toBe(201);
+        expect(named.json()).toMatchObject({
+            name: "Red",
+            openedAt: new Date(clock.t).toISOString(),
+        });
+        const red = await armedBase();
+        const next = (await open()).json();
+        expect(next).toMatchObject({
+            number: named.json().number + 1,
+            name: `World ${named.json().number + 1}`,
+        });
+        const blue = await armedBase();
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2718,15 +2763,12 @@ describe("worlds and matches", () => {
         expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
             201
         );
-        clock.advance(1200);
-        // Moving the base later leaves the points with the world it was in when they landed.
-        expect((await assign(red.id, "blue")).statusCode).toBe(200);
-        expect((await assign(blue.id, null)).json()).toEqual({ baseId: blue.id, worldId: null });
-        clock.advance(3600);
+        clock.advance(1200 + 3600);
 
         const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
             .entries;
-        const worldOf = (baseId: string) => (baseId === red.id ? "red" : "blue");
+        const [redWorld, blueWorld]: Array<string> = [named.json().id, next.id];
+        const worldOf = (baseId: string) => (baseId === red.id ? redWorld : blueWorld);
         const expected = personal
             .map((entry, index) => ({
                 id: worldOf(entry.id),
@@ -2743,10 +2785,10 @@ describe("worlds and matches", () => {
     });
     it("pairs worlds over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2760,7 +2802,7 @@ describe("worlds and matches", () => {
             admin(
                 "POST",
                 "/admin/matches",
-                { formatId: "weekly", worldIds: ["red", "blue"], windowIds, ...changes },
+                { formatId: "weekly", worldIds: [redWorld, blueWorld], windowIds, ...changes },
                 token
             );
         const standings = (matchId: string) =>
@@ -2771,14 +2813,22 @@ describe("worlds and matches", () => {
         expect((await create({ windowIds: windowIds.slice(1) })).json().error).toBe(
             "INVALID_MATCH"
         );
-        expect((await create({ worldIds: ["red"] })).json().error).toBe("INVALID_MATCH");
+        expect((await create({ worldIds: [redWorld] })).json().error).toBe("INVALID_MATCH");
+        expect((await create({ worldIds: [redWorld, "blue"] })).statusCode).toBe(400);
+        const unknown = await create({ worldIds: [redWorld, crypto.randomUUID()] });
+        expect(unknown.statusCode).toBe(404);
+        expect(unknown.json().error).toBe("UNKNOWN_WORLD");
         expect(
             (await create({ windowIds: [...windowIds.slice(1), crypto.randomUUID()] })).statusCode
         ).toBe(404);
         const created = await create();
         expect(created.statusCode).toBe(201);
         const match = created.json();
-        expect(match).toMatchObject({ formatId: "weekly", worldIds: ["red", "blue"], windowIds });
+        expect(match).toMatchObject({
+            formatId: "weekly",
+            worldIds: [redWorld, blueWorld],
+            windowIds,
+        });
         expect((await admin("GET", "/admin/matches")).json().matches[0]).toEqual(match);
         expect((await standings(crypto.randomUUID())).json().error).toBe("UNKNOWN_MATCH");
 
@@ -2791,11 +2841,11 @@ describe("worlds and matches", () => {
         clock.advance(1800);
         const live = (await standings(match.id)).json();
         expect(live.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, false]);
-        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerWorldId: "red" });
-        expect(live.windows[0].points.red).toBeGreaterThan(0);
+        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerWorldId: redWorld });
+        expect(live.windows[0].points[redWorld]).toBeGreaterThan(0);
         expect(live.windows[1]).toMatchObject({
             victoryPoints: 1,
-            points: { red: 0, blue: 0 },
+            points: { [redWorld]: 0, [blueWorld]: 0 },
             winnerWorldId: null,
         });
         expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerWorldId: null });
@@ -2804,22 +2854,23 @@ describe("worlds and matches", () => {
         expect((await standings(match.id)).json()).toMatchObject({
             id: match.id,
             windows: [
-                { winnerWorldId: "red" },
+                { winnerWorldId: redWorld },
                 { winnerWorldId: null },
-                { final: true, victoryPoints: 3, winnerWorldId: "blue" },
+                { final: true, victoryPoints: 3, winnerWorldId: blueWorld },
             ],
             worlds: [
-                { worldId: "blue", victoryPoints: 3 },
-                { worldId: "red", victoryPoints: 1 },
+                { worldId: blueWorld, victoryPoints: 3 },
+                { worldId: redWorld, victoryPoints: 1 },
             ],
         });
     });
     it("ranks a season's tiers by ranked-phase victory points and moves worlds on close", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
+        const [greenWorld, goldWorld] = [await openWorld(), await openWorld()];
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2832,15 +2883,15 @@ describe("worlds and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                worldIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (body: object = {}) =>
             admin("POST", "/admin/seasons", {
                 tiers: [
-                    ["red", "green"],
-                    ["blue", "gold"],
+                    [redWorld, greenWorld],
+                    [blueWorld, goldWorld],
                 ],
                 promote: 1,
                 demote: 1,
@@ -2853,6 +2904,11 @@ describe("worlds and matches", () => {
             });
 
         expect((await season({ promote: 2 })).json().error).toBe("INVALID_SEASON");
+        const unknownTiers = [
+            [redWorld, crypto.randomUUID()],
+            [blueWorld, goldWorld],
+        ];
+        expect((await season({ tiers: unknownTiers })).json().error).toBe("UNKNOWN_WORLD");
         expect((await season({ matchIds: [crypto.randomUUID()] })).json().error).toBe(
             "UNKNOWN_MATCH"
         );
@@ -2873,17 +2929,19 @@ describe("worlds and matches", () => {
             url: `/seasons/${id}`,
             headers: red.headers,
         });
+        // Red and green tie with nothing: the lower id ranks first.
+        const [first, second] = [redWorld, greenWorld].toSorted();
         expect(read.json()).toMatchObject({
             closedAt: null,
             nextTiers: null,
             standings: [
                 [
-                    { worldId: "green", victoryPoints: 0 },
-                    { worldId: "red", victoryPoints: 0 },
+                    { worldId: first, victoryPoints: 0 },
+                    { worldId: second, victoryPoints: 0 },
                 ],
                 [
-                    { worldId: "blue", victoryPoints: 3 },
-                    { worldId: "gold", victoryPoints: 0 },
+                    { worldId: blueWorld, victoryPoints: 3 },
+                    { worldId: goldWorld, victoryPoints: 0 },
                 ],
             ],
         });
@@ -2894,8 +2952,8 @@ describe("worlds and matches", () => {
         expect(closed.json()).toMatchObject({
             closedAt: new Date(clock.t).toISOString(),
             nextTiers: [
-                ["green", "blue"],
-                ["gold", "red"],
+                [first, blueWorld],
+                [goldWorld, second],
             ],
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
@@ -2904,14 +2962,15 @@ describe("worlds and matches", () => {
         clock.advance(4 * 7200);
         const day = 86_400;
         // Red only shops; blue gathers.
+        const redWorld = await openWorld();
         const redHeaders = await signUp();
         const redId: string = (
             await app.inject({ method: "POST", url: "/bases", headers: redHeaders })
         ).json().id;
         const red = { id: redId, headers: redHeaders };
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
+        const [greenWorld, goldWorld] = [await openWorld(), await openWorld()];
 
         // One window a day, its theme chosen per day before a cutoff an hour ahead.
         const schedule = (
@@ -2935,15 +2994,15 @@ describe("worlds and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                worldIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (
             await admin("POST", "/admin/seasons", {
                 tiers: [
-                    ["red", "green"],
-                    ["blue", "gold"],
+                    [redWorld, greenWorld],
+                    [blueWorld, goldWorld],
                 ],
                 promote: 1,
                 demote: 1,
@@ -2983,7 +3042,12 @@ describe("worlds and matches", () => {
         expect(bought.statusCode).toBe(200);
         clock.advance(3600);
         expect((await standings()).windows).toMatchObject([
-            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerWorldId: "red" },
+            {
+                final: true,
+                victoryPoints: 1,
+                points: { [redWorld]: 10, [blueWorld]: 0 },
+                winnerWorldId: redWorld,
+            },
             { final: false, winnerWorldId: null },
             { final: false, winnerWorldId: null },
         ]);
@@ -3002,12 +3066,16 @@ describe("worlds and matches", () => {
         ).toMatchObject({ payload: { eventId: windowIds[2], rank: 1 } });
         const week = await standings();
         expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
-        expect(week.windows[2].points.blue).toBeGreaterThan(0);
+        expect(week.windows[2].points[blueWorld]).toBeGreaterThan(0);
         expect(week).toMatchObject({
-            windows: [{ winnerWorldId: "red" }, { winnerWorldId: null }, { winnerWorldId: "blue" }],
+            windows: [
+                { winnerWorldId: redWorld },
+                { winnerWorldId: null },
+                { winnerWorldId: blueWorld },
+            ],
             worlds: [
-                { worldId: "blue", victoryPoints: 3 },
-                { worldId: "red", victoryPoints: 1 },
+                { worldId: blueWorld, victoryPoints: 3 },
+                { worldId: redWorld, victoryPoints: 1 },
             ],
         });
 
@@ -3016,17 +3084,17 @@ describe("worlds and matches", () => {
         expect(closed.json()).toMatchObject({
             standings: [
                 [
-                    { worldId: "red", victoryPoints: 1 },
-                    { worldId: "green", victoryPoints: 0 },
+                    { worldId: redWorld, victoryPoints: 1 },
+                    { worldId: greenWorld, victoryPoints: 0 },
                 ],
                 [
-                    { worldId: "blue", victoryPoints: 3 },
-                    { worldId: "gold", victoryPoints: 0 },
+                    { worldId: blueWorld, victoryPoints: 3 },
+                    { worldId: goldWorld, victoryPoints: 0 },
                 ],
             ],
             nextTiers: [
-                ["red", "blue"],
-                ["gold", "green"],
+                [redWorld, blueWorld],
+                [goldWorld, greenWorld],
             ],
         });
         expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
@@ -3035,7 +3103,9 @@ describe("worlds and matches", () => {
     });
     it("reads and closes a match and season whose window was deleted", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const windowIds: Array<string> = [];
         for (const offset of [10, 3600, 7200]) {
             const created = await admin("POST", "/admin/event-windows", {
@@ -3047,13 +3117,13 @@ describe("worlds and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                worldIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (
             await admin("POST", "/admin/seasons", {
-                tiers: [["red", "blue"]],
+                tiers: [[redWorld, blueWorld]],
                 promote: 0,
                 demote: 0,
                 matchIds: [match.id],
@@ -3077,7 +3147,7 @@ describe("worlds and matches", () => {
             windowId: windowIds[2],
             victoryPoints: 3,
             final: true,
-            points: { red: 0, blue: 0 },
+            points: { [redWorld]: 0, [blueWorld]: 0 },
             winnerWorldId: null,
         });
         const read = await app.inject({
@@ -3378,7 +3448,7 @@ it("persists quest progress and claims, pruning old periods only after a saved s
                     kind: "attack.won",
                     occurredAt: now,
                     allianceId: null,
-                    worldId: null,
+                    worldId: base.homeWorldId,
                     attributes: {},
                 })
             );
@@ -3813,7 +3883,15 @@ describe("receipts", () => {
                     },
                 ],
             });
-            expect(saved?.eventPoints).toContainEqual({ windowId, personalPoints: 50 });
+            // Every base has a home world, which the points count for too.
+            const homeWorldId = (await new PgUnitOfWork(db).run(({ bases }) =>
+                bases.findIdentity(base.id)
+            ))!.homeWorldId;
+            expect(saved?.eventPoints).toContainEqual({
+                windowId,
+                personalPoints: 50,
+                world: { id: homeWorldId, points: 50 },
+            });
         } finally {
             await close();
         }

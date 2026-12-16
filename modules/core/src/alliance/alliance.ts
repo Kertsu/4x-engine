@@ -24,8 +24,8 @@ export type AllianceMember = {
 export type Alliance = {
     id: string;
     name: string;
-    /** The world its founder was in, or null: only bases in that world (or none) join it. */
-    worldId: string | null;
+    /** Its founder's home world, for good: only bases of that world join it. */
+    worldId: string;
     /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
     tag: string | null;
     /** When a member last changed the name or tag, for the pack's change cooldown; null if never. */
@@ -221,14 +221,13 @@ export function allianceTag(pack: ContentPack, tag: string | undefined): string 
 }
 
 /**
- * A new alliance with its founder as the only member and leader, in the founder's world (null
- * when the founder is in none).
+ * A new alliance with its founder as the only member and leader, in the founder's home world.
  *
  * Throws what allianceName and allianceTag throw.
  */
 export function createAlliance(
     pack: ContentPack,
-    details: { id: string; name: string; worldId: string | null; tag?: string },
+    details: { id: string; name: string; worldId: string; tag?: string },
     founderBaseId: string,
     now: Date
 ): Alliance {
@@ -486,11 +485,8 @@ export function setDescription(
     return { ...alliance, description };
 }
 
-/**
- * Throws `WRONG_WORLD` unless `worldId`, a base's current world, is the alliance's:
- * bases join alliances of their own world, bases in no world alliances in none.
- */
-export function requireSameWorld(alliance: Alliance, worldId: string | null): void {
+/** Throws `WRONG_WORLD` unless `worldId`, a base's home world, is the alliance's. */
+export function requireSameWorld(alliance: Alliance, worldId: string): void {
     if (alliance.worldId !== worldId) {
         throw AllianceErrors.WRONG_WORLD("the alliance is in another world");
     }

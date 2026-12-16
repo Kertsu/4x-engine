@@ -1,40 +1,21 @@
-import type { Base } from "../base/base.js";
-
 /**
- * One stint of a base in a world (a shard, server or any other set of bases an operator
- * pits against others); `leftAt` is null while it lasts. Kept after it ends, so a fact records
- * the world the base was in when it landed.
+ * A game world: what players may know as a server, zone or kingdom. Every base belongs to exactly
+ * one, its home world, for good. `number` counts worlds in the order they opened, from 1, and
+ * `openedAt` never changes.
  */
-export type WorldStint = { worldId: string; joinedAt: Date; leftAt: Date | null };
+export type World = { id: string; number: number; name: string; openedAt: Date };
 
-/**
- * The world in `stints` at `at`, or null outside one. A stint covers `(joinedAt, leftAt]`, as an
- * alliance stint does: a change made at `now` takes effect just after it.
- */
-export function worldAt(stints: Array<WorldStint>, at: Date): string | null {
-    const stint = stints.find(
-        (candidate) =>
-            candidate.joinedAt < at && (candidate.leftAt === null || at <= candidate.leftAt)
-    );
+/** The number of the world a new database opens by itself. */
+export const FIRST_WORLD_NUMBER = 1;
 
-    return stint?.worldId ?? null;
+/** The name of a world an operator opens without naming it: `World <number>`. */
+export function defaultWorldName(number: number): string {
+    return `World ${number}`;
 }
 
-/**
- * Puts a base already settled to `now` in `worldId` (null: in none) from `now` on: ends its
- * current stint and opens the next. Earlier stints are kept. Returns the base unchanged when it
- * is in that world already.
- */
-export function assignWorld(base: Base, worldId: string | null, now: Date): Base {
-    const current = base.worlds.find((stint) => stint.leftAt === null);
-    if ((current?.worldId ?? null) === worldId) {
-        return base;
-    }
+/** The world after `newest`, opened at `now`: named `name`, or after its number. */
+export function openWorld(id: string, newest: World, name: string | undefined, now: Date): World {
+    const number = newest.number + 1;
 
-    const ended = base.worlds.map((stint) =>
-        stint === current ? { ...stint, leftAt: now } : stint
-    );
-    const worlds = worldId === null ? ended : [...ended, { worldId, joinedAt: now, leftAt: null }];
-
-    return { ...base, worlds };
+    return { id, number, name: name ?? defaultWorldName(number), openedAt: now };
 }

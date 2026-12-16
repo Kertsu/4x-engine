@@ -27,7 +27,7 @@ const pack = parseContentPack({
 });
 const t0 = new Date("2026-01-01T00:00:00Z");
 const withUnits = (units: Record<string, number>): Base => ({
-    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+    ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
     units,
 });
 

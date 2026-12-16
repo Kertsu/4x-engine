@@ -81,7 +81,7 @@ const window = {
     createdAt: now,
 };
 const baseWith = (levels: Partial<Pick<Base, "buildings" | "research">>): Base => ({
-    ...foundBase(pack, { id: "base", accountId: "account" }, now),
+    ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
     buildings: { hall: [1] },
     events: [emptyProgress(window)],
     ...levels,
@@ -118,7 +118,7 @@ describe("anyOf", () => {
             kind: "attack.won",
             occurredAt: now,
             allianceId: null,
-            worldId: null,
+            worldId: "world",
             attributes: {},
         };
         expect(recordFact(pack, base, fact).events[0].points).toBe(met ? 1 : 0);

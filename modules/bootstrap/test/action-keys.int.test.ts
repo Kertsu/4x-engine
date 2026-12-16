@@ -636,7 +636,7 @@ const ROUTES_WITHOUT_KEY = [
     "DELETE /admin/event-schedules/:scheduleId",
     "POST /admin/event-schedules/:scheduleId/stop",
     "PUT /admin/event-schedules/:scheduleId/slots/:offsetSeconds/choice",
-    "PUT /admin/bases/:baseId/world",
+    "POST /admin/worlds",
     "POST /admin/matches",
     "POST /admin/seasons",
     "POST /admin/seasons/:seasonId/close",

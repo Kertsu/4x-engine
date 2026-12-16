@@ -166,7 +166,7 @@ describe("event schedules", () => {
 describe("scheduled windows at settle", () => {
     it("score facts from the schedules passed in, in the slot then", () => {
         const base = {
-            ...foundBase(pack, { id: "a", accountId: "a" }, monday),
+            ...foundBase(pack, { id: "a", accountId: "a", homeWorldId: "world" }, monday),
             position: { x: 6, y: 4 },
             buildQueue: [
                 {
@@ -193,7 +193,7 @@ describe("scheduled windows at settle", () => {
     });
 
     it("give a window the times it was saved with, whatever the pack says now", () => {
-        const base = foundBase(pack, { id: "a", accountId: "a" }, monday);
+        const base = foundBase(pack, { id: "a", accountId: "a", homeWorldId: "world" }, monday);
         const id = `mon:${hours(2).toISOString()}`;
         const computed = settle(pack, base, hours(2.5), { schedules: calendar }).events.find(
             ({ window }) => window.id === id

@@ -15,7 +15,6 @@ import type { Report } from "../report/report.js";
 import type { ScoutResult } from "../scout/scout-landing.js";
 import type { Amounts } from "../shared/amounts.js";
 import type { SignInProgress } from "../sign-in/sign-in.js";
-import type { WorldStint } from "../world/world.js";
 
 /** A job that runs from `startedAt` and finishes at `endsAt`. */
 export type TimedJob = {
@@ -59,6 +58,8 @@ export type Formation = { army: Army; defends: boolean };
 export type Base = {
     id: string;
     accountId: string;
+    /** The world the base belongs to, for good: its alliance, name and points are of that world. */
+    homeWorldId: string;
     profile: BaseProfile;
     /** The base's anchor (top-left) tile, fixed when it is founded. See placeBase. */
     position: Tile;
@@ -118,28 +119,28 @@ export type Base = {
     questProgress: Array<QuestProgress>;
     /** The base's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Array<Membership>;
-    /** The base's world stints, so a fact records the world it was in at that moment. */
-    worlds: Array<WorldStint>;
     version: number;
 };
 
 /**
- * A new base for the account, with the pack's starting resources and building levels, placed
- * on a tile no base in `occupied` holds (see placeBase).
+ * A new base for the account in its home world, with the pack's starting resources and building
+ * levels, placed on a tile no base in `occupied` holds (see placeBase).
  */
 export function foundBase(
     pack: ContentPack,
     {
         id,
         accountId,
+        homeWorldId,
         name = defaultBaseName(pack.profile, id),
-    }: { id: string; accountId: string; name?: string },
+    }: { id: string; accountId: string; homeWorldId: string; name?: string },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {
     return {
         id,
         accountId,
+        homeWorldId,
         profile: newBaseProfile(name),
         position: placeBase(pack, id, occupied),
         role: null,
@@ -173,7 +174,6 @@ export function foundBase(
         events: [],
         questProgress: [],
         memberships: [],
-        worlds: [],
         version: 0,
     };
 }

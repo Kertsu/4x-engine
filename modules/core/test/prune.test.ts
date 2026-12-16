@@ -129,7 +129,7 @@ describe("pruning spawn arrivals", () => {
         // 6 tiles from spawn-1: 60 s each way. a1 wins at 60 and depletes the spawn until 360; b1
         // arrives at 120 and finds nothing; c1 arrives at 420 and a2 at 520, after the respawn.
         const base = (id: string): Base => ({
-            ...foundBase(pack, { id, accountId: id }, t0),
+            ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
             position: { x: 10, y: 4 },
             units: { "unit-a": 20 },
         });
@@ -278,7 +278,7 @@ describe("pruning node arrivals", () => {
 
     it("settles every base the same with or without the pruned rows, whichever is read first", () => {
         const base = (id: string): Base => ({
-            ...foundBase(pack, { id, accountId: id }, t0),
+            ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
             position: { x: 6, y: 4 },
             units: { "unit-a": 5 },
         });

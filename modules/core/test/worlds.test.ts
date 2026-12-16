@@ -3,10 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
-    assignWorld,
     emptyProgress,
     foundBase,
-    worldAt,
     parseContentPack,
     recordFact,
     scoreFact,
@@ -40,9 +38,9 @@ const w: EventWindow = {
     endsAt: at(3600),
     createdAt: t0,
 };
-const base = (): Base => foundBase(pack, { id: "a", accountId: "a" }, t0);
-/** 200 beta gathered at 100 by a base in `worldId`. */
-const fact = (worldId: string | null) => ({
+const base = (): Base => foundBase(pack, { id: "a", accountId: "a", homeWorldId: "g1" }, t0);
+/** 200 beta gathered at 100 by a base of `worldId`. */
+const fact = (worldId: string) => ({
     kind: "resource.gathered",
     occurredAt: at(100),
     allianceId: null,
@@ -51,32 +49,6 @@ const fact = (worldId: string | null) => ({
 });
 
 describe("worlds", () => {
-    it("closes the base's stint and opens the next when it is assigned", () => {
-        const first = assignWorld(base(), "g1", at(10));
-        expect(first.worlds).toEqual([{ worldId: "g1", joinedAt: at(10), leftAt: null }]);
-        expect(assignWorld(first, "g1", at(20))).toBe(first);
-
-        const moved = assignWorld(first, "g2", at(20));
-        expect(moved.worlds).toEqual([
-            { worldId: "g1", joinedAt: at(10), leftAt: at(20) },
-            { worldId: "g2", joinedAt: at(20), leftAt: null },
-        ]);
-        expect(assignWorld(moved, null, at(30)).worlds.at(-1)).toEqual({
-            worldId: "g2",
-            joinedAt: at(20),
-            leftAt: at(30),
-        });
-    });
-
-    it("finds the world at a moment: a stint covers (joinedAt, leftAt]", () => {
-        const { worlds } = assignWorld(assignWorld(base(), "g1", at(10)), "g2", at(20));
-        expect(worldAt(worlds, at(10))).toBeNull();
-        expect(worldAt(worlds, at(11))).toBe("g1");
-        expect(worldAt(worlds, at(20))).toBe("g1");
-        expect(worldAt(worlds, at(21))).toBe("g2");
-        expect(worldAt([], at(21))).toBeNull();
-    });
-
     it("weights world points by the world coefficient, the rule's over the template's", () => {
         const template = pack.events.find((t) => t.id === "gather-sprint")!;
         const weighted: EventTemplate = { ...template, scopes: { world: 3 } };
@@ -103,14 +75,14 @@ describe("worlds", () => {
 
     it("gives world points to the world recorded on the fact", () => {
         const c = { ...base(), events: [emptyProgress(w)] };
-        const scored = [fact("g1"), fact("g2"), fact(null)].reduce(
+        const scored = [fact("g1"), fact("g2"), fact("g1")].reduce(
             (current, next) => recordFact(pack, current, next),
             c
         );
-        expect(scored.events[0]).toMatchObject({ points: 75, worldPoints: { g1: 25, g2: 25 } });
+        expect(scored.events[0]).toMatchObject({ points: 75, worldPoints: { g1: 50, g2: 25 } });
     });
 
-    it("records the base's world at the moment a fact lands", () => {
+    it("records the base's home world on every fact it lands", () => {
         const sprint = parseContentPack({
             ...files,
             events: [
@@ -121,9 +93,8 @@ describe("worlds", () => {
                 },
             ],
         });
-        const moved = assignWorld(assignWorld(base(), "g1", at(-10)), "g2", at(100));
         const c: Base = {
-            ...moved,
+            ...base(),
             buildQueue: [
                 {
                     id: "job",
