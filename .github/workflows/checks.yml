@@ -54,4 +54,12 @@ jobs:
 
             - run: pnpm install --frozen-lockfile
             - run: pnpm check
+
+            - name: Check migrations
+              env:
+                  # A pull request is checked as GitHub's merge commit, whose first parent is the
+                  # exact main it was merged with. The event's base.sha can be older.
+                  MIGRATION_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+              run: pnpm check:migrations "$MIGRATION_BASE"
+
             - run: pnpm test

@@ -6,7 +6,8 @@
         "test": "tsc -b && pnpm -r test",
         "lint": "oxlint --type-aware --deny-warnings",
         "fmt": "oxfmt",
-        "check": "oxfmt --check && tsc -b && pnpm lint"
+        "check": "oxfmt --check && tsc -b && pnpm lint",
+        "check:migrations": "tsc -b && pnpm --filter @4x-engine/persistence db:check"
     },
     "devDependencies": {
         "@types/node": "^24.19.4",

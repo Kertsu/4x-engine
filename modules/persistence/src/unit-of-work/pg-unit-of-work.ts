@@ -1,6 +1,7 @@
 import type { Repositories, UnitOfWork, Work } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 
+import { WORK_LOCK } from "../config/advisory-locks.js";
 import type { Db, Executor } from "../config/database.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
@@ -19,9 +20,6 @@ import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { RetryBaseLocks } from "./retry-base-locks.js";
-
-/** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
-const WORK_LOCK = 4_000_000_001;
 
 type AdvisoryLock = "pg_advisory_xact_lock_shared" | "pg_advisory_xact_lock";
 

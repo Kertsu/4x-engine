@@ -9,12 +9,12 @@ TypeScript (Node 24), Fastify, Postgres 17 via Drizzle, Zod. Tests run against a
 ```bash
 pnpm install --frozen-lockfile
 pnpm check      # oxfmt --check, tsc -b, type-aware oxlint (warnings fail)
-pnpm test       # builds, then unit tests (core) and integration tests (bootstrap)
+pnpm test       # builds, then unit tests (core), migration check tests (persistence) and integration tests (bootstrap)
 pnpm build      # tsc -b over every module, in dependency order
 pnpm fmt        # format in place; `oxlint --type-aware --fix` applies lint fixes
 ```
 
-CI runs the first three commands with Node 24 and the pnpm version in `package.json`. To match CI locally, run them with Docker running and `TEST_DATABASE_URL` unset. The integration tests start Postgres 17 with Testcontainers. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
+CI runs the first three commands and the [migration check](#migrations) with Node 24 and the pnpm version in `package.json`. To match CI locally, run them with Docker running and `TEST_DATABASE_URL` unset. The integration tests start Postgres 17 with Testcontainers. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
 
 Run the server against the fixture pack (migrations run on boot):
 
@@ -22,7 +22,7 @@ Run the server against the fixture pack (migrations run on boot):
 DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-engine/bootstrap start
 ```
 
-`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded. After editing `modules/persistence/src/schema.ts`, run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
+`AUTH_SECRET` signs dev tokens (default `dev-secret`) and `PORT` defaults to 3000. `MAINTENANCE_TOKEN` enables `POST /maintenance/prune`, and `ADMIN_TOKEN` (separate from it) enables the `/admin` routes (event windows and schedules, groups, matches, seasons); `PRUNE_INTERVAL_MINUTES` makes the server run the maintenance pass on its own that often (unset: never), and `PRUNE_MARGIN_HOURS` (default 24) is how long rows are kept past the point they are unneeded.
 
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
 
@@ -34,6 +34,36 @@ Set both variables to enable [Google Play receipts and refunds](content-pack/rec
 | `GOOGLE_PLAY_SERVICE_ACCOUNT_KEY` | Path to a service-account JSON key, not its contents. |
 
 Enable the Google Play Developer API and [grant the service account access](https://developers.google.com/android-publisher/getting_started#service-account) in Play Console. Keep the key file out of source control. If both variables are set but the key is unreadable or invalid, boot fails. If either is unset or empty, submissions for `google-play` return `UNKNOWN_RECEIPT_PROVIDER` and maintenance does not poll Play.
+
+## Migrations
+
+After editing `modules/persistence/src/schema.ts`, rebase on `main`, then run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
+
+Check the result before pushing:
+
+```bash
+git fetch origin main
+pnpm check:migrations              # compares with origin/main
+pnpm check:migrations <commit>     # compares with another commit
+```
+
+It fails when:
+
+- a migration you add isn't newer than the newest one on `main`, or the journal is out of order. Rebase, delete your migration (its `.sql` file, snapshot and journal entry) and generate it again. A local database that already ran the deleted one must be recreated;
+- a migration on `main` is missing or its journal entry changed. Rebase, or put it back;
+- `schema.ts` has a change without a migration. Generate one. If the check says drizzle-kit has a question, generate it in a terminal, where you can answer.
+
+A pull request is compared with the `main` it was tested against, and a push to `main` with the commit before it. If `main` gains a migration after your checks passed, rebase before merging.
+
+The server migrates on boot. Servers starting together take turns. If the database never ran a migration that a newer one has overtaken, the server stops with `MIGRATION_SKIPPED: <name>`. Recreate a local database. For one you must keep, back it up, check that the skipped `.sql` file still fits the current tables, then run it and record it in one transaction:
+
+```sql
+begin;
+-- the contents of drizzle/<name>.sql
+insert into drizzle.__drizzle_migrations (hash, created_at)
+values ('<sha256 of the file>', <"when" of its entry in drizzle/meta/_journal.json>);
+commit;
+```
 
 ## API
 
