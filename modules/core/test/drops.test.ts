@@ -425,7 +425,7 @@ describe("drop items", () => {
             points: 0,
             claims: [],
             alliancePoints: {},
-            groupPoints: {},
+            worldPoints: {},
             delivered: false,
         };
         const before = ready({ items: { nest: 1, egg: 3 }, events: [progress] });

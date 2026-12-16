@@ -133,7 +133,7 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
             kind: "attack.won",
             occurredAt,
             allianceId: null,
-            groupId: null,
+            worldId: null,
             attributes: {},
         });
 

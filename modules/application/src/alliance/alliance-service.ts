@@ -12,7 +12,7 @@ import {
     requireCooldownOver,
     requireLeader,
     requireRequestTo,
-    requireSameGroup,
+    requireSameWorld,
     RetryWork,
     setDescription,
     setMemberRank,
@@ -81,12 +81,12 @@ export class AllianceService {
     }
 
     /**
-     * Founds an alliance led by the base, in the base's current group (or none).
+     * Founds an alliance led by the base, in the base's current world (or none).
      *
      * Throws `ALREADY_IN_ALLIANCE` if it is in one, `ALLIANCE_COOLDOWN` while it waits out a past
      * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, `INVALID_TAG` or
      * `TAG_NOT_ALLOWED` for a missing, malformed or banned tag (or any tag without pack tags), and
-     * `NAME_TAKEN` or `TAG_TAKEN` when an alliance of its group has the name or tag, ignoring case.
+     * `NAME_TAKEN` or `TAG_TAKEN` when an alliance of its world has the name or tag, ignoring case.
      */
     createAlliance(
         accountId: string,
@@ -101,11 +101,11 @@ export class AllianceService {
             }
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
-            const groupId = await repositories.bases.currentGroupOf(ownedId);
+            const worldId = await repositories.bases.currentWorldOf(ownedId);
 
             const alliance = createAlliance(
                 this.pack,
-                { id: randomUUID(), ...identity, groupId },
+                { id: randomUUID(), ...identity, worldId },
                 ownedId,
                 now
             );
@@ -120,8 +120,8 @@ export class AllianceService {
      * needs no cooldown check: the base can't leave an alliance while its request waits, since
      * joining or founding one drops the request.
      *
-     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_GROUP` for an
-     * alliance outside the base's current group, and `ALLIANCE_COOLDOWN` while it waits out a
+     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_WORLD` for an
+     * alliance outside the base's current world, and `ALLIANCE_COOLDOWN` while it waits out a
      * past stint.
      */
     requestToJoin(accountId: string, baseId: string, allianceId: string): Promise<JoinRequestView> {
@@ -137,7 +137,7 @@ export class AllianceService {
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
-            requireSameGroup(alliance, await repositories.bases.currentGroupOf(ownedId));
+            requireSameWorld(alliance, await repositories.bases.currentWorldOf(ownedId));
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -184,7 +184,7 @@ export class AllianceService {
      * A member with `approveRequests` admits a base that asked to join, under the alliance's lock so two approvals
      * can't pass the size cap together. A refusal keeps the request.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_GROUP`,
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_WORLD`,
      * `ALLIANCE_FULL` and `RANK_FULL`.
      */
     approveRequest(
@@ -204,7 +204,7 @@ export class AllianceService {
             await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
-            requireSameGroup(alliance, await repositories.bases.currentGroupOf(requesterBaseId));
+            requireSameWorld(alliance, await repositories.bases.currentWorldOf(requesterBaseId));
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);

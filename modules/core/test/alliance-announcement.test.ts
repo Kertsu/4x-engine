@@ -66,7 +66,7 @@ describe("alliance announcement permissions", () => {
     const pack = withPermissions(["postAnnouncements"]);
     const founded = createAlliance(
         pack,
-        { id: "alliance", name: "Alliance", groupId: null },
+        { id: "alliance", name: "Alliance", worldId: null },
         "leader",
         now
     );

@@ -692,13 +692,13 @@ const FactFilterSchema = z.union([
 
 /**
  * What a rule's points are multiplied by in each scope: a base's own (`personal`), its
- * alliance's (`alliance`) and its group's (`group`). A missing scope keeps the template's, which
+ * alliance's (`alliance`) and its world's (`world`). A missing scope keeps the template's, which
  * defaults to 1.
  */
 export const EventScopesSchema = z.strictObject({
     personal: z.number().nonnegative().optional(),
     alliance: z.number().nonnegative().optional(),
-    group: z.number().nonnegative().optional(),
+    world: z.number().nonnegative().optional(),
 });
 
 /**
@@ -737,7 +737,7 @@ export const RankRewardSchema = z.strictObject({
 });
 
 /**
- * How a match between groups pays: one window per entry, whose winner gets that many victory
+ * How a match between worlds pays: one window per entry, whose winner gets that many victory
  * points (say `[1, 1, 1, 1, 1, 1, 3]` for a week with a heavier last day).
  */
 export const MatchFormatSchema = z.strictObject({

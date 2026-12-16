@@ -15,7 +15,7 @@ const EventParams = BaseParams.extend({ eventId: EventId });
 const LeaderboardParams = z.object({ eventId: EventId });
 
 /**
- * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. A group's id may hold
+ * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. A world's id may hold
  * any character but the one Postgres can't store.
  */
 const RankingCursor = z
@@ -37,7 +37,7 @@ const RankingCursor = z
     );
 
 const LeaderboardQuery = z.object({
-    scope: z.enum(["personal", "alliance", "group"]).default("personal"),
+    scope: z.enum(["personal", "alliance", "world"]).default("personal"),
     after: RankingCursor.optional(),
 });
 

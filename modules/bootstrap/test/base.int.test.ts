@@ -2611,10 +2611,10 @@ describe("timed events", () => {
                 .id;
             bases.push({ id, headers });
         }
-        // The base with the higher id, in the later group name, scores first.
+        // The base with the higher id, in the later world name, scores first.
         const [late, early] = bases.toSorted((left, right) => (left.id < right.id ? -1 : 1));
-        await admin("PUT", `/admin/bases/${early.id}/group`, { groupId: "tie-b" });
-        await admin("PUT", `/admin/bases/${late.id}/group`, { groupId: "tie-a" });
+        await admin("PUT", `/admin/bases/${early.id}/world`, { worldId: "tie-b" });
+        await admin("PUT", `/admin/bases/${late.id}/world`, { worldId: "tie-a" });
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2645,7 +2645,7 @@ describe("timed events", () => {
             { id: early.id, points: 10, rank: 1 },
             { id: late.id, points: 10, rank: 2 },
         ]);
-        expect(await board("group")).toEqual([
+        expect(await board("world")).toEqual([
             { id: "tie-b", points: 10, rank: 1 },
             { id: "tie-a", points: 10, rank: 2 },
         ]);
@@ -2685,20 +2685,20 @@ describe("timed events", () => {
     });
 });
 
-describe("groups and matches", () => {
-    it("assigns groups behind ADMIN_TOKEN and ranks groups by their bases' facts", async () => {
+describe("worlds and matches", () => {
+    it("assigns worlds behind ADMIN_TOKEN and ranks worlds by their bases' facts", async () => {
         clock.advance(7200);
         const red = await armedBase();
         const blue = await armedBase();
-        const assign = (baseId: string, groupId: string | null, token?: string) =>
-            admin("PUT", `/admin/bases/${baseId}/group`, { groupId }, token);
+        const assign = (baseId: string, worldId: string | null, token?: string) =>
+            admin("PUT", `/admin/bases/${baseId}/world`, { worldId }, token);
 
         expect((await assign(red.id, "red", "wrong")).statusCode).toBe(401);
         expect((await assign(crypto.randomUUID(), "red")).statusCode).toBe(404);
         expect((await assign(red.id, "")).statusCode).toBe(400);
-        expect((await assign(red.id, "red")).json()).toEqual({ baseId: red.id, groupId: "red" });
+        expect((await assign(red.id, "red")).json()).toEqual({ baseId: red.id, worldId: "red" });
         expect((await assign(blue.id, "blue")).statusCode).toBe(200);
-        // A stint covers (joinedAt, leftAt]: the group counts from just after the assignment.
+        // A stint covers (joinedAt, leftAt]: the world counts from just after the assignment.
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2719,34 +2719,34 @@ describe("groups and matches", () => {
             201
         );
         clock.advance(1200);
-        // Moving the base later leaves the points with the group it was in when they landed.
+        // Moving the base later leaves the points with the world it was in when they landed.
         expect((await assign(red.id, "blue")).statusCode).toBe(200);
-        expect((await assign(blue.id, null)).json()).toEqual({ baseId: blue.id, groupId: null });
+        expect((await assign(blue.id, null)).json()).toEqual({ baseId: blue.id, worldId: null });
         clock.advance(3600);
 
         const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
             .entries;
-        const groupOf = (baseId: string) => (baseId === red.id ? "red" : "blue");
+        const worldOf = (baseId: string) => (baseId === red.id ? "red" : "blue");
         const expected = personal
             .map((entry, index) => ({
-                id: groupOf(entry.id),
+                id: worldOf(entry.id),
                 points: entry.points,
                 rank: index + 1,
             }))
             .filter((entry) => entry.points > 0);
         expect(personal).toHaveLength(2);
-        expect((await board("group")).json()).toMatchObject({
-            scope: "group",
+        expect((await board("world")).json()).toMatchObject({
+            scope: "world",
             final: true,
             entries: expected,
         });
     });
-    it("pairs groups over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
+    it("pairs worlds over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
         clock.advance(4 * 7200);
         const red = await armedBase();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
+        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
+        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2760,7 +2760,7 @@ describe("groups and matches", () => {
             admin(
                 "POST",
                 "/admin/matches",
-                { formatId: "weekly", groupIds: ["red", "blue"], windowIds, ...changes },
+                { formatId: "weekly", worldIds: ["red", "blue"], windowIds, ...changes },
                 token
             );
         const standings = (matchId: string) =>
@@ -2771,14 +2771,14 @@ describe("groups and matches", () => {
         expect((await create({ windowIds: windowIds.slice(1) })).json().error).toBe(
             "INVALID_MATCH"
         );
-        expect((await create({ groupIds: ["red"] })).json().error).toBe("INVALID_MATCH");
+        expect((await create({ worldIds: ["red"] })).json().error).toBe("INVALID_MATCH");
         expect(
             (await create({ windowIds: [...windowIds.slice(1), crypto.randomUUID()] })).statusCode
         ).toBe(404);
         const created = await create();
         expect(created.statusCode).toBe(201);
         const match = created.json();
-        expect(match).toMatchObject({ formatId: "weekly", groupIds: ["red", "blue"], windowIds });
+        expect(match).toMatchObject({ formatId: "weekly", worldIds: ["red", "blue"], windowIds });
         expect((await admin("GET", "/admin/matches")).json().matches[0]).toEqual(match);
         expect((await standings(crypto.randomUUID())).json().error).toBe("UNKNOWN_MATCH");
 
@@ -2791,35 +2791,35 @@ describe("groups and matches", () => {
         clock.advance(1800);
         const live = (await standings(match.id)).json();
         expect(live.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, false]);
-        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerGroupId: "red" });
+        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerWorldId: "red" });
         expect(live.windows[0].points.red).toBeGreaterThan(0);
         expect(live.windows[1]).toMatchObject({
             victoryPoints: 1,
             points: { red: 0, blue: 0 },
-            winnerGroupId: null,
+            winnerWorldId: null,
         });
-        expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerGroupId: null });
+        expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerWorldId: null });
 
         clock.advance(3600);
         expect((await standings(match.id)).json()).toMatchObject({
             id: match.id,
             windows: [
-                { winnerGroupId: "red" },
-                { winnerGroupId: null },
-                { final: true, victoryPoints: 3, winnerGroupId: "blue" },
+                { winnerWorldId: "red" },
+                { winnerWorldId: null },
+                { final: true, victoryPoints: 3, winnerWorldId: "blue" },
             ],
-            groups: [
-                { groupId: "blue", victoryPoints: 3 },
-                { groupId: "red", victoryPoints: 1 },
+            worlds: [
+                { worldId: "blue", victoryPoints: 3 },
+                { worldId: "red", victoryPoints: 1 },
             ],
         });
     });
-    it("ranks a season's tiers by ranked-phase victory points and moves groups on close", async () => {
+    it("ranks a season's tiers by ranked-phase victory points and moves worlds on close", async () => {
         clock.advance(4 * 7200);
         const red = await armedBase();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
+        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
+        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2832,7 +2832,7 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: ["red", "blue"],
                 windowIds,
             })
         ).json();
@@ -2878,12 +2878,12 @@ describe("groups and matches", () => {
             nextTiers: null,
             standings: [
                 [
-                    { groupId: "green", victoryPoints: 0 },
-                    { groupId: "red", victoryPoints: 0 },
+                    { worldId: "green", victoryPoints: 0 },
+                    { worldId: "red", victoryPoints: 0 },
                 ],
                 [
-                    { groupId: "blue", victoryPoints: 3 },
-                    { groupId: "gold", victoryPoints: 0 },
+                    { worldId: "blue", victoryPoints: 3 },
+                    { worldId: "gold", victoryPoints: 0 },
                 ],
             ],
         });
@@ -2910,8 +2910,8 @@ describe("groups and matches", () => {
         ).json().id;
         const red = { id: redId, headers: redHeaders };
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
+        await admin("PUT", `/admin/bases/${red.id}/world`, { worldId: "red" });
+        await admin("PUT", `/admin/bases/${blue.id}/world`, { worldId: "blue" });
 
         // One window a day, its theme chosen per day before a cutoff an hour ahead.
         const schedule = (
@@ -2935,7 +2935,7 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: ["red", "blue"],
                 windowIds,
             })
         ).json();
@@ -2983,9 +2983,9 @@ describe("groups and matches", () => {
         expect(bought.statusCode).toBe(200);
         clock.advance(3600);
         expect((await standings()).windows).toMatchObject([
-            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerGroupId: "red" },
-            { final: false, winnerGroupId: null },
-            { final: false, winnerGroupId: null },
+            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerWorldId: "red" },
+            { final: false, winnerWorldId: null },
+            { final: false, winnerWorldId: null },
         ]);
 
         // Day 3, worth 3: blue gathers; the maintenance pass finalises the race and pays its
@@ -3004,10 +3004,10 @@ describe("groups and matches", () => {
         expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
         expect(week.windows[2].points.blue).toBeGreaterThan(0);
         expect(week).toMatchObject({
-            windows: [{ winnerGroupId: "red" }, { winnerGroupId: null }, { winnerGroupId: "blue" }],
-            groups: [
-                { groupId: "blue", victoryPoints: 3 },
-                { groupId: "red", victoryPoints: 1 },
+            windows: [{ winnerWorldId: "red" }, { winnerWorldId: null }, { winnerWorldId: "blue" }],
+            worlds: [
+                { worldId: "blue", victoryPoints: 3 },
+                { worldId: "red", victoryPoints: 1 },
             ],
         });
 
@@ -3016,12 +3016,12 @@ describe("groups and matches", () => {
         expect(closed.json()).toMatchObject({
             standings: [
                 [
-                    { groupId: "red", victoryPoints: 1 },
-                    { groupId: "green", victoryPoints: 0 },
+                    { worldId: "red", victoryPoints: 1 },
+                    { worldId: "green", victoryPoints: 0 },
                 ],
                 [
-                    { groupId: "blue", victoryPoints: 3 },
-                    { groupId: "gold", victoryPoints: 0 },
+                    { worldId: "blue", victoryPoints: 3 },
+                    { worldId: "gold", victoryPoints: 0 },
                 ],
             ],
             nextTiers: [
@@ -3047,7 +3047,7 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: ["red", "blue"],
                 windowIds,
             })
         ).json();
@@ -3078,7 +3078,7 @@ describe("groups and matches", () => {
             victoryPoints: 3,
             final: true,
             points: { red: 0, blue: 0 },
-            winnerGroupId: null,
+            winnerWorldId: null,
         });
         const read = await app.inject({
             method: "GET",
@@ -3117,7 +3117,7 @@ describe("receipt persistence", () => {
             items: { "crate-alpha": 1 },
             unrecoveredItems: {},
             eventPoints: [
-                { windowId: "window", personalPoints: 2, group: { id: "group", points: 1 } },
+                { windowId: "window", personalPoints: 2, world: { id: "world", points: 1 } },
             ],
             questProgress: [
                 {
@@ -3378,7 +3378,7 @@ it("persists quest progress and claims, pruning old periods only after a saved s
                     kind: "attack.won",
                     occurredAt: now,
                     allianceId: null,
-                    groupId: null,
+                    worldId: null,
                     attributes: {},
                 })
             );

@@ -20,7 +20,7 @@ const {
     bases,
     eventAlliancePoints,
     eventClaims,
-    eventGroupPoints,
+    eventWorldPoints,
     eventProgress,
     eventRankings,
     eventResults,
@@ -57,7 +57,7 @@ const progressWindow = (windowId: SQL) => sql`
     order by ${eventProgress.windowEndsAt} desc
     limit 1`;
 
-/** What bases have saved in a window, per base, alliance or group with points. */
+/** What bases have saved in a window, per base, alliance or world with points. */
 const liveStandings = (windowId: string): Record<EventScope, SQL> => ({
     personal: sql`
         select ${eventProgress.baseId}::text as id, ${eventProgress.points} as points,
@@ -71,13 +71,13 @@ const liveStandings = (windowId: string): Record<EventScope, SQL> => ({
         from ${eventAlliancePoints}
         where ${eventAlliancePoints.windowId} = ${windowId} and ${eventAlliancePoints.points} > 0
         group by ${eventAlliancePoints.allianceId}`,
-    group: sql`
-        select ${eventGroupPoints.groupId} as id,
-            sum(${eventGroupPoints.points})::bigint as points,
-            max(${eventGroupPoints.reachedAt}) as reached_at
-        from ${eventGroupPoints}
-        where ${eventGroupPoints.windowId} = ${windowId} and ${eventGroupPoints.points} > 0
-        group by ${eventGroupPoints.groupId}`,
+    world: sql`
+        select ${eventWorldPoints.worldId} as id,
+            sum(${eventWorldPoints.points})::bigint as points,
+            max(${eventWorldPoints.reachedAt}) as reached_at
+        from ${eventWorldPoints}
+        where ${eventWorldPoints.windowId} = ${windowId} and ${eventWorldPoints.points} > 0
+        group by ${eventWorldPoints.worldId}`,
 });
 
 /** The standings with their ranks; see core's RankedStanding for the order. */
@@ -91,7 +91,7 @@ const ranked = (standings: SQL) => sql`
 const unneededRank = (windowId: string) => sql`
     ${eventRankings.windowId} = ${windowId} and (
         ${eventRankings.scope} = 'personal'
-        or ${eventRankings.scope} = 'group' and not exists (
+        or ${eventRankings.scope} = 'world' and not exists (
             select 1 from ${matches}
             where ${matches.windowIds} @> to_jsonb(${eventRankings.windowId})
         )
@@ -432,7 +432,7 @@ export class PgEventRepository implements EventRepository {
             insert into ${eventRankings}
                 (window_id, scope, rank, id, points, reached_at, claim_ends_at)
             ${sql.join(
-                [rankingOf("personal"), rankingOf("alliance"), rankingOf("group")],
+                [rankingOf("personal"), rankingOf("alliance"), rankingOf("world")],
                 sql` union all `
             )}
         `);
@@ -473,7 +473,7 @@ export class PgEventRepository implements EventRepository {
         const baseIds = sql.param(keys.map((key) => key.baseId));
         const windowIds = sql.param(keys.map((key) => key.windowId));
         let removedCount = 0;
-        for (const table of [eventAlliancePoints, eventGroupPoints, eventClaims, eventProgress]) {
+        for (const table of [eventAlliancePoints, eventWorldPoints, eventClaims, eventProgress]) {
             const { rowCount } = await this.db.execute(sql`
                 delete from ${table}
                 using unnest(${baseIds}::uuid[], ${windowIds}::text[]) as gone(base_id, window_id)

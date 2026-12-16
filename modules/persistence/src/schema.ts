@@ -89,8 +89,8 @@ export const bases = pgTable(
             .notNull()
             .default({ avatars: [], frames: [] }),
         renamedAt: timestamp("renamed_at", { withTimezone: true, mode: "date" }),
-        /** Current group projected from the open stint for the profile name index. */
-        profileGroupId: text("profile_group_id"),
+        /** Current world projected from the open stint for the profile name index. */
+        profileWorldId: text("profile_world_id"),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -127,7 +127,7 @@ export const bases = pgTable(
     (t) => [
         unique("bases_position_key").on(t.x, t.y),
         uniqueIndex(BASE_NAME_INDEX).on(
-            sql`coalesce(${t.profileGroupId}, '')`,
+            sql`coalesce(${t.profileWorldId}, '')`,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
     ]
@@ -529,8 +529,8 @@ export const alliances = pgTable(
     {
         id: uuid("id").primaryKey(),
         name: text("name").notNull(),
-        /** The founder's group at founding; null for an ungrouped alliance. */
-        groupId: text("group_id"),
+        /** The founder's world at founding; null for an alliance in no world. */
+        worldId: text("world_id"),
         /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
         tag: text("tag"),
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
@@ -538,14 +538,14 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
-    // Ungrouped alliances share one namespace, as ungrouped base names do.
+    // Alliances in no world share one namespace, as names of bases in no world do.
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
-            sql`coalesce(${t.groupId}, '')`,
+            sql`coalesce(${t.worldId}, '')`,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
         uniqueIndex(ALLIANCE_TAG_INDEX)
-            .on(sql`coalesce(${t.groupId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .on(sql`coalesce(${t.worldId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
             .where(sql`${t.tag} is not null`),
     ]
 );
@@ -656,22 +656,22 @@ export const allianceMemberships = pgTable(
 );
 
 /**
- * Every stint of a base in a group, with `leftAt` null while it lasts; a base is in at most
- * one group at a time. Stints are kept, so a settle replaying the past finds the group then.
+ * Every stint of a base in a world, with `leftAt` null while it lasts; a base is in at most
+ * one world at a time. Stints are kept, so a settle replaying the past finds the world then.
  */
-export const baseGroups = pgTable(
-    "base_groups",
+export const baseWorlds = pgTable(
+    "base_worlds",
     {
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
-        groupId: text("group_id").notNull(),
+        worldId: text("world_id").notNull(),
         joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
         leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.baseId, t.joinedAt] }),
-        uniqueIndex("base_groups_current_key")
+        uniqueIndex("base_worlds_current_key")
             .on(t.baseId)
             .where(sql`${t.leftAt} is null`),
     ]
@@ -836,40 +836,40 @@ export const eventAlliancePoints = pgTable(
 );
 
 /**
- * What a base's facts gave a group in a window, counted at settle, like
- * `event_alliance_points`. A group's points are the sum over bases.
+ * What a base's facts gave a world in a window, counted at settle, like
+ * `event_alliance_points`. A world's points are the sum over bases.
  */
-export const eventGroupPoints = pgTable(
-    "event_group_points",
+export const eventWorldPoints = pgTable(
+    "event_world_points",
     {
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
-        groupId: text("group_id").notNull(),
+        worldId: text("world_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.baseId, t.windowId, t.groupId] }),
-        index("event_group_points_window_idx").on(t.windowId, t.groupId),
+        primaryKey({ columns: [t.baseId, t.windowId, t.worldId] }),
+        index("event_world_points_window_idx").on(t.windowId, t.worldId),
     ]
 );
 
 /**
- * Matches between groups, created by operators. `windowIds` are in the format's order: the window
+ * Matches between worlds, created by operators. `windowIds` are in the format's order: the window
  * at index i pays the format's `victoryPoints[i]`. Standings are worked out when read.
  */
 export const matches = pgTable("matches", {
     id: uuid("id").primaryKey(),
     formatId: text("format_id").notNull(),
-    groupIds: jsonb("group_ids").$type<Array<string>>().notNull(),
+    worldIds: jsonb("world_ids").$type<Array<string>>().notNull(),
     windowIds: jsonb("window_ids").$type<Array<string>>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
 /**
- * League seasons: group ids per tier (best first), promote and demote counts, the matches they
+ * League seasons: world ids per tier (best first), promote and demote counts, the matches they
  * count and their phases (times as ISO strings). `closedAt` and `nextTiers` are set once, on close.
  */
 export const seasons = pgTable("seasons", {
@@ -920,7 +920,7 @@ export const eventResults = pgTable(
 );
 
 /**
- * A finalised window's frozen rankings: one row per base, alliance or group with points. Alliance
+ * A finalised window's frozen rankings: one row per base, alliance or world with points. Alliance
  * rows are never deleted, as they pay members who return later; `claimEndsAt` (the window's) lets
  * a settle find by index those it can still pay.
  */
@@ -930,7 +930,7 @@ export const eventRankings = pgTable(
         windowId: text("window_id").notNull(),
         scope: text("scope").$type<EventScope>().notNull(),
         rank: integer("rank").notNull(),
-        /** A base, alliance or group id. */
+        /** A base, alliance or world id. */
         id: text("id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),

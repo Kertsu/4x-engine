@@ -40,7 +40,7 @@ Each file covers one topic, so read only the one you need.
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
 | Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |
-| Groups and matches                                     | [docs/content-pack/groups.md](docs/content-pack/groups.md)                                 |
+| Worlds and matches                                     | [docs/content-pack/worlds.md](docs/content-pack/worlds.md)                                 |
 | Pruning                                                | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
 | Quests                                                 | [docs/content-pack/quests.md](docs/content-pack/quests.md)                                 |

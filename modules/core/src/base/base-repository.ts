@@ -21,7 +21,7 @@ export type BaseRepository = {
     /**
      * Throws `BASE_LIMIT_REACHED` if the account already has a base, `BaseBlockTaken` if
      * another base took the block first, or `NAME_TAKEN` if the profile name is in use in the
-     * group. A retry must start a fresh transaction.
+     * world. A retry must start a fresh transaction.
      */
     insert(base: Base): Promise<void>;
     /**
@@ -41,15 +41,15 @@ export type BaseRepository = {
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
-    /** The base's group now (null: in none), without loading its state. */
-    currentGroupOf(id: string): Promise<string | null>;
+    /** The base's world now (null: in none), without loading its state. */
+    currentWorldOf(id: string): Promise<string | null>;
     /** The base's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: ReadonlyArray<string>): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
-    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in the destination group. */
+    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in the destination world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** Every base's id and tile. */
     positions(): Promise<Array<BasePosition>>;

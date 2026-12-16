@@ -226,7 +226,7 @@ describe("buying an offer", () => {
             points: 0,
             claims: [],
             alliancePoints: {},
-            groupPoints: {},
+            worldPoints: {},
             delivered: false,
         };
         const base = ready({ events: [progress] });

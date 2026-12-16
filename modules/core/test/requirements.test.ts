@@ -118,7 +118,7 @@ describe("anyOf", () => {
             kind: "attack.won",
             occurredAt: now,
             allianceId: null,
-            groupId: null,
+            worldId: null,
             attributes: {},
         };
         expect(recordFact(pack, base, fact).events[0].points).toBe(met ? 1 : 0);

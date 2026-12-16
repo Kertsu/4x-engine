@@ -4,7 +4,7 @@ An event is a template in the pack (`events.json`) that scores **facts**, plus *
 
 ## Facts
 
-During a settle the engine records generic facts at the moment they land (`occurredAt`), with the base's alliance and [group](groups.md) at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
+During a settle the engine records generic facts at the moment they land (`occurredAt`), with the base's alliance and [world](worlds.md) at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
 
 | Kind                   | Attributes                                                     | Recorded                                                                                                                                                                             |
 | ---------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -74,7 +74,7 @@ A fact counts when it lands, not when the march was sent or the job started, so 
 - `requires` (optional): a list of [requirements](README.md#requirements). A fact scores only if the base meets them at the fact's moment; settle applies completions in time order, so a build that finished earlier counts.
 - `rules`: each is `{ on, where?, points }`. `on` is a fact kind. `where` keys are attributes, all ANDed; a value is a scalar (exact match), an array (one of) or `{ min?, max? }` (inclusive, numbers only). `points` is a number (flat per fact) or `{ per, each = 1, points }`, worth `floor(fact[per] / each) × points`, floored per fact with no carry to the next. Every matching rule adds.
 - For `receipt.granted`, use `amounts.<resourceId>` as a numeric attribute in `where` or `per`. The resource id must exist in the pack. An absent credit is zero.
-- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the base's own), `alliance` and `group` (see [Groups](groups.md#event-scope)). A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
+- `scopes` (optional, on the template or a rule): what points are multiplied by in each scope, `personal` (the base's own), `alliance` and `world` (see [Worlds](worlds.md#event-scope)). A rule's coefficient wins over the template's, which defaults to 1; the result is floored per rule and fact. `0` keeps a rule out of that scope.
 - `tiers`: personal tiers, lowest first, with rising `points` thresholds. `reward` is `{ resources?, items? }`.
 - `allianceTiers` (optional): the same, reached by the alliance's points (see [Alliance scope](#alliance-scope)).
 - `settleSeconds` (default 0): how long after a window ends its leaderboard is finalised.
@@ -152,7 +152,7 @@ At `endsAt + claimSeconds`, the base's next settle credits every reached tier it
 
 Tier payments, manual or delivered, keep the point target and the exact reward credit (including debt paid). An alliance payment also keeps the alliance that qualified for it.
 
-A refund retracts the receipt's saved personal, alliance and group points in unfinalised windows, even after delivery. It recovers tiers that fall below their saved targets, including copies paid to former alliance members. A revoked tier can be earned again while claims are open. Old claims without a credit snapshot stay paid; the engine does not guess from today's pack. A point reduction retains the last recorded increase time for any remaining points.
+A refund retracts the receipt's saved personal, alliance and world points in unfinalised windows, even after delivery. It recovers tiers that fall below their saved targets, including copies paid to former alliance members. A revoked tier can be earned again while claims are open. Old claims without a credit snapshot stay paid; the engine does not guess from today's pack. A point reduction retains the last recorded increase time for any remaining points.
 
 A base loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in come from its own rows. How many events have finished makes no difference to what a settle reads: it finds its own undelivered rows, the windows still open and its alliances' totals by index, each by the time from which it can still matter.
 
@@ -166,7 +166,7 @@ Alliance points are counted when each member settles, so a total includes only w
 
 ## Leaderboards and finalisation
 
-`GET /events/:eventId/leaderboard?scope=personal|alliance|group` ranks bases (alliances or [groups](groups.md)) by their points in the window, most first. Ties go to whoever reached its points first: a base at its last fact that scored, an alliance or group at the latest such fact of its bases (each progress row keeps it as `reachedAt`). Points saved before that time was kept rank after those with one, and a tie in time too goes to the lower id, the same for every reader. Standings without points are left out.
+`GET /events/:eventId/leaderboard?scope=personal|alliance|world` ranks bases (alliances or [worlds](worlds.md)) by their points in the window, most first. Ties go to whoever reached its points first: a base at its last fact that scored, an alliance or world at the latest such fact of its bases (each progress row keeps it as `reachedAt`). Points saved before that time was kept rank after those with one, and a tie in time too goes to the lower id, the same for every reader. Standings without points are left out.
 
 While the window runs, and until `endsAt + settleSeconds`, the ranking is live and provisional (`final: false`): it counts what bases have saved, so a member whose march landed but who hasn't settled since is missing from it.
 
@@ -182,12 +182,12 @@ After that the leaderboard returns the frozen ranking (`final: true`, `finalized
 
 ### Pages
 
-The leaderboard comes in pages of 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last page. Every page also has `me`: the entry of the caller's base, or of its alliance or group now, wherever it ranks, and null without one or without points.
+The leaderboard comes in pages of 50 entries. `next` is the cursor of the following page, to be sent back as `after`, or null on the last page. Every page also has `me`: the entry of the caller's base, or of its alliance or world now, wherever it ranks, and null without one or without points.
 
 The order has no ties (see above), and the cursor names a place in it, not a rank. So a client that follows `next` gets every entry whose points stay the same exactly once, also when others score or the window is finalised between two pages. An entry that scores in between can move to a page the client already has, and is then missed until the client reads from the start again. Ranks, and `me`, are those at each read.
 
 ### History
 
-A leaderboard can be read for `EVENT_HISTORY_DAYS` (default 30) after its window could be finalised, at `endsAt + settleSeconds`. From then on it is 404 `UNKNOWN_EVENT`, as for a window that never existed, and reading it doesn't finalise the window. Maintenance then [deletes](pruning.md#events) the personal and group rankings. A longer history set afterwards doesn't bring back a leaderboard whose rankings cleanup has started to delete.
+A leaderboard can be read for `EVENT_HISTORY_DAYS` (default 30) after its window could be finalised, at `endsAt + settleSeconds`. From then on it is 404 `UNKNOWN_EVENT`, as for a window that never existed, and reading it doesn't finalise the window. Maintenance then [deletes](pruning.md#events) the personal and world rankings. A longer history set afterwards doesn't bring back a leaderboard whose rankings cleanup has started to delete.
 
-The history limits only what can be read. A player who returns later is still paid: their own points and claims stay until they have been, and so do the alliance totals. [Matches and seasons](groups.md#matches) keep their standings, because the groups' totals of their windows stay too.
+The history limits only what can be read. A player who returns later is still paid: their own points and claims stay until they have been, and so do the alliance totals. [Matches and seasons](worlds.md#matches) keep their standings, because the worlds' totals of their windows stay too.

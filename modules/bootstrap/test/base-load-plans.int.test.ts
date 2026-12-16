@@ -30,7 +30,7 @@ const FILLER_ROWS = {
     bases: `(id, account_id, name, resources, resources_at, buildings, x, y, version)
         select id, id, 'filler ' || i, '{}', at, '{}', -i, -i, 1`,
     base_profile_history: `(base_id, replaced_at, name, avatar) select id, at, 'old', 'old'`,
-    base_groups: `(base_id, group_id, joined_at) select id, 'group', at`,
+    base_worlds: `(base_id, world_id, joined_at) select id, 'world', at`,
     queue_jobs: `(base_id, kind, position, target, amount, started_at, ends_at)
         select id, 'build', 0, 'storehouse', 1, at, at`,
     quest_progress: `(base_id, quest_id, period_start, points, claimed_steps)
@@ -62,7 +62,7 @@ const FILLER_ROWS = {
     event_claims: `(base_id, window_id, tier) select id, other_id, 0`,
     event_alliance_points: `(base_id, window_id, alliance_id, window_ends_at, points)
         select id, other_id, alliance_id, ended_at, 1`,
-    event_group_points: `(base_id, window_id, group_id, points) select id, other_id, 'group', 1`,
+    event_world_points: `(base_id, window_id, world_id, points) select id, other_id, 'world', 1`,
     event_results: `(window_id, template_id, starts_at, ends_at, created_at, claim_ends_at, finalized_at)
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
     event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
