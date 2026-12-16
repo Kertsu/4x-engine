@@ -62,7 +62,7 @@ import {
 } from "./pg-scout-repository.js";
 import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
-/** Two bases may not share a tile; see the bases table. */
+/** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
 
 const profileColumns = {
@@ -389,17 +389,20 @@ export class PgBaseRepository implements BaseRepository {
         return rows.map((row) => row.id);
     }
 
-    positions(): Promise<Array<BasePosition>> {
+    positions(mapWorldId: string): Promise<Array<BasePosition>> {
+        const { bases } = schema;
         return this.db
-            .select({ id: schema.bases.id, x: schema.bases.x, y: schema.bases.y })
-            .from(schema.bases);
+            .select({ id: bases.id, x: bases.x, y: bases.y })
+            .from(bases)
+            .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    mapBases(): ReturnType<BaseRepository["mapBases"]> {
+    mapBases(mapWorldId: string): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
         return this.db
             .select({
                 id: bases.id,
+                homeWorldId: bases.homeWorldId,
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
@@ -410,16 +413,17 @@ export class PgBaseRepository implements BaseRepository {
                 memberships,
                 and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
             )
-            .leftJoin(alliances, eq(alliances.id, memberships.allianceId));
+            .leftJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    async findPosition(id: string): Promise<Base["position"] | null> {
+    async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
         const { bases } = schema;
-        const [position] = await this.db
-            .select({ x: bases.x, y: bases.y })
+        const [location] = await this.db
+            .select({ mapWorldId: bases.mapWorldId, x: bases.x, y: bases.y })
             .from(bases)
             .where(eq(bases.id, id));
-        return position ?? null;
+        return location ? { mapWorldId: location.mapWorldId, position: location } : null;
     }
 
     async pruneQuestProgress(before: Date): Promise<number> {

@@ -120,7 +120,8 @@ function found(headers: PlayerHeaders, server = app) {
 }
 
 async function basesOnMap(headers: PlayerHeaders) {
-    const response = await app.inject({ method: "GET", url: "/map", headers });
+    const worldId = await transactions.run(async ({ worlds }) => (await worlds.getNewest()).id);
+    const response = await app.inject({ method: "GET", url: `/map?worldId=${worldId}`, headers });
     expect(response.statusCode).toBe(200);
     return response.json<MapView>().bases;
 }
@@ -153,7 +154,7 @@ function claimBeforeInsert(base: Base, take: "block" | "name") {
         const position =
             take === "block"
                 ? base.position
-                : placeBase(pack, id, [...(await bases.positions()), base.position]);
+                : placeBase(pack, id, [...(await bases.positions(base.mapWorldId)), base.position]);
         await accounts.create({ id: accountId, name, createdAt: clock.now() });
         await bases.insert({
             ...base,
@@ -268,7 +269,7 @@ it("skips a clash number whose names a rename would refuse, and tries each name 
     const taken = ["Player", ...Array.from({ length: 67 }, (_, index) => `Player ${index + 2}`)];
     await transactions.run(async ({ accounts, bases, worlds }) => {
         const homeWorldId = (await worlds.getNewest()).id;
-        const occupied = await bases.positions();
+        const occupied = await bases.positions(homeWorldId);
         for (const name of [...taken, "Player 70"]) {
             const id = crypto.randomUUID();
             const accountId = crypto.randomUUID();

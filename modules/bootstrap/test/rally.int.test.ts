@@ -144,10 +144,18 @@ const identity = async (owner: Player) => {
     const { name, avatar, allianceTag } = response.json();
     return { name, avatar, allianceTag };
 };
-const mapSpawn = async (owner: Player, spawnId: string) =>
-    (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))
+const mapSpawn = async (owner: Player, spawnId: string) => {
+    const { mapWorldId } = (await app.inject({ url: owner.url, headers: owner.headers })).json();
+    return (
+        await app.inject({
+            method: "GET",
+            url: `/map?worldId=${mapWorldId}`,
+            headers: owner.headers,
+        })
+    )
         .json()
         .spawns.find(({ id }: { id: string }) => id === spawnId);
+};
 const prune = () =>
     app.inject({
         method: "POST",

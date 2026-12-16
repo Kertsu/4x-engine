@@ -4,6 +4,7 @@ import {
     rallyReplaysFor,
     replayNode,
     replaySpawn,
+    WorldErrors,
     type Clock,
     type ContentPack,
     type UnitOfWork,
@@ -13,7 +14,9 @@ import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import type { MapView, NodeView, SpawnView } from "./map-view.js";
 
-/** Responsible for the shared map. Read-only: each spawn's and node's state is replayed on read. */
+/**
+ * Responsible for each world's map. Read-only: each spawn's and node's state is replayed on read.
+ */
 export class MapService {
     constructor(
         private readonly pack: ContentPack,
@@ -21,8 +24,15 @@ export class MapService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    getMap(): Promise<MapView> {
+    /**
+     * The map of `worldId` as any signed-in player sees it, whether it has a base there or not.
+     * Throws `UNKNOWN_WORLD` for a world that doesn't exist.
+     */
+    getMap(worldId: string): Promise<MapView> {
         return this.unitOfWork.run(async (repositories) => {
+            if (!(await repositories.worlds.findById(worldId))) {
+                throw WorldErrors.UNKNOWN_WORLD("world not found");
+            }
             const now = this.clock.now();
             const spawnArrivals = await repositories.spawns.arrivals(now);
             const nodeArrivals = await repositories.nodes.arrivals(now);
@@ -61,13 +71,15 @@ export class MapService {
             });
 
             return {
+                worldId,
                 asOf: now.toISOString(),
                 width,
                 height,
                 baseSize,
-                bases: (await repositories.bases.mapBases()).map(
-                    ({ id, x, y, profile, allianceTag }) => ({
+                bases: (await repositories.bases.mapBases(worldId)).map(
+                    ({ id, homeWorldId, x, y, profile, allianceTag }) => ({
                         id,
+                        homeWorldId,
                         x,
                         y,
                         profile: toProfileView(this.pack, { id, profile }, allianceTag),

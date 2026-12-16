@@ -38,6 +38,11 @@ export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | 
  */
 export type March = {
     id: string;
+    /**
+     * The world whose map the march walks on: its base's when it was sent, for good. Its spawn,
+     * node or target base is on that map.
+     */
+    worldId: string;
     spawnId: string | null;
     encounterId: string | null;
     level: number | null;

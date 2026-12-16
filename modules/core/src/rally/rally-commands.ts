@@ -6,6 +6,7 @@ import { baseEffectPercent } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { MapErrors } from "../map/map-errors.js";
 import type { RallySpawnArrival } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import {
@@ -64,7 +65,7 @@ export function startSpawnRally(
 
 /**
  * Reserves the leader's deployment and creates one attack on the settled target base.
- * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_BASE`, `ALLIED_TARGET`,
+ * Throws `NOT_IN_ALLIANCE`, `INVALID_RALLY_WAIT`, `UNKNOWN_BASE`, `DIFFERENT_MAP`, `ALLIED_TARGET`,
  * `TARGET_SHIELDED`, `RALLY_FULL` or the march dispatch errors.
  */
 export function startBaseRally(
@@ -124,6 +125,7 @@ function startRally(
     const leader = deploymentOf(pack, sent, getMarch(sent, id), origin, now);
     const rally: Rally = {
         id,
+        worldId: base.mapWorldId,
         allianceId,
         target,
         launchAt,
@@ -151,7 +153,8 @@ export function requireRallyStart(
 
 /**
  * Reserves a march from a settled base to the leader, then to the rally's target.
- * Throws `OWN_RALLY`, `NOT_ALLIED`, `ALREADY_JOINED`, `RALLY_NOT_GATHERING`, `RALLY_TOO_FAR`,
+ * Throws `OWN_RALLY`, `NOT_ALLIED`, `DIFFERENT_MAP` when the base isn't on the rally's map,
+ * `ALREADY_JOINED`, `RALLY_NOT_GATHERING`, `RALLY_TOO_FAR`,
  * `RALLY_FULL`, `UNKNOWN_BASE` for the target itself, or the march dispatch errors.
  */
 export function joinRally(
@@ -168,6 +171,9 @@ export function joinRally(
     }
     if (rally.allianceId !== allianceId) {
         throw RallyErrors.NOT_ALLIED();
+    }
+    if (base.mapWorldId !== rally.worldId) {
+        throw MapErrors.DIFFERENT_MAP("the rally is on another world's map");
     }
     if (rally.joins.some((join) => join.baseId === base.id)) {
         throw RallyErrors.ALREADY_JOINED();

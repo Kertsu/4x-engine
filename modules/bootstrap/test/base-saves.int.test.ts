@@ -131,6 +131,7 @@ const load = async (baseId: string) =>
 /** A march that left `seconds` after `start`, with every optional part set. */
 const march = (seconds: number): March => ({
     id: crypto.randomUUID(),
+    worldId: crypto.randomUUID(),
     spawnId: null,
     encounterId: null,
     level: null,

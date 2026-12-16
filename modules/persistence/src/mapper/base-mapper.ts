@@ -37,6 +37,7 @@ export function toBaseRow(base: Base): BaseRow {
         id: base.id,
         accountId: base.accountId,
         homeWorldId: base.homeWorldId,
+        mapWorldId: base.mapWorldId,
         name: base.profile.name,
         avatar: base.profile.avatar,
         frame: base.profile.frame,
@@ -83,6 +84,7 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
         id: row.id,
         accountId: row.accountId,
         homeWorldId: row.homeWorldId,
+        mapWorldId: row.mapWorldId,
         profile: {
             name: row.name,
             avatar: row.avatar,
@@ -207,6 +209,7 @@ export function fromJobRows(rows: Array<JobRow>): BaseQueues {
 export function fromMarchRow(row: MarchRow): March {
     return {
         id: row.id,
+        worldId: row.worldId,
         spawnId: row.spawnId,
         encounterId: row.encounterId,
         level: row.level,
