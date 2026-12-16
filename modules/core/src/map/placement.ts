@@ -1,8 +1,6 @@
 import type { ContentPack } from "../content/content-pack.js";
-import { defineErrors } from "../shared/domain-error.js";
+import { MapErrors } from "./map-errors.js";
 import type { Tile } from "./tile.js";
-
-export const MapErrors = defineErrors({ MAP_FULL: "conflict" });
 
 /** Blocks this close to the map's edge (in blocks) form the band new bases are placed in. */
 export const EDGE_BAND = 2;

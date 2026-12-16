@@ -411,8 +411,11 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
         (
             await tagged.inject({ url: `/bases/${player.id}/profile`, headers: viewer.headers })
         ).json();
+    const { mapWorldId } = (
+        await tagged.inject({ url: `/bases/${member.id}`, headers: member.headers })
+    ).json<{ mapWorldId: string }>();
     const marker = async (player: Player) =>
-        (await tagged.inject({ url: "/map", headers: viewer.headers }))
+        (await tagged.inject({ url: `/map?worldId=${mapWorldId}`, headers: viewer.headers }))
             .json<{ bases: Array<{ id: string; profile: object }> }>()
             .bases.find((base) => base.id === player.id)?.profile;
     const roster = async () =>

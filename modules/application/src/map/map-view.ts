@@ -1,6 +1,16 @@
 import type { ProfileView } from "../profile/profile-view.js";
 
-export type BaseMarker = { id: string; x: number; y: number; profile: ProfileView };
+/**
+ * A base on the map. `homeWorldId` is the world it belongs to: another than the map's while it
+ * visits.
+ */
+export type BaseMarker = {
+    id: string;
+    homeWorldId: string;
+    x: number;
+    y: number;
+    profile: ProfileView;
+};
 
 export type SpawnView = {
     id: string;
@@ -27,13 +37,16 @@ export type NodeView = {
     respawnsAt: string | null;
 };
 
-/** The map as a client sees it: the grid and every spawn, up or depleted, as of `asOf`. */
+/**
+ * One world's map as a client sees it: the grid and every spawn, up or depleted, as of `asOf`.
+ */
 export type MapView = {
+    worldId: string;
     asOf: string;
     width: number;
     height: number;
     baseSize: number;
-    /** Every base, by its anchor (top-left) tile, so players can pick one to attack. */
+    /** Every base on this map, by its anchor (top-left) tile, so players can pick one to attack. */
     bases: Array<BaseMarker>;
     spawns: Array<SpawnView>;
     nodes: Array<NodeView>;

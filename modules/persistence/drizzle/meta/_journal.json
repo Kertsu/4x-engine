@@ -477,6 +477,13 @@
       "when": 1797465085024,
       "tag": "20261216235125_product_limit_resets",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797468254784,
+      "tag": "20261217004414_bases_on_world_maps",
+      "breakpoints": true
     }
   ]
 }

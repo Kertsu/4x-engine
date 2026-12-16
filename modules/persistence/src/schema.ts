@@ -114,6 +114,10 @@ export const bases = pgTable(
         homeWorldId: uuid("home_world_id")
             .notNull()
             .references(() => worlds.id),
+        /** The world whose map the base stands on; its tile is unique on that map. */
+        mapWorldId: uuid("map_world_id")
+            .notNull()
+            .references(() => worlds.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -151,9 +155,9 @@ export const bases = pgTable(
         y: integer("y").notNull(),
         version: integer("version").notNull(),
     },
-    // One base per tile; two bases founded at once on the same tile: one fails, retries.
+    // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [
-        unique("bases_position_key").on(t.x, t.y),
+        unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(
             t.homeWorldId,
@@ -269,6 +273,8 @@ export const marches = pgTable(
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
+        /** The world whose map the march walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id"),
         encounterId: text("encounter_id"),
         level: integer("level"),
@@ -308,6 +314,8 @@ export const rallies = pgTable(
     "rallies",
     {
         id: uuid("id").primaryKey(),
+        /** The world whose map the rally walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
         target: jsonb("target").$type<RallyTarget>().notNull(),
         leaderBaseId: uuid("leader_base_id").notNull(),

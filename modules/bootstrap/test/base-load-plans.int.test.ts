@@ -33,17 +33,20 @@ const ROWS_PER_TABLE = 20_000;
  * needs.
  */
 const FILLER_ROWS = {
-    bases: `(id, account_id, home_world_id, name, resources, resources_at, buildings, x, y, version)
-        select id, id, world_id, 'filler ' || i, '{}', at, '{}', -i, -i, 1`,
+    bases: `(id, account_id, home_world_id, map_world_id, name, resources, resources_at, buildings,
+            x, y, version)
+        select id, id, world_id, world_id, 'filler ' || i, '{}', at, '{}', -i, -i, 1`,
     base_profile_history: `(base_id, replaced_at, name, avatar) select id, at, 'old', 'old'`,
     queue_jobs: `(base_id, kind, position, target, amount, started_at, ends_at)
         select id, 'build', 0, 'storehouse', 1, at, at`,
     quest_progress: `(base_id, quest_id, period_start, points, claimed_steps)
         select id, 'quest', at, '[]', '[]'`,
-    marches: `(id, base_id, target_x, target_y, army, started_at, arrives_at, returns_at, returned)
-        select other_id, id, 0, 0, '{}', at, at, at, false`,
-    rallies: `(id, alliance_id, target, leader_base_id, leader, started_at, launch_at, arrives_at)
-        select other_id, alliance_id, '{}', id, '{}', at, at, at`,
+    marches: `(id, base_id, world_id, target_x, target_y, army, started_at, arrives_at, returns_at,
+            returned)
+        select other_id, id, world_id, 0, 0, '{}', at, at, at, false`,
+    rallies: `(id, world_id, alliance_id, target, leader_base_id, leader, started_at, launch_at,
+            arrives_at)
+        select other_id, world_id, alliance_id, '{}', id, '{}', at, at, at`,
     rally_joins: `(rally_id, base_id, march_id, deployment, started_at, reaches_leader_at)
         select other_id, id, id, '{}', at, at`,
     spawn_arrivals: `(spawn_id, march_id, arrives_at, army, modifiers)
@@ -214,6 +217,7 @@ async function insertBusyBase(database: Connection["db"]) {
         id: randomUUID(),
         accountId: randomUUID(),
         homeWorldId: world.id,
+        mapWorldId: world.id,
         name,
         resources: {},
         resourcesAt: savedAt,
@@ -251,8 +255,14 @@ type Ids = { id: string };
 
 async function insertTravel(
     database: Connection["db"],
-    { base, ally, enemy, allianceId }: { base: Ids; ally: Ids; enemy: Ids; allianceId: string }
+    {
+        base,
+        ally,
+        enemy,
+        allianceId,
+    }: { base: Ids & { mapWorldId: string }; ally: Ids; enemy: Ids; allianceId: string }
 ) {
+    const worldId = base.mapWorldId;
     const trip = { startedAt: after(-60), arrivesAt: after(600) };
     const returnsAt = after(1200);
     const force = { army: { "unit-a": 1 }, modifiers: [] };
@@ -260,6 +270,7 @@ async function insertTravel(
         ...trip,
         ...force,
         baseId: base.id,
+        worldId,
         targetX: 10,
         targetY: 10,
         returnsAt,
@@ -286,6 +297,7 @@ async function insertTravel(
     await database.insert(schema.rallies).values({
         ...trip,
         id: rally.rallyId,
+        worldId,
         allianceId,
         target: { ...spawn, position: { x: 10, y: 10 } },
         leaderBaseId: ally.id,

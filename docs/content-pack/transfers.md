@@ -12,22 +12,23 @@ Enable transfer grants only once every server supports landing. Before downgradi
 
 ## Dispatch
 
-The receiver must be another base in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
+The receiver must be another base in the sender's current alliance, on the same [world's map](worlds.md#maps). It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
 
 Dispatch locks the sender and receiver in id order. It checks the sender's slots and publishes the shipment before either base can save a settlement past its arrival.
 
 Travel uses straight-line distance between base centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`. Shipments cannot be attacked or recalled.
 
-| Error                        | Status | When                                                          |
-| ---------------------------- | ------ | ------------------------------------------------------------- |
-| `TRANSFERS_NOT_ALLOWED`      | 403    | The sender has no transfer slots.                             |
-| `TOO_MANY_TRANSFERS`         | 409    | All outgoing slots are occupied.                              |
-| `TRANSFER_TOO_LARGE`         | 400    | The total sent exceeds `transferLoad`.                        |
-| `CANNOT_TRANSFER_TO_SELF`    | 400    | Both bases are the same.                                      |
-| `NOT_SAME_ALLIANCE`          | 409    | The bases aren't in the same alliance.                        |
-| `INVALID_TRANSFER_RESOURCES` | 400    | The load is empty or an amount isn't a positive safe integer. |
-| `RESOURCE_NOT_TRANSFERABLE`  | 400    | A resource is premium or unknown.                             |
-| `INSUFFICIENT_RESOURCES`     | 409    | The sender can't pay the full load.                           |
+| Error                        | Status | When                                                             |
+| ---------------------------- | ------ | ---------------------------------------------------------------- |
+| `TRANSFERS_NOT_ALLOWED`      | 403    | The sender has no transfer slots.                                |
+| `TOO_MANY_TRANSFERS`         | 409    | All outgoing slots are occupied.                                 |
+| `TRANSFER_TOO_LARGE`         | 400    | The total sent exceeds `transferLoad`.                           |
+| `CANNOT_TRANSFER_TO_SELF`    | 400    | Both bases are the same.                                         |
+| `DIFFERENT_MAP`              | 409    | The receiver is on another world's map; checked before the rest. |
+| `NOT_SAME_ALLIANCE`          | 409    | The bases aren't in the same alliance.                           |
+| `INVALID_TRANSFER_RESOURCES` | 400    | The load is empty or an amount isn't a positive safe integer.    |
+| `RESOURCE_NOT_TRANSFERABLE`  | 400    | A resource is premium or unknown.                                |
+| `INSUFFICIENT_RESOURCES`     | 409    | The sender can't pay the full load.                              |
 
 ## Landing
 
