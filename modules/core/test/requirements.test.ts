@@ -98,9 +98,9 @@ const bases = [
 describe("anyOf", () => {
     it.each(bases)("gates builds, training and research with %s", (_name, base, met) => {
         for (const start of [
-            () => startUpgrade(pack, base, "gated", now),
-            () => startTraining(pack, base, "gated", 1, now),
-            () => startResearch(pack, base, "gated", now),
+            () => startUpgrade(pack, base, { id: "job", buildingId: "gated" }, now),
+            () => startTraining(pack, base, { id: "job", unitId: "gated", count: 1 }, now),
+            () => startResearch(pack, base, { id: "job", researchId: "gated" }, now),
         ]) {
             if (met) {
                 expect(start).not.toThrow();
@@ -158,10 +158,18 @@ describe("research requirements of buildings and units", () => {
     const gated = parse([study]);
 
     it("count completed research only", () => {
-        const researching = startResearch(gated, baseWith({}), "study", now);
+        const researching = startResearch(
+            gated,
+            baseWith({}),
+            { id: "job", researchId: "study" },
+            now
+        );
         for (const start of [
-            (base: Base, at: Date) => startUpgrade(gated, base, "gated", at).buildQueue,
-            (base: Base, at: Date) => startTraining(gated, base, "gated", 1, at).trainingQueue,
+            (base: Base, at: Date) =>
+                startUpgrade(gated, base, { id: "job", buildingId: "gated" }, at).buildQueue,
+            (base: Base, at: Date) =>
+                startTraining(gated, base, { id: "job", unitId: "gated", count: 1 }, at)
+                    .trainingQueue,
         ]) {
             expect(() => start(researching, new Date(now.getTime() + 9_999))).toThrow(notMet);
             const done = new Date(now.getTime() + 10_000);

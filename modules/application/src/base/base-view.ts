@@ -32,11 +32,14 @@ const RATE_PRECISION = 1e6;
 
 export type ResourceView = { amount: number; cap: number | null; perHour: number };
 
-export type BuildJobView = TimesView & { buildingId: string; targetLevel: number };
+/** What every running job shows; a speed-up names the job by its id. */
+type JobView = TimesView & { id: string };
 
-export type UnitJobView = TimesView & { unitId: string; count: number };
+export type BuildJobView = JobView & { buildingId: string; targetLevel: number };
 
-export type ResearchJobView = TimesView & { researchId: string; targetLevel: number };
+export type UnitJobView = JobView & { unitId: string; count: number };
+
+export type ResearchJobView = JobView & { researchId: string; targetLevel: number };
 
 export type PerkView = TimesView & { itemId: string };
 
@@ -138,6 +141,7 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         })),
         buildings: base.buildings,
         buildQueue: base.buildQueue.map((job) => ({
+            id: job.id,
             buildingId: job.buildingId,
             targetLevel: job.targetLevel,
             ...toTimesView(job),
@@ -146,17 +150,20 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         wounded: base.wounded,
         hospitalCapacity: hospitalFor(pack, base.buildings).capacity,
         healQueue: base.healQueue.map((job) => ({
+            id: job.id,
             unitId: job.unitId,
             count: job.count,
             ...toTimesView(job),
         })),
         trainingQueue: base.trainingQueue.map((job) => ({
+            id: job.id,
             unitId: job.unitId,
             count: job.count,
             ...toTimesView(job),
         })),
         research: base.research,
         researchQueue: base.researchQueue.map((job) => ({
+            id: job.id,
             researchId: job.researchId,
             targetLevel: job.targetLevel,
             ...toTimesView(job),

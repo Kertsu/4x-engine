@@ -103,8 +103,9 @@ export class BaseService {
     }
 
     startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, buildingId, now)
+            startUpgrade(this.pack, base, { id, buildingId }, now)
         );
     }
 
@@ -114,20 +115,23 @@ export class BaseService {
         unitId: string,
         count: number
     ): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startTraining(this.pack, base, unitId, count, now)
+            startTraining(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startHeal(accountId: string, baseId: string, unitId: string, count: number): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startHeal(this.pack, base, unitId, count, now)
+            startHeal(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startResearch(accountId: string, baseId: string, researchId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startResearch(this.pack, base, researchId, now)
+            startResearch(this.pack, base, { id, researchId }, now)
         );
     }
 

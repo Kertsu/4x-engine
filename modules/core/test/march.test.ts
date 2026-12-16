@@ -157,7 +157,7 @@ describe("marches", () => {
             position: home0,
             units: army,
         };
-        const upgrading = startUpgrade(combatPack, base, "armory", t0);
+        const upgrading = startUpgrade(combatPack, base, { id: "job", buildingId: "armory" }, t0);
 
         const sentBefore = marchWith(combatPack, upgrading, army);
         const landed = settle(combatPack, sentBefore, at(60));

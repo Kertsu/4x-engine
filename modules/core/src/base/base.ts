@@ -23,10 +23,10 @@ export type TimedJob = {
 };
 
 /**
- * A job in one of the base's queues. The save gives it an id; a job started since the base was
- * loaded has none yet. A rule that changes a job keeps its id, so the save knows it again.
+ * A job in one of the base's queues. Its id is its own for good: the save and a speed-up know the
+ * job by it, so a rule that changes a job keeps it.
  */
-export type QueuedJob = TimedJob & { id?: string };
+export type QueuedJob = TimedJob & { id: string };
 
 export type BuildJob = QueuedJob & {
     buildingId: string;

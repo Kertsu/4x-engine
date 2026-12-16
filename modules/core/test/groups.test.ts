@@ -126,6 +126,7 @@ describe("groups", () => {
             ...grouped,
             buildQueue: [
                 {
+                    id: "job",
                     startedAt: t0,
                     endsAt: at(50),
                     buildingId: "storehouse",

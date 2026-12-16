@@ -246,7 +246,12 @@ describe("landing", () => {
                 { id: "storehouse", levels: [{ buildSeconds: 2, storage: { wood: 100 } }] },
             ],
         });
-        const building = startUpgrade(storage, receiver, "storehouse", now);
+        const building = startUpgrade(
+            storage,
+            receiver,
+            { id: "job", buildingId: "storehouse" },
+            now
+        );
         const sent = startTransfer(storage, sender, order, { wood: 10 }, now).transfer;
         const first = { ...sent, arrivesAt: addSeconds(now, 1) };
         const second = { ...sent, id: "second", arrivesAt: addSeconds(now, 2) };

@@ -232,14 +232,14 @@ describe("healing", () => {
     it("costs half of trainCost and trainSeconds by default, and returns the units lazily", () => {
         const def = pack.units.find((u) => u.id === "unit-a")!;
         const c = hurt({ "unit-a": 3 });
-        const healing = startHeal(pack, c, "unit-a", 2, t0);
+        const healing = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 2 }, t0);
         expect(healing.wounded).toEqual({ "unit-a": 1 });
         for (const [rid, n] of Object.entries(def.trainCost)) {
             expect(healing.resources[rid]).toBe(c.resources[rid] - Math.ceil(n * 2 * 0.5));
         }
         const seconds = Math.ceil(def.trainSeconds * 2 * 0.5);
         expect(healing.healQueue).toEqual([
-            { unitId: "unit-a", count: 2, startedAt: t0, endsAt: at(seconds) },
+            { id: "job", unitId: "unit-a", count: 2, startedAt: t0, endsAt: at(seconds) },
         ]);
         expect(settle(pack, healing, at(seconds - 1)).units).toEqual({});
         const done = settle(pack, healing, at(seconds));
@@ -250,7 +250,7 @@ describe("healing", () => {
     it("keeps healing units in the hospital until they are done", () => {
         const small = packWith(3, 100);
         const army = { "unit-a": 6 };
-        const job = { unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
+        const job = { id: "job", unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
         const c = { ...base(small, "c1", 4, army), healQueue: [job] };
         const sent = startMarch(small, c, { id: "m1", spawnId: "spawn-2" }, army, t0);
         // The march's losses find the hospital full of healing units, so they all die.
@@ -259,11 +259,19 @@ describe("healing", () => {
 
     it("refuses a second job, too few wounded and bad input", () => {
         const c = hurt({ "unit-a": 2 });
-        expect(code(() => startHeal(pack, c, "unit-a", 3, t0))).toBe("INSUFFICIENT_WOUNDED");
-        expect(code(() => startHeal(pack, c, "nope", 1, t0))).toBe("UNKNOWN_UNIT");
-        expect(code(() => startHeal(pack, c, "unit-a", 0, t0))).toBe("INVALID_COUNT");
-        const busy = startHeal(pack, c, "unit-a", 1, t0);
-        expect(code(() => startHeal(pack, busy, "unit-a", 1, t0))).toBe("HEAL_BUSY");
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "unit-a", count: 3 }, t0))).toBe(
+            "INSUFFICIENT_WOUNDED"
+        );
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "nope", count: 1 }, t0))).toBe(
+            "UNKNOWN_UNIT"
+        );
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "unit-a", count: 0 }, t0))).toBe(
+            "INVALID_COUNT"
+        );
+        const busy = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 1 }, t0);
+        expect(
+            code(() => startHeal(pack, busy, { id: "job", unitId: "unit-a", count: 1 }, t0))
+        ).toBe("HEAL_BUSY");
     });
 
     it("uses the pack's percents", () => {
@@ -277,7 +285,11 @@ describe("healing", () => {
             ...foundBase(free, { id: "c1", accountId: "a1" }, t0),
             wounded: { "unit-a": 4 },
         };
-        const healed = settle(free, startHeal(free, c, "unit-a", 4, t0), t0);
+        const healed = settle(
+            free,
+            startHeal(free, c, { id: "job", unitId: "unit-a", count: 4 }, t0),
+            t0
+        );
         expect(healed.units).toEqual({ "unit-a": 4 });
         expect(healed.resources).toEqual(c.resources);
     });
@@ -288,9 +300,9 @@ describe("healing", () => {
             ...hurt({ "unit-a": 4 }),
             items: { "speedup-1m": 1, "speedup-heal-1m": 1, "speedup-build-1h": 1 },
         };
-        const healing = startHeal(pack, c, "unit-a", 4, t0);
+        const healing = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 4 }, t0);
         expect(healing.healQueue[0].endsAt).toEqual(at(60));
-        const target = { queue: "heal" as const, index: 0 };
+        const target = { queue: "heal" as const, jobId: "job" };
         expect(code(() => useItem(pack, healing, "speedup-build-1h", t0, { target }))).toBe(
             "INVALID_TARGET"
         );

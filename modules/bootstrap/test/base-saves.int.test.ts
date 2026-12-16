@@ -150,6 +150,7 @@ const march = (seconds: number): March => ({
 
 /** A training job for one unit that ends `seconds` after `start`. */
 const job = (unitId: string, seconds: number) => ({
+    id: crypto.randomUUID(),
     unitId,
     count: 1,
     startedAt: start,
@@ -441,16 +442,17 @@ it("keeps the order of a queue through an end in the middle and a new job", asyn
         trainingQueue: [job("a", 500), job("b", 100), job("c", 400)],
     }));
     const [first, , third] = await queue();
+    const added = job("d", 300);
 
     const writes = await writesOf(() =>
         change(base.id, (loaded) => ({
             ...loaded,
-            trainingQueue: [loaded.trainingQueue[0], loaded.trainingQueue[2], job("d", 300)],
+            trainingQueue: [loaded.trainingQueue[0], loaded.trainingQueue[2], added],
         }))
     );
 
     expect(writes).toEqual(["bases update", "queue_jobs delete", "queue_jobs insert"]);
-    expect(await queue()).toEqual([first, third, { ...job("d", 300), id: expect.any(String) }]);
+    expect(await queue()).toEqual([first, third, added]);
 
     // In front of the others: their order changes, so they have to move.
     await change(base.id, (loaded) => ({
@@ -490,7 +492,7 @@ it("keeps the jobs of two queues apart", async () => {
     expect((await load(base.id)).healQueue).toMatchObject([healing]);
 });
 
-it("speeds up the job at the place asked for, and writes only that one", async () => {
+it("speeds up the job asked for, and writes only that one", async () => {
     const base = await player();
     await change(base.id, (loaded) => ({
         ...loaded,
@@ -504,7 +506,7 @@ it("speeds up the job at the place asked for, and writes only that one", async (
     const [first, second] = (await load(base.id)).trainingQueue;
 
     const writes = await writesOf(() =>
-        base.post("/items/speedup-1m/use", { target: { queue: "training", index: 1 } })
+        base.post("/items/speedup-1m/use", { target: { queue: "training", jobId: second.id } })
     );
 
     expect(writes).toEqual(["bases update", "queue_jobs update"]);

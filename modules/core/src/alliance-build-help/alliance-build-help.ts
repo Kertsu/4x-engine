@@ -63,10 +63,9 @@ export function helpBuildUpgrade(
     now: Date
 ): Base {
     const { secondsPerHelp, maxHelpers } = requireAllianceBuildHelp(pack);
-    const index = settled.buildQueue.findIndex(
-        (job) => job.help?.requestId === requestId && job.endsAt > now
+    const job = settled.buildQueue.find(
+        ({ help, endsAt }) => help?.requestId === requestId && endsAt > now
     );
-    const job = settled.buildQueue[index];
     if (!job?.help) {
         throw AllianceBuildHelpErrors.UNKNOWN_BUILD_HELP_REQUEST();
     }
@@ -86,13 +85,5 @@ export function helpBuildUpgrade(
         ...perkEffects(pack, settled, now),
     ].reduce((seconds, source) => seconds + (source.buildHelpBonusSeconds ?? 0), secondsPerHelp);
     const help = { ...job.help, helperBaseIds: [...job.help.helperBaseIds, helperBaseId] };
-    return speedUpQueuedJob(
-        pack,
-        settled,
-        "buildQueue",
-        index,
-        { ...job, help },
-        reductionSeconds,
-        now
-    );
+    return speedUpQueuedJob(pack, settled, "buildQueue", { ...job, help }, reductionSeconds, now);
 }

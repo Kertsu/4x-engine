@@ -94,15 +94,17 @@ describe("research", () => {
         const bare = ready("c1", {
             buildings: { "alpha-producer": [1], processor: [0], storehouse: [0] },
         });
-        expect(code(() => startResearch(pack, bare, "research-a", t0))).toBe(
-            "PREREQUISITE_NOT_MET"
-        );
-        expect(code(() => startResearch(pack, ready(), "nope", t0))).toBe("UNKNOWN_RESEARCH");
-        expect(code(() => startResearch(pack, ready(), "research-b", t0))).toBe(
-            "PREREQUISITE_NOT_MET"
-        );
+        expect(
+            code(() => startResearch(pack, bare, { id: "job", researchId: "research-a" }, t0))
+        ).toBe("PREREQUISITE_NOT_MET");
+        expect(
+            code(() => startResearch(pack, ready(), { id: "job", researchId: "nope" }, t0))
+        ).toBe("UNKNOWN_RESEARCH");
+        expect(
+            code(() => startResearch(pack, ready(), { id: "job", researchId: "research-b" }, t0))
+        ).toBe("PREREQUISITE_NOT_MET");
 
-        const started = startResearch(pack, ready(), "research-a", t0);
+        const started = startResearch(pack, ready(), { id: "job", researchId: "research-a" }, t0);
         expect(started.resources.alpha).toBe(900);
         expect(started.researchQueue).toMatchObject([{ researchId: "research-a", targetLevel: 1 }]);
         expect(grantsFor(pack, started).marches).toBe(1);
@@ -114,58 +116,71 @@ describe("research", () => {
         expect(done.reports).toEqual([]);
         expect(grantsFor(pack, done).marches).toBe(2);
         // research-b needs research-a 1, which is now settled.
-        expect(startResearch(pack, done, "research-b", at(60)).researchQueue).toHaveLength(1);
+        expect(
+            startResearch(pack, done, { id: "job", researchId: "research-b" }, at(60)).researchQueue
+        ).toHaveLength(1);
     });
 
     it("takes its queue limit from grants and runs N jobs when granted N", () => {
         const c = startResearch(
             pack,
             ready("c1", { research: { "research-a": 1 } }),
-            "research-a",
+            { id: "job", researchId: "research-a" },
             t0
         );
         expect(grantsFor(pack, c).researchQueues).toBe(1);
-        expect(code(() => startResearch(pack, c, "research-b", t0))).toBe("RESEARCH_BUSY");
+        expect(
+            code(() => startResearch(pack, c, { id: "job", researchId: "research-b" }, t0))
+        ).toBe("RESEARCH_BUSY");
 
         // research-a 2 grants a second research queue.
         const two = ready("c1", { research: { "research-a": 2 } });
         expect(grantsFor(pack, two).researchQueues).toBe(2);
         const both = startResearch(
             pack,
-            startResearch(pack, two, "research-b", t0),
-            "research-a",
+            startResearch(pack, two, { id: "job", researchId: "research-b" }, t0),
+            { id: "job", researchId: "research-a" },
             t0
         );
         expect(both.researchQueue.map((j) => j.researchId)).toEqual(["research-b", "research-a"]);
-        expect(code(() => startResearch(pack, both, "research-a", t0))).toBe("RESEARCH_BUSY");
+        expect(
+            code(() => startResearch(pack, both, { id: "job", researchId: "research-a" }, t0))
+        ).toBe("RESEARCH_BUSY");
     });
 
     it("refuses to queue the same building or research twice", () => {
         const c = ready("c1", { research: { "research-a": 2 } });
-        const once = startResearch(pack, c, "research-a", t0);
-        expect(code(() => startResearch(pack, once, "research-a", t0))).toBe("ALREADY_QUEUED");
+        const once = startResearch(pack, c, { id: "job", researchId: "research-a" }, t0);
+        expect(
+            code(() => startResearch(pack, once, { id: "job", researchId: "research-a" }, t0))
+        ).toBe("ALREADY_QUEUED");
         const b = ready("c1", { research: { "research-a": 1, "research-b": 1 } });
-        const building = startUpgrade(pack, b, "alpha-producer", t0);
-        expect(code(() => startUpgrade(pack, building, "alpha-producer", t0))).toBe(
-            "ALREADY_QUEUED"
-        );
+        const building = startUpgrade(pack, b, { id: "job", buildingId: "alpha-producer" }, t0);
+        expect(
+            code(() =>
+                startUpgrade(pack, building, { id: "job", buildingId: "alpha-producer" }, t0)
+            )
+        ).toBe("ALREADY_QUEUED");
     });
 
     it("lets build and training queues grow with grants too", () => {
-        const one = startUpgrade(pack, ready(), "alpha-producer", t0);
-        expect(code(() => startUpgrade(pack, one, "processor", t0))).toBe("QUEUE_BUSY");
+        const one = startUpgrade(pack, ready(), { id: "job", buildingId: "alpha-producer" }, t0);
+        expect(
+            code(() => startUpgrade(pack, one, { id: "job", buildingId: "processor" }, t0))
+        ).toBe("QUEUE_BUSY");
         const granted = { ...one, research: { "research-a": 1, "research-b": 1 } };
-        const two = startUpgrade(pack, granted, "processor", t0);
+        const two = startUpgrade(pack, granted, { id: "job", buildingId: "processor" }, t0);
         expect(two.buildQueue).toHaveLength(2);
         const trained = startTraining(
             pack,
-            startTraining(pack, two, "unit-a", 1, t0),
-            "unit-a",
-            1,
+            startTraining(pack, two, { id: "job", unitId: "unit-a", count: 1 }, t0),
+            { id: "job", unitId: "unit-a", count: 1 },
             t0
         );
         expect(trained.trainingQueue).toHaveLength(2);
-        expect(code(() => startTraining(pack, trained, "unit-a", 1, t0))).toBe("TRAINING_BUSY");
+        expect(
+            code(() => startTraining(pack, trained, { id: "job", unitId: "unit-a", count: 1 }, t0))
+        ).toBe("TRAINING_BUSY");
         const settled = settle(pack, trained, at(3600));
         expect(settled.buildQueue).toEqual([]);
         expect(settled.trainingQueue).toEqual([]);

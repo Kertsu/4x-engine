@@ -71,7 +71,7 @@ const target = { buildingId: "producer", targetLevel: 2 };
 const original = { requestId: "request-1", requesterMembershipId: "membership-1" };
 const replacement = { requestId: "request-2", requesterMembershipId: "membership-2" };
 const owner = foundBase(pack, { id: "owner", accountId: "account" }, at(0));
-const building = startUpgrade(pack, owner, target.buildingId, at(0));
+const building = startUpgrade(pack, owner, { id: "job", buildingId: target.buildingId }, at(0));
 const requested = requestBuildHelp(building, target, original, at(0)).base;
 
 describe("alliance build help settings", () => {
@@ -139,7 +139,12 @@ describe("alliance build help settings", () => {
 
     it("does not enable build help from research alone", () => {
         const disabled = packWith();
-        const researching = startResearch(disabled, requested, "help-a", at(0));
+        const researching = startResearch(
+            disabled,
+            requested,
+            { id: "job", researchId: "help-a" },
+            at(0)
+        );
         const researched = settle(disabled, researching, at(10));
         expect(researched.research).toEqual({ "help-a": 1 });
         expect(() =>
@@ -166,7 +171,12 @@ describe("alliance build help settings", () => {
 
 describe("alliance build help", () => {
     it("targets one exact level among parallel builds and leaves other jobs alone", () => {
-        const parallel = startUpgrade(pack, requested, "storage", at(0));
+        const parallel = startUpgrade(
+            pack,
+            requested,
+            { id: "storage-job", buildingId: "storage" },
+            at(0)
+        );
         expect(() =>
             requestBuildHelp(parallel, { ...target, targetLevel: 3 }, replacement, at(0))
         ).toThrow(expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" }));
@@ -221,14 +231,24 @@ describe("alliance build help", () => {
 
     it("uses a newly settled research bonus only on subsequent helps", () => {
         const multiHelpPack = packWith({ ...settings, maxHelpers: 2 });
-        const upgrade = startUpgrade(multiHelpPack, owner, "storage", at(0));
+        const upgrade = startUpgrade(
+            multiHelpPack,
+            owner,
+            { id: "storage-job", buildingId: "storage" },
+            at(0)
+        );
         const requestedUpgrade = requestBuildHelp(
             upgrade,
             { buildingId: "storage", targetLevel: 1 },
             original,
             at(0)
         ).base;
-        const researching = startResearch(multiHelpPack, requestedUpgrade, "help-a", at(0));
+        const researching = startResearch(
+            multiHelpPack,
+            requestedUpgrade,
+            { id: "job", researchId: "help-a" },
+            at(0)
+        );
         const firstHelp = helpBuildUpgrade(
             multiHelpPack,
             settle(multiHelpPack, researching, at(9)),
@@ -267,7 +287,12 @@ describe("alliance build help", () => {
     it("uses only the replacement perk until its exact expiry", () => {
         const multiHelpPack = packWith({ ...settings, maxHelpers: 2 });
         const stocked = { ...owner, items: { "large-build-boost": 1, "build-boost": 1 } };
-        const upgrade = startUpgrade(multiHelpPack, stocked, "storage", at(0));
+        const upgrade = startUpgrade(
+            multiHelpPack,
+            stocked,
+            { id: "storage-job", buildingId: "storage" },
+            at(0)
+        );
         const requestedUpgrade = requestBuildHelp(
             upgrade,
             { buildingId: "storage", targetLevel: 1 },
@@ -313,11 +338,22 @@ describe("alliance build help", () => {
 
     it("does not carry help or stale IDs into a successor started at the same instant", () => {
         const spedUp = useItem(pack, { ...requested, items: { speedup: 1 } }, "speedup", at(0), {
-            target: { queue: "build", index: 0 },
+            target: { queue: "build", jobId: "job" },
         });
-        const successor = startUpgrade(pack, spedUp, target.buildingId, at(0));
+        const successor = startUpgrade(
+            pack,
+            spedUp,
+            { id: "successor", buildingId: target.buildingId },
+            at(0)
+        );
         expect(successor.buildQueue).toEqual([
-            { buildingId: target.buildingId, targetLevel: 3, startedAt: at(0), endsAt: at(60) },
+            {
+                id: "successor",
+                buildingId: target.buildingId,
+                targetLevel: 3,
+                startedAt: at(0),
+                endsAt: at(60),
+            },
         ]);
         expect(() => requestBuildHelp(successor, target, replacement, at(0))).toThrow(
             expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" })
