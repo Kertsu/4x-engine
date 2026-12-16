@@ -7,6 +7,7 @@ import type {
     AllianceRewardSchema,
     AllianceTitleSchema,
     BuildingLevelSchema,
+    DropEntrySchema,
     EncounterLevelSchema,
     FactRuleSchema,
     GrantsSchema,
@@ -21,6 +22,7 @@ import {
     BuildingDefSchema,
     BaseSettingsSchema,
     DEFAULT_MAP,
+    DropTableSchema,
     EncounterDefSchema,
     EventTemplateSchema,
     id,
@@ -71,6 +73,7 @@ export const ContentPackSchema = z
         matches: z.array(MatchFormatSchema).default([]),
         store: z.array(StoreOfferSchema).default([]),
         products: z.array(ProductSchema).default([]),
+        drops: z.array(DropTableSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -127,6 +130,8 @@ export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type Product = z.infer<typeof ProductSchema>;
+export type DropTable = z.infer<typeof DropTableSchema>;
+export type DropEntry = z.infer<typeof DropEntrySchema>;
 export type LevelRequirement = z.infer<typeof LevelRequirementSchema>;
 export type Requirement = z.infer<typeof RequirementSchema>;
 export type PurchaseRequirements = z.infer<typeof PurchaseRequirementsSchema>;
@@ -168,6 +173,8 @@ export type ContentPackFiles = {
     store?: unknown;
     /** Optional: a pack without products.json has no receipt products. */
     products?: unknown;
+    /** Optional: a pack without drops.json has no drop tables. */
+    drops?: unknown;
 };
 
 /** For a kind whose entries come from several files: the file of each entry, in the same order. */

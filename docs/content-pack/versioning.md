@@ -20,11 +20,11 @@ Every pack has a `pack.json`, which says what the pack is. Without it the server
 | `serverOnly`       | Optional. Files clients must not see, as paths inside the pack. Each must be a file this pack has; `pack.json` itself can't be listed.                                                |
 | `minClientVersion` | Optional. The oldest app version that understands the pack, for any of `ios`, `android` and `web`: numbers with dots between them. The server only reads it; nothing enforces it yet. |
 
-`serverOnly` is also only read for now: the server doesn't send any pack file to clients yet.
+`serverOnly` is also only read for now: the server doesn't send any pack file to clients yet. [`drops.json`](drops.md) counts as listed there whether it is or not, since it can hold chances that a pack hides.
 
 ## A folder instead of one file
 
-`buildings`, `units`, `encounters`, `research`, `items`, `roles`, `events`, `quests`, `store` and `products` can each be a folder of files instead of one file, so a patch to one building changes one small file:
+`buildings`, `units`, `encounters`, `research`, `items`, `roles`, `events`, `quests`, `store`, `products` and `drops` can each be a folder of files instead of one file, so a patch to one building changes one small file:
 
 ```
 content/my-game/
