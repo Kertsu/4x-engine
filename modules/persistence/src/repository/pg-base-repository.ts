@@ -133,6 +133,18 @@ export class PgBaseRepository implements BaseRepository {
         return identity ?? null;
     }
 
+    async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
+        const { bases, worlds } = schema;
+        const rows = await this.db
+            .select({ id: bases.id, profile: profileColumns, world: worlds })
+            .from(bases)
+            .innerJoin(worlds, eq(worlds.id, bases.homeWorldId))
+            .where(eq(bases.accountId, accountId))
+            .orderBy(asc(worlds.number));
+
+        return rows.map(({ id, profile, world }) => ({ base: { id, profile }, world }));
+    }
+
     async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
         const { bases } = schema;
         const [found] = await this.db

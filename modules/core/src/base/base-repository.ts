@@ -1,5 +1,6 @@
 import type { Tile } from "../map/tile.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
+import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
 
 /** Which arrival rows a march without a result still holds back from pruning. */
@@ -31,6 +32,10 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
+    /** The account's bases with their home worlds, lowest world number first. */
+    listByAccount(
+        accountId: string
+    ): Promise<Array<{ base: Pick<Base, "id" | "profile">; world: World }>>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */
