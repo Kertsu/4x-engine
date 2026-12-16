@@ -374,3 +374,71 @@ describe("item costs", () => {
         expect(code(() => parseContentPack({ ...files, units: bad }))).toBe("INVALID_CONTENT_PACK");
     });
 });
+
+const pointsAfter = (base: Base) => base.events[0].points;
+
+describe("the item.used fact", () => {
+    const scoring = parseContentPack({
+        ...files,
+        events: [
+            {
+                id: "use-week",
+                durationSeconds: 3600,
+                rules: [
+                    {
+                        on: "item.used",
+                        where: { itemId: "speedup-1m" },
+                        points: { per: "count", points: 10 },
+                    },
+                    { on: "item.used", points: 1 },
+                ],
+            },
+        ],
+    });
+    const window = {
+        id: "w1",
+        templateId: "use-week",
+        startsAt: t0,
+        endsAt: at(3600),
+        createdAt: t0,
+    };
+    const progress = {
+        window,
+        points: 0,
+        claims: [],
+        alliancePoints: {},
+        groupPoints: {},
+        delivered: false,
+    };
+
+    it("is recorded for every item used, with how many, and scores in an event", () => {
+        const c = startUpgrade(
+            scoring,
+            ready({
+                items: { "speedup-1m": 5, "crate-alpha": 1, "builder-1h": 1 },
+                events: [progress],
+            }),
+            { id: "job", buildingId: "alpha-producer" },
+            t0
+        );
+
+        const sped = useItem(scoring, c, "speedup-1m", at(10), {
+            count: 3,
+            target: { queue: "build", jobId: "job" },
+        });
+        expect(pointsAfter(sped)).toBe(31);
+        const opened = useItem(scoring, sped, "crate-alpha", at(20));
+        expect(pointsAfter(opened)).toBe(32);
+        const perked = useItem(scoring, opened, "builder-1h", at(30));
+        expect(pointsAfter(perked)).toBe(33);
+    });
+
+    it("is not recorded when the item can't be used", () => {
+        const c = ready({ items: { "speedup-1m": 1 }, events: [progress] });
+
+        expect(code(() => useItem(scoring, c, "speedup-1m", at(10)))).toBe("INVALID_TARGET");
+        expect(code(() => useItem(scoring, c, "speedup-1m", at(10), { count: 2 }))).toBe(
+            "INSUFFICIENT_ITEMS"
+        );
+    });
+});
