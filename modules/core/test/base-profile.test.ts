@@ -136,8 +136,8 @@ it("unlocks both cosmetic types permanently without charging again", () => {
     const pack = parseContentPack(files);
     const base = founded(pack);
     expect(profileUnlocks(pack, base.profile)).toEqual({ avatars: ["basic"], frames: ["free"] });
-    const avatarUnlocked = useItem(pack, base, "badge", now);
-    const unlocked = useItem(pack, avatarUnlocked, "border", now);
+    const avatarUnlocked = useItem(pack, base, "badge", now).base;
+    const unlocked = useItem(pack, avatarUnlocked, "border", now).base;
     expect(() => useItem(pack, unlocked, "border", now)).toThrow(
         expect.objectContaining({ code: "ALREADY_UNLOCKED" })
     );

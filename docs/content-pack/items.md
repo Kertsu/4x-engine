@@ -14,6 +14,7 @@ An item is an id plus one `effect` from a fixed set the engine understands; an u
 | `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)       | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
 | `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds` | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
 | `unlock`    | Exactly one `avatar` or `frame` ID from [`profile.json`](profiles.md)       | Permanently unlocks that cosmetic for the base.                                            |
+| `drop`      | `drop`, a table of [`drops.json`](drops.md)                                 | Rolls once on the table for each item used, and credits what the rolls give.               |
 
 A speed-up needs a `target`, `{ queue, jobId }`: the queue (`build`, `training`, `heal` or `research`) and the job's `id` in that queue, as the base view shows it. A job keeps its id until it ends, while its place in the queue changes when another one ends, so a late tap can't speed up the wrong job. A missing target, a job that has ended or never existed, or a queue the item doesn't cover is `INVALID_TARGET` and spends nothing. Using `count` speed-ups at once ends the job `count × seconds` sooner, still no earlier than now, and spends all of them even if fewer would have done. Only `endsAt` changes, and completion stays lazy: a job whose new end is now finishes at once, and any other finishes at the next settle after it.
 
@@ -23,4 +24,4 @@ Building levels, research levels and units take an optional `itemCost`, `{ itemI
 
 Use unlock items one at a time (`INVALID_COUNT` otherwise). A default or previously unlocked cosmetic returns `ALREADY_UNLOCKED` without consuming the item. Unlocks do not equip the cosmetic.
 
-Items come from encounter rewards (see below), event rewards and the [store](store.md). Trading is not part of the engine yet.
+Items come from encounter rewards (see below), event rewards, the [store](store.md) and [drop tables](drops.md). Trading is not part of the engine yet.

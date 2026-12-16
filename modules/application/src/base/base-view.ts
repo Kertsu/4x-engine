@@ -9,6 +9,7 @@ import {
     SECONDS_PER_HOUR,
     type Base,
     type ContentPack,
+    type DropOpening,
     type Formation,
     type IncomingAttack,
     type March,
@@ -118,6 +119,9 @@ export type BaseView = {
     /** The base's troops sent to allies, until they are home. */
     reinforcing: Array<OutboundReinforcementView>;
 };
+
+/** The base after an item was used, and for a drop item what its rolls gave. */
+export type ItemUseView = BaseView & { opened?: DropOpening };
 
 export function toBaseView(pack: ContentPack, base: Base): BaseView {
     const asOf = base.resourcesAt;

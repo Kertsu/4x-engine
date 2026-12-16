@@ -3,6 +3,7 @@ import type {
     Clock,
     ContentPack,
     PackIdentity,
+    RandomSource,
     ReceiptProvider,
     UnitOfWork,
 } from "@4x-engine/core";
@@ -13,6 +14,8 @@ export type ServiceDependencies = {
     /** The version of `pack`, the active one when this server booted. For what records it. */
     packIdentity: PackIdentity;
     clock: Clock;
+    /** Where every roll of luck comes from: a cryptographically secure source in production. */
+    random: RandomSource;
     unitOfWork: UnitOfWork;
     authenticator: Authenticator;
     /** How long leaderboards can be read after their window could be finalised; default 30 days. */

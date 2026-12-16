@@ -1,7 +1,8 @@
-import type { DropTable } from "../content/content-pack.js";
+import type { ContentPack, DropTable } from "../content/content-pack.js";
 import type { RandomSource } from "../port/random-source.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
 import { cumulativeWeights, pickWeighted } from "../shared/weighted-pick.js";
+import { DropErrors } from "./drop-errors.js";
 
 /**
  * The most rolls one use of a drop item makes. Each roll is quick, and the answer lists each entry
@@ -27,6 +28,17 @@ export type DropRoll = {
 
 /** One entry of a table and its chance per roll, in percent. */
 export type DropChance = { entryId: string; reward: DropReward; chance: number };
+
+/** Throws `UNKNOWN_DROP` for a table the pack doesn't have. */
+export function getDropTable(pack: ContentPack, dropId: string): DropTable {
+    const table = pack.drops.find((candidate) => candidate.id === dropId);
+
+    if (!table) {
+        throw DropErrors.UNKNOWN_DROP(`unknown drop table "${dropId}"`);
+    }
+
+    return table;
+}
 
 /**
  * Rolls `count` times on `table`, each roll on its own, with `random`. `count` is a whole number

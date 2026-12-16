@@ -33,6 +33,35 @@ Prefer giving items to plain resources: resources past a storage cap are lost, w
 
 Each roll is one whole number from 0 up to the sum of the weights, from the engine's random source: cryptographically secure on a server, fixed in tests. Every number stands for exactly one entry, the entries taking their weight's worth of numbers in their order, so each entry comes up for exactly its share and nothing is biased. Nothing a client sees or sends decides a roll.
 
+## Drop items
+
+An item with the effect `{ "type": "drop", "drop": "golden-egg" }` rolls on that table when it is used. Using `count` of them at once makes `count` separate rolls in one action, at most 10,000, the most a request may use of any item: the route answers `400 BAD_REQUEST` above it, and core refuses it with `INVALID_COUNT`. Without enough items nothing is rolled or spent (`INSUFFICIENT_ITEMS`). Boot fails for a drop item whose table doesn't exist.
+
+What the rolls give together is credited like any other reward: resources pay debt first and then fill storage up to the caps, premium resources and items in full. A drop item among the rewards stays in the inventory; it isn't opened by itself. Each use also records an [`item.used`](events.md#facts) fact, so an event can score "open 10 eggs".
+
+The answer to the use route has the base and, beside it, what the rolls gave:
+
+```json
+{
+    "opened": {
+        "drop": "golden-egg",
+        "entries": [
+            { "entryId": "speedups", "times": 3 },
+            { "entryId": "dust", "times": 7 }
+        ],
+        "reward": {
+            "resources": { "food": 2500 },
+            "items": { "speedup-1m": 15 },
+            "debtPaid": { "food": 1000 }
+        }
+    }
+}
+```
+
+`entries` lists each entry that came up, once with how often, in the table's order, so the answer stays small however large `count` is. `reward` is what was really credited: `resources` what reached the balance after the storage caps, `debtPaid` what paid off debt, and `items` the items. Amounts of 0 are left out, so here 3500 food was rolled, 1000 paid debt, 2500 fitted below the cap, and none was lost.
+
+The rolls happen in the transaction of the player's action, and their result is saved with its [`Idempotency-Key`](../getting-started.md#sending-a-request-twice). A request sent again gets the same `opened` with the base as it is now, and nothing is rolled again. When the transaction has to start over, after a lost lock for example, the rolls are made again from scratch, and nothing of the first ones is kept.
+
 ## Chances
 
 The chance the engine shows for an entry is its weight out of the sum of the table's weights, in percent, rounded half up to 4 decimals: 1 out of 3 is `33.3333`. It is worked out from the same weights that are rolled, so it can't drift from them. The chances of a table add up to 100 within that rounding.

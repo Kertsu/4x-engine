@@ -306,9 +306,9 @@ describe("healing", () => {
         expect(code(() => useItem(pack, healing, "speedup-build-1h", t0, { target }))).toBe(
             "INVALID_TARGET"
         );
-        const half = useItem(pack, healing, "speedup-heal-1m", at(30), { target });
+        const half = useItem(pack, healing, "speedup-heal-1m", at(30), { target }).base;
         expect(half.units).toEqual({ "unit-a": 4 });
-        const any = useItem(pack, healing, "speedup-1m", t0, { target });
+        const any = useItem(pack, healing, "speedup-1m", t0, { target }).base;
         expect(any.units).toEqual({ "unit-a": 4 });
         expect(any.healQueue).toEqual([]);
     });
