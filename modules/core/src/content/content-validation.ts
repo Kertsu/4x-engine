@@ -160,8 +160,8 @@ function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
 }
 
 /**
- * Offer ids are unique; each currency is a resource or an item, rewards name known ids, and an
- * availability that is set ends after it starts.
+ * Offer ids are unique; each currency is a resource or an item, rewards name known ids, a limit
+ * that resets is set, and an availability that is set ends after it starts.
  */
 function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const offerIds = new Set<string>();
@@ -177,6 +177,9 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
                 ? "is both a resource and an item"
                 : "is no resource or item";
             report([...path, "currency"], `"${offer.currency}" ${problem}`);
+        }
+        if (offer.limitResets && offer.limit === undefined) {
+            report([...path, "limitResets"], "limitResets needs a limit");
         }
         if (
             offer.availableFrom &&
