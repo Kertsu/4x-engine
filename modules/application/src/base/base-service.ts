@@ -18,15 +18,24 @@ import {
     type RandomSource,
     type UnitOfWork,
     type UseItemOptions,
+    WorldErrors,
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
+import { toProfileView, type ProfileView } from "../profile/profile-view.js";
 import type { BaseCommandRunner } from "./base-commands.js";
 import { toBaseView, type BaseView, type ItemUseView } from "./base-view.js";
 import { readBase } from "./read-base.js";
 
 const MAX_FOUNDING_BLOCK_ATTEMPTS = 10;
+
+/** One of an account's bases, with its world and public profile. */
+export type AccountBaseView = {
+    baseId: string;
+    world: { id: string; number: number; name: string };
+    profile: ProfileView;
+};
 
 /**
  * Responsible for a player's base: founding it, reading it, and the commands that change it at
@@ -46,23 +55,24 @@ export class BaseService {
     ) {}
 
     /**
-     * Founds a base of the account in the newest world, on a free tile, named after the account's
-     * label when a player rename would accept it, else the fallback name; a taken name gets the
-     * next suffix.
+     * Founds a base of the account in `worldId`, or the newest world, on a free tile, named after
+     * the account's label when a player rename would accept it, else the fallback name; a taken
+     * name gets the next suffix.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
      * A repeat gets the base that the first request founded, as it is now.
      * Throws `CONFLICT` after ten lost blocks or when no name a rename accepts is left,
      * `MAP_FULL` when no block is free, `BASE_LIMIT_REACHED` when the account already has a
-     * base in that world, or `NOT_FOUND` for a missing account.
+     * base in that world, `UNKNOWN_WORLD` for an unknown world, or `NOT_FOUND` for a missing
+     * account.
      */
-    foundBase(accountId: string): Promise<BaseView> {
+    foundBase(accountId: string, worldId?: string): Promise<BaseView> {
         const id = randomUUID();
         let lostBlocks = 0;
         return withAvailableProfileName(this.pack.profile, id, async (pickName) => {
             for (;;) {
                 try {
-                    return await this.foundBaseOnce(accountId, id, pickName);
+                    return await this.foundBaseOnce(accountId, worldId, id, pickName);
                 } catch (error) {
                     if (!(error instanceof BaseBlockTaken)) {
                         throw error;
@@ -78,6 +88,7 @@ export class BaseService {
 
     private foundBaseOnce(
         accountId: string,
+        worldId: string | undefined,
         id: string,
         pickName: PickProfileName
     ): Promise<BaseView> {
@@ -87,7 +98,12 @@ export class BaseService {
                 if (!account) {
                     throw CommonErrors.NOT_FOUND("account not found");
                 }
-                const world = await repositories.worlds.getNewest();
+                const world = worldId
+                    ? await repositories.worlds.findById(worldId)
+                    : await repositories.worlds.getNewest();
+                if (!world) {
+                    throw WorldErrors.UNKNOWN_WORLD("world not found");
+                }
                 const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
                 const base = foundBase(
                     this.pack,
@@ -103,6 +119,25 @@ export class BaseService {
             (repositories, { baseId }) =>
                 readBase(this.pack, this.clock, repositories, { accountId, baseId })
         );
+    }
+
+    /**
+     * The account's bases, one per world at most, lowest world number first, so a client can
+     * switch between them.
+     */
+    listBases(accountId: string): Promise<Array<AccountBaseView>> {
+        return this.unitOfWork.run(async ({ bases, alliances }) => {
+            const views: Array<AccountBaseView> = [];
+            for (const { base, world } of await bases.listByAccount(accountId)) {
+                views.push({
+                    baseId: base.id,
+                    world: { id: world.id, number: world.number, name: world.name },
+                    profile: toProfileView(this.pack, base, await alliances.currentTag(base.id)),
+                });
+            }
+
+            return views;
+        });
     }
 
     /** Read-only: state is derived on read and not written back. */

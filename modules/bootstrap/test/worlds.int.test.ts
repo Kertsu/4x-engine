@@ -294,3 +294,64 @@ it("keeps each of an account's bases apart: purchases, items, VIP, quests and si
         (await at(baseId, "/quests")).json().quests[0].steps[0].reached;
     expect([await reached(first), await reached(second)]).toEqual([true, false]);
 });
+
+it("founds a base in the world the player picks, in two worlds at once, and lists them", async () => {
+    const databaseUrl = await postgres.createDatabase();
+    const database = connectForTest(databaseUrl);
+    const app = await startApp(databaseUrl);
+    const [first] = await worldsOf(database);
+    const second = await openWorld(app);
+    const headers = await signUp(app);
+    const found = (payload?: object, key = crypto.randomUUID()) =>
+        app.inject({
+            method: "POST",
+            url: "/bases",
+            headers: { ...headers, "idempotency-key": key },
+            ...(payload ? { payload } : {}),
+        });
+    const list = async () =>
+        (await app.inject({ url: "/accounts/me/bases", headers })).json().bases;
+    expect(await list()).toEqual([]);
+
+    // Each founding waits for the row of its world.
+    const held = await holdTransaction(database, "select from worlds for update");
+    const key = crypto.randomUUID();
+    const meeting = Promise.all([found({ worldId: second }, key), found({ worldId: first.id })]);
+    await expectSessions(database, "wait_event_type = 'Lock'", 2);
+    await held.end("rollback");
+    const [inSecond, inFirst] = (await meeting).map((answer) => {
+        expect(answer.statusCode).toBe(201);
+        return answer.json<{ id: string }>().id;
+    });
+
+    expect(await list()).toEqual([
+        {
+            baseId: inFirst,
+            world: { id: first.id, number: 1, name: "World 1" },
+            profile: expect.objectContaining({ baseId: inFirst, allianceTag: null }),
+        },
+        {
+            baseId: inSecond,
+            world: { id: second, number: 2, name: "World 2" },
+            profile: expect.objectContaining({ baseId: inSecond }),
+        },
+    ]);
+    // The same key: the same founding again, but never one in another world.
+    const repeat = await found({ worldId: second }, key);
+    expect(repeat.statusCode).toBe(201);
+    expect(repeat.headers["idempotent-replayed"]).toBe("true");
+    expect(repeat.json().id).toBe(inSecond);
+    const elsewhere = await found({ worldId: first.id }, key);
+    expect(elsewhere.statusCode).toBe(409);
+    expect(elsewhere.json().error).toBe("IDEMPOTENCY_KEY_REUSED");
+
+    const unknown = await found({ worldId: crypto.randomUUID() });
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().error).toBe("UNKNOWN_WORLD");
+    expect((await found({ worldId: "World 1" })).statusCode).toBe(400);
+    expect(await list()).toHaveLength(2);
+    const other = await signUp(app);
+    expect((await app.inject({ url: "/accounts/me/bases", headers: other })).json()).toEqual({
+        bases: [],
+    });
+});
