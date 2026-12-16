@@ -7,7 +7,7 @@ content/<game>/
   pack.json   resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   base.json   profile.json   research.json   items.json   roles.json   events.json   matches.json   store.json
 ```
 
-`pack.json` says [which game and version](versioning.md#packjson) the pack is. It, `resources.json` and `buildings.json` are required. A file that is missing, isn't JSON or breaks a rule stops the boot with `INVALID_CONTENT_PACK`, which names the file or the place in the pack.
+`pack.json` says [which game and version](versioning.md#packjson) the pack is. It, `resources.json` and `buildings.json` are required. A file that is missing, isn't JSON or breaks a rule stops the boot with `INVALID_CONTENT_PACK`, which names the file or the place in the pack. Most lists can also be [a folder of files](versioning.md#a-folder-instead-of-one-file).
 
 ## Resources
 

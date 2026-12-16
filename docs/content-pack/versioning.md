@@ -21,3 +21,24 @@ Every pack has a `pack.json`, which says what the pack is. Without it the server
 | `minClientVersion` | Optional. The oldest app version that understands the pack, for any of `ios`, `android` and `web`: numbers with dots between them. The server only reads it; nothing enforces it yet. |
 
 `serverOnly` is also only read for now: the server doesn't send any pack file to clients yet.
+
+## A folder instead of one file
+
+`buildings`, `units`, `encounters`, `research`, `items`, `roles`, `events`, `quests`, `store` and `products` can each be a folder of files instead of one file, so a patch to one building changes one small file:
+
+```
+content/my-game/
+  pack.json
+  resources.json
+  buildings/
+    10-hall.json        one building: { "id": "hall", "levels": [...] }
+    20-walls.json       several: [{ "id": "wall", ... }, { "id": "gate", ... }]
+```
+
+- Each file holds one entry or a list of entries, written as they are in the one file.
+- The files are put together in the order of their names, and that is the order of the list, such as the order of offers in the store. Names are compared character by character, the same on every computer: digits before capitals before small letters, so `10.json` comes before `9.json`. Number them `010-`, `020-` to set the order.
+- Names use letters, digits, `.`, `_` and `-`, and end in `.json`. Any other file, a folder inside, or no file at all stops the boot, so no entry is left out unnoticed. Hidden files, such as `.DS_Store`, are ignored.
+- A kind that is both a file and a folder, or an id in two files, stops the boot with `PACK_DUPLICATE_KIND_SOURCE`.
+- In a `quests/` folder, the [reset times](quests.md) go in one file of their own, in the form of `quests.json`: `{ "reset": { "offsetSeconds": 3600 }, "quests": [] }`.
+
+Everywhere else these docs say `units.json`, a `units/` folder works too. The other files, such as `resources.json` and `map.json`, can't be folders.
