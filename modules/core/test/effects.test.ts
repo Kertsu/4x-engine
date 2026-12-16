@@ -5,6 +5,7 @@ import {
     foundBase,
     nodeArrivalOf,
     parseContentPack,
+    replayNode,
     settle,
     startGather,
     startResearch,
@@ -49,7 +50,8 @@ const files = {
     vip: {
         levels: [{ points: 0 }, { points: 5, effects: [{ type: "load", percent: 1000 }] }],
     },
-    // 1 × 1 bases keep travel exact: (6, 4) is 6 tiles, 60 s, from both nodes.
+    // 1 × 1 bases keep travel exact: (6, 4) is 6 tiles, 60 s, from both nodes. Each gathers 1
+    // per second without effects.
     map: {
         width: 20,
         height: 20,
@@ -63,6 +65,15 @@ const files = {
                 ratePerHour: 3600,
                 x: 6,
                 y: 10,
+                respawnSeconds: 60,
+            },
+            {
+                id: "beta-node",
+                resource: "beta",
+                amount: 1000,
+                ratePerHour: 3600,
+                x: 0,
+                y: 4,
                 respawnSeconds: 60,
             },
         ],
@@ -219,5 +230,104 @@ describe("effects of buildings and research", () => {
                 ],
             })
         ).toThrow(/research/);
+    });
+});
+
+describe("gatherSpeed for one resource", () => {
+    const gatherPack = parseContentPack({
+        ...files,
+        buildings: [
+            ...files.buildings,
+            {
+                id: "mill",
+                startingLevel: 1,
+                levels: [
+                    {
+                        buildSeconds: 0,
+                        effects: [{ type: "gatherSpeed", percent: 100, resource: "alpha" }],
+                    },
+                ],
+            },
+        ],
+        roles: [{ id: "role", effects: [{ type: "gatherSpeed", percent: 50 }] }],
+        vip: {
+            levels: [
+                { points: 0 },
+                { points: 5, effects: [{ type: "gatherSpeed", percent: 30, resource: "beta" }] },
+            ],
+        },
+    });
+    const gatherer = (overrides: Partial<Base> = {}): Base => ({
+        ...foundBase(gatherPack, { id: "base", accountId: "account" }, t0),
+        position: { x: 6, y: 4 },
+        units: { carrier: 1 },
+        role: "role",
+        ...overrides,
+    });
+    const send = (base: Base, nodeId: string) =>
+        startGather(gatherPack, base, { id: `m-${nodeId}`, nodeId }, { carrier: 1 }, t0);
+
+    it("adds to the general percent only at nodes of its resource", () => {
+        expect(baseEffectPercent(gatherPack, gatherer(), "gatherSpeed")).toBe(50);
+        expect(baseEffectPercent(gatherPack, gatherer(), "gatherSpeed", "alpha")).toBe(150);
+        expect(baseEffectPercent(gatherPack, gatherer(), "gatherSpeed", "beta")).toBe(50);
+
+        const atAlpha = send(gatherer(), "alpha-node");
+        expect(atAlpha.marches[0].gather).toMatchObject({ speedPercent: 150 });
+        const atBeta = send(gatherer(), "beta-node");
+        expect(atBeta.marches[0].gather).toMatchObject({ speedPercent: 50 });
+
+        // 2.5 per second at alpha fills 100 in 40 s; 1.5 per second at beta takes 66.667 s.
+        const alphaRows = [nodeArrivalOf(atAlpha.id, atAlpha.marches[0])];
+        expect(
+            replayNode(gatherPack, "alpha-node", alphaRows, at(1000)).visits.get("m-alpha-node")
+        ).toMatchObject({ departsAt: at(60 + 40) });
+        const betaRows = [nodeArrivalOf(atBeta.id, atBeta.marches[0])];
+        expect(
+            replayNode(gatherPack, "beta-node", betaRows, at(1000)).visits.get("m-beta-node")
+        ).toMatchObject({ departsAt: at(60 + 66.667) });
+    });
+
+    it("limits a VIP or role effect to its resource the same way", () => {
+        const vip = gatherer({ vipPoints: 5 });
+        expect(send(vip, "beta-node").marches[0].gather).toMatchObject({ speedPercent: 80 });
+        expect(send(vip, "alpha-node").marches[0].gather).toMatchObject({ speedPercent: 150 });
+
+        const rolePack = parseContentPack({
+            ...files,
+            roles: [
+                {
+                    id: "role",
+                    effects: [{ type: "gatherSpeed", percent: 40, resource: "beta" }],
+                },
+            ],
+        });
+        const base = { ...gatherer(), buildings: { yard: [1] } };
+        expect(baseEffectPercent(rolePack, base, "gatherSpeed", "beta")).toBe(40);
+        expect(baseEffectPercent(rolePack, base, "gatherSpeed", "alpha")).toBe(0);
+    });
+
+    it("stops the boot for an unknown resource in any source", () => {
+        const effect = { type: "gatherSpeed", percent: 10, resource: "gamma" };
+        expect(() => withDepotEffect(effect)).toThrow(
+            /unknown resource "gamma"\n.*buildings\[1\]\.levels\[0\]\.effects\[0\]\.resource/
+        );
+        expect(() =>
+            parseContentPack({
+                ...files,
+                research: [{ id: "lore", levels: [{ researchSeconds: 1, effects: [effect] }] }],
+            })
+        ).toThrow(/research\[0\]\.levels\[0\]\.effects\[0\]\.resource/);
+        expect(() =>
+            parseContentPack({ ...files, roles: [{ id: "role", effects: [effect] }] })
+        ).toThrow(/roles\[0\]\.effects\[0\]\.resource/);
+        expect(() =>
+            parseContentPack({ ...files, vip: { levels: [{ points: 0, effects: [effect] }] } })
+        ).toThrow(/vip\.levels\[0\]\.effects\[0\]\.resource/);
+        // Only gatherSpeed takes a resource.
+        expect(() => withDepotEffect({ type: "load", percent: 10, resource: "alpha" })).toThrow(
+            /effects/
+        );
+        expect(() => withDepotEffect({ ...effect, resource: "alpha" })).not.toThrow();
     });
 });

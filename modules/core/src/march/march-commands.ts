@@ -155,8 +155,9 @@ export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloB
 
 /**
  * Sends units from a base to gather at a resource node, like startMarch. The march carries the
- * base's `load` and `gatherSpeed` percents at `now` with it (see baseEffects), so levels that
- * finish later don't change it. The caller records `nodeArrivalOf` for it.
+ * base's `load` percent and its `gatherSpeed` percent for the node's resource at `now` with it
+ * (see baseEffectPercent), so levels that finish later don't change them. The caller records
+ * `nodeArrivalOf` for it.
  *
  * Throws `UNKNOWN_NODE` for a node the map doesn't have, and what launch throws.
  */
@@ -182,7 +183,7 @@ export function startGather(
         nodeId: node.id,
         gather: {
             loadPercent: baseEffectPercent(pack, settled, "load"),
-            speedPercent: baseEffectPercent(pack, settled, "gatherSpeed"),
+            speedPercent: baseEffectPercent(pack, settled, "gatherSpeed", node.resource),
             recalledAt: null,
         },
         target: { x: node.x, y: node.y },

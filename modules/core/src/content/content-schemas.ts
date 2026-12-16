@@ -185,8 +185,15 @@ const changePercent = effectPercent.min(-PERCENT);
 export const BaseEffectSchema = z.discriminatedUnion("type", [
     /** Raises how much the base's marches carry home from a base they plunder. */
     z.strictObject({ type: z.literal("load"), percent: changePercent }),
-    /** Speeds up how fast the base's marches gather at a node. */
-    z.strictObject({ type: z.literal("gatherSpeed"), percent: changePercent }),
+    /**
+     * Speeds up how fast the base's marches gather at a node: at every node, or with `resource`
+     * only at nodes of that resource.
+     */
+    z.strictObject({
+        type: z.literal("gatherSpeed"),
+        percent: changePercent,
+        resource: id.optional(),
+    }),
     z.strictObject({ type: z.literal("transferTax"), percent: effectPercent }),
     z.strictObject({ type: z.literal("transferSpeed"), percent: changePercent }),
     z.strictObject({ type: z.literal("scoutSpeed"), percent: changePercent }),
