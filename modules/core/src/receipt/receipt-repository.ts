@@ -34,4 +34,13 @@ export type ReceiptRepository = {
      * expired or not. True when there was one, so each reservation serves one receipt.
      */
     consumeReservation(baseId: string, productId: string, since: Date): Promise<boolean>;
+    /**
+     * Deletes up to `limit` reservations reserved before `reservedBefore` that expired before
+     * `expiredBefore`, passing over any that another transaction holds. Returns how many went.
+     */
+    pruneReservations(cut: {
+        reservedBefore: Date;
+        expiredBefore: Date;
+        limit: number;
+    }): Promise<number>;
 };

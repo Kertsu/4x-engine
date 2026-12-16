@@ -5,7 +5,7 @@ import type {
     ReceiptRefund,
     ReceiptRepository,
 } from "@4x-engine/core";
-import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, lt, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { fromReceiptRow, toReceiptRow } from "../mapper/receipt-mapper.js";
@@ -153,5 +153,35 @@ export class PgReceiptRepository implements ReceiptRepository {
             .returning({ productId: productReservations.productId });
 
         return consumed.length > 0;
+    }
+
+    /** Passes over reservations that a reserve or a receipt holds instead of waiting for them. */
+    async pruneReservations({
+        reservedBefore,
+        expiredBefore,
+        limit,
+    }: {
+        reservedBefore: Date;
+        expiredBefore: Date;
+        limit: number;
+    }): Promise<number> {
+        const old = this.db
+            .select({ ctid: sql`ctid` })
+            .from(productReservations)
+            .where(
+                and(
+                    lt(productReservations.reservedAt, reservedBefore),
+                    lt(productReservations.expiresAt, expiredBefore)
+                )
+            )
+            .orderBy(asc(productReservations.reservedAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        // As an array the query runs once. After `in` it could run again, and pass the limit.
+        const { rowCount } = await this.db
+            .delete(productReservations)
+            .where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
     }
 }

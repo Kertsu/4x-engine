@@ -7,6 +7,7 @@ import {
     membershipPruneBefore,
     nodePruneBefore,
     rallyReplaysFor,
+    reservationMatchSince,
     spawnPruneBefore,
     type ArrivalTarget,
     type Clock,
@@ -25,6 +26,9 @@ const EVENT_BATCH_SIZE = 1_000;
 
 /** How many keys one unit of work deletes, so that none holds many locks or runs long. */
 const ACTION_KEY_BATCH_SIZE = 1000;
+
+/** How many product reservations one unit of work deletes, for the same reason. */
+const RESERVATION_BATCH_SIZE = 1000;
 
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
@@ -45,6 +49,8 @@ export type PruneCounts = {
     /** Ranks of leaderboards past the event history. */
     eventRankings: number;
     actionKeys: number;
+    /** Product reservations that no receipt can use any more. */
+    productReservations: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -110,6 +116,7 @@ export class PruneService {
         const eventRankings = await this.pruneEventRankings(pass);
         await this.pruneReports(pass);
         const actionKeys = await this.pruneActionKeys(pass);
+        const productReservations = await this.pruneProductReservations(pass);
 
         return {
             settledBases,
@@ -125,6 +132,7 @@ export class PruneService {
             eventProgress,
             eventRankings,
             actionKeys,
+            productReservations,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -314,6 +322,32 @@ export class PruneService {
             );
             removedCount += removed;
             if (removed < ACTION_KEY_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes expired reservations that no receipt can use any more: a receipt uses one reserved
+     * up to RESERVATION_MATCH_MS before it arrives, and the margin covers servers whose clocks
+     * differ. A reservation decides nothing a replay reads, so this runs beside requests, a batch
+     * at a time.
+     */
+    private async pruneProductReservations({ horizon, signal }: PrunePass): Promise<number> {
+        const cut = {
+            reservedBefore: reservationMatchSince(horizon),
+            expiredBefore: horizon,
+            limit: RESERVATION_BATCH_SIZE,
+        };
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ receipts }) =>
+                receipts.pruneReservations(cut)
+            );
+            removedCount += removed;
+            if (removed < RESERVATION_BATCH_SIZE) {
                 return removedCount;
             }
         }

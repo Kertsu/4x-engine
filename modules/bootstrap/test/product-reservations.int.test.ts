@@ -24,6 +24,9 @@ const MATCH_MS = 7 * MS_PER_DAY;
 /** Longer than a test, so that only a lock it lets go of ends a wait. */
 const PATIENT = { lockMs: 50_000, transactionMs: 50_000, queryMs: 50_000 };
 
+/** A reserve that waits for a reservation another transaction deletes. */
+const WAITS_FOR_RESERVATION = `wait_event_type = 'Lock' and query like '%"product_reservations"%'`;
+
 /** A session that waits for the work lock, as a refund does while a request runs. */
 const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";
 
@@ -493,5 +496,91 @@ describe("a receipt", () => {
         expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
         const flags = [(await receiptOf("one"))!.unreserved, (await receiptOf("two"))!.unreserved];
         expect(new Set(flags)).toEqual(new Set([false, true]));
+    });
+});
+
+describe("maintenance", () => {
+    it("keeps the reservations a receipt can still use", async () => {
+        const app = await startApp();
+        const [old, recent, longest] = [await player(app), await player(app), await player(app)];
+        expect((await reserve(app, old, "limited")).statusCode).toBe(200);
+        expect((await reserve(app, longest, "long")).statusCode).toBe(200);
+        now = new Date(now.getTime() + 2 * MS_PER_HOUR);
+        expect((await reserve(app, recent, "limited")).statusCode).toBe(200);
+        // No pack can make a reservation outlast the 7 days, but one that did would still hold
+        // its slot, so it stays.
+        await database.execute(`
+            insert into product_reservations
+                (base_id, product_id, first_reserved_at, reserved_at, expires_at)
+            values ('${recent.id}', 'active', '${start.toISOString()}',
+                '${start.toISOString()}', '${new Date(start.getTime() + 2 * MATCH_MS).toISOString()}')
+        `);
+
+        // `old` and `longest` were reserved 7 days and the margin ago, `recent` wasn't.
+        now = new Date(start.getTime() + MATCH_MS + MARGIN_MS);
+        expect((await prune(app)).json()).toMatchObject({ productReservations: 0 });
+        now = new Date(now.getTime() + 1);
+        expect((await prune(app)).json()).toMatchObject({ productReservations: 2 });
+
+        expect(await reservationsOf(old)).toEqual([]);
+        expect(await reservationsOf(longest)).toEqual([]);
+        expect((await reservationsOf(recent)).map(({ productId }) => productId).toSorted()).toEqual(
+            ["active", "limited"]
+        );
+        expect((await submit(app, recent, "limited", "kept")).statusCode).toBe(200);
+        expect(await receiptOf("kept")).toMatchObject({ unreserved: false });
+    });
+
+    it("never fails a reserve or a receipt that meets a prune of its reservation", async () => {
+        const app = await startApp();
+        const [paying, waiting] = [await player(app), await player(app)];
+        expect((await reserve(app, paying, "limited")).statusCode).toBe(200);
+        expect((await reserve(app, waiting, "limited")).statusCode).toBe(200);
+        now = new Date(start.getTime() + MATCH_MS + MARGIN_MS + 1);
+        const cut = {
+            reservedBefore: new Date(now.getTime() - MATCH_MS - MARGIN_MS),
+            expiredBefore: new Date(now.getTime() - MARGIN_MS),
+            limit: 2,
+        };
+
+        let reserved: ReturnType<typeof reserve> | undefined;
+        await new PgUnitOfWork(database).run(async ({ receipts }) => {
+            // Deleted, but not committed: the rows stay locked until the end.
+            expect(await receipts.pruneReservations(cut)).toBe(2);
+
+            const granted = await submit(app, paying, "limited", "while-pruned");
+            expect(granted.statusCode).toBe(200);
+            reserved = reserve(app, waiting, "limited");
+            await expectSessions(database, WAITS_FOR_RESERVATION, 1);
+        });
+
+        expect(await receiptOf("while-pruned")).toMatchObject({ unreserved: true });
+        const answer = await reserved!;
+        expect(answer.statusCode).toBe(200);
+        expect(answer.json()).toEqual({ productId: "limited", reservedUntil: later(60) });
+        expect(await reservationsOf(waiting)).toMatchObject([
+            { firstReservedAt: now, reservedAt: now },
+        ]);
+    });
+
+    it("deletes in batches beside requests", async () => {
+        const app = await startApp();
+        const buyer = await player(app);
+        await database.execute(`
+            insert into product_reservations
+                (base_id, product_id, first_reserved_at, reserved_at, expires_at)
+            select '${buyer.id}', 'old-' || n, '${start.toISOString()}',
+                '${start.toISOString()}', '${start.toISOString()}'
+            from generate_series(1, 2500) n
+        `);
+        now = new Date(start.getTime() + MATCH_MS + MARGIN_MS + 1);
+
+        // A request in progress holds up the steps that run alone, but not this one.
+        await new PgUnitOfWork(database).run(async () => {
+            const pass = (await prune(app)).json();
+            expect(pass).toMatchObject({ productReservations: 2500 });
+            expect(pass.skippedSteps).toBeGreaterThan(0);
+        });
+        expect(await reservationsOf(buyer)).toEqual([]);
     });
 });
