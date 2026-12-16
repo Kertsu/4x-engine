@@ -1,6 +1,6 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
-import type { ReceiptProvider } from "@4x-engine/core";
+import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
 import {
     connect,
     DEFAULT_DATABASE_LIMITS,
@@ -15,6 +15,7 @@ import { loadContentPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
+import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export type { AppConfig } from "./config/app-config.js";
@@ -23,7 +24,8 @@ export { loadContentPack } from "./content/content-pack-loader.js";
 /**
  * Composition root: validates the pack, migrates the database and wires every layer.
  *
- * Throws `MIGRATION_SKIPPED` when the database missed a migration.
+ * Closing the app finishes the requests in progress, then stops the background work, then closes
+ * the connection pool. Throws `MIGRATION_SKIPPED` when the database missed a migration.
  */
 export async function createApp(
     config: AppConfig,
@@ -67,17 +69,30 @@ export async function createApp(
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
+    const stopping = new AbortController();
     app = buildApi(services, {
         logger: config.logger,
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,
+        stopping: stopping.signal,
     });
 
-    if (config.pruneIntervalMs) {
-        schedulePruning(app, services.maintenance, config.pruneIntervalMs, pruneMarginMs);
-    }
-    app.addHook("onClose", close);
+    const stopPruning = config.pruneIntervalMs
+        ? schedulePruning(app.log, services.maintenance, {
+              intervalMs: config.pruneIntervalMs,
+              marginMs: pruneMarginMs,
+              stopping: stopping.signal,
+          })
+        : undefined;
+    drainConnections(app);
+    // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
+    // runs onClose. One onClose hook, because several would run last to first.
+    app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
+    app.addHook("onClose", async () => {
+        await stopPruning?.();
+        await close();
+    });
 
     return app;
 }

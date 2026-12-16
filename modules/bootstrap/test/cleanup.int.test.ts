@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { VoidedReceipt } from "@4x-engine/core";
 import {
     DEFAULT_DATABASE_LIMITS,
     PgUnitOfWork,
@@ -14,7 +15,13 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 
 import { createApp, type AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
-import { connectForTest, expectSessions, insertOldRows, startPostgres } from "./test-database.js";
+import {
+    connectForTest,
+    expectSessions,
+    insertOldRows,
+    startPostgres,
+    WAIT,
+} from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -229,4 +236,64 @@ it("keeps a refund that timed out for the next pass", async () => {
     expect((await prune(app)).json()).toMatchObject({ refundedReceipts: 1 });
     expect(await receiptStatuses()).toEqual(["voided"]);
     expect((await prune(app)).json()).toMatchObject({ refundedReceipts: 0 });
+});
+
+it("stops between two refunds when the server stops, and the next pass does the rest", async () => {
+    const { app, start } = await startShop(["order-1", "order-2"]);
+    const blocker = await database.$client.connect();
+    await blocker.query("begin; lock table receipts in access exclusive mode");
+    await app.close();
+
+    const stopping = await start();
+    const pass = prune(stopping);
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    const closed = stopping.close();
+    // Fastify accepts no injected request any more once it closes.
+    await expect
+        .poll(
+            () =>
+                signUp(stopping).then(
+                    () => "open",
+                    () => "closed"
+                ),
+            WAIT
+        )
+        .toBe("closed");
+    await blocker.query("rollback");
+    blocker.release();
+
+    const answer = await pass;
+    await closed;
+    expect(answer.statusCode).toBe(503);
+    expect(answer.json()).toMatchObject({ error: "SERVER_STOPPING" });
+    expect(await receiptStatuses()).toEqual(["voided", "granted"]);
+
+    expect((await prune(await start())).json()).toMatchObject({ refundedReceipts: 1 });
+    expect(await receiptStatuses()).toEqual(["voided", "voided"]);
+});
+
+it("keeps the connection pool open until the step in progress has ended", async () => {
+    const receipts = new FakeReceiptProvider();
+    const voids = Promise.withResolvers<Array<VoidedReceipt>>();
+    const poll = vi.spyOn(receipts, "listVoided").mockReturnValue(voids.promise);
+    const app = await startApp({ receiptsFake: true, pruneIntervalMs: 50 }, receipts);
+    await expect.poll(() => poll.mock.calls.length, WAIT).toBe(1);
+
+    const closed = app.close();
+    await expect
+        .poll(
+            () =>
+                signUp(app).then(
+                    () => "open",
+                    () => "closed"
+                ),
+            WAIT
+        )
+        .toBe("closed");
+    // The step holds no connection while it polls, but then it saves how far it got.
+    await expectSessions(database, "state = 'active'", 0);
+    voids.resolve([]);
+    await closed;
+
+    expect(await database.select().from(schema.receiptVoidCursors)).toHaveLength(1);
 });

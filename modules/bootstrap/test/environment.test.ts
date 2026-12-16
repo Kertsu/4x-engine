@@ -1,7 +1,11 @@
 import { DEFAULT_DATABASE_LIMITS } from "@4x-engine/persistence";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { appConfigFromEnvironment, portFromEnvironment } from "../src/config/environment.js";
+import {
+    appConfigFromEnvironment,
+    portFromEnvironment,
+    shutdownTimeoutFromEnvironment,
+} from "../src/config/environment.js";
 
 beforeEach(() => {
     vi.stubEnv("DATABASE_URL", "postgres://unused");
@@ -20,6 +24,7 @@ it("uses the defaults for what is unset or empty", () => {
         pruneMarginMs: undefined,
     });
     expect(portFromEnvironment()).toBe(3000);
+    expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
 });
 
 it("reads each limit in seconds", () => {
@@ -75,4 +80,10 @@ it("refuses a port that isn't one", () => {
     expect(() => portFromEnvironment()).toThrow(
         'PORT must be a whole number, from 0 to 65535; got "70000"'
     );
+});
+
+it("refuses a shutdown without a time limit", () => {
+    vi.stubEnv("SHUTDOWN_TIMEOUT_SECONDS", "0");
+
+    expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
 });

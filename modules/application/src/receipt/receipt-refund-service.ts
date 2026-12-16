@@ -25,10 +25,14 @@ export class ReceiptRefundService {
         private readonly providers: ReadonlyMap<string, ReceiptProvider>
     ) {}
 
-    /** Polls outside transactions and advances each cursor only after applying its voids. */
-    async reconcile(): Promise<number> {
+    /**
+     * Polls outside transactions and advances each cursor only after applying its voids. Throws the
+     * reason of `signal` before the next refund once that is aborted.
+     */
+    async reconcile(signal?: AbortSignal): Promise<number> {
         let refunded = 0;
         for (const [provider, adapter] of this.providers) {
+            signal?.throwIfAborted();
             const since = await this.unitOfWork.run(({ receipts }) =>
                 receipts.voidCursor(provider)
             );
@@ -39,6 +43,7 @@ export class ReceiptRefundService {
                     left.transactionId.localeCompare(right.transactionId)
             );
             for (const { transactionId, voidedAt } of voids) {
+                signal?.throwIfAborted();
                 if (
                     voidedAt <= through &&
                     (await this.refund({ provider, transactionId }, voidedAt))

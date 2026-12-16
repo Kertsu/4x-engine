@@ -8,6 +8,9 @@ const SECONDS_PER_MINUTE = 60;
 const DEFAULT_PORT = 3000;
 const MAX_PORT = 65_535;
 
+/** Shorter than the 30 seconds most hosts wait before they kill the process. */
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 20 * MS_PER_SECOND;
+
 /** Background work may hold one connection at a time, so a request always has another. */
 const MIN_POOL_SIZE = 2;
 
@@ -134,6 +137,11 @@ export function appConfigFromEnvironment(): AppConfig {
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
     };
+}
+
+/** How long a shutdown may take before the process exits anyway. */
+export function shutdownTimeoutFromEnvironment(): number {
+    return limitEnv("SHUTDOWN_TIMEOUT_SECONDS", DEFAULT_SHUTDOWN_TIMEOUT_MS);
 }
 
 export function portFromEnvironment(): number {

@@ -192,9 +192,11 @@ export class EventService {
     /**
      * Maintenance: finalises every window with rank rewards that could be finalised (within
      * FINALIZE_LOOKBACK_SECONDS of its end) and has not been. Returns how many it finalised. Safe
-     * to run at any time and from several servers; nothing depends on it running.
+     * to run at any time and from several servers; nothing depends on it running. Throws the
+     * reason of `signal` before the next transaction once that is aborted.
      */
-    async finalizeDueWindows(): Promise<number> {
+    async finalizeDueWindows(signal?: AbortSignal): Promise<number> {
+        signal?.throwIfAborted();
         const now = this.clock.now();
         const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
         const due = await this.unitOfWork.runLong(async (repositories) => {
@@ -218,7 +220,7 @@ export class EventService {
 
         let finalizedCount = 0;
         for (const window of due) {
-            finalizedCount += (await this.finalizeWindow(window)).finalized ? 1 : 0;
+            finalizedCount += (await this.finalizeWindow(window, signal)).finalized ? 1 : 0;
         }
 
         return finalizedCount;
@@ -231,8 +233,10 @@ export class EventService {
      * limit, also when a leaderboard read starts it.
      */
     private async finalizeWindow(
-        window: EventWindow
+        window: EventWindow,
+        signal?: AbortSignal
     ): Promise<{ result: EventResult; finalized: boolean }> {
+        signal?.throwIfAborted();
         const existing = await this.unitOfWork.run((repositories) =>
             repositories.events.findResult(window.id)
         );
@@ -240,7 +244,8 @@ export class EventService {
             return { result: existing, finalized: false };
         }
 
-        await this.settleUnsettled(window.endsAt);
+        await this.settleUnsettled(window.endsAt, signal);
+        signal?.throwIfAborted();
 
         return this.unitOfWork.runLong(async (repositories) => {
             const now = this.clock.now();
@@ -270,12 +275,13 @@ export class EventService {
      * then, as its player's next request would, so its facts are counted before the ranking is
      * frozen. Each base in its own transaction, as pruning does.
      */
-    private async settleUnsettled(endsAt: Date) {
+    private async settleUnsettled(endsAt: Date, signal?: AbortSignal) {
         const baseIds = await this.unitOfWork.runLong((repositories) =>
             repositories.bases.unsettledIds(endsAt)
         );
 
         for (const baseId of baseIds) {
+            signal?.throwIfAborted();
             await this.unitOfWork.runLong(async (repositories) => {
                 const base = await repositories.bases.findByIdForUpdate(baseId);
                 if (base) {

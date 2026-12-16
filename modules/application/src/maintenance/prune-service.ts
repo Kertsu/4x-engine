@@ -38,6 +38,7 @@ type PrunePass = {
     /** Rows needed after this are kept. */
     horizon: Date;
     skippedSteps: number;
+    signal?: AbortSignal;
 };
 
 /**
@@ -57,14 +58,16 @@ export class PruneService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    async pruneArrivals(marginMs: number): Promise<PruneCounts> {
+    /** Throws the reason of `signal` before the next step once that is aborted. */
+    async pruneArrivals(marginMs: number, signal?: AbortSignal): Promise<PruneCounts> {
         const pass: PrunePass = {
             horizon: new Date(this.clock.now().getTime() - marginMs),
             skippedSteps: 0,
+            signal,
         };
         const { horizon } = pass;
 
-        const settledBases = await this.settleStaleBases(horizon);
+        const settledBases = await this.settleStaleBases(pass);
         const spawnArrivals = await this.pruneSpawnArrivals(pass);
         const nodeArrivals = await this.pruneNodeArrivals(pass);
         const memberships = await this.pruneMemberships(pass);
@@ -104,6 +107,7 @@ export class PruneService {
 
     /** Runs one step alone and returns how many rows it deleted: none when it gave way. */
     private async runStep(pass: PrunePass, step: Work<number>): Promise<number> {
+        pass.signal?.throwIfAborted();
         const removed = await this.unitOfWork.tryAlone(step);
         if (removed === null) {
             pass.skippedSteps += 1;
@@ -117,13 +121,15 @@ export class PruneService {
      * row at their targets forever. Settles and saves each such base, exactly as its player's
      * next request would: the same results, saved now instead. Returns how many.
      */
-    private async settleStaleBases(horizon: Date): Promise<number> {
+    private async settleStaleBases({ horizon, signal }: PrunePass): Promise<number> {
+        signal?.throwIfAborted();
         const staleIds = await this.unitOfWork.runLong((repositories) =>
             repositories.bases.staleIds(horizon)
         );
         let settledCount = 0;
 
         for (const baseId of staleIds) {
+            signal?.throwIfAborted();
             // Locked for update, as a player's write path does, so no save races it.
             settledCount += await this.unitOfWork.runLong(async (repositories) => {
                 const base = await repositories.bases.findByIdForUpdate(baseId);

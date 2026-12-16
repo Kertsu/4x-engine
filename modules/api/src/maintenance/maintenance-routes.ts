@@ -11,6 +11,8 @@ export type MaintenanceOptions = {
     maintenanceToken: string;
     /** How long past the point they are unneeded arrival rows are kept. */
     pruneMarginMs: number;
+    /** Aborted when the server stops, which ends a pass between two steps. */
+    stopping?: AbortSignal;
 };
 
 /** Housekeeping routes, for operators only: they check a token of their own, not an account. */
@@ -25,6 +27,6 @@ export function registerMaintenanceRoutes(
             throw CommonErrors.UNAUTHORIZED();
         }
 
-        return services.maintenance.run(options.pruneMarginMs);
+        return services.maintenance.run(options.pruneMarginMs, options.stopping);
     });
 }

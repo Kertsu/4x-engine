@@ -9,12 +9,13 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 it("doesn't start a pass while the last one still runs, and goes on after one fails", async () => {
-    const app = Fastify();
+    const { log } = Fastify();
     const passes: Array<() => void> = [];
     const run = vi.fn<MaintenanceService["run"]>(
         () => new Promise((_resolve, reject) => passes.push(() => reject(new Error("failed"))))
     );
-    schedulePruning(app, { run }, 1000, 0);
+    const stopping = new AbortController().signal;
+    const stop = schedulePruning(log, { run }, { intervalMs: 1000, marginMs: 0, stopping });
 
     await vi.advanceTimersByTimeAsync(5000);
     expect(run).toHaveBeenCalledTimes(1);
@@ -24,5 +25,7 @@ it("doesn't start a pass while the last one still runs, and goes on after one fa
     expect(run).toHaveBeenCalledTimes(2);
 
     passes[1]();
-    await app.close();
+    await stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(run).toHaveBeenCalledTimes(2);
 });

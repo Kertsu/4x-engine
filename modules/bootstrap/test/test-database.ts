@@ -138,7 +138,7 @@ export async function startProxy(databaseUrl: string) {
 }
 
 /** Leaves the first step, for spawn-1, one row to delete, and the later memberships step too. */
-export async function insertOldRows(database: Connection["db"], baseId: string) {
+export async function insertOldRows(database: Pick<Connection["db"], "insert">, baseId: string) {
     const [first, second] = [new Date("2020-01-01"), new Date("2020-01-02")];
     await database.insert(schema.spawnArrivals).values(
         [first, second].map((arrivesAt) => ({
