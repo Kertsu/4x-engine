@@ -292,6 +292,22 @@ describe("a kind as a folder", () => {
         );
     });
 
+    it("refuses a table that hides its chances and is for sale", async () => {
+        const directory = await packWith({
+            "drops/egg.json": { ...table("egg", "crate"), showOdds: false },
+            "items/egg.json": { id: "egg", effect: { type: "drop", drop: "egg" } },
+            "items/crate.json": crate,
+            "products.json": [{ id: "egg.pack", reward: { items: { egg: 1 } } }],
+        });
+
+        expect(() => loadPack(directory)).toThrow(
+            expect.objectContaining({
+                code: "HIDDEN_ODDS_FOR_SALE",
+                message: expect.stringContaining('product "egg.pack" gives item "egg"'),
+            })
+        );
+    });
+
     it("refuses an unknown field next to the quests of a file", async () => {
         const directory = await packWith({ "quests/a.json": { quests: [], resets: {} } });
 
