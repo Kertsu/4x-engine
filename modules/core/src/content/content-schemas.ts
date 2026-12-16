@@ -166,6 +166,34 @@ export const CombatModifierSchema = z.strictObject({
     when: z.enum(["always", "attacking", "defending", "rallying", "garrisoning"]).optional(),
 });
 
+/**
+ * The largest `percent` of one effect. With it, no sum of a pack's effects can become Infinity,
+ * and neither can a capacity scaled by them.
+ */
+export const MAX_EFFECT_PERCENT = 1_000_000;
+
+const effectPercent = z.number().max(MAX_EFFECT_PERCENT, {
+    error: `percent is at most ${MAX_EFFECT_PERCENT}`,
+});
+/** A change by a percent: at least -100, which leaves nothing. */
+const changePercent = effectPercent.min(-PERCENT);
+
+/**
+ * Effects beyond grants and modifiers, from roles, VIP levels, building levels and research
+ * levels. The set is fixed, like item effects: an unknown `type` fails validation.
+ */
+export const BaseEffectSchema = z.discriminatedUnion("type", [
+    /** Raises how much the base's marches carry home from a base they plunder. */
+    z.strictObject({ type: z.literal("load"), percent: changePercent }),
+    /** Speeds up how fast the base's marches gather at a node. */
+    z.strictObject({ type: z.literal("gatherSpeed"), percent: changePercent }),
+    z.strictObject({ type: z.literal("transferTax"), percent: effectPercent }),
+    z.strictObject({ type: z.literal("transferSpeed"), percent: changePercent }),
+    z.strictObject({ type: z.literal("scoutSpeed"), percent: changePercent }),
+]);
+
+const effects = z.array(BaseEffectSchema).default([]);
+
 export const LevelRequirementSchema = z.union(
     [
         z.strictObject({ buildingId: id, level: z.number().int().positive() }),
@@ -196,6 +224,8 @@ export const ResearchLevelSchema = z.object({
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the base's marches while this is the current level. */
     modifiers: z.array(CombatModifierSchema).default([]),
+    /** Effects that add to the base's while this is the current level. */
+    effects,
     buildHelpBonusSeconds,
 });
 
@@ -235,6 +265,8 @@ export const BuildingLevelSchema = z.object({
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
+    /** Effects that add to the base's while this is the building's current level. */
+    effects,
     buildHelpBonusSeconds,
 });
 
@@ -441,20 +473,6 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
 
 /**
- * Role effects beyond grants and modifiers. The set is fixed, like item effects: an unknown
- * `type` fails validation.
- */
-export const RoleEffectSchema = z.discriminatedUnion("type", [
-    /** Raises how much the base's marches carry home from a base they plunder. */
-    z.strictObject({ type: z.literal("load"), percent: z.number().min(-PERCENT) }),
-    /** Speeds up how fast the base's marches gather at a node. */
-    z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
-    z.strictObject({ type: z.literal("transferTax"), percent: z.number() }),
-    z.strictObject({ type: z.literal("transferSpeed"), percent: z.number().min(-PERCENT) }),
-    z.strictObject({ type: z.literal("scoutSpeed"), percent: z.number().min(-PERCENT) }),
-]);
-
-/**
  * An account class: a base picks one. Its `grants` add to the base's like a building's, and
  * its `modifiers` apply to the base's units in every fight, filtered by `when`.
  */
@@ -462,7 +480,7 @@ export const RoleDefSchema = z.object({
     id,
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
-    effects: z.array(RoleEffectSchema).default([]),
+    effects,
 });
 
 /** A tier's or other one-off reward: resources and items, at least one of them. */
@@ -500,7 +518,7 @@ const VipLevelSchema = z.strictObject({
     points: z.number().int().nonnegative(),
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
-    effects: z.array(RoleEffectSchema).default([]),
+    effects,
     dailyReward: RewardSchema.optional(),
 });
 

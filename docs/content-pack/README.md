@@ -52,6 +52,7 @@ Every resource gain, including positive net production, first repays any debt fo
     "hospital": { "capacity": 200, "woundedPercent": 40 },
     "grants": { "marches": 1 },
     "modifiers": [{ "stat": "hp", "percent": 10, "class": "class-b", "when": "defending" }],
+    "effects": [{ "type": "load", "percent": 10 }],
     "buildHelpBonusSeconds": 5,
     "requires": [{ "buildingId": "hall", "level": 3 }],
 }
@@ -70,6 +71,8 @@ Every resource gain, including positive net production, first repays any debt fo
 `rename` permits [base renames](profiles.md). Defaults to `0`; any active source granting `1` enables it, without stacking.
 
 A building level's optional `modifiers` use the same [combat](combat.md) fields and class validation as [research](research.md). Only the current finished level counts; earlier levels don't stack. Modifiers are fixed at dispatch (at start for a rally leader, at join for each joiner) and read at landing for a defending base. The fight filters them by `when`.
+
+A building level's optional `effects` are the [effects](roles.md) roles and VIP have, from the same fixed set. Like `grants`, only the current finished level counts, and each built copy of a building counts at its own level.
 
 A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` lists the [requirements](#requirements) that must be met before training can start (`PREREQUISITE_NOT_MET`). Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. Upkeep and housing aren't part of the pack.
 

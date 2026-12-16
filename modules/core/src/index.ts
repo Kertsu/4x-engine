@@ -8,6 +8,7 @@ export * from "./shared/time.js";
 export * from "./shared/weighted-pick.js";
 
 export {
+    BaseEffectSchema,
     BuildingDefSchema,
     BuildingLevelSchema,
     BaseSettingsSchema,
@@ -24,7 +25,6 @@ export {
     ResearchLevelSchema,
     ResourceDefSchema,
     RoleDefSchema,
-    RoleEffectSchema,
     SpawnDefSchema,
     UnitDefSchema,
 } from "./content/content-schemas.js";

@@ -9,7 +9,7 @@
 }
 ```
 
-`effects` (optional) holds effects from a fixed set shared by roles and [VIP](vip.md); an unknown `type` fails validation. The base sums each effect type across all sources:
+`effects` (optional) holds effects from a fixed set shared by roles, [VIP](vip.md) levels, [building levels](README.md#buildings-and-units) and [research](research.md) levels; an unknown `type` fails validation, and so does a `percent` above 1,000,000. The base sums each effect type across all its sources: its role, its VIP level, each building's current level (once per built copy, at that copy's level) and each research's current level. Earlier levels don't stack, a level without `effects` adds nothing, and a pack without any `effects` works as before. Effects are read from the base as it is when they are used. Those of a march, rally deployment, transfer or scout are fixed when it is sent: a level that finishes before it leaves counts, and one that finishes while it is out changes nothing for it.
 
 | Effect          | Fields    | What it does                                                                                                                                                                                                      |
 | --------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

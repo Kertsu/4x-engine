@@ -7,6 +7,7 @@ import type {
     AllianceRankSchema,
     AllianceRewardSchema,
     AllianceTitleSchema,
+    BaseEffectSchema,
     BuildingLevelSchema,
     DropEntrySchema,
     EncounterLevelSchema,
@@ -16,7 +17,6 @@ import type {
     NodeDefSchema,
     ResearchLevelSchema,
     RewardSchema,
-    RoleEffectSchema,
     SpawnDefSchema,
 } from "./content-schemas.js";
 import {
@@ -110,7 +110,7 @@ export type AlliancePermission = (typeof ALLIANCE_PERMISSIONS)[number];
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
-export type RoleEffect = z.infer<typeof RoleEffectSchema>;
+export type BaseEffect = z.infer<typeof BaseEffectSchema>;
 export type TimeSettings = z.infer<typeof TimeSettingsSchema>;
 export type VipPack = z.infer<typeof VipPackSchema>;
 export type SignInPack = z.infer<typeof SignInPackSchema>;

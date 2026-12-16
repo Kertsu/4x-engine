@@ -6,13 +6,13 @@ Transfers are shipments of regular resources between allies. Packs opt in with [
 - `transferLoad` caps the sum of resources sent in one shipment, before tax. It is uncapped if no source sets it; an explicit 0 permits no load.
 - Both grants add across base settings, the sender's role, current building and research levels, and active perks or other extra grants.
 
-In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [role effects](roles.md) can change both.
+In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [effects](roles.md) can change both.
 
 Enable transfer grants only once every server supports landing. Before downgrading, disable dispatch and let maintenance save both sides of all remaining shipments.
 
 ## Dispatch
 
-The receiver must be another base in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's role effects and is clamped to 0–100 %.
+The receiver must be another base in the sender's current alliance. It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
 
 Dispatch locks the sender and receiver in id order. It checks the sender's slots and publishes the shipment before either base can save a settlement past its arrival.
 
