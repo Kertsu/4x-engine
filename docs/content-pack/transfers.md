@@ -3,7 +3,7 @@
 Transfers are shipments of regular resources between allies. Packs opt in with [grants](README.md#buildings-and-units):
 
 - `transfers` is the maximum outgoing shipments in flight at once. It defaults to 0. To let only a particular role send, give only that role the grant.
-- `transferLoad` caps the sum of resources sent in one shipment, before tax. It is uncapped if no source sets it; an explicit 0 permits no load.
+- `transferLoad` caps the sum of resources sent in one shipment, before tax. It is uncapped if no source sets it; an explicit 0 permits no load. The sender's `transferLoad` [effects](roles.md) scale the summed grant at dispatch: `floor(load × (100 + Σ percent) / 100)`, never below 0. They leave an uncapped load uncapped and a 0 at 0.
 - Both grants add across base settings, the sender's role, current building and research levels, and active perks or other extra grants.
 
 In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [effects](roles.md) can change both.

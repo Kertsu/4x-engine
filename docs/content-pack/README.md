@@ -64,7 +64,7 @@ Every resource gain, including positive net production, first repays any debt fo
 
 `rallySize` sums the same way as `marchSize`, but caps all the troops in a [rally](rallies.md) and uses only the leader's grants at start.
 
-`transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax.
+`transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax; `transferLoad` [effects](roles.md) scale that sum.
 
 `scouts` caps outgoing [scouts](scouting.md) independently of marches. `scoutDetail` raises the intel level a base can see, and `antiScout` lowers the level its visitors see. All three sum across sources and default to 0.
 

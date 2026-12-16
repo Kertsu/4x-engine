@@ -199,6 +199,8 @@ export const BaseEffectSchema = z.discriminatedUnion("type", [
     z.strictObject({ type: z.literal("scoutSpeed"), percent: changePercent }),
     /** Scales the summed `hospital.capacity` of the base's buildings. */
     z.strictObject({ type: z.literal("hospitalCapacity"), percent: changePercent }),
+    /** Scales the base's summed `transferLoad` grant; an uncapped load stays uncapped. */
+    z.strictObject({ type: z.literal("transferLoad"), percent: changePercent }),
 ]);
 
 const effects = z.array(BaseEffectSchema).default([]);
