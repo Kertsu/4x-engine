@@ -5,6 +5,7 @@ export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
 export * from "./shared/percent.js";
 export * from "./shared/time.js";
+export * from "./shared/weighted-pick.js";
 
 export {
     BuildingDefSchema,
@@ -35,6 +36,7 @@ export * from "./content/pack-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
+export * from "./port/random-source.js";
 export * from "./port/unit-of-work.js";
 
 export * from "./action/action-errors.js";
@@ -56,6 +58,7 @@ export * from "./base/requirements.js";
 export * from "./base/reward.js";
 export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";
+export * from "./drop/drop.js";
 export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";
 export * from "./profile/profile-errors.js";

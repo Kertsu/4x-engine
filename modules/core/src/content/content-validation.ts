@@ -1,9 +1,13 @@
 import type { z } from "zod";
 
 import { targetOf } from "../base/requirements.js";
+import { chancePercent, MAX_DROP_ROLLS, totalWeight } from "../drop/drop.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
+import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
 import type {
     AllianceReward,
+    DropEntry,
+    DropTable,
     EventTemplate,
     FactRule,
     GrantSource,
@@ -50,6 +54,7 @@ export type UncheckedPack = {
     matches: Array<MatchFormat>;
     store: Array<StoreOffer>;
     products: Array<Product>;
+    drops: Array<DropTable>;
     base: z.infer<typeof BaseSettingsSchema>;
     profile: z.infer<typeof ProfileSchema>;
 };
@@ -117,6 +122,64 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
+    validateDrops(pack, known, report);
+}
+
+/**
+ * Table ids are unique, and entry ids within their table; rewards name known ids; the weights of a
+ * table add up to no more than a random source can roll; and no chance that players see rounds to 0.
+ */
+function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    const tableIds = new Set<string>();
+
+    pack.drops.forEach((table, tableIndex) => {
+        const path = ["drops", tableIndex];
+        trackId(tableIds, table.id, "drop table", path, report);
+
+        const entryIds = new Set<string>();
+        table.entries.forEach((entry, entryIndex) => {
+            const entryPath = [...path, "entries", entryIndex];
+            trackId(entryIds, entry.id, `entry of "${table.id}"`, entryPath, report);
+            validateReward(entry.reward, known, [...entryPath, "reward"], report);
+            requireSafeAmounts(entry.reward, [...entryPath, "reward"], report);
+        });
+
+        // The schema has reported a weight that isn't a whole number from 1 already.
+        if (!table.entries.every(({ weight }) => Number.isSafeInteger(weight) && weight >= 1)) {
+            return;
+        }
+        const total = totalWeight(table);
+        if (total > MAX_RANDOM_LIMIT) {
+            report([...path, "entries"], `the weights add up to more than ${MAX_RANDOM_LIMIT}`);
+            return;
+        }
+        if (table.showOdds) {
+            table.entries.forEach((entry, entryIndex) => {
+                if (chancePercent(entry.weight, total) === 0) {
+                    report(
+                        [...path, "entries", entryIndex, "weight"],
+                        `a chance of ${entry.weight} in ${total} shows as 0%; raise its weight`
+                    );
+                }
+            });
+        }
+    });
+}
+
+/** The most of one id an entry may give, so that `MAX_DROP_ROLLS` rolls stay a safe integer. */
+const MAX_DROP_AMOUNT = Math.floor(Number.MAX_SAFE_INTEGER / MAX_DROP_ROLLS);
+
+function requireSafeAmounts(reward: DropEntry["reward"], path: IssuePath, report: ReportIssue) {
+    for (const kind of ["resources", "items"] as const) {
+        for (const [id, amount] of Object.entries(reward[kind])) {
+            if (amount > MAX_DROP_AMOUNT) {
+                report(
+                    [...path, kind, id],
+                    `at most ${MAX_DROP_AMOUNT}, so that ${MAX_DROP_ROLLS} rolls stay a whole number`
+                );
+            }
+        }
+    }
 }
 
 function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, report: ReportIssue) {

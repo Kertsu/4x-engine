@@ -34,6 +34,11 @@ const offer = (id: string) => ({
     reward: { resources: { food: 1 } },
 });
 
+const table = (id: string, itemId: string) => ({
+    id,
+    entries: [{ id: "only", weight: 1, reward: { items: { [itemId]: 1 } } }],
+});
+
 const quest = (id: string) => ({
     id,
     reset: "none",
@@ -143,9 +148,15 @@ describe("a kind as a folder", () => {
             reward: { resources: { alpha: 5 } },
         }));
         await writeFile(join(directory, "products.json"), JSON.stringify(products));
+        const drops = ["egg", "crate"].map((id) => ({
+            id,
+            entries: [{ id: "alpha", weight: 1, reward: { resources: { alpha: 5 } } }],
+        }));
+        await writeFile(join(directory, "drops.json"), JSON.stringify(drops));
         const asFiles = loadContentPack(directory);
+        expect(asFiles.drops.map(({ id }) => id)).toEqual(["egg", "crate"]);
 
-        const kinds = "buildings units encounters research items roles events store products";
+        const kinds = "buildings units encounters research items roles events store products drops";
         for (const kind of kinds.split(" ")) {
             const entries = JSON.parse(await readFile(join(directory, `${kind}.json`), "utf8"));
             expect(entries.length).toBeGreaterThan(0);
@@ -266,6 +277,18 @@ describe("a kind as a folder", () => {
 
         expect(() => loadPack(directory)).toThrow(
             invalid("(in store/b.json)", "at store[1].currency")
+        );
+    });
+
+    it("names the file of a drop table's entry", async () => {
+        const directory = await packWith({
+            "drops/a.json": table("known", "crate"),
+            "drops/b.json": [table("other", "crate"), table("unknown", "relic")],
+            "items/crate.json": crate,
+        });
+
+        expect(() => loadPack(directory)).toThrow(
+            invalid("(in drops/b.json)", "at drops[2].entries[0].reward.items.relic")
         );
     });
 
