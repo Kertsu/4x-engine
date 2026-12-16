@@ -42,7 +42,7 @@ type RewardWindow = {
 
 /** Payouts earned at or before this cut have expired; stints ended by it can be pruned. */
 export function allianceRewardCutoff(pack: ContentPack, now: Date): Date {
-    return addSeconds(now, -(pack.colony.allianceRewardExpirySeconds ?? 0));
+    return addSeconds(now, -(pack.base.allianceRewardExpirySeconds ?? 0));
 }
 
 /** Claimable payouts in expiry order, starting after the cursor, if given. */
@@ -53,7 +53,7 @@ export function listAllianceRewards(
     page: { limit: number; after?: AllianceRewardCursor }
 ): Array<AllianceRewardPayout> {
     const payouts: Array<AllianceRewardPayout> = [];
-    const expirySeconds = pack.colony.allianceRewardExpirySeconds ?? 0;
+    const expirySeconds = pack.base.allianceRewardExpirySeconds ?? 0;
 
     for (const { stint, reward, first, last } of rewardWindows(pack, stints, now)) {
         const after = page.after;
@@ -162,8 +162,7 @@ function rewardWindows(
 ): Array<RewardWindow> {
     const cutoff = allianceRewardCutoff(pack, now);
     return stints.flatMap((stint) => {
-        const roles =
-            stint.kind === "rank" ? pack.colony.allianceRanks : pack.colony.allianceTitles;
+        const roles = stint.kind === "rank" ? pack.base.allianceRanks : pack.base.allianceTitles;
         const reward = roles.find((role) => role.id === stint.roleId)?.reward;
         if (!reward) {
             return [];

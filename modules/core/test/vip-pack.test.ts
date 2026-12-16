@@ -4,7 +4,7 @@ import { parseContentPack } from "../src/index.js";
 
 const files = {
     resources: [
-        { id: "food", baseStorage: 100 },
+        { id: "food", defaultStorage: 100 },
         { id: "gems", premium: true },
     ],
     buildings: [],

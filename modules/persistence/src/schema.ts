@@ -44,10 +44,10 @@ export const accounts = pgTable("accounts", {
     refundCount: integer("refund_count").notNull().default(0),
 });
 
-export const COLONY_NAME_INDEX = "colonies_profile_name_key";
+export const BASE_NAME_INDEX = "bases_profile_name_key";
 
-export const colonies = pgTable(
-    "colonies",
+export const bases = pgTable(
+    "bases",
     {
         id: uuid("id").primaryKey(),
         accountId: uuid("account_id")
@@ -92,27 +92,27 @@ export const colonies = pgTable(
         y: integer("y").notNull(),
         version: integer("version").notNull(),
     },
-    // One colony per tile; two colonies founded at once on the same tile: one fails, retries.
+    // One base per tile; two bases founded at once on the same tile: one fails, retries.
     (t) => [
-        unique("colonies_position_key").on(t.x, t.y),
-        uniqueIndex(COLONY_NAME_INDEX).on(
+        unique("bases_position_key").on(t.x, t.y),
+        uniqueIndex(BASE_NAME_INDEX).on(
             sql`coalesce(${t.profileGroupId}, '')`,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
     ]
 );
 
-export const colonyProfileHistory = pgTable(
-    "colony_profile_history",
+export const baseProfileHistory = pgTable(
+    "base_profile_history",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         replacedAt: timestamp("replaced_at", { withTimezone: true, mode: "date" }).notNull(),
         name: text("name").notNull(),
         avatar: text("avatar").notNull(),
     },
-    (table) => [primaryKey({ columns: [table.colonyId, table.replacedAt] })]
+    (table) => [primaryKey({ columns: [table.baseId, table.replacedAt] })]
 );
 
 export const receipts = pgTable(
@@ -125,9 +125,9 @@ export const receipts = pgTable(
         accountId: uuid("account_id")
             .notNull()
             .references(() => accounts.id),
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
         amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
         debtPaid: jsonb("debt_paid").$type<Receipt["debtPaid"]>().notNull().default({}),
@@ -144,11 +144,7 @@ export const receipts = pgTable(
     },
     (table) => [
         primaryKey({ columns: [table.provider, table.transactionId] }),
-        index("receipts_colony_product_status_idx").on(
-            table.colonyId,
-            table.productId,
-            table.status
-        ),
+        index("receipts_base_product_status_idx").on(table.baseId, table.productId, table.status),
     ]
 );
 
@@ -168,20 +164,20 @@ export const receiptVoidCursors = pgTable("receipt_void_cursors", {
 });
 
 /**
- * Marches out now plus the last few returned ones; written as a set with their colony. A march
- * has either the spawn columns or `target_colony_id`.
+ * Marches out now plus the last few returned ones; written as a set with their base. A march
+ * has either the spawn columns or `target_base_id`.
  */
 export const marches = pgTable(
     "marches",
     {
         id: uuid("id").primaryKey(),
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         spawnId: text("spawn_id"),
         encounterId: text("encounter_id"),
         level: integer("level"),
-        targetColonyId: uuid("target_colony_id"),
+        targetBaseId: uuid("target_base_id"),
         nodeId: text("node_id"),
         targetX: integer("target_x").notNull(),
         targetY: integer("target_y").notNull(),
@@ -195,7 +191,7 @@ export const marches = pgTable(
         }>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
-        rallyParticipantColonyIds: uuid("rally_participant_colony_ids").array(),
+        rallyParticipantBaseIds: uuid("rally_participant_base_ids").array(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -203,7 +199,7 @@ export const marches = pgTable(
         returned: boolean("returned").notNull(),
     },
     (t) => [
-        index("marches_colony_id_idx").on(t.colonyId),
+        index("marches_base_id_idx").on(t.baseId),
         check("marches_rally_fields", sql`(${t.rallyId} is null) = (${t.rallyLaunchAt} is null)`),
     ]
 );
@@ -218,7 +214,7 @@ export const rallies = pgTable(
         id: uuid("id").primaryKey(),
         allianceId: uuid("alliance_id").notNull(),
         target: jsonb("target").$type<RallyTarget>().notNull(),
-        leaderColonyId: uuid("leader_colony_id").notNull(),
+        leaderBaseId: uuid("leader_base_id").notNull(),
         leader: jsonb("leader").$type<DeploymentSnapshot>().notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         launchAt: timestamp("launch_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -235,7 +231,7 @@ export const rallyJoins = pgTable(
         rallyId: uuid("rally_id")
             .notNull()
             .references(() => rallies.id, { onDelete: "cascade" }),
-        colonyId: uuid("colony_id").notNull(),
+        baseId: uuid("base_id").notNull(),
         marchId: uuid("march_id").primaryKey(),
         deployment: jsonb("deployment").$type<DeploymentSnapshot>().notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -245,11 +241,11 @@ export const rallyJoins = pgTable(
         }).notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
     },
-    (t) => [unique("rally_joins_rally_id_colony_id_key").on(t.rallyId, t.colonyId)]
+    (t) => [unique("rally_joins_rally_id_base_id_key").on(t.rallyId, t.baseId)]
 );
 
 /**
- * Every march sent to a spawn, shared by all colonies. A spawn's state is replayed from these in
+ * Every march sent to a spawn, shared by all bases. A spawn's state is replayed from these in
  * arrival order, so rows are written once when a march is sent and never updated. A row is
  * deleted on ordinary recall or by pruning. Rally arrivals reference their shared deployment.
  */
@@ -276,7 +272,7 @@ export const spawnArrivals = pgTable(
 );
 
 /**
- * Every march sent to a resource node, shared by all colonies, replayed like spawn arrivals.
+ * Every march sent to a resource node, shared by all bases, replayed like spawn arrivals.
  * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
  * gathers; deleted when the march is recalled before arriving, or by pruning once no replay
  * needs it.
@@ -286,7 +282,7 @@ export const nodeArrivals = pgTable(
     {
         marchId: uuid("march_id").primaryKey(),
         nodeId: text("node_id").notNull(),
-        colonyId: uuid("colony_id").notNull(),
+        baseId: uuid("base_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull(),
@@ -298,19 +294,19 @@ export const nodeArrivals = pgTable(
 );
 
 /**
- * Every march sent against a colony, read by the defender as its `incoming` attacks. Written once
+ * Every march sent against a base, read by the defender as its `incoming` attacks. Written once
  * when the march is sent; `result` is filled in once, by the defender's first save past the
  * landing; deleted when the march is recalled before arriving, or by pruning once both sides
  * have saved past it.
  */
-export const colonyAttacks = pgTable(
-    "colony_attacks",
+export const baseAttacks = pgTable(
+    "base_attacks",
     {
         marchId: uuid("march_id").primaryKey(),
-        defenderColonyId: uuid("defender_colony_id")
+        defenderBaseId: uuid("defender_base_id")
             .notNull()
-            .references(() => colonies.id),
-        attackerColonyId: uuid("attacker_colony_id").notNull(),
+            .references(() => bases.id),
+        attackerBaseId: uuid("attacker_base_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
         army: jsonb("army").$type<Record<string, number>>(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>(),
@@ -319,9 +315,9 @@ export const colonyAttacks = pgTable(
         result: jsonb("result").$type<AttackResult>(),
     },
     (t) => [
-        index("colony_attacks_defender_colony_id_idx").on(t.defenderColonyId),
+        index("base_attacks_defender_base_id_idx").on(t.defenderBaseId),
         check(
-            "colony_attacks_deployment",
+            "base_attacks_deployment",
             sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null and ${t.loadPercent} is not null)
                 or (${t.rallyId} = ${t.marchId} and ${t.rallyId} is not null and ${t.army} is null and ${t.modifiers} is null and ${t.loadPercent} is null)`
         ),
@@ -335,12 +331,12 @@ export const reinforcements = pgTable(
     "reinforcements",
     {
         id: uuid("id").primaryKey(),
-        senderColonyId: uuid("sender_colony_id")
+        senderBaseId: uuid("sender_base_id")
             .notNull()
-            .references(() => colonies.id),
-        hostColonyId: uuid("host_colony_id")
+            .references(() => bases.id),
+        hostBaseId: uuid("host_base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull(),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -352,8 +348,8 @@ export const reinforcements = pgTable(
         defences: jsonb("defences").$type<Array<StoredDefence>>().notNull().default([]),
     },
     (t) => [
-        index("reinforcements_host_idx").on(t.hostColonyId),
-        index("reinforcements_sender_idx").on(t.senderColonyId),
+        index("reinforcements_host_idx").on(t.hostBaseId),
+        index("reinforcements_sender_idx").on(t.senderBaseId),
         index("reinforcements_returns_at_idx")
             .on(t.returnsAt)
             .where(sql`${t.returnsAt} is not null`),
@@ -364,25 +360,25 @@ export const reinforcements = pgTable(
     ]
 );
 
-/** Immutable shipments, replayed by each colony until its checkpoint passes arrival. */
+/** Immutable shipments, replayed by each base until its checkpoint passes arrival. */
 export const transfers = pgTable(
     "transfers",
     {
         id: uuid("id").primaryKey(),
-        fromColonyId: uuid("from_colony_id")
+        fromBaseId: uuid("from_base_id")
             .notNull()
-            .references(() => colonies.id),
-        toColonyId: uuid("to_colony_id")
+            .references(() => bases.id),
+        toBaseId: uuid("to_base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         sent: jsonb("sent").$type<Amounts>().notNull(),
         delivered: jsonb("delivered").$type<Amounts>().notNull(),
         sentAt: timestamp("sent_at", { withTimezone: true, mode: "date" }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (table) => [
-        index("transfers_from_arrives_at_idx").on(table.fromColonyId, table.arrivesAt),
-        index("transfers_to_arrives_at_idx").on(table.toColonyId, table.arrivesAt),
+        index("transfers_from_arrives_at_idx").on(table.fromBaseId, table.arrivesAt),
+        index("transfers_to_arrives_at_idx").on(table.toBaseId, table.arrivesAt),
         index("transfers_arrives_at_idx").on(table.arrivesAt),
     ]
 );
@@ -391,12 +387,12 @@ export const scouts = pgTable(
     "scouts",
     {
         id: uuid("id").primaryKey(),
-        senderColonyId: uuid("sender_colony_id")
+        senderBaseId: uuid("sender_base_id")
             .notNull()
-            .references(() => colonies.id),
-        targetColonyId: uuid("target_colony_id")
+            .references(() => bases.id),
+        targetBaseId: uuid("target_base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true }).notNull(),
         returnsAt: timestamp("returns_at", { withTimezone: true }).notNull(),
@@ -404,38 +400,38 @@ export const scouts = pgTable(
         result: jsonb("result").$type<ScoutResult>(),
     },
     (table) => [
-        index("scouts_sender_arrives_at_idx").on(table.senderColonyId, table.arrivesAt),
-        index("scouts_target_arrives_at_idx").on(table.targetColonyId, table.arrivesAt),
+        index("scouts_sender_arrives_at_idx").on(table.senderBaseId, table.arrivesAt),
+        index("scouts_target_arrives_at_idx").on(table.targetBaseId, table.arrivesAt),
         index("scouts_returns_at_idx").on(table.returnsAt),
     ]
 );
 
-/** Each colony's inbox, at most KEPT_REPORTS rows; written as a set with their colony. */
+/** Each base's inbox, at most KEPT_REPORTS rows; written as a set with their base. */
 export const reports = pgTable(
     "reports",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         id: text("id").notNull(),
         type: text("type").notNull(),
         at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
         payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
         read: boolean("read").notNull(),
     },
-    (t) => [primaryKey({ columns: [t.colonyId, t.id] })]
+    (t) => [primaryKey({ columns: [t.baseId, t.id] })]
 );
 
 /**
- * Running build, training and research jobs; written as a set with their colony. `kind` is the
+ * Running build, training and research jobs; written as a set with their base. `kind` is the
  * queue, `target` the building, unit or research id, and `amount` its target level or unit count.
  */
 export const queueJobs = pgTable(
     "queue_jobs",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         kind: text("kind").$type<"build" | "training" | "heal" | "research">().notNull(),
         position: integer("position").notNull(),
         target: text("target").notNull(),
@@ -444,7 +440,7 @@ export const queueJobs = pgTable(
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
-    (t) => [primaryKey({ columns: [t.colonyId, t.kind, t.position] })]
+    (t) => [primaryKey({ columns: [t.baseId, t.kind, t.position] })]
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";
@@ -462,10 +458,10 @@ export const alliances = pgTable(
         tag: text("tag"),
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
         description: text("description").notNull().default(""),
-        leaderColonyId: uuid("leader_colony_id").notNull(),
+        leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
-    // Ungrouped alliances share one namespace, as ungrouped colony names do.
+    // Ungrouped alliances share one namespace, as ungrouped base names do.
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
             sql`coalesce(${t.groupId}, '')`,
@@ -498,9 +494,9 @@ export const allianceAnnouncements = pgTable(
         allianceId: uuid("alliance_id")
             .notNull()
             .references(() => alliances.id, { onDelete: "cascade" }),
-        authorColonyId: uuid("author_colony_id")
+        authorBaseId: uuid("author_base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         text: text("text").notNull(),
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
     },
@@ -509,13 +505,13 @@ export const allianceAnnouncements = pgTable(
     ]
 );
 
-/** A colony's one pending request to join an alliance (see JoinRequest). */
+/** A base's one pending request to join an alliance (see JoinRequest). */
 export const allianceJoinRequests = pgTable(
     "alliance_join_requests",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .primaryKey()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         allianceId: uuid("alliance_id").notNull(),
         requestedAt: timestamp("requested_at", { withTimezone: true, mode: "date" }).notNull(),
     },
@@ -530,9 +526,9 @@ export const allianceRoleStints = pgTable(
     "alliance_role_stints",
     {
         id: uuid("id").primaryKey().defaultRandom(),
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         allianceId: uuid("alliance_id").notNull(),
         kind: text("kind", { enum: ["rank", "title"] }).notNull(),
         roleId: text("role_id").notNull(),
@@ -545,9 +541,9 @@ export const allianceRoleStints = pgTable(
     },
     (t) => [
         uniqueIndex("alliance_role_stints_current_key")
-            .on(t.colonyId, t.kind)
+            .on(t.baseId, t.kind)
             .where(sql`${t.endedAt} is null`),
-        index("alliance_role_stints_colony_end_idx").on(t.colonyId, t.endedAt),
+        index("alliance_role_stints_base_end_idx").on(t.baseId, t.endedAt),
         index("alliance_role_stints_active_alliance_idx")
             .on(t.allianceId)
             .where(sql`${t.endedAt} is null`),
@@ -558,54 +554,54 @@ export const allianceRoleStints = pgTable(
 );
 
 /**
- * Every stint of a colony in an alliance, kept after it ends: node replays ask who was allied at
- * each arrival. `left_at` is null while the colony is still a member, and at most one such row
- * per colony keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ * Every stint of a base in an alliance, kept after it ends: node replays ask who was allied at
+ * each arrival. `left_at` is null while the base is still a member, and at most one such row
+ * per base keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
  */
 export const allianceMemberships = pgTable(
     "alliance_memberships",
     {
         id: uuid("id").primaryKey().defaultRandom(),
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         allianceId: uuid("alliance_id").notNull(),
         joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
         leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         uniqueIndex("alliance_memberships_current_key")
-            .on(t.colonyId)
+            .on(t.baseId)
             .where(sql`${t.leftAt} is null`),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
     ]
 );
 
 /**
- * Every stint of a colony in a group, with `leftAt` null while it lasts; a colony is in at most
+ * Every stint of a base in a group, with `leftAt` null while it lasts; a base is in at most
  * one group at a time. Stints are kept, so a settle replaying the past finds the group then.
  */
-export const colonyGroups = pgTable(
-    "colony_groups",
+export const baseGroups = pgTable(
+    "base_groups",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         groupId: text("group_id").notNull(),
         joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
         leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.colonyId, t.joinedAt] }),
-        uniqueIndex("colony_groups_current_key")
-            .on(t.colonyId)
+        primaryKey({ columns: [t.baseId, t.joinedAt] }),
+        uniqueIndex("base_groups_current_key")
+            .on(t.baseId)
             .where(sql`${t.leftAt} is null`),
     ]
 );
 
 /**
  * The event schedule: one row per one-off window of a pack template. Deleted only while upcoming,
- * so no colony has progress in a deleted window.
+ * so no base has progress in a deleted window.
  */
 export const eventWindows = pgTable(
     "event_windows",
@@ -651,9 +647,9 @@ export const eventSlotChoices = pgTable(
 );
 
 /**
- * A colony's points in a window, counted at settle (arrival rows that scored them may be pruned
- * since). `delivered` is set once the colony's unclaimed tiers were credited after the claim
- * period. Only windows where the colony scored or claimed have a row.
+ * A base's points in a window, counted at settle (arrival rows that scored them may be pruned
+ * since). `delivered` is set once the base's unclaimed tiers were credited after the claim
+ * period. Only windows where the base scored or claimed have a row.
  *
  * `windowId` is an `event_windows` id, or `<scheduleId>:<startsAt>` for a scheduled window. Those
  * are not stored, so their row keeps the window's template and times (`window*`, null otherwise).
@@ -661,9 +657,9 @@ export const eventSlotChoices = pgTable(
 export const eventProgress = pgTable(
     "event_progress",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         windowId: text("window_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         /** When `points` last rose; null for points saved before it was kept. */
@@ -675,23 +671,23 @@ export const eventProgress = pgTable(
         windowCreatedAt: timestamp("window_created_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.colonyId, t.windowId] }),
+        primaryKey({ columns: [t.baseId, t.windowId] }),
         index("event_progress_undelivered_idx")
-            .on(t.colonyId)
+            .on(t.baseId)
             .where(sql`${t.delivered} = false`),
     ]
 );
 
 /**
- * Tiers a colony has, claimed or delivered: each at most once per window and scope (`personal`,
+ * Tiers a base has, claimed or delivered: each at most once per window and scope (`personal`,
  * or `alliance` for its own copy of an alliance tier).
  */
 export const eventClaims = pgTable(
     "event_claims",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         windowId: text("window_id").notNull(),
         scope: text("scope").$type<TierScope>().notNull().default("personal"),
         tier: integer("tier").notNull(),
@@ -699,7 +695,7 @@ export const eventClaims = pgTable(
         credit: jsonb("credit").$type<NonNullable<EventClaim["credit"]>>(),
     },
     (t) => [
-        primaryKey({ columns: [t.colonyId, t.windowId, t.scope, t.tier] }),
+        primaryKey({ columns: [t.baseId, t.windowId, t.scope, t.tier] }),
         index("event_claims_window_alliance_idx")
             .on(t.windowId, t.allianceId)
             .where(sql`${t.allianceId} is not null`),
@@ -709,9 +705,9 @@ export const eventClaims = pgTable(
 export const questProgress = pgTable(
     "quest_progress",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         questId: text("quest_id").notNull(),
         periodStart: timestamp("period_start", { withTimezone: true, mode: "date" }).notNull(),
         periodEnd: timestamp("period_end", { withTimezone: true, mode: "date" }),
@@ -724,7 +720,7 @@ export const questProgress = pgTable(
         completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }),
     },
     (table) => [
-        primaryKey({ columns: [table.colonyId, table.questId, table.periodStart] }),
+        primaryKey({ columns: [table.baseId, table.questId, table.periodStart] }),
         index("quest_progress_period_end_idx")
             .on(table.periodEnd)
             .where(sql`${table.periodEnd} is not null`),
@@ -732,44 +728,44 @@ export const questProgress = pgTable(
 );
 
 /**
- * What a colony's facts gave an alliance in a window, counted at settle. An alliance's points are
- * the sum over colonies. The colony's `event_progress` row for the window always exists alongside,
+ * What a base's facts gave an alliance in a window, counted at settle. An alliance's points are
+ * the sum over bases. The base's `event_progress` row for the window always exists alongside,
  * and holds a scheduled window's template and times.
  */
 export const eventAlliancePoints = pgTable(
     "event_alliance_points",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         windowId: text("window_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.colonyId, t.windowId, t.allianceId] }),
+        primaryKey({ columns: [t.baseId, t.windowId, t.allianceId] }),
         index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowId),
     ]
 );
 
 /**
- * What a colony's facts gave a group in a window, counted at settle, like
- * `event_alliance_points`. A group's points are the sum over colonies.
+ * What a base's facts gave a group in a window, counted at settle, like
+ * `event_alliance_points`. A group's points are the sum over bases.
  */
 export const eventGroupPoints = pgTable(
     "event_group_points",
     {
-        colonyId: uuid("colony_id")
+        baseId: uuid("base_id")
             .notNull()
-            .references(() => colonies.id),
+            .references(() => bases.id),
         windowId: text("window_id").notNull(),
         groupId: text("group_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.colonyId, t.windowId, t.groupId] }),
+        primaryKey({ columns: [t.baseId, t.windowId, t.groupId] }),
         index("event_group_points_window_idx").on(t.windowId, t.groupId),
     ]
 );

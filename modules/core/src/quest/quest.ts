@@ -1,13 +1,13 @@
-import type { Colony } from "../colony/colony.js";
-import { unmetRequirements, type Requirement } from "../colony/requirements.js";
-import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../colony/reward.js";
+import type { Base } from "../base/base.js";
+import { unmetRequirements, type Requirement } from "../base/requirements.js";
+import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../base/reward.js";
 import type { ContentPack, QuestDef, QuestPack, QuestStep } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
 
 export type QuestProgress = QuestPeriod & {
     questId: string;
-    /** Count points by step index. Reach steps use the colony's current state instead. */
+    /** Count points by step index. Reach steps use the base's current state instead. */
     points: Record<number, number>;
     claimedSteps: Array<number>;
     stepCredits: Record<number, CountRewardCredit>;
@@ -36,19 +36,14 @@ export type QuestStatus = {
     steps: Array<QuestStepStatus>;
 };
 
-/** What the colony sees of its quests at `now`, in pack order. The colony is already settled. */
-export function questStatuses(pack: ContentPack, colony: Colony, now: Date): Array<QuestStatus> {
-    return pack.quests.quests.map((quest) => questStatus(pack.quests, colony, quest, now));
+/** What the base sees of its quests at `now`, in pack order. The base is already settled. */
+export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<QuestStatus> {
+    return pack.quests.quests.map((quest) => questStatus(pack.quests, base, quest, now));
 }
 
-export function questStatus(
-    quests: QuestPack,
-    colony: Colony,
-    quest: QuestDef,
-    at: Date
-): QuestStatus {
-    const progress = progressOf(quests, colony, quest, at);
-    const { locked, unmet } = questGate(colony, quest, at);
+export function questStatus(quests: QuestPack, base: Base, quest: QuestDef, at: Date): QuestStatus {
+    const progress = progressOf(quests, base, quest, at);
+    const { locked, unmet } = questGate(base, quest, at);
 
     return {
         questId: quest.id,
@@ -64,7 +59,7 @@ export function questStatus(
                 const points = progress.points[index] ?? 0;
                 return { ...step, points, reached: points >= step.target, claimed };
             }
-            const unmetReach = unmetRequirements(colony, step.reach);
+            const unmetReach = unmetRequirements(base, step.reach);
             return {
                 ...step,
                 unmet: unmetReach,
@@ -75,11 +70,11 @@ export function questStatus(
     };
 }
 
-function questGate(colony: Colony, quest: QuestDef, at: Date) {
-    const unmet = unmetRequirements(colony, quest.requires);
+function questGate(base: Base, quest: QuestDef, at: Date) {
+    const unmet = unmetRequirements(base, quest.requires);
     const waitingForPredecessor =
         quest.after !== undefined &&
-        !colony.questProgress.some(
+        !base.questProgress.some(
             ({ questId, periodEnd, completedAt }) =>
                 questId === quest.after &&
                 periodEnd === null &&
@@ -91,15 +86,15 @@ function questGate(colony: Colony, quest: QuestDef, at: Date) {
 }
 
 /** Scores each matching count step in the period containing the fact. */
-export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
-    let current = colony;
+export function recordQuestFact(quests: QuestPack, base: Base, fact: Fact) {
+    let current = base;
     const contributions: Array<QuestContribution> = [];
     for (const quest of quests.quests) {
         const scored = quest.steps.flatMap((step, index) => {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
             return points > 0 ? [{ index, points }] : [];
         });
-        if (scored.length === 0 || questGate(colony, quest, fact.occurredAt).locked) {
+        if (scored.length === 0 || questGate(base, quest, fact.occurredAt).locked) {
             continue;
         }
 
@@ -113,17 +108,17 @@ export function recordQuestFact(quests: QuestPack, colony: Colony, fact: Fact) {
         contributions.push({ questId: quest.id, periodStart: progress.periodStart, points: added });
         current = withQuestProgress(current, { ...progress, points });
     }
-    return { colony: current, contributions };
+    return { base: current, contributions };
 }
 
 /** Reverses saved progress in current periods and recovers any steps it disqualifies. */
 export function retractQuestProgress(
-    colony: Colony,
+    base: Base,
     contributions: Array<QuestContribution>,
     at: Date
 ): RewardClawback {
     const credits: Array<CountRewardCredit> = [];
-    const questProgress = colony.questProgress.map((progress) => {
+    const questProgress = base.questProgress.map((progress) => {
         if (
             at < progress.periodStart ||
             (progress.periodEnd !== null && at >= progress.periodEnd)
@@ -151,12 +146,12 @@ export function retractQuestProgress(
         );
         return { ...progress, points, stepCredits, claimedSteps };
     });
-    return clawBackRewards({ ...colony, questProgress }, credits);
+    return clawBackRewards({ ...base, questProgress }, credits);
 }
 
 export function progressOf(
     quests: QuestPack,
-    colony: Colony,
+    base: Base,
     quest: QuestDef,
     at: Date
 ): QuestProgress {
@@ -164,7 +159,7 @@ export function progressOf(
     const key = { questId: quest.id, ...period };
 
     return (
-        colony.questProgress.find((progress) => samePeriod(progress, key)) ?? {
+        base.questProgress.find((progress) => samePeriod(progress, key)) ?? {
             ...key,
             points: {},
             claimedSteps: [],
@@ -174,11 +169,11 @@ export function progressOf(
     );
 }
 
-export function withQuestProgress(colony: Colony, progress: QuestProgress): Colony {
+export function withQuestProgress(base: Base, progress: QuestProgress): Base {
     return {
-        ...colony,
+        ...base,
         questProgress: [
-            ...colony.questProgress.filter((existing) => !samePeriod(existing, progress)),
+            ...base.questProgress.filter((existing) => !samePeriod(existing, progress)),
             progress,
         ],
     };

@@ -1,6 +1,6 @@
 # Sign-in streaks
 
-Optional `signIn.json` defines a per-colony sign-in ladder. Without it, sign-in is disabled.
+Optional `signIn.json` defines a per-base sign-in ladder. Without it, sign-in is disabled.
 
 ```json
 {
@@ -21,6 +21,6 @@ Players sign in explicitly once per game day. The day starts at [VIP's `dayReset
 
 Claiming credits resources subject to debt and storage limits, grants items in full, and applies VIP points immediately. Every claim records a `signIn.claimed` report and [fact](events.md#facts) with `{ streak }`, even if the ladder entry grants nothing.
 
-`GET /colonies/:id/sign-in` shows the active streak (0 before the first claim or after it expires), `claimedToday`, and `nextReward`. The preview is today's ladder entry before claiming and tomorrow's afterward. It shows configured amounts, before caps or debt. Without a ladder the status is `{ "streak": 0, "claimedToday": false, "nextReward": null }`.
+`GET /bases/:id/sign-in` shows the active streak (0 before the first claim or after it expires), `claimedToday`, and `nextReward`. The preview is today's ladder entry before claiming and tomorrow's afterward. It shows configured amounts, before caps or debt. Without a ladder the status is `{ "streak": 0, "claimedToday": false, "nextReward": null }`.
 
-`POST /colonies/:id/sign-in` claims the current day's entry and returns the new `streak`, spendable `resources` credited, `debtPaid`, `items` credited and `vipPoints` awarded. No request body is needed. A duplicate claim returns 409 `ALREADY_SIGNED_IN`; no ladder returns 404 `SIGN_IN_DISABLED`. Both routes require colony ownership.
+`POST /bases/:id/sign-in` claims the current day's entry and returns the new `streak`, spendable `resources` credited, `debtPaid`, `items` credited and `vipPoints` awarded. No request body is needed. A duplicate claim returns 409 `ALREADY_SIGNED_IN`; no ladder returns 404 `SIGN_IN_DISABLED`. Both routes require base ownership.

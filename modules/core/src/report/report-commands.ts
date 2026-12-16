@@ -1,7 +1,7 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import { markRead } from "./report.js";
 
 /** Marks the given reports read, or every report with "all". Unknown ids are ignored. */
-export function markReportsRead(colony: Colony, ids: Array<string> | "all"): Colony {
-    return { ...colony, reports: markRead(colony.reports, ids) };
+export function markReportsRead(base: Base, ids: Array<string> | "all"): Base {
+    return { ...base, reports: markRead(base.reports, ids) };
 }

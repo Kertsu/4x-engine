@@ -2,7 +2,7 @@ CREATE TABLE "rallies" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"alliance_id" uuid NOT NULL,
 	"target" jsonb NOT NULL,
-	"leader_colony_id" uuid NOT NULL,
+	"leader_base_id" uuid NOT NULL,
 	"leader" jsonb NOT NULL,
 	"started_at" timestamp with time zone NOT NULL,
 	"launch_at" timestamp with time zone NOT NULL,
@@ -13,13 +13,13 @@ CREATE TABLE "rallies" (
 --> statement-breakpoint
 CREATE TABLE "rally_joins" (
 	"rally_id" uuid NOT NULL,
-	"colony_id" uuid NOT NULL,
+	"base_id" uuid NOT NULL,
 	"march_id" uuid PRIMARY KEY NOT NULL,
 	"deployment" jsonb NOT NULL,
 	"started_at" timestamp with time zone NOT NULL,
 	"reaches_leader_at" timestamp with time zone NOT NULL,
 	"recalled_at" timestamp with time zone,
-	CONSTRAINT "rally_joins_rally_id_colony_id_key" UNIQUE("rally_id","colony_id")
+	CONSTRAINT "rally_joins_rally_id_base_id_key" UNIQUE("rally_id","base_id")
 );
 --> statement-breakpoint
 ALTER TABLE "spawn_arrivals" ALTER COLUMN "army" DROP NOT NULL;--> statement-breakpoint

@@ -1,1 +1,1 @@
-ALTER TABLE "colonies" ADD COLUMN "research" jsonb DEFAULT '{}'::jsonb NOT NULL;
+ALTER TABLE "bases" ADD COLUMN "research" jsonb DEFAULT '{}'::jsonb NOT NULL;

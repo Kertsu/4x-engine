@@ -1,6 +1,6 @@
 import type { z } from "zod";
 
-import type { Requirement } from "../colony/requirements.js";
+import type { Requirement } from "../base/requirements.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import type {
     AllianceReward,
@@ -18,7 +18,7 @@ import type {
 } from "./content-pack.js";
 import type {
     BuildingDefSchema,
-    ColonySettingsSchema,
+    BaseSettingsSchema,
     CombatModifierSchema,
     EncounterDefSchema,
     ItemDefSchema,
@@ -48,7 +48,7 @@ export type UncheckedPack = {
     matches: Array<MatchFormat>;
     store: Array<StoreOffer>;
     products: Array<Product>;
-    colony: z.infer<typeof ColonySettingsSchema>;
+    base: z.infer<typeof BaseSettingsSchema>;
     profile: z.infer<typeof ProfileSchema>;
 };
 
@@ -105,13 +105,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
         }
     });
     validateGrantSpeeds(pack, report);
-    requireKnownResources(
-        pack.colony.scoutCost,
-        known,
-        ["colony", "scoutCost"],
-        report,
-        "forbidden"
-    );
+    requireKnownResources(pack.base.scoutCost, known, ["base", "scoutCost"], report, "forbidden");
     validateItemCosts(pack, known, report);
     validateEncounters(pack, known, report);
     validateMap(pack, known, report);
@@ -144,7 +138,7 @@ function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, rep
 
 function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
     const sources: Array<GrantSource> = [
-        pack.colony.grants,
+        pack.base.grants,
         ...pack.roles.map((role) => role.grants),
         ...(pack.vip?.levels ?? []).map((level) => level.grants),
         ...pack.buildings.flatMap(({ levels }) => levels.map((level) => level.grants)),
@@ -157,11 +151,8 @@ function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
     ] as const;
 
     for (const [grant, speed] of grantSpeeds) {
-        if (
-            pack.colony[speed] === undefined &&
-            sources.some((source) => (source[grant] ?? 0) > 0)
-        ) {
-            report(["colony", speed], `a positive speed is required when a source grants ${grant}`);
+        if (pack.base[speed] === undefined && sources.some((source) => (source[grant] ?? 0) > 0)) {
+            report(["base", speed], `a positive speed is required when a source grants ${grant}`);
         }
     }
 }
@@ -396,16 +387,16 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
     const rankIds = new Set<string>();
     const titleIds = new Set<string>();
 
-    pack.colony.allianceRanks.forEach((rank, index) => {
-        const path = ["colony", "allianceRanks", index];
+    pack.base.allianceRanks.forEach((rank, index) => {
+        const path = ["base", "allianceRanks", index];
         trackId(rankIds, rank.id, "alliance rank", path, report);
         if (new Set(rank.permissions).size !== rank.permissions.length) {
             report([...path, "permissions"], "a permission is listed twice");
         }
         validateReward(rank.reward, known, [...path, "reward"], report);
     });
-    pack.colony.allianceTitles.forEach((title, index) => {
-        const path = ["colony", "allianceTitles", index];
+    pack.base.allianceTitles.forEach((title, index) => {
+        const path = ["base", "allianceTitles", index];
         trackId(titleIds, title.id, "alliance title", path, report);
         if (title.minRank !== undefined && !rankIds.has(title.minRank)) {
             report([...path, "minRank"], `unknown alliance rank "${title.minRank}"`);
@@ -413,18 +404,18 @@ function validateAllianceRanks(pack: UncheckedPack, known: KnownIds, report: Rep
         validateReward(title.reward, known, [...path, "reward"], report);
     });
 
-    const cost = pack.colony.allianceTag?.changeCost;
+    const cost = pack.base.allianceTag?.changeCost;
     if (cost) {
-        const path = ["colony", "allianceTag", "changeCost"];
+        const path = ["base", "allianceTag", "changeCost"];
         requireKnownResources(cost.resources, known, [...path, "resources"], report);
         requireKnownItems(cost.items, known, [...path, "items"], report);
     }
 
     if (
-        pack.colony.allianceRewardExpirySeconds === undefined &&
-        [...pack.colony.allianceRanks, ...pack.colony.allianceTitles].some((seat) => seat.reward)
+        pack.base.allianceRewardExpirySeconds === undefined &&
+        [...pack.base.allianceRanks, ...pack.base.allianceTitles].some((seat) => seat.reward)
     ) {
-        report(["colony", "allianceRewardExpirySeconds"], "required for alliance rewards");
+        report(["base", "allianceRewardExpirySeconds"], "required for alliance rewards");
     }
 }
 
@@ -802,8 +793,8 @@ function validateEncounters(pack: UncheckedPack, known: KnownIds, report: Report
 function validateMap(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const { map } = pack;
 
-    if (map.colonySize > Math.min(map.width, map.height)) {
-        report(["map", "colonySize"], "a colony must fit on the map");
+    if (map.baseSize > Math.min(map.width, map.height)) {
+        report(["map", "baseSize"], "a base must fit on the map");
     }
 
     const isOffMap = (tile: { x: number; y: number }) =>

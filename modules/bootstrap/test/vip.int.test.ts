@@ -11,7 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindBaseLock } from "./postgres-locks.js";
 
 const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const vipOne = {
@@ -26,7 +26,7 @@ const maintenanceToken = "test-maintenance";
 const fakeReceipts = new FakeReceiptProvider();
 const files = {
     resources: [
-        { id: "food", baseStorage: 100, starting: 30 },
+        { id: "food", defaultStorage: 100, starting: 30 },
         { id: "gems", premium: true, starting: 30 },
     ],
     buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],
@@ -126,15 +126,15 @@ async function signUp(app: FastifyInstance) {
 
 async function found(app = api) {
     const headers = await signUp(app);
-    const response = await app.inject({ method: "POST", url: "/colonies", headers });
+    const response = await app.inject({ method: "POST", url: "/bases", headers });
     expect(response.statusCode).toBe(201);
     const { id } = response.json<{ id: string }>();
-    return { id, headers, root: `/colonies/${id}` };
+    return { id, headers, root: `/bases/${id}` };
 }
 
 const emptyBonuses = { grants: {}, modifiers: [], effects: [] };
 
-it("shows the current ladder to colony owners, with neutral VIP status on packs without it", async () => {
+it("shows the current ladder to base owners, with neutral VIP status on packs without it", async () => {
     const { root, headers } = await found();
     const url = `${root}/vip`;
     const initial = await api.inject({ url, headers });
@@ -148,9 +148,7 @@ it("shows the current ladder to colony owners, with neutral VIP status on packs 
     });
     expect((await api.inject({ url })).statusCode).toBe(401);
     expect((await api.inject({ url, headers: await signUp(api) })).statusCode).toBe(404);
-    expect((await api.inject({ url: `/colonies/${randomUUID()}/vip`, headers })).statusCode).toBe(
-        404
-    );
+    expect((await api.inject({ url: `/bases/${randomUUID()}/vip`, headers })).statusCode).toBe(404);
 
     const disabled = await found(withoutVip);
     const inactive = await withoutVip.inject({
@@ -172,7 +170,7 @@ it("serializes item use and premium spend, retaining both awards and only one tr
     const purchase = (offerId: string) =>
         api.inject({ method: "POST", url: `${root}/store/${offerId}/purchase`, headers });
     expect((await purchase("starter")).statusCode).toBe(200);
-    const responses = await behindColonyLock(connection!.db, id, () => [
+    const responses = await behindBaseLock(connection!.db, id, () => [
         api.inject({ method: "POST", url: `${root}/items/vip-token/use`, headers }),
         purchase("premium"),
     ]);
@@ -225,7 +223,7 @@ it("claims only the current level once per game day, without catch-up", async ()
         expect(duplicate.statusCode).toBe(409);
         expect(duplicate.json().error).toBe("ALREADY_CLAIMED");
 
-        const responses = await behindColonyLock(
+        const responses = await behindBaseLock(
             connection!.db,
             id,
             () => [claim(), claim()],
@@ -280,8 +278,8 @@ it("claims only the current level once per game day, without catch-up", async ()
 });
 
 it("requires ownership and a reward on the current level", async () => {
-    const colony = await found();
-    const url = `${colony.root}/vip/daily`;
+    const base = await found();
+    const url = `${base.root}/vip/daily`;
     expect((await api.inject({ method: "POST", url })).statusCode).toBe(401);
     expect((await api.inject({ method: "POST", url, headers: await signUp(api) })).statusCode).toBe(
         404
@@ -292,15 +290,15 @@ it("requires ownership and a reward on the current level", async () => {
             (
                 await api.inject({
                     method: "POST",
-                    url: `${colony.root}/store/premium/purchase`,
-                    headers: colony.headers,
+                    url: `${base.root}/store/premium/purchase`,
+                    headers: base.headers,
                 })
             ).statusCode
         ).toBe(200);
     }
     const disabled = await found(withoutVip);
     for (const [app, { root, headers }] of [
-        [api, colony],
+        [api, base],
         [withoutVip, disabled],
     ] as const) {
         const response = await app.inject({ method: "POST", url: `${root}/vip/daily`, headers });

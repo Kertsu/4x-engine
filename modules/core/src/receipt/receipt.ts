@@ -1,5 +1,5 @@
-import type { Colony } from "../colony/colony.js";
-import { isPurchaseLocked } from "../colony/purchase-requirements.js";
+import type { Base } from "../base/base.js";
+import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
 import type { EventContribution } from "../event/event.js";
 import type { QuestContribution } from "../quest/quest.js";
@@ -21,7 +21,7 @@ export type Receipt = ReceiptKey &
         status: "granted" | "voided";
         productId: string;
         accountId: string;
-        colonyId: string;
+        baseId: string;
         grantedAt: Date;
         voidedAt: Date | null;
         unrecoveredItems: Amounts;
@@ -29,10 +29,10 @@ export type Receipt = ReceiptKey &
 
 export type ProductEntry = Product & { locked: boolean; soldOut: boolean };
 
-/** Catalog statuses for a settled colony. Neither flag constrains verified receipt grants. */
+/** Catalog statuses for a settled base. Neither flag constrains verified receipt grants. */
 export function productsOf(
     pack: ContentPack,
-    settled: Colony,
+    settled: Base,
     grantedByProduct: ReadonlyMap<string, number>
 ): Array<ProductEntry> {
     return pack.products.map((product) => ({

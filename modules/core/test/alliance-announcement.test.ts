@@ -23,11 +23,11 @@ const now = new Date("2026-01-01T00:00:00Z");
 const withPermissions = (permissions: Array<string>) =>
     parseContentPack({
         ...files,
-        colony: { allianceRanks: [{ id: "lower" }, { id: "higher", permissions }] },
+        base: { allianceRanks: [{ id: "lower" }, { id: "higher", permissions }] },
     });
 
 describe("alliance announcement posting", () => {
-    const draft = { id: "announcement", allianceId: "alliance", authorColonyId: "leader" };
+    const draft = { id: "announcement", allianceId: "alliance", authorBaseId: "leader" };
 
     it("keeps the trimmed text literally and stamps it with server time", () => {
         expect(

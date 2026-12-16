@@ -1,11 +1,11 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ColonyParams } from "../shared/requests.js";
+import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const SendTransferRequest = z.object({
-    toColonyId: z.uuid(),
+    toBaseId: z.uuid(),
     resources: z.record(z.string(), z.number()),
 });
 
@@ -18,22 +18,22 @@ const ListTransfersRequest = z.object({
 });
 
 export function registerTransferRoutes({ app, callers, services }: RouteContext) {
-    app.post("/colonies/:colonyId/transfers", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
-        const { toColonyId, resources } = SendTransferRequest.parse(request.body);
+    app.post("/bases/:baseId/transfers", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const { toBaseId, resources } = SendTransferRequest.parse(request.body);
         const accountId = await callers.accountIdOf(request);
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.transfers.send(accountId, colonyId, toColonyId, resources));
+            .send(await services.transfers.send(accountId, baseId, toBaseId, resources));
     });
 
-    app.get("/colonies/:colonyId/transfers", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/transfers", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const { after } = ListTransfersRequest.parse(request.query);
         const accountId = await callers.accountIdOf(request);
         const { transfers, next } = await services.transfers.list(
             accountId,
-            colonyId,
+            baseId,
             after && { sentAt: new Date(after[0]), id: after[1] }
         );
         return reply.header("Cache-Control", "no-store").send({

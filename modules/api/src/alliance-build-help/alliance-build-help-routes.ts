@@ -1,36 +1,36 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ColonyParams, IdSchema } from "../shared/requests.js";
+import { BaseParams, IdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const BuildHelpRequestBody = z.object({ buildingId: IdSchema, targetLevel: z.int().positive() });
-const BuildHelpParams = ColonyParams.extend({ requestId: z.uuid().toLowerCase() });
+const BuildHelpParams = BaseParams.extend({ requestId: z.uuid().toLowerCase() });
 
 export function registerAllianceBuildHelpRoutes({ app, services, callers }: RouteContext) {
-    app.get("/colonies/:colonyId/alliance/build-help", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/alliance/build-help", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const accountId = await callers.accountIdOf(request);
 
         return reply
             .header("Cache-Control", "no-store")
-            .send(await services.allianceBuildHelp.list(accountId, colonyId));
+            .send(await services.allianceBuildHelp.list(accountId, baseId));
     });
 
-    app.post("/colonies/:colonyId/alliance/build-help", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.post("/bases/:baseId/alliance/build-help", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const target = BuildHelpRequestBody.parse(request.body);
         const accountId = await callers.accountIdOf(request);
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.allianceBuildHelp.request(accountId, colonyId, target));
+            .send(await services.allianceBuildHelp.request(accountId, baseId, target));
     });
 
-    app.post("/colonies/:colonyId/alliance/build-help/:requestId/help", async (request, reply) => {
-        const { colonyId, requestId } = BuildHelpParams.parse(request.params);
+    app.post("/bases/:baseId/alliance/build-help/:requestId/help", async (request, reply) => {
+        const { baseId, requestId } = BuildHelpParams.parse(request.params);
         const accountId = await callers.accountIdOf(request);
-        await services.allianceBuildHelp.help(accountId, colonyId, requestId);
+        await services.allianceBuildHelp.help(accountId, baseId, requestId);
 
         return reply.status(StatusCodes.NO_CONTENT).send();
     });

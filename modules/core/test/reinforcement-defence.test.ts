@@ -4,7 +4,7 @@ import { beforeEach, expect, it } from "vitest";
 
 import {
     attackOf,
-    foundColony,
+    foundBase,
     parseContentPack,
     recallReinforcement,
     settleWith,
@@ -12,7 +12,7 @@ import {
     startReinforcement,
     type Army,
     type AttackResult,
-    type Colony,
+    type Base,
     type Reinforcement,
     type SettleSources,
 } from "../src/index.js";
@@ -26,18 +26,18 @@ const pack = parseContentPack({
     encounters: load("encounters.json"),
     items: load("items.json"),
     map: load("map.json"),
-    colony: { grants: { marches: 2 } },
+    base: { grants: { marches: 2 } },
 });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
 
-/** Colonies without their deployments, and the shared deployment rows, as Postgres holds them. */
-let world: Map<string, Colony>;
+/** Bases without their deployments, and the shared deployment rows, as Postgres holds them. */
+let world: Map<string, Base>;
 let rows: Map<string, Reinforcement>;
 let stored: Map<string, AttackResult>;
 const sources: SettleSources = {
-    colony: async (id) => get(id),
+    base: async (id) => get(id),
     spawnArrivals: async () => [],
     transferArrivals: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
@@ -50,9 +50,9 @@ const sources: SettleSources = {
     eventResults: async () => [],
 };
 
-// 2 × 2 colonies 6 tiles apart, centre to centre: 60 s each way.
-function colony(id: string, y: number, units: Army = {}): Colony {
-    const founded = { ...foundColony(pack, { id, accountId: id }, t0), position: { x: 0, y } };
+// 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
+function base(id: string, y: number, units: Army = {}): Base {
+    const founded = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y } };
     const created = {
         ...founded,
         units,
@@ -63,16 +63,16 @@ function colony(id: string, y: number, units: Army = {}): Colony {
     return created;
 }
 
-/** A colony as loaded: its own rows until saved home, hosted rows until saved past their end. */
-function get(id: string): Colony | null {
+/** A base as loaded: its own rows until saved home, hosted rows until saved past their end. */
+function get(id: string): Base | null {
     const found = world.get(id);
     if (!found) {
         return null;
     }
     const reinforcements = [...rows.values()].filter(
         (row) =>
-            (row.senderColonyId === id && !row.returned) ||
-            (row.hostColonyId === id && (!row.recall || row.recall.at > found.resourcesAt))
+            (row.senderBaseId === id && !row.returned) ||
+            (row.hostBaseId === id && (!row.recall || row.recall.at > found.resourcesAt))
     );
     return { ...found, reinforcements };
 }
@@ -80,13 +80,13 @@ function get(id: string): Colony | null {
 const read = (id: string, seconds: number) => settleWith(pack, sources, get(id)!, at(seconds));
 
 /** Saves like Postgres: hosts write defences, senders their returns and wipe-outs. */
-function save(saved: Colony) {
+function save(saved: Base) {
     for (const landed of saved.incoming.filter((incoming) => incoming.result)) {
         stored.set(landed.marchId, landed.result!);
     }
     for (const row of saved.reinforcements) {
         const current = rows.get(row.id) ?? row;
-        if (row.hostColonyId === saved.id) {
+        if (row.hostBaseId === saved.id) {
             rows.set(row.id, { ...current, defences: row.defences });
         } else {
             const closes = row.recall && (!current.recall || row.recall.at < current.recall.at);
@@ -113,7 +113,7 @@ async function reinforce(from: string, to: string, army: Army, seconds: number) 
         at(seconds)
     );
     rows.set(sent.reinforcement.id, sent.reinforcement);
-    save(sent.colony);
+    save(sent.base);
 }
 
 async function attack(from: string, to: string, army: Army, seconds: number) {
@@ -145,9 +145,9 @@ beforeEach(() => {
 });
 
 it("defends with stationed allies, reports their losses, and brings back survivors and wounded", async () => {
-    colony("host", 0, { "unit-a": 5 });
-    colony("ally", 6, { "unit-a": 20 });
-    colony("raider", -6, { "unit-a": 8 });
+    base("host", 0, { "unit-a": 5 });
+    base("ally", 6, { "unit-a": 20 });
+    base("raider", -6, { "unit-a": 8 });
     await reinforce("ally", "host", { "unit-a": 20 }, 0);
     await attack("raider", "host", { "unit-a": 8 }, 10);
 
@@ -156,7 +156,7 @@ it("defends with stationed allies, reports their losses, and brings back survivo
     expect(landing).toMatchObject({ outcome: "fought", winner: "defender" });
     const [report] = host.reports;
     expect(report).toMatchObject({
-        type: "colony.attacked",
+        type: "base.attacked",
         payload: { allyLosses: { ally: expect.any(Object) } },
     });
     const allyLost = fought(host.reinforcements[0]).lost;
@@ -174,8 +174,8 @@ it("defends with stationed allies, reports their losses, and brings back survivo
             at: at(70),
             payload: {
                 reinforcementId: "ally>host",
-                hostColonyId: "host",
-                attackerColonyId: "raider",
+                hostBaseId: "host",
+                attackerBaseId: "raider",
                 winner: "defender",
                 lost: allyLost,
             },
@@ -195,9 +195,9 @@ it("defends with stationed allies, reports their losses, and brings back survivo
 });
 
 it("ends a wiped-out deployment at the landing and walks it home empty", async () => {
-    colony("host", 0);
-    colony("ally", 6, { "unit-a": 3 });
-    colony("raider", -6, { "unit-a": 50 });
+    base("host", 0);
+    base("ally", 6, { "unit-a": 3 });
+    base("raider", -6, { "unit-a": 50 });
     await reinforce("ally", "host", { "unit-a": 3 }, 0);
     await attack("raider", "host", { "unit-a": 50 }, 10);
 
@@ -218,10 +218,10 @@ it("ends a wiped-out deployment at the landing and walks it home empty", async (
 });
 
 it("leaves out deployments still travelling or recalled before the landing", async () => {
-    colony("host", 0, { "unit-a": 5 });
-    colony("ally", 6, { "unit-a": 20 });
-    colony("late", 12, { "unit-a": 20 });
-    colony("raider", -6, { "unit-a": 8 });
+    base("host", 0, { "unit-a": 5 });
+    base("ally", 6, { "unit-a": 20 });
+    base("late", 12, { "unit-a": 20 });
+    base("raider", -6, { "unit-a": 8 });
     await reinforce("ally", "host", { "unit-a": 20 }, 0);
     await reinforce("late", "host", { "unit-a": 20 }, 0);
     const recalled = recallReinforcement(rows.get("ally>host")!, at(70));
@@ -234,11 +234,11 @@ it("leaves out deployments still travelling or recalled before the landing", asy
     expect((await read("late", 200)).reports).toEqual([]);
 });
 
-it("settles two colonies reinforcing each other while both are attacked", async () => {
-    colony("east", 0, { "unit-a": 10 });
-    colony("west", 6, { "unit-a": 10 });
-    colony("raider", -6, { "unit-a": 4 });
-    colony("other", 12, { "unit-a": 4 });
+it("settles two bases reinforcing each other while both are attacked", async () => {
+    base("east", 0, { "unit-a": 10 });
+    base("west", 6, { "unit-a": 10 });
+    base("raider", -6, { "unit-a": 4 });
+    base("other", 12, { "unit-a": 4 });
     await reinforce("east", "west", { "unit-a": 5 }, 0);
     await reinforce("west", "east", { "unit-a": 5 }, 0);
     await attack("raider", "east", { "unit-a": 4 }, 10);
@@ -254,11 +254,11 @@ it("settles two colonies reinforcing each other while both are attacked", async 
     const east = await read("east", 200);
     const west = await read("west", 200);
     expect(east.reports.map((report) => report.type).toSorted()).toEqual([
-        "colony.attacked",
+        "base.attacked",
         "garrison.fought",
     ]);
     expect(west.reports.map((report) => report.type).toSorted()).toEqual([
-        "colony.attacked",
+        "base.attacked",
         "garrison.fought",
     ]);
     save(west);

@@ -6,7 +6,7 @@ import {
     attackOf,
     chooseRole,
     DomainError,
-    foundColony,
+    foundBase,
     joinRally,
     parseContentPack,
     recallMarch,
@@ -14,11 +14,11 @@ import {
     setFormation,
     settleWith,
     startAttack,
-    startColonyRally,
+    startBaseRally,
     startUpgrade,
     type Army,
     type AttackResult,
-    type Colony,
+    type Base,
     type Membership,
     type Rally,
     type SettleSources,
@@ -52,40 +52,40 @@ const pack = parseContentPack({
     items: load("items.json"),
     roles: load("roles.json"),
     map: load("map.json"),
-    colony: { rallyWaitSeconds: [60] },
+    base: { rallyWaitSeconds: [60] },
 });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
-/** Colonies by id, and the results defenders have saved, as the repositories hold them. */
-let world: Map<string, Colony>;
+/** Bases by id, and the results defenders have saved, as the repositories hold them. */
+let world: Map<string, Base>;
 let stored: Map<string, AttackResult>;
 let rallies: Map<string, Rally>;
 /** Every alliance stint, as the membership table holds it. */
 let history: Array<Membership> = [];
 const src: SettleSources = {
-    colony: async (id) => world.get(id) ?? null,
+    base: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
     transferArrivals: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     attackResult: async (id) => stored.get(id) ?? null,
-    memberships: async (ids) => history.filter((m) => ids.includes(m.colonyId)),
+    memberships: async (ids) => history.filter((m) => ids.includes(m.baseId)),
     eventSchedules: async () => [],
 };
 
-// 2 × 2 colonies 6 tiles apart, centre to centre: 60 s each way.
-function colony(id: string, y: number, units: Army = {}): Colony {
-    const c = { ...foundColony(pack, { id, accountId: id }, t0), position: { x: 0, y }, units };
+// 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
+function base(id: string, y: number, units: Army = {}): Base {
+    const c = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y }, units };
     world.set(id, c);
     return c;
 }
 const get = (id: string) => world.get(id)!;
 const read = (id: string, s: number) => settleWith(pack, src, get(id), at(s));
 
-/** Saves a settled colony: landed results are stored and drop out of `incoming`, as in Postgres. */
-function save(c: Colony) {
+/** Saves a settled base: landed results are stored and drop out of `incoming`, as in Postgres. */
+function save(c: Base) {
     for (const a of c.incoming.filter((x) => x.result)) {
         stored.set(a.marchId, a.result!);
     }
@@ -121,11 +121,11 @@ beforeEach(() => {
     history = [];
 });
 
-function rallyOnColony(leaderCount = 1, joinerCount = 1, defenders = 0) {
-    const leader = colony("leader", 0, { "unit-a": leaderCount });
-    const farther = chooseRole(pack, colony("joiner", -2, { "unit-a": joinerCount }), "role-a", t0);
+function rallyOnBase(leaderCount = 1, joinerCount = 1, defenders = 0) {
+    const leader = base("leader", 0, { "unit-a": leaderCount });
+    const farther = chooseRole(pack, base("joiner", -2, { "unit-a": joinerCount }), "role-a", t0);
     const target = {
-        ...colony("target", 6, { "unit-a": defenders }),
+        ...base("target", 6, { "unit-a": defenders }),
         resources: { alpha: 0, beta: 101, gems: 1000 },
     };
     const defending =
@@ -133,12 +133,12 @@ function rallyOnColony(leaderCount = 1, joinerCount = 1, defenders = 0) {
             ? setFormation(pack, target, 0, { army: target.units, defends: true }, t0)
             : target;
     history = [leader, farther].map(({ id }) => ({
-        colonyId: id,
+        baseId: id,
         allianceId: "alliance",
         joinedAt: at(-1),
         leftAt: null,
     }));
-    const started = startColonyRally(
+    const started = startBaseRally(
         pack,
         leader,
         { id: "rally", target, waitSeconds: 60 },
@@ -157,15 +157,15 @@ function rallyOnColony(leaderCount = 1, joinerCount = 1, defenders = 0) {
     );
     const rally = { ...started.rally, joins: [joined.join] };
     rallies.set(rally.id, rally);
-    save(started.colony);
-    save({ ...joined.colony, role: null });
+    save(started.base);
+    save({ ...joined.base, role: null });
     save({ ...defending, incoming: [started.attack] });
     return rally;
 }
 
-describe("colony rally settlement", () => {
+describe("base rally settlement", () => {
     it("applies a building's garrisoning bonus when the host defends a rally", async () => {
-        rallyOnColony(1, 1, 2);
+        rallyOnBase(1, 1, 2);
         save(startUpgrade(pack, await read("target", 60), "garrison-hall", at(60)));
 
         const landing = (await read("target", 120)).incoming[0];
@@ -176,17 +176,17 @@ describe("colony rally settlement", () => {
     });
 
     it("lands once, rounds shares down for joiners, and uses each own return and snapshot", async () => {
-        rallyOnColony();
+        rallyOnBase();
 
         const joinerFirst = await read("joiner", 200);
         const defender = await read("target", 120);
         expect(defender.resources).toEqual({ alpha: 0, beta: 0, gems: 1000 });
         expect(defender.reports).toMatchObject([
             {
-                type: "colony.attacked",
+                type: "base.attacked",
                 at: at(120),
                 payload: {
-                    participantColonyIds: ["leader", "joiner"],
+                    participantBaseIds: ["leader", "joiner"],
                     lost: { alpha: 12, beta: 101 },
                 },
             },
@@ -204,8 +204,8 @@ describe("colony rally settlement", () => {
         expect((await read("target", 200)).reports).toEqual(defender.reports);
     });
 
-    it("returns distinct losses and admits wounds only at the colony that owns them", async () => {
-        rallyOnColony(4, 2, 5);
+    it("returns distinct losses and admits wounds only at the base that owns them", async () => {
+        rallyOnBase(4, 2, 5);
         const leader = get("leader");
         save({ ...leader, buildings: { ...leader.buildings, hospital: 1 } });
         const defender = get("target");
@@ -225,10 +225,10 @@ describe("colony rally settlement", () => {
     });
 
     it.each(["alliance", "shield"])("rechecks the defender's %s at landing", async (protection) => {
-        rallyOnColony();
+        rallyOnBase();
         if (protection === "alliance") {
             history.push({
-                colonyId: "target",
+                baseId: "target",
                 allianceId: "alliance",
                 joinedAt: at(100),
                 leftAt: null,
@@ -238,7 +238,7 @@ describe("colony rally settlement", () => {
         }
 
         expect((await read("target", 120)).reports).toMatchObject([
-            { type: "colony.attacked", payload: { result: { outcome: "no-target" } } },
+            { type: "base.attacked", payload: { result: { outcome: "no-target" } } },
         ]);
         for (const id of ["leader", "joiner"]) {
             expect((await read(id, 200)).marches[0].result).toEqual({ outcome: "no-target" });
@@ -246,7 +246,7 @@ describe("colony rally settlement", () => {
     });
 
     it("never lands or files a defender report after the leader cancels", async () => {
-        const rally = rallyOnColony();
+        const rally = rallyOnBase();
         rallies.set(rally.id, recallRally(rally, "leader", history, at(25)));
 
         expect((await read("target", 120)).reports).toEqual([]);
@@ -261,10 +261,10 @@ describe("colony rally settlement", () => {
 async function twoOnOne() {
     world = new Map();
     stored = new Map();
-    colony("a", 0, { "unit-a": 4 });
-    const b = colony("b", 6, { "unit-a": 2 });
+    base("a", 0, { "unit-a": 4 });
+    const b = base("b", 6, { "unit-a": 2 });
     world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 2 }, defends: true }, t0));
-    colony("c", 12, { "unit-a": 4 });
+    base("c", 12, { "unit-a": 4 });
     await attack("a", "b", { "unit-a": 4 }, 0);
     await attack("c", "b", { "unit-a": 4 }, 0);
 }
@@ -286,27 +286,27 @@ const runPruned = async (prune: boolean) => {
         expect([...stored.keys()]).toEqual(["c>b"]);
     }
     const order = prune ? ["c", "b", "a"] : ["a", "b", "c"];
-    const out = new Map<string, Colony>();
+    const out = new Map<string, Base>();
     for (const id of order) {
         out.set(id, await read(id, 300));
     }
     return ["a", "b", "c"].map((id) => out.get(id));
 };
 
-describe("attacking a colony", () => {
-    it("travels centre to centre and refuses the colony itself", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+describe("attacking a base", () => {
+    it("travels centre to centre and refuses the base itself", async () => {
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         const m = await attack("a", "b", { "unit-a": 2 }, 0);
-        expect(m).toMatchObject({ targetColonyId: "b", spawnId: null, arrivesAt: at(60) });
+        expect(m).toMatchObject({ targetBaseId: "b", spawnId: null, arrivesAt: at(60) });
         expect(get("b").incoming).toHaveLength(1);
         const self = () => startAttack(pack, get("a"), { id: "x", target: get("a") }, {}, t0);
         expect(() => self()).toThrow(DomainError);
     });
 
-    it("plunders an undefended colony up to the survivors' load and brings it home", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+    it("plunders an undefended base up to the survivors' load and brings it home", async () => {
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await attack("a", "b", { "unit-a": 2 }, 0);
         const b = await read("b", 60);
         const r = fought(b.incoming[0].result);
@@ -318,9 +318,9 @@ describe("attacking a colony", () => {
         expect(b.resources.beta).toBe(200 - r.loot!.beta);
         expect(b.reports.at(-1)).toMatchObject({
             id: "a>b",
-            type: "colony.attacked",
+            type: "base.attacked",
             at: at(60),
-            payload: { attackerColonyId: "a", lost: r.loot },
+            payload: { attackerBaseId: "a", lost: r.loot },
         });
 
         const a = await read("a", 120);
@@ -329,15 +329,15 @@ describe("attacking a colony", () => {
         expect(a.reports.at(-1)).toMatchObject({
             type: "march.fought",
             at: at(120),
-            payload: { targetColonyId: "b", reward: r.loot },
+            payload: { targetBaseId: "b", reward: r.loot },
         });
     });
 
     it("leaves protected amounts and caps loot by what the defender has", async () => {
-        colony("a", 0, { "unit-a": 20 });
+        base("a", 0, { "unit-a": 20 });
         // A storehouse protects 200 alpha.
         world.set("b", {
-            ...colony("b", 6),
+            ...base("b", 6),
             buildings: { ...get("b").buildings, storehouse: 1 },
             resources: { alpha: 300, beta: 50 },
         });
@@ -348,8 +348,8 @@ describe("attacking a colony", () => {
     });
 
     it("leaves premium balances untouched without reducing the regular loot share", async () => {
-        colony("a", 0, { "unit-a": 1 });
-        world.set("b", { ...colony("b", 6), resources: { alpha: 94, beta: 100, gems: 1000 } });
+        base("a", 0, { "unit-a": 1 });
+        world.set("b", { ...base("b", 6), resources: { alpha: 94, beta: 100, gems: 1000 } });
 
         await attack("a", "b", { "unit-a": 1 }, 0);
         const defender = await read("b", 60);
@@ -361,16 +361,16 @@ describe("attacking a colony", () => {
     });
 
     it("carries more with the role's load effect", async () => {
-        world.set("a", chooseRole(pack, colony("a", 0, { "unit-a": 1 }), "role-a", t0));
-        world.set("b", { ...colony("b", 6), resources: { alpha: 1000, beta: 0 } });
+        world.set("a", chooseRole(pack, base("a", 0, { "unit-a": 1 }), "role-a", t0));
+        world.set("b", { ...base("b", 6), resources: { alpha: 1000, beta: 0 } });
         await attack("a", "b", { "unit-a": 1 }, 0);
         // 100 load × 2.5.
         expect(fought((await read("b", 60)).incoming[0].result).loot).toEqual({ alpha: 250 });
     });
 
     it("fights the ticked garrison at home; losses stick and a loss takes nothing", async () => {
-        colony("a", 0, { "unit-a": 1 });
-        const b = colony("b", 6, { "unit-a": 5 });
+        base("a", 0, { "unit-a": 1 });
+        const b = base("b", 6, { "unit-a": 5 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 5 }, defends: true }, t0));
         await attack("a", "b", { "unit-a": 1 }, 0);
         const settled = await read("b", 60);
@@ -384,10 +384,10 @@ describe("attacking a colony", () => {
     });
 
     it("lets only units at home defend while the defender's own march is out", async () => {
-        colony("a", 0, { "unit-a": 3 });
-        const b = colony("b", 6, { "unit-a": 5 });
+        base("a", 0, { "unit-a": 3 });
+        const b = base("b", 6, { "unit-a": 5 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 5 }, defends: true }, t0));
-        colony("c", 18);
+        base("c", 18);
         // b sends all five away before a's attack lands at 60.
         await attack("b", "c", { "unit-a": 5 }, 10);
         await attack("a", "b", { "unit-a": 3 }, 0);
@@ -401,8 +401,8 @@ describe("attacking a colony", () => {
         const units = { "unit-a": 3 };
         const run = async (pickAt: number | null) => {
             world = new Map();
-            colony("a", 0, units);
-            const b = colony("b", 6, units);
+            base("a", 0, units);
+            const b = base("b", 6, units);
             world.set("b", setFormation(pack, b, 0, { army: units, defends: true }, t0));
             await attack("a", "b", units, 0);
             if (pickAt !== null) {
@@ -427,8 +427,8 @@ describe("attacking a colony", () => {
         "counts $buildingId on defense only if finished by landing (start: $startAt)",
         async ({ buildingId, startAt, winner }) => {
             const army = { "unit-a": 3 };
-            colony("attacker", 0, army);
-            const defender = colony("defender", 6, army);
+            base("attacker", 0, army);
+            const defender = base("defender", 6, army);
             save(setFormation(pack, defender, 0, { army, defends: true }, t0));
 
             await attack("attacker", "defender", army, 0);
@@ -439,7 +439,7 @@ describe("attacking a colony", () => {
         }
     );
 
-    it("gives the same results whichever colony is read first", async () => {
+    it("gives the same results whichever base is read first", async () => {
         await twoOnOne();
         const attackersFirst = [await read("a", 200), await read("c", 200), await read("b", 200)];
         await twoOnOne();
@@ -458,10 +458,10 @@ describe("attacking a colony", () => {
         expect(fought(attackersFirst[1].marches[0].result).defenderLosses).toEqual({});
     });
 
-    it("resolves two colonies attacking each other at once", async () => {
-        const a = colony("a", 0, { "unit-a": 4 });
+    it("resolves two bases attacking each other at once", async () => {
+        const a = base("a", 0, { "unit-a": 4 });
         world.set("a", setFormation(pack, a, 0, { army: { "unit-a": 9 }, defends: true }, t0));
-        const b = colony("b", 6, { "unit-a": 4 });
+        const b = base("b", 6, { "unit-a": 4 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 9 }, defends: true }, t0));
         await attack("a", "b", { "unit-a": 3 }, 0);
         await attack("b", "a", { "unit-a": 3 }, 0);
@@ -480,8 +480,8 @@ describe("attacking a colony", () => {
     });
 
     it("never lands a recalled attack", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await attack("a", "b", { "unit-a": 2 }, 0);
         save(recallMarch(pack, await read("a", 30), "a>b", at(30), "walk"));
         // The application deletes the attack row with the recall.
@@ -491,15 +491,15 @@ describe("attacking a colony", () => {
     });
 });
 
-/** Uses a one-hour shield perk on colony `id` at `s`. */
+/** Uses a one-hour shield perk on base `id` at `s`. */
 const shield = async (id: string, s: number) =>
     world.set(
         id,
         useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
     );
 
-const stint = (colonyId: string, from: number, to: number | null = null): Membership => ({
-    colonyId,
+const stint = (baseId: string, from: number, to: number | null = null): Membership => ({
+    baseId,
     allianceId: "x",
     joinedAt: at(from),
     leftAt: to === null ? null : at(to),
@@ -507,8 +507,8 @@ const stint = (colonyId: string, from: number, to: number | null = null): Member
 
 describe("alliances", () => {
     it("refuses an attack on an ally", () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         expect(() =>
             startAttack(pack, get("a"), { id: "x", target: get("b"), allied: true }, {}, t0)
         ).toThrow(expect.objectContaining({ code: "ALLIED_TARGET" }));
@@ -516,15 +516,15 @@ describe("alliances", () => {
 
     it("lets an attack find no-target if the two are allied when it lands", async () => {
         // a attacks b at 0 (lands at 60), then joins b's alliance at 30.
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6, { "unit-a": 1 });
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6, { "unit-a": 1 });
         world.set(
             "b",
             setFormation(pack, get("b"), 0, { army: { "unit-a": 1 }, defends: true }, t0)
         );
         await attack("a", "b", { "unit-a": 2 }, 0);
         history = [stint("b", 0), stint("a", 30)];
-        // Whichever colony is read first, both see no fight.
+        // Whichever base is read first, both see no fight.
         const aFirst = await read("a", 120);
         const bFirst = await read("b", 120);
         expect(aFirst.marches[0].result).toEqual({ outcome: "no-target" });
@@ -532,14 +532,14 @@ describe("alliances", () => {
         expect(bFirst.incoming[0].result).toEqual({ outcome: "no-target" });
         expect(bFirst.units).toEqual({ "unit-a": 1 });
         expect(bFirst.reports.at(-1)).toMatchObject({
-            type: "colony.attacked",
+            type: "base.attacked",
             payload: { result: { outcome: "no-target" }, lost: {} },
         });
     });
 
     it("lands as usual if they ally only at or after the landing", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await attack("a", "b", { "unit-a": 2 }, 0);
         // a joins at 60, the very moment the attack lands: that moment is already past.
         history = [stint("b", 0), stint("a", 60)];
@@ -548,8 +548,8 @@ describe("alliances", () => {
     });
 
     it("lands as usual if they split up before it lands", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         history = [stint("b", 0), stint("a", 0, 30)];
         await attack("a", "b", { "unit-a": 2 }, 40);
         expect((await read("a", 200)).marches[0].result?.outcome).toBe("fought");
@@ -557,9 +557,9 @@ describe("alliances", () => {
 });
 
 describe("shields", () => {
-    it("refuses an attack on a shielded colony", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+    it("refuses an attack on a shielded base", async () => {
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await shield("b", 0);
         await expect(attack("a", "b", { "unit-a": 2 }, 10)).rejects.toMatchObject({
             code: "TARGET_SHIELDED",
@@ -569,14 +569,14 @@ describe("shields", () => {
     });
 
     it("turns an attack already on its way into no-target if it lands under a shield", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await attack("a", "b", { "unit-a": 2 }, 0);
         await shield("b", 30);
         const b = await read("b", 60);
         expect(b.incoming[0].result).toEqual({ outcome: "no-target" });
         expect(b.reports.at(-1)).toMatchObject({
-            type: "colony.attacked",
+            type: "base.attacked",
             payload: { result: { outcome: "no-target" }, lost: {} },
         });
         const a = await read("a", 120);
@@ -588,8 +588,8 @@ describe("shields", () => {
     });
 
     it("ends the attacker's own shield", async () => {
-        colony("a", 0, { "unit-a": 2 });
-        colony("b", 6);
+        base("a", 0, { "unit-a": 2 });
+        base("b", 6);
         await shield("a", 0);
         expect(get("a").perks).toHaveLength(1);
         await attack("a", "b", { "unit-a": 2 }, 10);

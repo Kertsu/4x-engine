@@ -6,39 +6,39 @@ import {
     chargeIdentityChange,
     createAlliance,
     fileTagChangedReport,
-    foundColony,
+    foundBase,
     parseContentPack,
     questStatuses,
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "supply", baseStorage: 100 }],
+    resources: [{ id: "supply", defaultStorage: 100 }],
     buildings: [],
     items: [{ id: "token", effect: { type: "unlock", avatar: "basic" } }],
     profile: { avatars: [{ id: "basic", default: true }], bannedNamePatterns: ["bad"] },
 };
 const withTag = (settings: unknown) =>
-    parseContentPack({ ...files, colony: { allianceTag: settings } });
+    parseContentPack({ ...files, base: { allianceTag: settings } });
 const tagged = withTag({ minLength: 2, maxLength: 4 });
 const untagged = parseContentPack(files);
 
 describe("alliance tag settings", () => {
-    it("are off unless colony.json sets them", () => {
-        expect(untagged.colony.allianceTag).toBeUndefined();
+    it("are off unless base.json sets them", () => {
+        expect(untagged.base.allianceTag).toBeUndefined();
         expect(
             withTag({
                 minLength: 2,
                 maxLength: 4,
                 changeCooldownSeconds: 60,
                 changeCost: { resources: { supply: 5 }, items: { token: 1 } },
-            }).colony.allianceTag
+            }).base.allianceTag
         ).toEqual({
             minLength: 2,
             maxLength: 4,
             changeCooldownSeconds: 60,
             changeCost: { resources: { supply: 5 }, items: { token: 1 } },
         });
-        expect(tagged.colony.allianceTag).toEqual({
+        expect(tagged.base.allianceTag).toEqual({
             minLength: 2,
             maxLength: 4,
             changeCost: { resources: {}, items: {} },
@@ -148,8 +148,8 @@ describe("alliance identity changes", () => {
     const later = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
     const costly = parseContentPack({
         ...files,
-        resources: [{ id: "supply", starting: 12, baseStorage: 100 }],
-        colony: {
+        resources: [{ id: "supply", starting: 12, defaultStorage: 100 }],
+        base: {
             allianceTag: {
                 minLength: 2,
                 maxLength: 4,
@@ -183,8 +183,8 @@ describe("alliance identity changes", () => {
         "a",
         t0
     );
-    const colony = {
-        ...foundColony(costly, { id: "a", accountId: "account" }, t0),
+    const base = {
+        ...foundBase(costly, { id: "a", accountId: "account" }, t0),
         items: { token: 2 },
     };
 
@@ -222,26 +222,26 @@ describe("alliance identity changes", () => {
         expect(changeAllianceIdentity(costly, both, "a", { tag: "EF" }, later(61)).tag).toBe("EF");
     });
 
-    it("charge the acting colony once, and score a tag change", () => {
+    it("charge the acting base once, and score a tag change", () => {
         const renamed = changeAllianceIdentity(costly, founded, "a", { name: "Y", tag: "ab" }, t0);
-        const charged = chargeIdentityChange(costly, colony, founded, renamed, t0);
+        const charged = chargeIdentityChange(costly, base, founded, renamed, t0);
         expect(charged.resources.supply).toBe(7);
         expect(charged.items.token).toBe(1);
         expect(questStatuses(costly, charged, t0)[0].steps[0].points).toBe(1);
 
         const nameOnly = changeAllianceIdentity(costly, founded, "a", { name: "Y" }, t0);
-        const unscored = chargeIdentityChange(costly, colony, founded, nameOnly, t0);
+        const unscored = chargeIdentityChange(costly, base, founded, nameOnly, t0);
         expect(unscored.resources.supply).toBe(7);
         expect(questStatuses(costly, unscored, t0)[0].steps[0].points).toBe(0);
-        expect(chargeIdentityChange(costly, colony, founded, founded, t0)).toBe(colony);
+        expect(chargeIdentityChange(costly, base, founded, founded, t0)).toBe(base);
 
         expect(() =>
-            chargeIdentityChange(costly, { ...colony, items: {} }, founded, renamed, t0)
+            chargeIdentityChange(costly, { ...base, items: {} }, founded, renamed, t0)
         ).toThrow(expect.objectContaining({ code: "INSUFFICIENT_ITEMS" }));
         expect(() =>
             chargeIdentityChange(
                 costly,
-                { ...colony, resources: { supply: 4 } },
+                { ...base, resources: { supply: 4 } },
                 founded,
                 renamed,
                 t0
@@ -251,11 +251,11 @@ describe("alliance identity changes", () => {
 
     it("file a tag change report", () => {
         const retagged = changeAllianceIdentity(costly, founded, "a", { tag: "ab" }, t0);
-        const informed = fileTagChangedReport(colony, {
+        const informed = fileTagChangedReport(base, {
             reportId: "r",
             alliance: retagged,
             oldTag: "AB",
-            byColonyId: "a",
+            byBaseId: "a",
             at: t0,
         });
         expect(informed.reports.at(-1)).toEqual({
@@ -263,7 +263,7 @@ describe("alliance identity changes", () => {
             type: "alliance.tagChanged",
             at: t0,
             read: false,
-            payload: { allianceId: "x", oldTag: "AB", newTag: "ab", byColonyId: "a" },
+            payload: { allianceId: "x", oldTag: "AB", newTag: "ab", byBaseId: "a" },
         });
     });
 });

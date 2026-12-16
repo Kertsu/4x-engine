@@ -6,7 +6,7 @@ import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices, type Services } from "@4x-engine/application";
 import {
     addSeconds,
-    updateColonyProfile,
+    updateBaseProfile,
     type ContentPack,
     type ProfileChanges,
 } from "@4x-engine/core";
@@ -16,7 +16,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -30,9 +30,9 @@ beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), "4x-profiles-"));
     try {
         const files = {
-            resources: [{ id: "supply", starting: 20, baseStorage: 100 }],
+            resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
             buildings: [],
-            colony: { scoutSpeed: 3600 },
+            base: { scoutSpeed: 3600 },
             roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
             profile: {
                 avatars: [
@@ -65,7 +65,7 @@ beforeAll(async () => {
                         reset: "none",
                         steps: [
                             {
-                                count: { on: "colony.renamed", points: 1 },
+                                count: { on: "base.renamed", points: 1 },
                                 target: 2,
                                 reward: { resources: { supply: 1 } },
                             },
@@ -108,10 +108,10 @@ async function foundPlayer(name: string) {
     expect(account.statusCode).toBe(201);
     const accountId = account.json<{ accountId: string }>().accountId;
     const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
-    const colony = await app.inject({ method: "POST", url: "/colonies", headers });
-    expect(colony.statusCode).toBe(201);
-    const { id } = colony.json<{ id: string }>();
-    return { id, accountId, headers, url: `/colonies/${id}` };
+    const base = await app.inject({ method: "POST", url: "/bases", headers });
+    expect(base.statusCode).toBe(201);
+    const { id } = base.json<{ id: string }>();
+    return { id, accountId, headers, url: `/bases/${id}` };
 }
 
 type Player = Awaited<ReturnType<typeof foundPlayer>>;
@@ -141,7 +141,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
     expect((await app.inject({ url: `${owner.url}/profile` })).statusCode).toBe(401);
     const visitor = { ...owner, headers: viewer.headers };
     expect((await get(visitor)).json()).toEqual({
-        colonyId: owner.id,
+        baseId: owner.id,
         name: "North",
         avatar: "basic",
         frame: null,
@@ -163,22 +163,22 @@ it("shows only the public profile to other signed-in players and keeps changes o
     expect((await patch(owner, { motto: null })).json().motto).toBeNull();
 });
 
-it("shows the current public profile on the colony's map marker", async () => {
-    const owner = await foundPlayer("Map Colony");
+it("shows the current public profile on the base's map marker", async () => {
+    const owner = await foundPlayer("Map Base");
     const viewer = await foundPlayer("Map Viewer");
     const { position } = (await get(owner, "")).json();
     const marker = async () => {
         const response = await app.inject({ url: "/map", headers: viewer.headers });
         expect(response.statusCode).toBe(200);
-        return response.json().colonies.find((colony: { id: string }) => colony.id === owner.id);
+        return response.json().bases.find((base: { id: string }) => base.id === owner.id);
     };
 
     expect(await marker()).toEqual({
         id: owner.id,
         ...position,
         profile: {
-            colonyId: owner.id,
-            name: "Map Colony",
+            baseId: owner.id,
+            name: "Map Base",
             avatar: "basic",
             frame: null,
             motto: null,
@@ -190,7 +190,7 @@ it("shows the current public profile on the colony's map marker", async () => {
         (await patch(owner, { name: "Map Renamed", avatar: "second", motto: "Explore" })).statusCode
     ).toBe(200);
     expect((await marker()).profile).toEqual({
-        colonyId: owner.id,
+        baseId: owner.id,
         name: "Map Renamed",
         avatar: "second",
         frame: null,
@@ -210,7 +210,7 @@ it("embeds live profiles in alliance rosters without changing membership order",
     expect(created.json().members[0].profile).toEqual(leaderProfile);
     expect((await post(member, "/alliance/request", { allianceId })).statusCode).toBe(200);
     now = addSeconds(now, 1);
-    const approved = await post(leader, "/alliance/approve", { colonyId: member.id });
+    const approved = await post(leader, "/alliance/approve", { baseId: member.id });
     expect(approved.statusCode).toBe(200);
     expect(approved.json().members[1].profile).toEqual((await get(member)).json());
 
@@ -221,14 +221,14 @@ it("embeds live profiles in alliance rosters without changing membership order",
     expect(roster.statusCode).toBe(200);
     expect(roster.json().members).toEqual([
         {
-            colonyId: leader.id,
+            baseId: leader.id,
             joinedAt: created.json().createdAt,
             rankId: null,
             titleId: null,
             profile: leaderProfile,
         },
         {
-            colonyId: member.id,
+            baseId: member.id,
             joinedAt: now.toISOString(),
             rankId: null,
             titleId: null,
@@ -236,7 +236,7 @@ it("embeds live profiles in alliance rosters without changing membership order",
         },
     ]);
     expect((await get(member, "/alliance")).json().alliance).toEqual(roster.json());
-    expect((await post(leader, "/alliance/kick", { colonyId: member.id })).json().members).toEqual(
+    expect((await post(leader, "/alliance/kick", { baseId: member.id })).json().members).toEqual(
         roster.json().members.slice(0, 1)
     );
 });
@@ -246,7 +246,7 @@ it("snapshots scout identities at arrival even when the other inbox settles afte
     const target = await foundPlayer("Scout Target");
     await allowRename(sender);
     await allowRename(target);
-    expect((await post(sender, "/scouts", { colonyId: target.id })).statusCode).toBe(201);
+    expect((await post(sender, "/scouts", { baseId: target.id })).statusCode).toBe(201);
     const {
         scouts: [scout],
     } = (await get(sender, "/scouts")).json();
@@ -269,10 +269,10 @@ it("snapshots scout identities at arrival even when the other inbox settles afte
     expect((await services.profiles.resetProfile(target.id)).name).not.toBe("Before Arrival");
     expect((await get(sender, "/reports")).json()).toEqual(senderInbox.json());
     expect((await get(target, "/reports")).json().reports).toMatchObject([
-        { type: "colony.profile.reset" },
+        { type: "base.profile.reset" },
         {
             id: scout.id,
-            type: "colony.scouted",
+            type: "base.scouted",
             payload: { profiles: { [sender.id]: { name: "Scout Sender", avatar: "basic" } } },
         },
     ]);
@@ -291,9 +291,9 @@ it("applies the unique name rule on group moves and frees old names immediately"
     expect((await group(right, "red")).statusCode).toBe(200);
 });
 
-it("does not publish a banned login label when founding a colony", async () => {
+it("does not publish a banned login label when founding a base", async () => {
     const owner = await foundPlayer("forbidden label");
-    expect((await get(owner)).json().name).toBe(`Colony-${owner.id.slice(0, 8)}`);
+    expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
     await expect(
         transactions.run(({ accounts }) => accounts.findById(owner.accountId))
     ).resolves.toMatchObject({ name: "forbidden label" });
@@ -303,7 +303,7 @@ it("persists store unlocks, consumes only one concurrent token, and scores the r
     const owner = await foundPlayer("Collector");
     expect((await post(owner, "/store/cosmetics/purchase")).statusCode).toBe(200);
     const useBadge = () => post(owner, "/items/badge-token/use");
-    const responses = await behindColonyLock(database.db, owner.id, () => [useBadge(), useBadge()]);
+    const responses = await behindBaseLock(database.db, owner.id, () => [useBadge(), useBadge()]);
     expect(
         responses.map(({ statusCode }) => statusCode).toSorted((left, right) => left - right)
     ).toEqual([200, 409]);
@@ -337,16 +337,16 @@ it("rolls back the losing rename while the competing index entry is uncommitted"
 
     let pending: ReturnType<typeof patch> | undefined;
     try {
-        await transactions.run(async ({ colonies }) => {
-            const colony = (await colonies.findByIdForUpdate(winner.id))!;
-            await colonies.update(updateColonyProfile(pack, colony, { name: "Élan" }, now));
+        await transactions.run(async ({ bases }) => {
+            const base = (await bases.findByIdForUpdate(winner.id))!;
+            await bases.update(updateBaseProfile(pack, base, { name: "Élan" }, now));
             pending = patch(loser, { name: " éLAN ", motto: "also rolled back" });
             await expect
                 .poll(async () => {
                     const { rows } = await database.db.execute<{ count: number }>(`
                     SELECT count(*)::int AS count FROM pg_stat_activity
                     WHERE datname = current_database() AND wait_event_type = 'Lock'
-                    AND query LIKE 'update "colonies" set %'
+                    AND query LIKE 'update "bases" set %'
                 `);
                     return rows[0].count;
                 })
@@ -369,7 +369,7 @@ it("resets by service only, reports the reset, and keeps an active rename cooldo
     const owner = await foundPlayer("Moderated");
     await allowRename(owner);
     expect((await patch(owner, { name: "Renamed", motto: "Hello" })).statusCode).toBe(200);
-    const replacement = `Colony-${owner.id.slice(0, 8)}`;
+    const replacement = `Base-${owner.id.slice(0, 8)}`;
     await foundPlayer(replacement);
 
     await services.profiles.resetProfile(owner.id);
@@ -379,7 +379,7 @@ it("resets by service only, reports the reset, and keeps an active rename cooldo
     expect((await get(owner, "/quests")).json().quests[0].steps[0].points).toBe(1);
     expect((await patch(owner, { name: "Third Name" })).json().error).toBe("RENAME_COOLDOWN");
     expect((await get(owner, "/reports")).json().reports).toMatchObject([
-        { type: "colony.profile.reset", read: false },
+        { type: "base.profile.reset", read: false },
     ]);
     expect(
         (

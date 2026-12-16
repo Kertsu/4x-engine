@@ -39,12 +39,12 @@ type CombatParticipants = Readonly<
 >;
 
 export type RallyAttack = {
-    leaderColonyId: string;
+    leaderBaseId: string;
     participants: CombatParticipants;
 };
 
 export type GarrisonDefense = {
-    hostColonyId: string;
+    hostBaseId: string;
     participants: CombatParticipants;
 };
 
@@ -147,7 +147,7 @@ export function resolveCombat(
 
 function isRallyAttack(attacker: Army | RallyAttack): attacker is RallyAttack {
     return (
-        typeof attacker.leaderColonyId === "string" &&
+        typeof attacker.leaderBaseId === "string" &&
         typeof attacker.participants === "object" &&
         attacker.participants !== null
     );
@@ -155,7 +155,7 @@ function isRallyAttack(attacker: Army | RallyAttack): attacker is RallyAttack {
 
 function isGarrisonDefense(defender: Army | GarrisonDefense): defender is GarrisonDefense {
     return (
-        typeof defender.hostColonyId === "string" &&
+        typeof defender.hostBaseId === "string" &&
         typeof defender.participants === "object" &&
         defender.participants !== null
     );
@@ -163,28 +163,28 @@ function isGarrisonDefense(defender: Army | GarrisonDefense): defender is Garris
 
 function rallyStacksByOwner(
     pack: ContentPack,
-    { leaderColonyId, participants }: RallyAttack
+    { leaderBaseId, participants }: RallyAttack
 ): StacksByOwner {
-    if (!Object.hasOwn(participants, leaderColonyId)) {
-        throw CombatErrors.RALLY_LEADER_MISSING(`rally has no participant "${leaderColonyId}"`);
+    if (!Object.hasOwn(participants, leaderBaseId)) {
+        throw CombatErrors.RALLY_LEADER_MISSING(`rally has no participant "${leaderBaseId}"`);
     }
 
     const rallyModifiers =
-        participants[leaderColonyId].modifiers?.filter(({ when }) => when === "rallying") ?? [];
+        participants[leaderBaseId].modifiers?.filter(({ when }) => when === "rallying") ?? [];
 
     return stacksByOwner(pack, participants, "attacking", rallyModifiers);
 }
 
 function garrisonStacksByOwner(
     pack: ContentPack,
-    { hostColonyId, participants }: GarrisonDefense
+    { hostBaseId, participants }: GarrisonDefense
 ): StacksByOwner {
-    if (!Object.hasOwn(participants, hostColonyId)) {
-        throw CombatErrors.GARRISON_HOST_MISSING(`garrison has no participant "${hostColonyId}"`);
+    if (!Object.hasOwn(participants, hostBaseId)) {
+        throw CombatErrors.GARRISON_HOST_MISSING(`garrison has no participant "${hostBaseId}"`);
     }
 
     const garrisonModifiers =
-        participants[hostColonyId].modifiers?.filter(({ when }) => when === "garrisoning") ?? [];
+        participants[hostBaseId].modifiers?.filter(({ when }) => when === "garrisoning") ?? [];
 
     return stacksByOwner(pack, participants, "defending", garrisonModifiers);
 }
@@ -196,10 +196,10 @@ function stacksByOwner(
     sharedModifiers: ReadonlyArray<CombatModifier>
 ): StacksByOwner {
     const owners: StacksByOwner = new Map();
-    for (const colonyId of Object.keys(participants).toSorted()) {
-        const { army, modifiers } = participants[colonyId];
+    for (const baseId of Object.keys(participants).toSorted()) {
+        const { army, modifiers } = participants[baseId];
         owners.set(
-            colonyId,
+            baseId,
             toStacks(pack, army, [...modifiersForSide(modifiers, side), ...sharedModifiers])
         );
     }
@@ -304,7 +304,7 @@ function lossesOf(side: Array<Stack>): Army {
 }
 
 function lossesByOwner(side: StacksByOwner): LossesByOwner {
-    return Object.fromEntries([...side].map(([colonyId, stacks]) => [colonyId, lossesOf(stacks)]));
+    return Object.fromEntries([...side].map(([baseId, stacks]) => [baseId, lossesOf(stacks)]));
 }
 
 function classMultiplier(pack: ContentPack, striker: Stack, target: Stack): number {

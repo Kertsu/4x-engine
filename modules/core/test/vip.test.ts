@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 
 import {
-    colonyEffectPercent,
-    colonyModifiers,
-    foundColony,
+    baseEffectPercent,
+    baseModifiers,
+    foundBase,
     grantsAt,
     parseContentPack,
     purchaseOffer,
@@ -16,7 +16,7 @@ import {
 const start = new Date("2026-01-01T00:00:00Z");
 const files = {
     resources: [
-        { id: "food", baseStorage: 100, starting: 50 },
+        { id: "food", defaultStorage: 100, starting: 50 },
         { id: "gems", premium: true, starting: 50 },
     ],
     buildings: [],
@@ -24,8 +24,7 @@ const files = {
     vip: { levels: [{ points: 0 }, { points: 5 }, { points: 10 }] },
 };
 
-const found = (pack: ContentPack) =>
-    foundColony(pack, { id: "colony", accountId: "account" }, start);
+const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
 
 it("uses stacked VIP items, retains points above max, and records one level-up and quest fact", () => {
     const pack = parseContentPack({
@@ -46,10 +45,10 @@ it("uses stacked VIP items, retains points above max, and records one level-up a
             ],
         },
     });
-    const colony = found(pack);
-    expect(colony.vipPoints).toBe(0);
+    const base = found(pack);
+    expect(base.vipPoints).toBe(0);
 
-    const levelled = useItem(pack, { ...colony, items: { "vip-token": 3 } }, "vip-token", start, {
+    const levelled = useItem(pack, { ...base, items: { "vip-token": 3 } }, "vip-token", start, {
         count: 2,
     });
     expect(levelled.vipPoints).toBe(12);
@@ -110,21 +109,21 @@ it("replaces VIP bonuses at every level while keeping and stacking role bonuses"
 
     const first = useItem(pack, starter, "vip-token", start);
     expect(grantsAt(pack, first, start)).toMatchObject({ marches: 8, trainingQueues: 1 });
-    expect(colonyModifiers(pack, first, start)).toEqual([
+    expect(baseModifiers(pack, first, start)).toEqual([
         ...role.modifiers,
         { stat: "atk", percent: 20 },
     ]);
-    expect(effects.map((type) => colonyEffectPercent(pack, first, type))).toEqual([
+    expect(effects.map((type) => baseEffectPercent(pack, first, type))).toEqual([
         34, 34, 34, 34, 34,
     ]);
 
     const second = useItem(pack, first, "vip-token", start);
     expect(grantsAt(pack, second, start)).toMatchObject({ marches: 6, trainingQueues: 1 });
-    expect(colonyModifiers(pack, second, start)).toEqual([
+    expect(baseModifiers(pack, second, start)).toEqual([
         ...role.modifiers,
         { stat: "hp", percent: 30 },
     ]);
-    expect(effects.map((type) => colonyEffectPercent(pack, second, type))).toEqual([
+    expect(effects.map((type) => baseEffectPercent(pack, second, type))).toEqual([
         18, 11, 11, 11, 11,
     ]);
 

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 import {
-    foundColony,
+    foundBase,
     parseContentPack,
     recallReinforcement,
     reinforcementStatusAt,
@@ -27,18 +27,18 @@ const pack = parseContentPack(files);
 const epoch = Date.parse("2026-01-01T00:00:00Z");
 const at = (seconds: number) => new Date(epoch + seconds * 1000);
 const army = { "unit-a": 10 };
-const colony = (id: string, y: number) => ({
-    ...foundColony(pack, { id, accountId: id }, at(0)),
+const base = (id: string, y: number) => ({
+    ...foundBase(pack, { id, accountId: id }, at(0)),
     position: { x: 10, y },
     units: { "unit-a": 30 },
 });
 
 it("rejects self and non-allies and applies the sender's march rules", () => {
-    const capped = parseContentPack({ ...files, colony: { grants: { marches: 1, marchSize: 5 } } });
+    const capped = parseContentPack({ ...files, base: { grants: { marches: 1, marchSize: 5 } } });
     const order = { id: "march", host, allied: true };
     const gathering = startGather(pack, sender, { id: "gather", nodeId: "node-1" }, army, at(0));
     expect(() => startReinforcement(pack, sender, { ...order, host: sender }, army, at(0))).toThrow(
-        expect.objectContaining({ code: "UNKNOWN_COLONY" })
+        expect.objectContaining({ code: "UNKNOWN_BASE" })
     );
     expect(() =>
         startReinforcement(pack, sender, { ...order, allied: false }, army, at(0))
@@ -54,12 +54,12 @@ it("rejects self and non-allies and applies the sender's march rules", () => {
 it("counts travelling and stationed troops, and releases capacity and the pair at recall", () => {
     const capped = parseContentPack({
         ...files,
-        colony: { grants: { marches: 2, garrisonCapacity: 20 } },
+        base: { grants: { marches: 2, garrisonCapacity: 20 } },
     });
-    const other = colony("other", 3);
-    const third = colony("third", 2);
+    const other = base("other", 3);
+    const third = base("third", 2);
     const order = { id: "first", host, allied: true };
-    const { colony: sent, reinforcement: first } = startReinforcement(
+    const { base: sent, reinforcement: first } = startReinforcement(
         capped,
         sender,
         order,
@@ -85,7 +85,7 @@ it("counts travelling and stationed troops, and releases capacity and the pair a
     const freed = { ...host, reinforcements: [recalled, second] };
     expect(
         startReinforcement(capped, returning, { ...order, id: "retry", host: freed }, army, at(60))
-            .colony.units
+            .base.units
     ).toEqual({ "unit-a": 10 });
 });
 
@@ -95,17 +95,17 @@ it("sums garrison grants, distinguishing no cap from zero", () => {
     expect(sumGrants([{ garrisonCapacity: 1 }, { garrisonCapacity: 2 }]).garrisonCapacity).toBe(3);
     const disabled = parseContentPack({
         ...files,
-        colony: { grants: { marches: 1, garrisonCapacity: 0 } },
+        base: { grants: { marches: 1, garrisonCapacity: 0 } },
     });
     expect(() =>
         startReinforcement(disabled, sender, { id: "march", host, allied: true }, army, at(0))
     ).toThrow(expect.objectContaining({ code: "GARRISON_FULL" }));
     expect(() =>
-        parseContentPack({ ...files, colony: { grants: { garrisonCapacity: -1 } } })
+        parseContentPack({ ...files, base: { grants: { garrisonCapacity: -1 } } })
     ).toThrow();
 });
-const host = colony("host", 10);
-const sender = colony("sender", 4);
+const host = base("host", 10);
+const sender = base("sender", 4);
 
 it("reserves troops, snapshots modifiers and keeps the sender's shield", () => {
     const perks = ["shield-1h", "war-banner"].map((itemId) => ({
@@ -113,7 +113,7 @@ it("reserves troops, snapshots modifiers and keeps the sender's shield", () => {
         startedAt: at(0),
         endsAt: at(100),
     }));
-    const { colony: sent } = startReinforcement(
+    const { base: sent } = startReinforcement(
         pack,
         { ...sender, perks },
         { id: "march", host, allied: true },
@@ -126,8 +126,8 @@ it("reserves troops, snapshots modifiers and keeps the sender's shield", () => {
     expect(sent.reinforcements).toEqual([
         expect.objectContaining({
             id: "march",
-            senderColonyId: sender.id,
-            hostColonyId: host.id,
+            senderBaseId: sender.id,
+            hostBaseId: host.id,
             army,
             startedAt: at(1),
             arrivesAt: at(61),
@@ -144,7 +144,7 @@ it.each([
 ])(
     "recalls a $status reinforcement and credits its owner once",
     ({ recallAt, returnsAt, status }) => {
-        const { colony: sent, reinforcement: row } = startReinforcement(
+        const { base: sent, reinforcement: row } = startReinforcement(
             pack,
             sender,
             { id: "march", host, allied: true },

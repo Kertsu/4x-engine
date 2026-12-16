@@ -10,9 +10,9 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import type { ColonyCommandRunner } from "../colony/colony-commands.js";
-import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
-import type { ColonyView } from "../colony/colony-view.js";
+import type { BaseCommandRunner } from "../base/base-commands.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
+import type { BaseView } from "../base/base-view.js";
 import { toScoutView, type ScoutView } from "./scout-view.js";
 
 export class ScoutService {
@@ -20,25 +20,25 @@ export class ScoutService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly commands: ColonyCommandRunner
+        private readonly commands: BaseCommandRunner
     ) {}
 
-    /** Lists only the owner's outgoing scouts still away. Throws `NOT_FOUND` for an unowned colony. */
-    list(accountId: string, colonyId: string): Promise<{ scouts: Array<ScoutView> }> {
-        return this.unitOfWork.run(async ({ colonies, scouts }) => {
-            const colony = requireOwnedColony(await colonies.findIdentity(colonyId), accountId);
-            const outgoing = await scouts.outgoing(colony.id, this.clock.now());
+    /** Lists only the owner's outgoing scouts still away. Throws `NOT_FOUND` for an unowned base. */
+    list(accountId: string, baseId: string): Promise<{ scouts: Array<ScoutView> }> {
+        return this.unitOfWork.run(async ({ bases, scouts }) => {
+            const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            const outgoing = await scouts.outgoing(base.id, this.clock.now());
             return { scouts: outgoing.map(toScoutView) };
         });
     }
 
     /** Publishes a scout with its sender's debit. Throws `NOT_FOUND` or what `startScout` throws. */
-    send(accountId: string, colonyId: string, targetId: string): Promise<ColonyView> {
+    send(accountId: string, baseId: string, targetId: string): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
-            colonyId,
+            baseId,
             async (sender, now, repositories, allianceId) => {
-                const target = await repositories.colonies.findById(targetId);
+                const target = await repositories.bases.findById(targetId);
                 const allied =
                     allianceId !== null &&
                     (await repositories.alliances.allianceOf(targetId)) === allianceId;
@@ -48,25 +48,24 @@ export class ScoutService {
                     sender,
                     {
                         id: randomUUID(),
-                        target:
-                            target && (await settleColony(this.pack, repositories, target, now)),
+                        target: target && (await settleBase(this.pack, repositories, target, now)),
                         allied,
                         scouts: outgoing,
                     },
                     now
                 );
                 await repositories.scouts.insert(sent.scout);
-                return sent.colony;
+                return sent.base;
             },
             { lockAlso: [targetId] }
         );
     }
 
-    /** Throws `NOT_FOUND` for a foreign colony or scout and `SCOUT_NOT_RECALLABLE` after turnaround. */
-    recall(accountId: string, colonyId: string, scoutId: string): Promise<ColonyView> {
+    /** Throws `NOT_FOUND` for a foreign base or scout and `SCOUT_NOT_RECALLABLE` after turnaround. */
+    recall(accountId: string, baseId: string, scoutId: string): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
-            colonyId,
+            baseId,
             async (sender, now, { scouts }) => {
                 const scout = await getSentScout(scouts, scoutId, sender.id);
                 await scouts.recall(recallScout(scout, now));
@@ -75,16 +74,16 @@ export class ScoutService {
             {
                 lockAlso: async ({ scouts }, senderId) => {
                     const scout = await getSentScout(scouts, scoutId, senderId);
-                    return [scout.targetColonyId];
+                    return [scout.targetBaseId];
                 },
             }
         );
     }
 }
 
-async function getSentScout(scouts: ScoutRepository, scoutId: string, senderColonyId: string) {
+async function getSentScout(scouts: ScoutRepository, scoutId: string, senderBaseId: string) {
     const scout = await scouts.findById(scoutId);
-    if (!scout || scout.senderColonyId !== senderColonyId) {
+    if (!scout || scout.senderBaseId !== senderBaseId) {
         throw CommonErrors.NOT_FOUND("scout not found");
     }
     return scout;

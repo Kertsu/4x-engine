@@ -1,5 +1,5 @@
 /**
- * One entry in a colony's inbox. `type` is a generic string such as `march.fought`; `payload` is
+ * One entry in a base's inbox. `type` is a generic string such as `march.fought`; `payload` is
  * JSON whose shape depends on the type. `at` is when it happened, not when it was first read.
  */
 export type Report = {
@@ -9,10 +9,10 @@ export type Report = {
     payload: Record<string, unknown>;
     read: boolean;
     /** Transient subjects requested by the report writer; resolved before the report is saved. */
-    profileColonyIds?: Array<string>;
+    profileBaseIds?: Array<string>;
 };
 
-/** Reports kept per colony; once past it, the oldest are dropped. */
+/** Reports kept per base; once past it, the oldest are dropped. */
 export const KEPT_REPORTS = 50;
 
 /**

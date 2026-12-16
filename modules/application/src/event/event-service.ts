@@ -29,7 +29,7 @@ import {
     templateOf,
     type AlliancePoints,
     type Clock,
-    type Colony,
+    type Base,
     type ContentPack,
     type EventSchedule,
     type EventScope,
@@ -41,12 +41,12 @@ import {
     type WindowRequest,
 } from "@4x-engine/core";
 
-import { requireOwnedColony, settleColony, settleSourcesOf } from "../colony/colony-settlement.js";
+import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
 import {
-    toColonyEventView,
+    toBaseEventView,
     toEventScheduleView,
     toEventWindowView,
-    type ColonyEventView,
+    type BaseEventView,
     type EventScheduleView,
     type EventView,
     type EventWindowView,
@@ -62,7 +62,7 @@ const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
 export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
 
 /**
- * A window's leaderboard in one scope: ranked colony (or alliance) ids and points. Provisional
+ * A window's leaderboard in one scope: ranked base (or alliance) ids and points. Provisional
  * (`final: false`) until the window is finalised.
  */
 export type LeaderboardView = {
@@ -77,11 +77,11 @@ export type LeaderboardView = {
 export type EventClaimView = {
     resources: Record<string, number>;
     items: Record<string, number>;
-    event: ColonyEventView;
+    event: BaseEventView;
 };
 
 /**
- * Timed events: the schedule (operators), and each colony's points, tiers and claims. Points are
+ * Timed events: the schedule (operators), and each base's points, tiers and claims. Points are
  * counted when settles record facts; see core's recordFact.
  */
 export class EventService {
@@ -107,54 +107,49 @@ export class EventService {
         });
     }
 
-    /** Read-only: the colony's standing in every window that is not closed. Throws `NOT_FOUND`. */
-    getColonyEvents(accountId: string, colonyId: string): Promise<Array<ColonyEventView>> {
+    /** Read-only: the base's standing in every window that is not closed. Throws `NOT_FOUND`. */
+    getBaseEvents(accountId: string, baseId: string): Promise<Array<BaseEventView>> {
         return this.unitOfWork.run(async (repositories) => {
-            const colony = requireOwnedColony(
-                await repositories.colonies.findById(colonyId),
-                accountId
-            );
+            const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const now = this.clock.now();
-            const settled = await settleColony(this.pack, repositories, colony, now);
+            const settled = await settleBase(this.pack, repositories, base, now);
             const others = await this.othersInAlliance(repositories, settled, now);
 
             return (await this.openWindows(repositories, now)).map((window) =>
-                toColonyEventView(eventStatus(this.pack, settled, window, now, others))
+                toBaseEventView(eventStatus(this.pack, settled, window, now, others))
             );
         });
     }
 
     /**
-     * Claims one reached tier, personal or the colony's copy of an alliance tier. Throws
-     * `NOT_FOUND` for an unowned colony, `UNKNOWN_EVENT` for an unknown window, and what
+     * Claims one reached tier, personal or the base's copy of an alliance tier. Throws
+     * `NOT_FOUND` for an unowned base, `UNKNOWN_EVENT` for an unknown window, and what
      * claimEventTier throws.
      */
     claimTier(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         eventId: string,
         tier: number,
         scope: TierScope = "personal"
     ): Promise<EventClaimView> {
         return this.unitOfWork.run(async (repositories) => {
-            const colony = requireOwnedColony(
-                await repositories.colonies.findByIdForUpdate(colonyId),
+            const base = requireOwnedBase(
+                await repositories.bases.findByIdForUpdate(baseId),
                 accountId
             );
             const window = await this.getWindow(repositories, eventId);
             const now = this.clock.now();
 
-            const settled = await settleColony(this.pack, repositories, colony, now);
+            const settled = await settleBase(this.pack, repositories, base, now);
             const others = await this.othersInAlliance(repositories, settled, now);
             const credit = claimEventTier(this.pack, settled, window, tier, now, { scope, others });
-            await repositories.colonies.update(credit.colony);
+            await repositories.bases.update(credit.base);
 
             return {
                 resources: credit.resources,
                 items: credit.items,
-                event: toColonyEventView(
-                    eventStatus(this.pack, credit.colony, window, now, others)
-                ),
+                event: toBaseEventView(eventStatus(this.pack, credit.base, window, now, others)),
             };
         });
     }
@@ -162,7 +157,7 @@ export class EventService {
     /**
      * The window's leaderboard in `scope`. Once the window can be finalised (`settleSeconds` after
      * it ends), finalises it if nothing has yet and returns the frozen result; before that, the
-     * live ranking of what colonies have saved. Throws `UNKNOWN_EVENT` for an unknown window.
+     * live ranking of what bases have saved. Throws `UNKNOWN_EVENT` for an unknown window.
      */
     async leaderboard(eventId: string, scope: EventScope): Promise<LeaderboardView> {
         const window = await this.unitOfWork.run((repositories) =>
@@ -230,7 +225,7 @@ export class EventService {
     }
 
     /**
-     * Finalises a window once: settles every colony whose work may still score in it, freezes
+     * Finalises a window once: settles every base whose work may still score in it, freezes
      * every ranking and pays the rank rewards. Of several concurrent calls (on any server), only
      * the one that saves the result pays; the rest return it.
      */
@@ -270,21 +265,21 @@ export class EventService {
     }
 
     /**
-     * Settles and saves every colony last settled before `endsAt` with work that may land by
+     * Settles and saves every base last settled before `endsAt` with work that may land by
      * then, as its player's next request would, so its facts are counted before the ranking is
-     * frozen. Each colony in its own transaction, as pruning does.
+     * frozen. Each base in its own transaction, as pruning does.
      */
     private async settleUnsettled(endsAt: Date) {
-        const colonyIds = await this.unitOfWork.run((repositories) =>
-            repositories.colonies.unsettledIds(endsAt)
+        const baseIds = await this.unitOfWork.run((repositories) =>
+            repositories.bases.unsettledIds(endsAt)
         );
 
-        for (const colonyId of colonyIds) {
+        for (const baseId of baseIds) {
             await this.unitOfWork.run(async (repositories) => {
-                const colony = await repositories.colonies.findByIdForUpdate(colonyId);
-                if (colony) {
-                    await repositories.colonies.update(
-                        await settleColony(this.pack, repositories, colony, this.clock.now())
+                const base = await repositories.bases.findByIdForUpdate(baseId);
+                if (base) {
+                    await repositories.bases.update(
+                        await settleBase(this.pack, repositories, base, this.clock.now())
                     );
                 }
             });
@@ -292,8 +287,8 @@ export class EventService {
     }
 
     /**
-     * Pays each ranked colony its personal rank reward, and each member of a ranked alliance (at
-     * the window's end) the alliance's, settling each colony first. Colonies are locked in id
+     * Pays each ranked base its personal rank reward, and each member of a ranked alliance (at
+     * the window's end) the alliance's, settling each base first. Bases are locked in id
      * order.
      */
     private async payRankRewards(
@@ -314,25 +309,25 @@ export class EventService {
         );
         const allianceOf = new Map(
             members.map((member) => [
-                member.colonyId,
+                member.baseId,
                 alliances.find((alliance) => alliance.id === member.allianceId)!,
             ])
         );
 
-        const colonyIds = [...new Set([...personal.keys(), ...allianceOf.keys()])];
-        await repositories.colonies.lockByIds(colonyIds);
-        for (const colonyId of colonyIds) {
-            const colony = await repositories.colonies.findById(colonyId);
-            if (!colony) {
+        const baseIds = [...new Set([...personal.keys(), ...allianceOf.keys()])];
+        await repositories.bases.lockByIds(baseIds);
+        for (const baseId of baseIds) {
+            const base = await repositories.bases.findById(baseId);
+            if (!base) {
                 continue;
             }
 
-            const settled = await settleColony(this.pack, repositories, colony, result.finalizedAt);
+            const settled = await settleBase(this.pack, repositories, base, result.finalizedAt);
             const placing = {
-                personal: personal.get(colonyId) ?? null,
-                alliance: allianceOf.get(colonyId) ?? null,
+                personal: personal.get(baseId) ?? null,
+                alliance: allianceOf.get(baseId) ?? null,
             };
-            await repositories.colonies.update(
+            await repositories.bases.update(
                 rewardRanking(this.pack, settled, window, placing, result.finalizedAt)
             );
         }
@@ -458,16 +453,16 @@ export class EventService {
     }
 
     /**
-     * Other colonies' points for the colony's alliance now, in windows that are not closed. They
-     * count only what those colonies have settled, until a window is finalised: its frozen totals
+     * Other bases' points for the base's alliance now, in windows that are not closed. They
+     * count only what those bases have settled, until a window is finalised: its frozen totals
      * then.
      */
     private othersInAlliance(
         repositories: Repositories,
-        colony: Colony,
+        base: Base,
         now: Date
     ): Promise<Array<AlliancePoints>> {
-        const allianceId = allianceAt(colony.memberships, colony.id, now);
+        const allianceId = allianceAt(base.memberships, base.id, now);
         const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
 
         return allianceId === null
@@ -476,7 +471,7 @@ export class EventService {
                   settleSourcesOf(repositories),
                   [allianceId],
                   endedSince,
-                  colony.id
+                  base.id
               );
     }
 

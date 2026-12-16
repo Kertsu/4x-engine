@@ -1,4 +1,4 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { landTransfer, recordTransferSent } from "../transfer/transfer-landing.js";
 import type { Transfer } from "../transfer/transfer.js";
@@ -6,25 +6,25 @@ import type { Completion } from "./completion.js";
 
 export function transferCompletions(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     now: Date,
     transfers: Array<Transfer>
 ): Array<Completion> {
     return transfers
-        .filter(({ arrivesAt }) => colony.resourcesAt < arrivesAt && arrivesAt <= now)
+        .filter(({ arrivesAt }) => base.resourcesAt < arrivesAt && arrivesAt <= now)
         .toSorted((left, right) => left.id.localeCompare(right.id))
         .flatMap((transfer) => {
             const apply =
-                transfer.toColonyId === colony.id
+                transfer.toBaseId === base.id
                     ? landTransfer
-                    : transfer.fromColonyId === colony.id
+                    : transfer.fromBaseId === base.id
                       ? recordTransferSent
                       : null;
             return apply
                 ? [
                       {
                           at: transfer.arrivesAt,
-                          apply: (current: Colony) => apply(pack, current, transfer),
+                          apply: (current: Base) => apply(pack, current, transfer),
                       },
                   ]
                 : [];

@@ -9,7 +9,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { settleSourcesOf } from "../colony/colony-settlement.js";
+import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import type { MapView, NodeView, SpawnView } from "./map-view.js";
 
@@ -29,7 +29,7 @@ export class MapService {
             const sources = settleSourcesOf(repositories);
             const allied = await alliesAt(sources, nodeArrivals);
             const rallies = await rallyReplaysFor(sources, spawnArrivals);
-            const { width, height, colonySize, spawns, nodes } = this.pack.map;
+            const { width, height, baseSize, spawns, nodes } = this.pack.map;
 
             const spawnViews = spawns.map((spawn): SpawnView => {
                 const state = replaySpawn(this.pack, spawn.id, spawnArrivals, now, rallies);
@@ -55,7 +55,7 @@ export class MapService {
                     x: node.x,
                     y: node.y,
                     left: state.left,
-                    occupiedBy: state.occupant?.colonyId ?? null,
+                    occupiedBy: state.occupant?.baseId ?? null,
                     respawnsAt: state.respawnsAt?.toISOString() ?? null,
                 };
             });
@@ -64,8 +64,8 @@ export class MapService {
                 asOf: now.toISOString(),
                 width,
                 height,
-                colonySize,
-                colonies: (await repositories.colonies.mapColonies()).map(
+                baseSize,
+                bases: (await repositories.bases.mapBases()).map(
                     ({ id, x, y, profile, allianceTag }) => ({
                         id,
                         x,

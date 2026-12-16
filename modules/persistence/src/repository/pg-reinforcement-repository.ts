@@ -7,21 +7,21 @@ import { and, eq, exists, gt, gte, inArray, isNull, lt, not, or } from "drizzle-
 
 import type { Executor } from "../config/database.js";
 import { fromReinforcementRow, toStoredDefences } from "../mapper/reinforcement-mapper.js";
-import { colonies, reinforcements } from "../schema.js";
+import { bases, reinforcements } from "../schema.js";
 
 /**
- * The rows a colony's settle needs: its own until it has saved their return, and those it hosts
+ * The rows a base's settle needs: its own until it has saved their return, and those it hosts
  * until it has saved past their end (a recall or a wipe-out), since it may still replay landings
  * before that.
  */
-export function reinforcementsForColony(
-    colonyId: string | typeof colonies.id,
-    resourcesAt: Date | typeof colonies.resourcesAt
+export function reinforcementsForBase(
+    baseId: string | typeof bases.id,
+    resourcesAt: Date | typeof bases.resourcesAt
 ) {
     return or(
-        and(eq(reinforcements.senderColonyId, colonyId), not(reinforcements.returned)),
+        and(eq(reinforcements.senderBaseId, baseId), not(reinforcements.returned)),
         and(
-            eq(reinforcements.hostColonyId, colonyId),
+            eq(reinforcements.hostBaseId, baseId),
             or(isNull(reinforcements.recalledAt), gt(reinforcements.recalledAt, resourcesAt))
         )
     );
@@ -44,22 +44,22 @@ export class PgReinforcementRepository implements ReinforcementRepository {
         return row ? fromReinforcementRow(row) : null;
     }
 
-    async participantIds(id: string, involvingColonyId: string): Promise<Array<string>> {
-        const { senderColonyId, hostColonyId } = reinforcements;
+    async participantIds(id: string, involvingBaseId: string): Promise<Array<string>> {
+        const { senderBaseId, hostBaseId } = reinforcements;
         const [row] = await this.db
-            .select({ senderColonyId, hostColonyId })
+            .select({ senderBaseId, hostBaseId })
             .from(reinforcements)
             .where(
                 and(
                     eq(reinforcements.id, id),
-                    or(eq(senderColonyId, involvingColonyId), eq(hostColonyId, involvingColonyId))
+                    or(eq(senderBaseId, involvingBaseId), eq(hostBaseId, involvingBaseId))
                 )
             );
-        return row ? [row.senderColonyId, row.hostColonyId] : [];
+        return row ? [row.senderBaseId, row.hostBaseId] : [];
     }
 
-    async activeInvolving(colonyIds: Array<string>): Promise<Array<Reinforcement>> {
-        if (colonyIds.length === 0) {
+    async activeInvolving(baseIds: Array<string>): Promise<Array<Reinforcement>> {
+        if (baseIds.length === 0) {
             return [];
         }
 
@@ -70,8 +70,8 @@ export class PgReinforcementRepository implements ReinforcementRepository {
                 and(
                     isNull(reinforcements.recalledAt),
                     or(
-                        inArray(reinforcements.senderColonyId, colonyIds),
-                        inArray(reinforcements.hostColonyId, colonyIds)
+                        inArray(reinforcements.senderBaseId, baseIds),
+                        inArray(reinforcements.hostBaseId, baseIds)
                     )
                 )
             );
@@ -88,12 +88,12 @@ export class PgReinforcementRepository implements ReinforcementRepository {
     /** Rows home before `before` whose sender saved the return and whose host saved past it. */
     async prune(before: Date): Promise<number> {
         const hostSaved = this.db
-            .select({ id: colonies.id })
-            .from(colonies)
+            .select({ id: bases.id })
+            .from(bases)
             .where(
                 and(
-                    eq(colonies.id, reinforcements.hostColonyId),
-                    gte(colonies.resourcesAt, reinforcements.recalledAt)
+                    eq(bases.id, reinforcements.hostBaseId),
+                    gte(bases.resourcesAt, reinforcements.recalledAt)
                 )
             );
         const removed = await this.db

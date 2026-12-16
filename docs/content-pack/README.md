@@ -4,21 +4,21 @@ How a game's JSON pack is laid out and validated. Per-mechanic rules live in the
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   colony.json   profile.json   research.json   items.json   roles.json   events.json   matches.json   store.json
+  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   base.json   profile.json   research.json   items.json   roles.json   events.json   matches.json   store.json
 ```
 
 ## Resources
 
 ```json
 [
-    { "id": "food", "starting": 500, "baseStorage": 1000 },
+    { "id": "food", "starting": 500, "defaultStorage": 1000 },
     { "id": "gems", "premium": true }
 ]
 ```
 
-`resources.json` lists resources and their starting amounts (`starting` defaults to 0). Regular resources (`premium` omitted or `false`) require `baseStorage`; each building's current level adds its `storage` to that cap.
+`resources.json` lists resources and their starting amounts (`starting` defaults to 0). Regular resources (`premium` omitted or `false`) require `defaultStorage`; each building's current level adds its `storage` to that cap.
 
-`premium: true` means uncapped, never plundered, and never produced by buildings. Boot rejects `baseStorage`, building `storage`, and building `productionPerHour` for a premium resource, even at zero. Research levels cannot grant `storage`. Premium resources otherwise work like regular resources: they can be spent, gathered, or awarded.
+`premium: true` means uncapped, never plundered, and never produced by buildings. Boot rejects `defaultStorage`, building `storage`, and building `productionPerHour` for a premium resource, even at zero. Research levels cannot grant `storage`. Premium resources otherwise work like regular resources: they can be spent, gathered, or awarded.
 
 Every resource gain, including positive net production, first repays any debt for that resource. The remainder fills storage for a regular resource or is credited in full for a premium resource. Debt is separate from the spendable balance, which never goes negative.
 
@@ -55,18 +55,18 @@ Every resource gain, including positive net production, first repays any debt fo
 }
 ```
 
-`protected` amounts can't be taken by a colony that attacks this one (see [Attacking colonies](attacking-colonies.md)); like `storage`, each building's current level counts and they add up. `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
+`protected` amounts can't be taken by a base that attacks this one (see [Attacking bases](attacking-bases.md)); like `storage`, each building's current level counts and they add up. `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
 
-`grants` holds capacities the engine understands: `marches` (how many marches may be out at once), `marchSize` (the most units in total one march may carry), `buildQueues`, `trainingQueues` and `researchQueues` (how many jobs each queue may run at once; `trainingQueues` counts per training building), and `shield` (while the colony's total is above 0, other colonies can't attack it; see [Attacking colonies](attacking-colonies.md)). A colony's total is `colony.json`'s `grants` plus the grants of its role, each building's current level and each research's current level, like `storage`. `colony.json`'s `grants` defaults to `{ "marches": 1 }`, and each queue key in it defaults to 1 whether or not the file sets other keys. If no source sets `marchSize`, marches have no size cap; once any source sets it, the cap is the sum of the sources that do, so existing packs keep working. Unknown keys fail validation. `grantsFor(pack, colony, extra)` sums every source, and `extra` takes any other source with the same keys that the caller finds active (a perk or an item, say), so a new source needs no engine change.
+`grants` holds capacities the engine understands: `marches` (how many marches may be out at once), `marchSize` (the most units in total one march may carry), `buildQueues`, `trainingQueues` and `researchQueues` (how many jobs each queue may run at once; `trainingQueues` counts per training building), and `shield` (while the base's total is above 0, other bases can't attack it; see [Attacking bases](attacking-bases.md)). A base's total is `base.json`'s `grants` plus the grants of its role, each building's current level and each research's current level, like `storage`. `base.json`'s `grants` defaults to `{ "marches": 1 }`, and each queue key in it defaults to 1 whether or not the file sets other keys. If no source sets `marchSize`, marches have no size cap; once any source sets it, the cap is the sum of the sources that do, so existing packs keep working. Unknown keys fail validation. `grantsFor(pack, base, extra)` sums every source, and `extra` takes any other source with the same keys that the caller finds active (a perk or an item, say), so a new source needs no engine change.
 
 `rallySize` sums the same way as `marchSize`, but caps all the troops in a [rally](rallies.md) and uses only the leader's grants at start.
 
 `transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax.
 
-`scouts` caps outgoing [scouts](scouting.md) independently of marches. `scoutDetail` raises the intel level a colony can see, and `antiScout` lowers the level its visitors see. All three sum across sources and default to 0.
+`scouts` caps outgoing [scouts](scouting.md) independently of marches. `scoutDetail` raises the intel level a base can see, and `antiScout` lowers the level its visitors see. All three sum across sources and default to 0.
 
-`rename` permits [colony renames](profiles.md). Defaults to `0`; any active source granting `1` enables it, without stacking.
+`rename` permits [base renames](profiles.md). Defaults to `0`; any active source granting `1` enables it, without stacking.
 
-A building level's optional `modifiers` use the same [combat](combat.md) fields and class validation as [research](research.md). Only the current finished level counts; earlier levels don't stack. Modifiers are fixed at dispatch (at start for a rally leader, at join for each joiner) and read at landing for a defending colony. The fight filters them by `when`.
+A building level's optional `modifiers` use the same [combat](combat.md) fields and class validation as [research](research.md). Only the current finished level counts; earlier levels don't stack. Modifiers are fixed at dispatch (at start for a rally leader, at join for each joiner) and read at landing for a defending base. The fight filters them by `when`.
 
-A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a colony. Upkeep and housing aren't part of the pack.
+A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. Upkeep and housing aren't part of the pack.

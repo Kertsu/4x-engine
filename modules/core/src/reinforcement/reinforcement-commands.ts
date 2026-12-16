@@ -1,9 +1,9 @@
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
-import { colonyModifiers } from "../colony/modifiers.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
+import { baseModifiers } from "../base/modifiers.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { colonyCentre, travelSeconds } from "../map/tile.js";
+import { baseCentre, travelSeconds } from "../map/tile.js";
 import { reserveMarchUnits } from "../march/march-commands.js";
 import { MarchErrors } from "../march/march.js";
 import { total } from "../shared/amounts.js";
@@ -12,27 +12,27 @@ import { ReinforcementErrors } from "./reinforcement-errors.js";
 import { isGarrisoning, type RecalledReinforcement, type Reinforcement } from "./reinforcement.js";
 
 /**
- * Sends from a settled colony to a settled host. Throws `UNKNOWN_COLONY` for self,
+ * Sends from a settled base to a settled host. Throws `UNKNOWN_BASE` for self,
  * `NOT_ALLIED`, `ALREADY_REINFORCING`, `GARRISON_FULL`, or what reserveMarchUnits throws.
  */
 export function startReinforcement(
     pack: ContentPack,
-    sender: Colony,
-    { id, host, allied }: { id: string; host: Colony; allied: boolean },
+    sender: Base,
+    { id, host, allied }: { id: string; host: Base; allied: boolean },
     army: Army,
     now: Date
-): { colony: Colony; reinforcement: Reinforcement } {
+): { base: Base; reinforcement: Reinforcement } {
     if (sender.id === host.id) {
-        throw MarchErrors.UNKNOWN_COLONY("a colony can't reinforce itself");
+        throw MarchErrors.UNKNOWN_BASE("a base can't reinforce itself");
     }
     if (!allied) {
         throw ReinforcementErrors.NOT_ALLIED();
     }
 
     const garrison = host.reinforcements.filter(
-        (row) => row.hostColonyId === host.id && isGarrisoning(row, now)
+        (row) => row.hostBaseId === host.id && isGarrisoning(row, now)
     );
-    if (garrison.some((row) => row.senderColonyId === sender.id)) {
+    if (garrison.some((row) => row.senderBaseId === sender.id)) {
         throw ReinforcementErrors.ALREADY_REINFORCING();
     }
 
@@ -45,15 +45,15 @@ export function startReinforcement(
 
     const leg = travelSeconds(
         pack,
-        colonyCentre(pack, sender.position),
-        colonyCentre(pack, host.position)
+        baseCentre(pack, sender.position),
+        baseCentre(pack, host.position)
     );
     const row: Reinforcement = {
         id,
-        senderColonyId: sender.id,
-        hostColonyId: host.id,
+        senderBaseId: sender.id,
+        hostBaseId: host.id,
         army: { ...army },
-        modifiers: colonyModifiers(pack, sender, now),
+        modifiers: baseModifiers(pack, sender, now),
         startedAt: now,
         arrivesAt: addSeconds(now, leg),
         recall: null,
@@ -62,7 +62,7 @@ export function startReinforcement(
     };
 
     return {
-        colony: { ...sender, units, reinforcements: [...sender.reinforcements, row] },
+        base: { ...sender, units, reinforcements: [...sender.reinforcements, row] },
         reinforcement: row,
     };
 }

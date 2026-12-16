@@ -1,7 +1,7 @@
 import type { SpawnReplayArrival } from "./spawn.js";
 
 /**
- * Arrivals at spawns, shared by every colony. Written when a march is sent or a rally starts,
+ * Arrivals at spawns, shared by every base. Written when a march is sent or a rally starts,
  * and never updated. Solo arrivals can be removed before landing; rally arrivals stay for replay.
  */
 export type SpawnRepository = {

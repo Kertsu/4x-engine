@@ -1,8 +1,8 @@
-import type { Colony } from "../colony/colony.js";
-import { isPurchaseLocked } from "../colony/purchase-requirements.js";
+import type { Base } from "../base/base.js";
+import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 
-/** An offer as a colony sees it: how often it bought it, how many more it may, and if on sale. */
+/** An offer as a base sees it: how often it bought it, how many more it may, and if on sale. */
 export type StoreEntry = StoreOffer & {
     purchased: number;
     /** Purchases left under the offer's limit; null when it has none. */
@@ -20,15 +20,15 @@ export function onSale(offer: StoreOffer, now: Date): boolean {
     );
 }
 
-/** How many more times the colony may buy `offer`; null when it has no limit. */
-export function remainingPurchases(colony: Colony, offer: StoreOffer): number | null {
+/** How many more times the base may buy `offer`; null when it has no limit. */
+export function remainingPurchases(base: Base, offer: StoreOffer): number | null {
     return offer.limit === undefined
         ? null
-        : Math.max(0, offer.limit - (colony.purchases[offer.id] ?? 0));
+        : Math.max(0, offer.limit - (base.purchases[offer.id] ?? 0));
 }
 
-/** Every offer in pack order, for a colony settled to `now`. */
-export function storeOf(pack: ContentPack, settled: Colony, now: Date): Array<StoreEntry> {
+/** Every offer in pack order, for a base settled to `now`. */
+export function storeOf(pack: ContentPack, settled: Base, now: Date): Array<StoreEntry> {
     return pack.store.map((offer) => {
         const remaining = remainingPurchases(settled, offer);
         const locked = isPurchaseLocked(pack, settled, offer.requires);

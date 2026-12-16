@@ -1,13 +1,13 @@
 import { mapValues } from "es-toolkit";
 
-import type { Colony } from "../colony/colony.js";
-import { creditResources } from "../colony/economy.js";
-import { deductItems } from "../colony/inventory.js";
-import { speedUpQueuedJob } from "../colony/queue-speedup.js";
+import type { Base } from "../base/base.js";
+import { creditResources } from "../base/economy.js";
+import { deductItems } from "../base/inventory.js";
+import { speedUpQueuedJob } from "../base/queue-speedup.js";
 import { isValidCount } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { ContentPack, ItemDef, ItemEffect } from "../content/content-pack.js";
-import { unlockCosmetic } from "../profile/colony-profile.js";
+import { unlockCosmetic } from "../profile/base-profile.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { awardVipPoints } from "../vip/vip-commands.js";
@@ -32,10 +32,10 @@ const QUEUE_FIELDS = {
     training: "trainingQueue",
     heal: "healQueue",
     research: "researchQueue",
-} as const satisfies Record<QueueKind, keyof Colony>;
+} as const satisfies Record<QueueKind, keyof Base>;
 
 /**
- * Uses `count` of an item from a colony's inventory, settled to `now`, and applies its effect
+ * Uses `count` of an item from a base's inventory, settled to `now`, and applies its effect
  * `count` times. A speed-up needs `target`, a running job in its queue, and ends it
  * `count × seconds` sooner.
  *
@@ -45,11 +45,11 @@ const QUEUE_FIELDS = {
  */
 export function useItem(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     itemId: string,
     now: Date,
     { count = 1, target }: UseItemOptions = {}
-): Colony {
+): Base {
     const item = getItem(pack, itemId);
 
     if (!isValidCount(count)) {
@@ -60,7 +60,7 @@ export function useItem(
         throw CombatErrors.INVALID_COUNT(`${effect.type} items are used one at a time`);
     }
 
-    const settled = settle(pack, colony, now);
+    const settled = settle(pack, base, now);
     if (effect.type === "unlock") {
         const profile = unlockCosmetic(pack, settled.profile, effect.slot, effect.id);
         return { ...settled, profile, items: deductItems(settled.items, { [itemId]: 1 }) };
@@ -78,7 +78,7 @@ export function useItem(
     }
 
     const amounts = mapValues(effect.amounts, (amount) => amount * count);
-    return creditResources(pack, spent, amounts).colony;
+    return creditResources(pack, spent, amounts).base;
 }
 
 /** Throws `UNKNOWN_ITEM` for an item the pack doesn't have. */
@@ -98,40 +98,40 @@ function getItem(pack: ContentPack, itemId: string): ItemDef {
  */
 function speedUp(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     effect: SpeedupEffect,
     count: number,
     target: JobTarget | undefined,
     now: Date
-): Colony {
+): Base {
     if (!target || (effect.queue !== "any" && target.queue !== effect.queue)) {
         const queueName = effect.queue === "any" ? "" : `${effect.queue} `;
         throw ItemErrors.INVALID_TARGET(`needs a running ${queueName}job`);
     }
 
     const field = QUEUE_FIELDS[target.queue];
-    const job = colony[field][target.index];
+    const job = base[field][target.index];
     if (!job) {
         throw ItemErrors.INVALID_TARGET("no such job");
     }
 
-    return speedUpQueuedJob(pack, colony, field, target.index, job, effect.seconds * count, now);
+    return speedUpQueuedJob(pack, base, field, target.index, job, effect.seconds * count, now);
 }
 
 /** One perk per group: re-using an active one restarts it, never stacks or extends it. */
 function startPerk(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     itemId: string,
     effect: PerkEffect,
     now: Date
-): Colony {
+): Base {
     const group = effect.group ?? itemId;
     const groupOf = (perkItemId: string) => perkEffectOf(pack, perkItemId)?.group ?? perkItemId;
-    const otherPerks = activePerks(colony, now).filter((perk) => groupOf(perk.itemId) !== group);
+    const otherPerks = activePerks(base, now).filter((perk) => groupOf(perk.itemId) !== group);
 
     return {
-        ...colony,
+        ...base,
         perks: [...otherPerks, { itemId, startedAt: now, endsAt: addSeconds(now, effect.seconds) }],
     };
 }

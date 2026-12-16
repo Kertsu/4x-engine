@@ -11,7 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
-import { behindColonyLock, expectRowLockWaiters } from "./postgres-locks.js";
+import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const troops = { "unit-a": 10 };
@@ -31,10 +31,10 @@ beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), "4x-reinforcements-"));
     try {
         await cp(contentPackDir, directory, { recursive: true });
-        const colonyPath = join(directory, "colony.json");
-        const settings = JSON.parse(await readFile(colonyPath, "utf8"));
+        const basePath = join(directory, "base.json");
+        const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
-            colonyPath,
+            basePath,
             JSON.stringify({
                 ...settings,
                 grants: { marches: 2, marchSize: 5, garrisonCapacity: 6 },
@@ -69,18 +69,17 @@ async function player() {
         payload: { name: "tester" },
     });
     const headers = { authorization: `Bearer ${account.json().token}` };
-    const created = await app.inject({ method: "POST", url: "/colonies", headers });
+    const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
-    await transactions.run(async ({ colonies }) => {
-        const colony = (await colonies.findByIdForUpdate(id))!;
-        await colonies.update({ ...colony, units: troops });
+    await transactions.run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(id))!;
+        await bases.update({ ...base, units: troops });
     });
-    return { id, headers, url: `/colonies/${id}` };
+    return { id, headers, url: `/bases/${id}` };
 }
 
-const stored = (id: string) =>
-    transactions.run(async ({ colonies }) => (await colonies.findById(id))!);
+const stored = (id: string) => transactions.run(async ({ bases }) => (await bases.findById(id))!);
 const prune = () =>
     app.inject({
         method: "POST",
@@ -96,7 +95,7 @@ const send = (sender: Player, hostId: string, units = army) =>
         method: "POST",
         url: `${sender.url}/reinforcements`,
         headers: sender.headers,
-        payload: { colonyId: hostId, army: units },
+        payload: { baseId: hostId, army: units },
     });
 const recall = (actor: Player, id: string) =>
     app.inject({
@@ -129,7 +128,7 @@ async function ally(leader: Player, ...members: Array<Player>) {
             method: "POST",
             url: `${leader.url}/alliance/approve`,
             headers: leader.headers,
-            payload: { colonyId: member.id },
+            payload: { baseId: member.id },
         });
         expect(approved.statusCode).toBe(200);
     }
@@ -141,24 +140,22 @@ async function deploy(sender: Player, host: Player): Promise<Deployment> {
     return response.json<{ reinforcing: Array<Deployment> }>().reinforcing.at(-1)!;
 }
 
-it("locks colony sets in ascending order, ignoring missing and repeated ids", async () => {
+it("locks base sets in ascending order, ignoring missing and repeated ids", async () => {
     const [lowerId, higherId] = [(await player()).id, (await player()).id].toSorted();
     const lock = () => [
-        transactions.run(({ colonies }) =>
-            colonies.lockByIds([higherId, lowerId, higherId, randomUUID()])
+        transactions.run(({ bases }) =>
+            bases.lockByIds([higherId, lowerId, higherId, randomUUID()])
         ),
     ];
-    await behindColonyLock(database.db, lowerId, lock, (colonies) =>
-        colonies.findByIdForUpdate(higherId)
-    );
-    await behindColonyLock(database.db, higherId, lock);
+    await behindBaseLock(database.db, lowerId, lock, (bases) => bases.findByIdForUpdate(higherId));
+    await behindBaseLock(database.db, higherId, lock);
 });
 
 it("locks the defender before a higher-id attacker", async () => {
     const [defender, attacker] = [await player(), await player()].toSorted((left, right) =>
         left.id.localeCompare(right.id)
     );
-    const [response] = await behindColonyLock(
+    const [response] = await behindBaseLock(
         database.db,
         defender.id,
         () => [
@@ -166,10 +163,10 @@ it("locks the defender before a higher-id attacker", async () => {
                 method: "POST",
                 url: `${attacker.url}/marches`,
                 headers: attacker.headers,
-                payload: { colonyId: defender.id, army },
+                payload: { baseId: defender.id, army },
             }),
         ],
-        (colonies) => colonies.findByIdForUpdate(attacker.id)
+        (bases) => bases.findByIdForUpdate(attacker.id)
     );
     expect(response.statusCode).toBe(201);
 });
@@ -179,8 +176,8 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
     const host = await player();
     const id = randomUUID();
     await transactions.runAlone(async (repositories) => {
-        const sending = (await repositories.colonies.findByIdForUpdate(sender.id))!;
-        const hosting = (await repositories.colonies.findById(host.id))!;
+        const sending = (await repositories.bases.findByIdForUpdate(sender.id))!;
+        const hosting = (await repositories.bases.findById(host.id))!;
         const sent = startReinforcement(
             pack,
             sending,
@@ -189,7 +186,7 @@ it("keeps a recalled row until the sender has saved its return and the margin ha
             now
         );
         await repositories.reinforcements.insert(sent.reinforcement);
-        await repositories.colonies.update(sent.colony);
+        await repositories.bases.update(sent.base);
     });
 
     const [row] = (await stored(host.id)).reinforcements;
@@ -218,16 +215,16 @@ it("exposes both views and lets only the host or sender recall", async () => {
     const host = await player();
     const outsider = await player();
     expect((await send(sender, host.id)).json().error).toBe("NOT_ALLIED");
-    expect((await send(sender, sender.id)).json().error).toBe("UNKNOWN_COLONY");
-    expect((await send(sender, randomUUID())).json().error).toBe("UNKNOWN_COLONY");
+    expect((await send(sender, sender.id)).json().error).toBe("UNKNOWN_BASE");
+    expect((await send(sender, randomUUID())).json().error).toBe("UNKNOWN_BASE");
     await ally(host, sender);
 
     const { id, arrivesAt } = await deploy(sender, host);
     const entry = { id, units: army, status: "travelling", arrivesAt };
-    expect(await view(host)).toMatchObject({ garrison: [{ ...entry, colonyId: sender.id }] });
+    expect(await view(host)).toMatchObject({ garrison: [{ ...entry, baseId: sender.id }] });
     expect(await view(sender)).toMatchObject({
         units: { "unit-a": 7 },
-        reinforcing: [{ ...entry, colonyId: host.id, returnsAt: null }],
+        reinforcing: [{ ...entry, baseId: host.id, returnsAt: null }],
     });
     const duplicate = await send(sender, host.id);
     expect(duplicate.statusCode).toBe(409);
@@ -236,7 +233,7 @@ it("exposes both views and lets only the host or sender recall", async () => {
 
     now = new Date(arrivesAt);
     expect((await view(host)).garrison[0].status).toBe("stationed");
-    const [recalled] = await behindColonyLock(database.db, sender.id, () => [recall(host, id)]);
+    const [recalled] = await behindBaseLock(database.db, sender.id, () => [recall(host, id)]);
     expect(recalled.statusCode).toBe(200);
     expect(recalled.json().garrison).toEqual([]);
     expect((await recall(sender, id)).json().error).toBe("REINFORCEMENT_NOT_RECALLABLE");
@@ -258,11 +255,11 @@ it("exposes both views and lets only the host or sender recall", async () => {
     expect((await stored(sender.id)).units).toEqual(troops);
 });
 
-it("serializes simultaneous sends from the same colony to the same host", async () => {
+it("serializes simultaneous sends from the same base to the same host", async () => {
     const host = await player();
     const sender = await player();
     await ally(host, sender);
-    const responses = await behindColonyLock(database.db, host.id, () => [
+    const responses = await behindBaseLock(database.db, host.id, () => [
         send(sender, host.id),
         send(sender, host.id),
     ]);
@@ -283,7 +280,7 @@ it("serializes competing sends for the last garrison capacity", async () => {
     const second = await player();
     await ally(host, existing, first, second);
     await deploy(existing, host);
-    const responses = await behindColonyLock(database.db, host.id, () => [
+    const responses = await behindBaseLock(database.db, host.id, () => [
         send(first, host.id),
         send(second, host.id),
     ]);
@@ -301,15 +298,15 @@ it("allows simultaneous sends in opposite directions without deadlock", async ()
         left.id.localeCompare(right.id)
     );
     await ally(lower, higher);
-    const responses = await behindColonyLock(
+    const responses = await behindBaseLock(
         database.db,
         lower.id,
         () => [send(lower, higher.id), send(higher, lower.id)],
-        (colonies) => colonies.findByIdForUpdate(higher.id)
+        (bases) => bases.findByIdForUpdate(higher.id)
     );
     expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
-    expect((await view(lower)).garrison).toMatchObject([{ colonyId: higher.id }]);
-    expect((await view(higher)).garrison).toMatchObject([{ colonyId: lower.id }]);
+    expect((await view(lower)).garrison).toMatchObject([{ baseId: higher.id }]);
+    expect((await view(higher)).garrison).toMatchObject([{ baseId: lower.id }]);
 });
 
 it.each(["leave", "kick", "disband"] as const)("recalls both directions on %s", async (change) => {
@@ -326,7 +323,7 @@ it.each(["leave", "kick", "disband"] as const)("recalls both directions on %s", 
         method: "POST",
         url: `${actor.url}/alliance/${change}`,
         headers: actor.headers,
-        ...(change === "kick" ? { payload: { colonyId: departing.id } } : {}),
+        ...(change === "kick" ? { payload: { baseId: departing.id } } : {}),
     });
     expect(response.statusCode).toBe(200);
     expect(await view(departing)).toMatchObject({
@@ -360,7 +357,7 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
         method: "POST",
         url: `${raider.url}/marches`,
         headers: raider.headers,
-        payload: { colonyId: host.id, army: { "unit-a": 5 } },
+        payload: { baseId: host.id, army: { "unit-a": 5 } },
     });
     expect(sent.statusCode).toBe(201);
     const attack = sent
@@ -384,9 +381,9 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
             type: "garrison.fought",
             payload: {
                 reinforcementId: deployment.id,
-                hostColonyId: host.id,
+                hostBaseId: host.id,
                 attackId: attack.id,
-                attackerColonyId: raider.id,
+                attackerBaseId: raider.id,
                 winner: "attacker",
                 lost: army,
                 profiles: { [host.id]: await identity(host), [raider.id]: await identity(raider) },
@@ -395,7 +392,7 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
     ]);
     expect(await reports(host)).toMatchObject([
         {
-            type: "colony.attacked",
+            type: "base.attacked",
             payload: {
                 allyLosses: { [sender.id]: army },
                 profiles: { [sender.id]: await identity(sender) },
@@ -437,7 +434,7 @@ it("lets a member leave while another alliance's send is blocked", async () => {
 
     let leaving: ReturnType<typeof leave> | undefined;
     try {
-        const [sent] = await behindColonyLock(
+        const [sent] = await behindBaseLock(
             database.db,
             host.id,
             () => [send(sender, host.id)],
@@ -464,13 +461,13 @@ it("recalls a send that commits while its sender is trying to leave", async () =
 
     let leaving: ReturnType<typeof leave> | undefined;
     try {
-        const [sent] = await behindColonyLock(
+        const [sent] = await behindBaseLock(
             database.db,
             host.id,
             () => [send(sender, host.id)],
             async () => {
                 leaving = leave(sender);
-                await expectRowLockWaiters(database.db, "colonies", 2);
+                await expectRowLockWaiters(database.db, "bases", 2);
             }
         );
         expect(sent.statusCode).toBe(201);

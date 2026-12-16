@@ -1,6 +1,6 @@
 import type { ProfileView } from "../profile/profile-view.js";
 
-export type ColonyMarker = { id: string; x: number; y: number; profile: ProfileView };
+export type BaseMarker = { id: string; x: number; y: number; profile: ProfileView };
 
 export type SpawnView = {
     id: string;
@@ -21,7 +21,7 @@ export type NodeView = {
     y: number;
     /** What the pool holds, not counting what a gathering march has collected so far. */
     left: number;
-    /** The colony whose march holds the node now, or null. */
+    /** The base whose march holds the node now, or null. */
     occupiedBy: string | null;
     /** When an emptied node refills; null while it holds something. */
     respawnsAt: string | null;
@@ -32,9 +32,9 @@ export type MapView = {
     asOf: string;
     width: number;
     height: number;
-    colonySize: number;
-    /** Every colony, by its anchor (top-left) tile, so players can pick one to attack. */
-    colonies: Array<ColonyMarker>;
+    baseSize: number;
+    /** Every base, by its anchor (top-left) tile, so players can pick one to attack. */
+    bases: Array<BaseMarker>;
     spawns: Array<SpawnView>;
     nodes: Array<NodeView>;
 };

@@ -5,7 +5,7 @@ export type RallyStatusView = Omit<RallyStatus, "launchAt" | "arrivesAt"> & {
     arrivesAt: string;
 };
 
-export type RallyView = RallyStatusView & ({ spawnId: string } | { targetColonyId: string });
+export type RallyView = RallyStatusView & ({ spawnId: string } | { targetBaseId: string });
 
 export function toRallyStatusView(status: RallyStatus): RallyStatusView {
     return {
@@ -18,8 +18,6 @@ export function toRallyStatusView(status: RallyStatus): RallyStatusView {
 export function toRallyView(target: RallyTarget, status: RallyStatus): RallyView {
     return {
         ...toRallyStatusView(status),
-        ...("spawnId" in target
-            ? { spawnId: target.spawnId }
-            : { targetColonyId: target.colonyId }),
+        ...("spawnId" in target ? { spawnId: target.spawnId } : { targetBaseId: target.baseId }),
     };
 }

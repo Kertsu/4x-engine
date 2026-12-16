@@ -1,17 +1,17 @@
-import type { Colony } from "../colony/colony.js";
-import { colonyTravelSpeed } from "../colony/effects.js";
-import { grantsAt } from "../colony/grants.js";
-import { deductResources } from "../colony/inventory.js";
+import type { Base } from "../base/base.js";
+import { baseTravelSpeed } from "../base/effects.js";
+import { grantsAt } from "../base/grants.js";
+import { deductResources } from "../base/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { endShieldPerks } from "../item/perk.js";
-import { colonyCentre, travelSecondsAtRate } from "../map/tile.js";
+import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { addMilliseconds, addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
 import { ScoutErrors } from "./scout-errors.js";
 import { isScoutOut, type Scout } from "./scout.js";
 
 type ScoutOrder = {
     id: string;
-    target: Colony | null;
+    target: Base | null;
     allied: boolean;
     scouts: ReadonlyArray<Scout>;
     senderExtraGrants?: Array<GrantSource>;
@@ -19,21 +19,21 @@ type ScoutOrder = {
 };
 
 /**
- * Dispatches once both colonies are settled to `now`. The caller supplies current alliance
+ * Dispatches once both bases are settled to `now`. The caller supplies current alliance
  * membership and outgoing scouts, and saves the changed sender and the scout together.
- * Throws `UNKNOWN_COLONY` for a missing target or self, `SCOUTING_NOT_ALLOWED` at zero slots,
+ * Throws `UNKNOWN_BASE` for a missing target or self, `SCOUTING_NOT_ALLOWED` at zero slots,
  * `ALLIED_TARGET` for an ally, `TARGET_SHIELDED` under a shield, `SCOUT_LIMIT_REACHED` at the slot
  * limit, `INSUFFICIENT_RESOURCES` if cost cannot be paid, or `INVALID_CONTENT_PACK` if runtime
- * grants enable scouts without a base speed.
+ * grants enable scouts without a default speed.
  */
 export function startScout(
     pack: ContentPack,
-    sender: Colony,
+    sender: Base,
     { id, target, allied, scouts, senderExtraGrants, targetExtraGrants }: ScoutOrder,
     now: Date
-): { colony: Colony; scout: Scout } {
+): { base: Base; scout: Scout } {
     if (!target || target.id === sender.id) {
-        throw ScoutErrors.UNKNOWN_COLONY();
+        throw ScoutErrors.UNKNOWN_BASE();
     }
     const slots = grantsAt(pack, sender, now, senderExtraGrants).scouts;
     if (slots === 0) {
@@ -46,31 +46,31 @@ export function startScout(
         throw ScoutErrors.TARGET_SHIELDED();
     }
     const out = scouts.filter(
-        (scout) => scout.senderColonyId === sender.id && isScoutOut(scout, now)
+        (scout) => scout.senderBaseId === sender.id && isScoutOut(scout, now)
     ).length;
     if (out >= slots) {
         throw ScoutErrors.SCOUT_LIMIT_REACHED();
     }
 
-    const resources = deductResources(sender.resources, pack.colony.scoutCost);
-    const baseSpeed = pack.colony.scoutSpeed;
-    if (baseSpeed === undefined) {
+    const resources = deductResources(sender.resources, pack.base.scoutCost);
+    const defaultSpeed = pack.base.scoutSpeed;
+    if (defaultSpeed === undefined) {
         throw ContentErrors.INVALID_CONTENT_PACK("a positive speed is required to send scouts");
     }
-    const speed = colonyTravelSpeed(pack, sender, "scoutSpeed", baseSpeed);
+    const speed = baseTravelSpeed(pack, sender, "scoutSpeed", defaultSpeed);
     const leg = travelSecondsAtRate(
-        colonyCentre(pack, sender.position),
-        colonyCentre(pack, target.position),
+        baseCentre(pack, sender.position),
+        baseCentre(pack, target.position),
         SECONDS_PER_HOUR / speed
     );
     const arrivesAt = addSeconds(now, leg);
 
     return {
-        colony: { ...endShieldPerks(pack, sender), resources },
+        base: { ...endShieldPerks(pack, sender), resources },
         scout: {
             id,
-            senderColonyId: sender.id,
-            targetColonyId: target.id,
+            senderBaseId: sender.id,
+            targetBaseId: target.id,
             startedAt: now,
             arrivesAt,
             returnsAt: addSeconds(arrivesAt, leg),

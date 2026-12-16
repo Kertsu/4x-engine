@@ -1,11 +1,11 @@
-import type { Colony, Perk } from "../colony/colony.js";
+import type { Base, Perk } from "../base/base.js";
 import type { ContentPack, GrantSource, ItemEffect } from "../content/content-pack.js";
 
 export type PerkEffect = Extract<ItemEffect, { type: "perk" }>;
 
-/** The colony's perks in use at `now`. */
-export function activePerks(colony: Pick<Colony, "perks">, now: Date): Array<Perk> {
-    return colony.perks.filter((perk) => perk.startedAt <= now && now < perk.endsAt);
+/** The base's perks in use at `now`. */
+export function activePerks(base: Pick<Base, "perks">, now: Date): Array<Perk> {
+    return base.perks.filter((perk) => perk.startedAt <= now && now < perk.endsAt);
 }
 
 /** The perk effect of an item, or undefined for an item that is not a perk. */
@@ -17,10 +17,10 @@ export function perkEffectOf(pack: ContentPack, itemId: string): PerkEffect | un
 /** The perk effects active at `now`. */
 export function perkEffects(
     pack: ContentPack,
-    colony: Pick<Colony, "perks">,
+    base: Pick<Base, "perks">,
     now: Date
 ): Array<PerkEffect> {
-    return activePerks(colony, now).flatMap((perk) => {
+    return activePerks(base, now).flatMap((perk) => {
         const effect = perkEffectOf(pack, perk.itemId);
         return effect ? [effect] : [];
     });
@@ -29,10 +29,10 @@ export function perkEffects(
 /** Grants of the perks active at `now`, for grantsFor's `extra`. */
 export function perkGrants(
     pack: ContentPack,
-    colony: Pick<Colony, "perks">,
+    base: Pick<Base, "perks">,
     now: Date
 ): Array<GrantSource> {
-    return perkEffects(pack, colony, now).map((effect) => effect.grants);
+    return perkEffects(pack, base, now).map((effect) => effect.grants);
 }
 
 /** Whether the perk grants a shield. */
@@ -40,6 +40,6 @@ export function isShieldPerk(pack: ContentPack, perk: Perk): boolean {
     return (perkEffectOf(pack, perk.itemId)?.grants.shield ?? 0) > 0;
 }
 
-export function endShieldPerks(pack: ContentPack, colony: Colony): Colony {
-    return { ...colony, perks: colony.perks.filter((perk) => !isShieldPerk(pack, perk)) };
+export function endShieldPerks(pack: ContentPack, base: Base): Base {
+    return { ...base, perks: base.perks.filter((perk) => !isShieldPerk(pack, perk)) };
 }

@@ -1,7 +1,7 @@
 import { mapValues } from "es-toolkit";
 
-import type { Colony } from "../colony/colony.js";
-import { deductResources } from "../colony/inventory.js";
+import type { Base } from "../base/base.js";
+import { deductResources } from "../base/inventory.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
 import { percentOf } from "../shared/percent.js";
@@ -10,21 +10,21 @@ import { getUnit, requireValidCount } from "../training/unit.js";
 import { HealErrors } from "./hospital-errors.js";
 
 /**
- * Starts healing `count` wounded units of one kind on a settled colony. It costs the pack's
+ * Starts healing `count` wounded units of one kind on a settled base. It costs the pack's
  * `heal.costPercent` of their trainCost, rounded up, and takes `heal.timePercent` of their
- * trainSeconds, rounded up; one heal job runs at a time. They rejoin the colony when it ends.
+ * trainSeconds, rounded up; one heal job runs at a time. They rejoin the base when it ends.
  *
  * Throws `UNKNOWN_UNIT`, `INVALID_COUNT`, `HEAL_BUSY` while a heal job runs,
  * `INSUFFICIENT_WOUNDED`, and `INSUFFICIENT_RESOURCES`.
  */
 export function startHeal(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     unitId: string,
     count: number,
     now: Date
-): Colony {
-    const settled = settle(pack, colony, now);
+): Base {
+    const settled = settle(pack, base, now);
     const unit = getUnit(pack, unitId);
 
     requireValidCount(count);
@@ -38,7 +38,7 @@ export function startHeal(
         throw HealErrors.INSUFFICIENT_WOUNDED(`only ${woundedCount} ${unitId} wounded`);
     }
 
-    const { costPercent, timePercent } = pack.colony.heal;
+    const { costPercent, timePercent } = pack.base.heal;
     const cost = mapValues(unit.trainCost, (amount) =>
         Math.ceil(percentOf(amount * count, costPercent))
     );

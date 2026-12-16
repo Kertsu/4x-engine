@@ -31,8 +31,8 @@ const files = {
     units: load("units.json"),
 };
 const pack = parseContentPack(files);
-const capped = parseContentPack({ ...files, colony: { allianceSize: 2 } });
-const cooling = parseContentPack({ ...files, colony: { allianceCooldownSeconds: 60 } });
+const capped = parseContentPack({ ...files, base: { allianceSize: 2 } });
+const cooling = parseContentPack({ ...files, base: { allianceCooldownSeconds: 60 } });
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
 
@@ -40,8 +40,8 @@ describe("alliances", () => {
     const founded = createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0);
 
     it("starts with its founder as leader", () => {
-        expect(founded.leaderColonyId).toBe("a");
-        expect(founded.members.map((m) => m.colonyId)).toEqual(["a"]);
+        expect(founded.leaderBaseId).toBe("a");
+        expect(founded.members.map((m) => m.baseId)).toEqual(["a"]);
     });
 
     it("trims its name and refuses a blank or banned one", () => {
@@ -62,7 +62,7 @@ describe("alliances", () => {
         );
     });
 
-    it("admits only colonies of its own group, the ungrouped among themselves", () => {
+    it("admits only bases of its own group, the ungrouped among themselves", () => {
         const grouped = createAlliance(pack, { id: "g", name: "G", groupId: "red" }, "a", t0);
         expect(grouped.groupId).toBe("red");
         const wrongGroup = expect.objectContaining({ code: "WRONG_GROUP" });
@@ -76,7 +76,7 @@ describe("alliances", () => {
 
     it("joins up to the pack's cap", () => {
         const two = joinAlliance(capped, founded, "b", t0);
-        expect(two.members.map((m) => m.colonyId)).toEqual(["a", "b"]);
+        expect(two.members.map((m) => m.baseId)).toEqual(["a", "b"]);
         expect(() => joinAlliance(capped, two, "c", t0)).toThrow(
             expect.objectContaining({ code: "ALLIANCE_FULL" })
         );
@@ -89,7 +89,7 @@ describe("alliances", () => {
     it("hands the lead to the longest-standing member, and disbands when empty", () => {
         const three = joinAlliance(pack, joinAlliance(pack, founded, "b", t0), "c", t0);
         const left = leaveAlliance(pack, three, "a")!;
-        expect(left.leaderColonyId).toBe("b");
+        expect(left.leaderBaseId).toBe("b");
         expect(leaveAlliance(pack, leaveAlliance(pack, left, "b")!, "c")).toBeNull();
         expect(() => leaveAlliance(pack, left, "a")).toThrow(
             expect.objectContaining({ code: "NOT_IN_ALLIANCE" })
@@ -98,7 +98,7 @@ describe("alliances", () => {
 
     it("lets only the leader kick another member", () => {
         const two = joinAlliance(pack, founded, "b", t0);
-        expect(kickMember(pack, two, "a", "b").members.map((m) => m.colonyId)).toEqual(["a"]);
+        expect(kickMember(pack, two, "a", "b").members.map((m) => m.baseId)).toEqual(["a"]);
         expect(() => kickMember(pack, two, "b", "a")).toThrow(
             expect.objectContaining({ code: "NOT_PERMITTED" })
         );
@@ -110,14 +110,14 @@ describe("alliances", () => {
         );
     });
 
-    it("admits a colony only when the leader approves its request to this alliance", () => {
-        const request = { colonyId: "b", allianceId: "x", requestedAt: t0 };
+    it("admits a base only when the leader approves its request to this alliance", () => {
+        const request = { baseId: "b", allianceId: "x", requestedAt: t0 };
         const two = approveRequest(capped, founded, "a", request, at(5));
         expect(two.members).toEqual([
-            { colonyId: "a", joinedAt: t0, rankId: null, titleId: null },
-            { colonyId: "b", joinedAt: at(5), rankId: null, titleId: null },
+            { baseId: "a", joinedAt: t0, rankId: null, titleId: null },
+            { baseId: "b", joinedAt: at(5), rankId: null, titleId: null },
         ]);
-        expect(() => approveRequest(pack, two, "b", { ...request, colonyId: "c" }, t0)).toThrow(
+        expect(() => approveRequest(pack, two, "b", { ...request, baseId: "c" }, t0)).toThrow(
             expect.objectContaining({ code: "NOT_PERMITTED" })
         );
         expect(() => approveRequest(pack, founded, "a", null, t0)).toThrow(
@@ -126,15 +126,15 @@ describe("alliances", () => {
         expect(() =>
             approveRequest(pack, founded, "a", { ...request, allianceId: "y" }, t0)
         ).toThrow(expect.objectContaining({ code: "UNKNOWN_REQUEST" }));
-        expect(() => approveRequest(capped, two, "a", { ...request, colonyId: "c" }, t0)).toThrow(
+        expect(() => approveRequest(capped, two, "a", { ...request, baseId: "c" }, t0)).toThrow(
             expect.objectContaining({ code: "ALLIANCE_FULL" })
         );
     });
 
     it("answers who was in which alliance at a moment, from the history", () => {
         const history = [
-            { colonyId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
-            { colonyId: "a", allianceId: "y", joinedAt: at(150), leftAt: null },
+            { baseId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
+            { baseId: "a", allianceId: "y", joinedAt: at(150), leftAt: null },
         ];
         // A stint covers (joinedAt, leftAt]: a change at a moment applies just after it.
         expect(allianceAt(history, "a", at(0))).toBeNull();
@@ -148,15 +148,15 @@ describe("alliances", () => {
 
     describe("cooldown", () => {
         const history = [
-            { colonyId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
-            { colonyId: "a", allianceId: "y", joinedAt: at(110), leftAt: at(200) },
-            { colonyId: "b", allianceId: "x", joinedAt: at(0), leftAt: at(500) },
-            { colonyId: "c", allianceId: "x", joinedAt: at(0), leftAt: null },
+            { baseId: "a", allianceId: "x", joinedAt: at(0), leftAt: at(100) },
+            { baseId: "a", allianceId: "y", joinedAt: at(110), leftAt: at(200) },
+            { baseId: "b", allianceId: "x", joinedAt: at(0), leftAt: at(500) },
+            { baseId: "c", allianceId: "x", joinedAt: at(0), leftAt: null },
         ];
         const check =
-            (colonyId: string, now: Date, p = cooling) =>
+            (baseId: string, now: Date, p = cooling) =>
             () =>
-                requireCooldownOver(p, history, colonyId, now);
+                requireCooldownOver(p, history, baseId, now);
 
         it("runs from the latest stint's end, whatever ended it", () => {
             expect(cooldownEndsAt(cooling, history, "a")).toEqual(at(260));
@@ -167,7 +167,7 @@ describe("alliances", () => {
             expect(check("a", at(260))).not.toThrow();
         });
 
-        it("doesn't hold a colony that never left, or any colony without the setting", () => {
+        it("doesn't hold a base that never left, or any base without the setting", () => {
             expect(cooldownEndsAt(cooling, history, "c")).toBeNull();
             expect(cooldownEndsAt(cooling, history, "z")).toBeNull();
             expect(cooldownEndsAt(pack, history, "b")).toBeNull();
@@ -185,7 +185,7 @@ describe("alliances", () => {
         };
 
         it("keeps every stint that ended within the cooldown", () => {
-            // Cooldown 60 s at 1030: a stint that ended at 970 still holds its colony until 1030.
+            // Cooldown 60 s at 1030: a stint that ended at 970 still holds its base until 1030.
             expect(membershipPruneBefore(cooling, at(1030), limits)).toEqual(at(970));
             // Once the cooldown is older than the horizon, the horizon cuts.
             expect(membershipPruneBefore(cooling, at(1200), limits)).toEqual(at(1000));
@@ -211,46 +211,46 @@ describe("alliances", () => {
     });
 });
 
-const withColony = (colony: object) => () => parseContentPack({ ...files, colony });
+const withBase = (base: object) => () => parseContentPack({ ...files, base });
 
 describe("alliance ranks in the pack", () => {
     const invalid = expect.objectContaining({ code: "INVALID_CONTENT_PACK" });
 
     it("defaults to no ranks or titles", () => {
-        expect(pack.colony.allianceRanks).toEqual([]);
-        expect(pack.colony.allianceTitles).toEqual([]);
+        expect(pack.base.allianceRanks).toEqual([]);
+        expect(pack.base.allianceTitles).toEqual([]);
     });
 
     it("accepts ranks lowest first, with caps, permissions and titles", () => {
-        const parsed = withColony({
+        const parsed = withBase({
             allianceRanks: [{ id: "low" }, { id: "high", cap: 2, permissions: ["kick"] }],
             allianceTitles: [{ id: "seat", seats: 1, minRank: "high" }],
         })();
-        expect(parsed.colony.allianceRanks).toEqual([
+        expect(parsed.base.allianceRanks).toEqual([
             { id: "low", permissions: [] },
             { id: "high", cap: 2, permissions: ["kick"] },
         ]);
     });
 
     it("rejects duplicate ids, bad caps, unknown permissions and unknown minRank", () => {
-        expect(withColony({ allianceRanks: [{ id: "a" }, { id: "a" }] })).toThrow(invalid);
-        expect(withColony({ allianceRanks: [{ id: "a", cap: 0 }] })).toThrow(invalid);
-        expect(withColony({ allianceRanks: [{ id: "a", cap: 1.5 }] })).toThrow(invalid);
-        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["fly"] }] })).toThrow(invalid);
-        expect(withColony({ allianceRanks: [{ id: "a", permissions: ["kick", "kick"] }] })).toThrow(
+        expect(withBase({ allianceRanks: [{ id: "a" }, { id: "a" }] })).toThrow(invalid);
+        expect(withBase({ allianceRanks: [{ id: "a", cap: 0 }] })).toThrow(invalid);
+        expect(withBase({ allianceRanks: [{ id: "a", cap: 1.5 }] })).toThrow(invalid);
+        expect(withBase({ allianceRanks: [{ id: "a", permissions: ["fly"] }] })).toThrow(invalid);
+        expect(withBase({ allianceRanks: [{ id: "a", permissions: ["kick", "kick"] }] })).toThrow(
             invalid
         );
         expect(
-            withColony({
+            withBase({
                 allianceTitles: [
                     { id: "t", seats: 1 },
                     { id: "t", seats: 1 },
                 ],
             })
         ).toThrow(invalid);
-        expect(withColony({ allianceTitles: [{ id: "t", seats: 0 }] })).toThrow(invalid);
+        expect(withBase({ allianceTitles: [{ id: "t", seats: 0 }] })).toThrow(invalid);
         expect(
-            withColony({
+            withBase({
                 allianceRanks: [{ id: "a" }],
                 allianceTitles: [{ id: "t", seats: 1, minRank: "b" }],
             })
@@ -258,13 +258,13 @@ describe("alliance ranks in the pack", () => {
     });
 });
 
-const rankOf = (alliance: Alliance, colonyId: string) =>
-    alliance.members.find((m) => m.colonyId === colonyId)?.rankId;
+const rankOf = (alliance: Alliance, baseId: string) =>
+    alliance.members.find((m) => m.baseId === baseId)?.rankId;
 
 describe("alliance ranks", () => {
     const ranked = parseContentPack({
         ...files,
-        colony: {
+        base: {
             allianceRanks: [
                 { id: "r1" },
                 { id: "r2", cap: 1 },
@@ -277,11 +277,11 @@ describe("alliance ranks", () => {
     const denied = expect.objectContaining({ code: "NOT_PERMITTED" });
     /** Leader "a", then "b", "c", "d" at r1, joined a second apart. */
     const four = ["b", "c", "d"].reduce(
-        (alliance, colonyId, index) => joinAlliance(ranked, alliance, colonyId, at(index + 1)),
+        (alliance, baseId, index) => joinAlliance(ranked, alliance, baseId, at(index + 1)),
         createAlliance(pack, { id: "x", name: "X", groupId: null }, "a", t0)
     );
-    const promote = (alliance: Alliance, colonyId: string, rankId: string) =>
-        setMemberRank(ranked, alliance, "a", colonyId, rankId);
+    const promote = (alliance: Alliance, baseId: string, rankId: string) =>
+        setMemberRank(ranked, alliance, "a", baseId, rankId);
 
     it("admits at the lowest rank, and the leader has none", () => {
         expect(four.members.map((m) => m.rankId)).toEqual([null, "r1", "r1", "r1"]);
@@ -306,7 +306,7 @@ describe("alliance ranks", () => {
     it("rejects a join when the lowest rank is full", () => {
         const tight = parseContentPack({
             ...files,
-            colony: { allianceRanks: [{ id: "r1", cap: 1 }] },
+            base: { allianceRanks: [{ id: "r1", cap: 1 }] },
         });
         const two = joinAlliance(
             tight,
@@ -326,7 +326,7 @@ describe("alliance ranks", () => {
         expect(() => kickMember(ranked, officers, "b", "c")).toThrow(denied);
         expect(() => kickMember(ranked, officers, "b", "a")).toThrow(denied);
 
-        const request = { colonyId: "e", allianceId: "x", requestedAt: t0 };
+        const request = { baseId: "e", allianceId: "x", requestedAt: t0 };
         expect(approveRequest(ranked, officers, "b", request, t0).members).toHaveLength(5);
         expect(() => approveRequest(ranked, officers, "d", request, t0)).toThrow(denied);
     });
@@ -337,7 +337,7 @@ describe("alliance ranks", () => {
             expect.objectContaining({ code: "RANK_TOO_LOW" })
         );
         const titled = setMemberTitle(ranked, officers, "a", "b", "officer");
-        expect(titled.members.find((m) => m.colonyId === "b")?.titleId).toBe("officer");
+        expect(titled.members.find((m) => m.baseId === "b")?.titleId).toBe("officer");
         expect(() => setMemberTitle(ranked, titled, "a", "c", "officer")).toThrow(
             expect.objectContaining({ code: "TITLE_FULL" })
         );
@@ -350,21 +350,21 @@ describe("alliance ranks", () => {
         const cleared = setMemberTitle(ranked, titled, "a", "b", null);
         expect(setMemberTitle(ranked, cleared, "a", "c", "officer").members).toHaveLength(4);
         const demoted = promote(titled, "b", "r1");
-        expect(demoted.members.find((m) => m.colonyId === "b")?.titleId).toBeNull();
+        expect(demoted.members.find((m) => m.baseId === "b")?.titleId).toBeNull();
     });
 
     it("hands a leaving leader's seat to the highest rank, then the longest-standing", () => {
         const promoted = promote(promote(four, "d", "r3"), "c", "r3");
         const after = leaveAlliance(ranked, promoted, "a")!;
-        expect(after.leaderColonyId).toBe("c");
+        expect(after.leaderBaseId).toBe("c");
         expect(rankOf(after, "c")).toBeNull();
-        expect(leaveAlliance(ranked, four, "a")!.leaderColonyId).toBe("b");
+        expect(leaveAlliance(ranked, four, "a")!.leaderBaseId).toBe("b");
     });
 
     it("hands the lead over by choice, swapping ranks", () => {
         const titled = setMemberTitle(ranked, promote(four, "c", "r3"), "a", "c", "officer");
         const handed = transferLeadership(titled, "a", "c");
-        expect(handed.leaderColonyId).toBe("c");
+        expect(handed.leaderBaseId).toBe("c");
         expect(handed.members.map((m) => [m.rankId, m.titleId])).toEqual([
             ["r3", null],
             ["r1", null],
@@ -399,8 +399,8 @@ describe("alliance ranks", () => {
 
     it("lets the leader or an editIdentity rank rename, case-only changes included", () => {
         const editor = promote(four, "b", "r4");
-        const rename = (alliance: Alliance, byColonyId: string, name: string) =>
-            changeAllianceIdentity(ranked, alliance, byColonyId, { name }, t0);
+        const rename = (alliance: Alliance, byBaseId: string, name: string) =>
+            changeAllianceIdentity(ranked, alliance, byBaseId, { name }, t0);
 
         expect(rename(four, "a", "  Wolves ").name).toBe("Wolves");
         expect(rename(editor, "b", "x").name).toBe("x");

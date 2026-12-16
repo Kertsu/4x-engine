@@ -6,7 +6,7 @@
       "idx": 0,
       "version": "7",
       "when": 1796709149961,
-      "tag": "20261208055229_create_accounts_and_colonies",
+      "tag": "20261208055229_create_accounts_and_bases",
       "breakpoints": true
     },
     {
@@ -83,7 +83,7 @@
       "idx": 11,
       "version": "7",
       "when": 1796748005432,
-      "tag": "20261208164005_add_colony_role",
+      "tag": "20261208164005_add_base_role",
       "breakpoints": true
     },
     {
@@ -97,7 +97,7 @@
       "idx": 13,
       "version": "7",
       "when": 1796748339066,
-      "tag": "20261208164539_add_colony_attacks",
+      "tag": "20261208164539_add_base_attacks",
       "breakpoints": true
     },
     {
@@ -251,7 +251,7 @@
       "idx": 35,
       "version": "7",
       "when": 1797054863109,
-      "tag": "20261212055423_add_colony_debt",
+      "tag": "20261212055423_add_base_debt",
       "breakpoints": true
     },
     {
@@ -272,7 +272,7 @@
       "idx": 38,
       "version": "7",
       "when": 1797076583842,
-      "tag": "20261212115623_add_colony_rallies",
+      "tag": "20261212115623_add_base_rallies",
       "breakpoints": true
     },
     {
@@ -307,14 +307,14 @@
       "idx": 43,
       "version": "7",
       "when": 1797145090423,
-      "tag": "20261213065810_add_colony_vip",
+      "tag": "20261213065810_add_base_vip",
       "breakpoints": true
     },
     {
       "idx": 44,
       "version": "7",
       "when": 1797145287183,
-      "tag": "20261213070127_add_colony_profiles",
+      "tag": "20261213070127_add_base_profiles",
       "breakpoints": true
     },
     {
@@ -328,7 +328,7 @@
       "idx": 46,
       "version": "7",
       "when": 1797149316402,
-      "tag": "20261213080836_add_colony_sign_in",
+      "tag": "20261213080836_add_base_sign_in",
       "breakpoints": true
     },
     {

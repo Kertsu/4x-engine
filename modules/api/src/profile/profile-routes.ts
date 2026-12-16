@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ColonyParams, IdSchema } from "../shared/requests.js";
+import { BaseParams, IdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const UpdateProfileRequest = z.strictObject({
@@ -11,20 +11,20 @@ const UpdateProfileRequest = z.strictObject({
 });
 
 export function registerProfileRoutes({ app, services: { profiles }, callers }: RouteContext) {
-    app.get("/colonies/:colonyId/profile", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/profile", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
         await callers.accountIdOf(request);
-        return profiles.getProfile(colonyId);
+        return profiles.getProfile(baseId);
     });
 
-    app.get("/colonies/:colonyId/profile/unlocks", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
-        return profiles.getUnlocks(await callers.accountIdOf(request), colonyId);
+    app.get("/bases/:baseId/profile/unlocks", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        return profiles.getUnlocks(await callers.accountIdOf(request), baseId);
     });
 
-    app.patch("/colonies/:colonyId/profile", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.patch("/bases/:baseId/profile", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
         const changes = UpdateProfileRequest.parse(request.body);
-        return profiles.updateProfile(await callers.accountIdOf(request), colonyId, changes);
+        return profiles.updateProfile(await callers.accountIdOf(request), baseId, changes);
     });
 }

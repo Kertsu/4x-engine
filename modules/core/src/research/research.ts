@@ -12,7 +12,7 @@ export function currentResearchLevels(
     });
 }
 
-/** The attacker modifiers of the colony's finished research, current levels only. */
+/** The attacker modifiers of the base's finished research, current levels only. */
 export function researchModifiers(
     pack: ContentPack,
     research: Record<string, number>

@@ -1,5 +1,5 @@
 import type { AlliancePermission, ContentPack } from "../content/content-pack.js";
-import { isProfileTextAllowed } from "../profile/colony-profile.js";
+import { isProfileTextAllowed } from "../profile/base-profile.js";
 import { addSeconds } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
@@ -11,20 +11,20 @@ export const MAX_ALLIANCE_DESCRIPTION_LENGTH = 500;
  * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
  */
 export type AllianceMember = {
-    colonyId: string;
+    baseId: string;
     joinedAt: Date;
     rankId: string | null;
     titleId: string | null;
 };
 
 /**
- * A group of colonies that don't fight each other. A colony is in at most one alliance. Members
+ * A group of bases that don't fight each other. A base is in at most one alliance. Members
  * are in join order; the leader is one of them, above every rank, and can do everything.
  */
 export type Alliance = {
     id: string;
     name: string;
-    /** The group its founder was in, or null: only colonies in that group (or none) join it. */
+    /** The group its founder was in, or null: only bases in that group (or none) join it. */
     groupId: string | null;
     /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
     tag: string | null;
@@ -32,46 +32,46 @@ export type Alliance = {
     identityChangedAt: Date | null;
     /** Set by the leader; empty at first. */
     description: string;
-    leaderColonyId: string;
+    leaderBaseId: string;
     members: Array<AllianceMember>;
     createdAt: Date;
 };
 
 /**
- * One stint of a colony in an alliance; `leftAt` is null while it lasts. Kept after it ends, so a
+ * One stint of a base in an alliance; `leftAt` is null while it lasts. Kept after it ends, so a
  * replay can ask who was allied at any moment it covers.
  */
 export type Membership = {
-    colonyId: string;
+    baseId: string;
     allianceId: string;
     joinedAt: Date;
     leftAt: Date | null;
 };
 
 /**
- * A colony's ask to join an alliance, waiting for its leader. A colony has at most one; it goes
- * when approved, rejected or cancelled, when the colony joins or founds any alliance, and when the
+ * A base's ask to join an alliance, waiting for its leader. A base has at most one; it goes
+ * when approved, rejected or cancelled, when the base joins or founds any alliance, and when the
  * alliance disbands.
  */
-export type JoinRequest = { colonyId: string; allianceId: string; requestedAt: Date };
+export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Date };
 
 /**
- * Whether two colonies are on the same side at `at`: then an arrival of one doesn't fight the
- * other, at a node or at its colony.
+ * Whether two bases are on the same side at `at`: then an arrival of one doesn't fight the
+ * other, at a node or at its base.
  */
-export type Allied = (colonyId: string, otherColonyId: string, at: Date) => boolean;
+export type Allied = (baseId: string, otherBaseId: string, at: Date) => boolean;
 
-/** No alliances: a colony is only on its own side. */
-export const sameColony: Allied = (colonyId, otherColonyId) => colonyId === otherColonyId;
+/** No alliances: a base is only on its own side. */
+export const sameBase: Allied = (baseId, otherBaseId) => baseId === otherBaseId;
 
 /**
- * The colony's alliance at `at`. A stint covers `(joinedAt, leftAt]`: a change made at `now` takes
+ * The base's alliance at `at`. A stint covers `(joinedAt, leftAt]`: a change made at `now` takes
  * effect just after it, because a read at `now` may already have replayed an arrival at `now`.
  */
-export function allianceAt(history: Array<Membership>, colonyId: string, at: Date): string | null {
+export function allianceAt(history: Array<Membership>, baseId: string, at: Date): string | null {
     const stint = history.find(
         (membership) =>
-            membership.colonyId === colonyId &&
+            membership.baseId === baseId &&
             membership.joinedAt < at &&
             (membership.leftAt === null || at <= membership.leftAt)
     );
@@ -80,38 +80,36 @@ export function allianceAt(history: Array<Membership>, colonyId: string, at: Dat
 }
 
 /**
- * One colony, or two in the same alliance at `at`, from `history` (every stint of both).
+ * One base, or two in the same alliance at `at`, from `history` (every stint of both).
  * Membership changes are dated when they are made and never rewrite the past, so every reader gets
  * the same answer for any moment it replays.
  */
 export function alliedBy(history: Array<Membership>): Allied {
-    return (colonyId, otherColonyId, at) => {
-        if (colonyId === otherColonyId) {
+    return (baseId, otherBaseId, at) => {
+        if (baseId === otherBaseId) {
             return true;
         }
 
-        const alliance = allianceAt(history, colonyId, at);
+        const alliance = allianceAt(history, baseId, at);
 
-        return alliance !== null && alliance === allianceAt(history, otherColonyId, at);
+        return alliance !== null && alliance === allianceAt(history, otherBaseId, at);
     };
 }
 
 /**
- * When the colony may next found, ask to join or join an alliance: the pack's
+ * When the base may next found, ask to join or join an alliance: the pack's
  * `allianceCooldownSeconds` after its latest stint in `history` ended. Null when there is no wait:
  * no cooldown set, or no ended stint.
  */
 export function cooldownEndsAt(
     pack: ContentPack,
     history: Array<Membership>,
-    colonyId: string
+    baseId: string
 ): Date | null {
-    const seconds = pack.colony.allianceCooldownSeconds;
+    const seconds = pack.base.allianceCooldownSeconds;
     const lastLeftAt = Math.max(
         ...history.flatMap((membership) =>
-            membership.colonyId === colonyId && membership.leftAt
-                ? [membership.leftAt.getTime()]
-                : []
+            membership.baseId === baseId && membership.leftAt ? [membership.leftAt.getTime()] : []
         )
     );
 
@@ -121,16 +119,16 @@ export function cooldownEndsAt(
 }
 
 /**
- * Throws `ALLIANCE_COOLDOWN` while `now` is before cooldownEndsAt; from that moment on the colony
+ * Throws `ALLIANCE_COOLDOWN` while `now` is before cooldownEndsAt; from that moment on the base
  * is free.
  */
 export function requireCooldownOver(
     pack: ContentPack,
     history: Array<Membership>,
-    colonyId: string,
+    baseId: string,
     now: Date
 ): void {
-    const endsAt = cooldownEndsAt(pack, history, colonyId);
+    const endsAt = cooldownEndsAt(pack, history, baseId);
     if (endsAt && now < endsAt) {
         throw AllianceErrors.ALLIANCE_COOLDOWN(`until ${endsAt.toISOString()}`);
     }
@@ -153,7 +151,7 @@ export function membershipPruneBefore(
         earliestUnsettledScout: Date | null;
     }
 ): Date {
-    const cooldownStart = addSeconds(now, -(pack.colony.allianceCooldownSeconds ?? 0));
+    const cooldownStart = addSeconds(now, -(pack.base.allianceCooldownSeconds ?? 0));
     const stillAsked = [
         limits.horizon,
         limits.earliestNodeArrival,
@@ -198,7 +196,7 @@ const TAG_CHARACTERS = /^[\p{L}\p{Nd}]+$/u;
  * `bannedNamePatterns` match.
  */
 export function allianceTag(pack: ContentPack, tag: string | undefined): string | null {
-    const rules = pack.colony.allianceTag;
+    const rules = pack.base.allianceTag;
     if (!rules) {
         if (tag !== undefined) {
             throw AllianceErrors.INVALID_TAG("this game has no alliance tags");
@@ -231,7 +229,7 @@ export function allianceTag(pack: ContentPack, tag: string | undefined): string 
 export function createAlliance(
     pack: ContentPack,
     details: { id: string; name: string; groupId: string | null; tag?: string },
-    founderColonyId: string,
+    founderBaseId: string,
     now: Date
 ): Alliance {
     return {
@@ -241,15 +239,15 @@ export function createAlliance(
         tag: allianceTag(pack, details.tag),
         identityChangedAt: null,
         description: "",
-        leaderColonyId: founderColonyId,
-        members: [{ colonyId: founderColonyId, joinedAt: now, rankId: null, titleId: null }],
+        leaderBaseId: founderBaseId,
+        members: [{ baseId: founderBaseId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
     };
 }
 
 /**
- * Adds a colony that is in no alliance (the caller checks) at the lowest rank, with no title. A
- * colony is admitted by approving its request (see approveRequest).
+ * Adds a base that is in no alliance (the caller checks) at the lowest rank, with no title. A
+ * base is admitted by approving its request (see approveRequest).
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, `ALLIANCE_FULL` once the alliance has the pack's
  * `allianceSize` members, if set, and `RANK_FULL` when the lowest rank is at its cap.
@@ -257,59 +255,59 @@ export function createAlliance(
 export function joinAlliance(
     pack: ContentPack,
     alliance: Alliance,
-    colonyId: string,
+    baseId: string,
     now: Date
 ): Alliance {
-    if (isMember(alliance, colonyId)) {
+    if (isMember(alliance, baseId)) {
         throw AllianceErrors.ALREADY_IN_ALLIANCE();
     }
 
-    const maxMembers = pack.colony.allianceSize;
+    const maxMembers = pack.base.allianceSize;
     if (maxMembers !== undefined && alliance.members.length >= maxMembers) {
         throw AllianceErrors.ALLIANCE_FULL(`at most ${maxMembers} members`);
     }
 
-    const rankId = pack.colony.allianceRanks[0]?.id ?? null;
+    const rankId = pack.base.allianceRanks[0]?.id ?? null;
     requireRankRoom(pack, alliance, rankId);
 
     return {
         ...alliance,
-        members: [...alliance.members, { colonyId, joinedAt: now, rankId, titleId: null }],
+        members: [...alliance.members, { baseId, joinedAt: now, rankId, titleId: null }],
     };
 }
 
 /**
- * A member with `approveRequests` admits the colony behind `request` (null when it has none).
+ * A member with `approveRequests` admits the base behind `request` (null when it has none).
  *
- * Throws `NOT_PERMITTED` when `byColonyId` may not, `UNKNOWN_REQUEST` when the request is missing
+ * Throws `NOT_PERMITTED` when `byBaseId` may not, `UNKNOWN_REQUEST` when the request is missing
  * or for another alliance, and what joinAlliance throws.
  */
 export function approveRequest(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
+    byBaseId: string,
     request: JoinRequest | null,
     now: Date
 ): Alliance {
-    requireRequestTo(pack, alliance, byColonyId, request);
+    requireRequestTo(pack, alliance, byBaseId, request);
 
-    return joinAlliance(pack, alliance, request!.colonyId, now);
+    return joinAlliance(pack, alliance, request!.baseId, now);
 }
 
 /**
- * Checks that `byColonyId` may approve and reject requests, and that `request` asks to join.
+ * Checks that `byBaseId` may approve and reject requests, and that `request` asks to join.
  *
  * Throws `NOT_PERMITTED` and `UNKNOWN_REQUEST` as approveRequest does.
  */
 export function requireRequestTo(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
+    byBaseId: string,
     request: JoinRequest | null
 ): void {
-    requirePermission(pack, alliance, byColonyId, "approveRequests");
+    requirePermission(pack, alliance, byBaseId, "approveRequests");
     if (request === null || request.allianceId !== alliance.id) {
-        throw AllianceErrors.UNKNOWN_REQUEST("no request from that colony to this alliance");
+        throw AllianceErrors.UNKNOWN_REQUEST("no request from that base to this alliance");
     }
 }
 
@@ -318,25 +316,25 @@ export function requireRequestTo(
  * member left, the longest-standing of them on a tie, who leaves its rank and title for the lead.
  * The last member leaving disbands the alliance (null).
  *
- * Throws `NOT_IN_ALLIANCE` for a colony that is not a member.
+ * Throws `NOT_IN_ALLIANCE` for a base that is not a member.
  */
 export function leaveAlliance(
     pack: ContentPack,
     alliance: Alliance,
-    colonyId: string
+    baseId: string
 ): Alliance | null {
-    if (!isMember(alliance, colonyId)) {
+    if (!isMember(alliance, baseId)) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
 
     const left = {
         ...alliance,
-        members: alliance.members.filter((member) => member.colonyId !== colonyId),
+        members: alliance.members.filter((member) => member.baseId !== baseId),
     };
     if (left.members.length === 0) {
         return null;
     }
-    if (alliance.leaderColonyId !== colonyId) {
+    if (alliance.leaderBaseId !== baseId) {
         return left;
     }
 
@@ -347,7 +345,7 @@ export function leaveAlliance(
 
     return {
         ...left,
-        leaderColonyId: successor.colonyId,
+        leaderBaseId: successor.baseId,
         members: left.members.map((member) =>
             member === successor ? { ...member, rankId: null, titleId: null } : member
         ),
@@ -357,24 +355,24 @@ export function leaveAlliance(
 /**
  * A member with `kick` removes a member of a lower rank; the leader can remove anyone else.
  *
- * Throws `NOT_PERMITTED` when `byColonyId` may not kick or the member isn't ranked below it, and
- * `UNKNOWN_MEMBER` for `byColonyId` itself or a colony that is not a member.
+ * Throws `NOT_PERMITTED` when `byBaseId` may not kick or the member isn't ranked below it, and
+ * `UNKNOWN_MEMBER` for `byBaseId` itself or a base that is not a member.
  */
 export function kickMember(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
-    colonyId: string
+    byBaseId: string,
+    baseId: string
 ): Alliance {
-    requirePermission(pack, alliance, byColonyId, "kick");
-    const target = getOtherMember(alliance, byColonyId, colonyId);
-    const byRank = rankIndex(pack, alliance, getMember(alliance, byColonyId));
+    requirePermission(pack, alliance, byBaseId, "kick");
+    const target = getOtherMember(alliance, byBaseId, baseId);
+    const byRank = rankIndex(pack, alliance, getMember(alliance, byBaseId));
     if (rankIndex(pack, alliance, target) >= byRank) {
         throw AllianceErrors.NOT_PERMITTED("can only kick a lower rank");
     }
 
-    // The kicked colony is ranked below the kicker, so it is not the leader and not the last one.
-    return leaveAlliance(pack, alliance, colonyId)!;
+    // The kicked base is ranked below the kicker, so it is not the leader and not the last one.
+    return leaveAlliance(pack, alliance, baseId)!;
 }
 
 /**
@@ -387,13 +385,13 @@ export function kickMember(
 export function setMemberRank(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
-    colonyId: string,
+    byBaseId: string,
+    baseId: string,
     rankId: string
 ): Alliance {
-    requireLeader(alliance, byColonyId);
-    const target = getOtherMember(alliance, byColonyId, colonyId);
-    if (!pack.colony.allianceRanks.some((rank) => rank.id === rankId)) {
+    requireLeader(alliance, byBaseId);
+    const target = getOtherMember(alliance, byBaseId, baseId);
+    if (!pack.base.allianceRanks.some((rank) => rank.id === rankId)) {
         throw AllianceErrors.UNKNOWN_RANK();
     }
     if (target.rankId === rankId) {
@@ -417,17 +415,17 @@ export function setMemberRank(
 export function setMemberTitle(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
-    colonyId: string,
+    byBaseId: string,
+    baseId: string,
     titleId: string | null
 ): Alliance {
-    requireLeader(alliance, byColonyId);
-    const target = getOtherMember(alliance, byColonyId, colonyId);
+    requireLeader(alliance, byBaseId);
+    const target = getOtherMember(alliance, byBaseId, baseId);
     if (titleId === null || target.titleId === titleId) {
         return replaceMember(alliance, { ...target, titleId });
     }
 
-    const title = pack.colony.allianceTitles.find((candidate) => candidate.id === titleId);
+    const title = pack.base.allianceTitles.find((candidate) => candidate.id === titleId);
     if (!title) {
         throw AllianceErrors.UNKNOWN_TITLE();
     }
@@ -449,22 +447,18 @@ export function setMemberTitle(
  * Throws `NOT_PERMITTED` for anyone but the leader, and `UNKNOWN_MEMBER` for the leader itself or
  * a non-member.
  */
-export function transferLeadership(
-    alliance: Alliance,
-    byColonyId: string,
-    colonyId: string
-): Alliance {
-    requireLeader(alliance, byColonyId);
-    const successor = getOtherMember(alliance, byColonyId, colonyId);
+export function transferLeadership(alliance: Alliance, byBaseId: string, baseId: string): Alliance {
+    requireLeader(alliance, byBaseId);
+    const successor = getOtherMember(alliance, byBaseId, baseId);
 
     return {
         ...alliance,
-        leaderColonyId: colonyId,
+        leaderBaseId: baseId,
         members: alliance.members.map((member) => {
             if (member === successor) {
                 return { ...member, rankId: null, titleId: null };
             }
-            return member.colonyId === byColonyId
+            return member.baseId === byBaseId
                 ? { ...member, rankId: successor.rankId, titleId: null }
                 : member;
         }),
@@ -479,10 +473,10 @@ export function transferLeadership(
  */
 export function setDescription(
     alliance: Alliance,
-    byColonyId: string,
+    byBaseId: string,
     description: string
 ): Alliance {
-    requireLeader(alliance, byColonyId);
+    requireLeader(alliance, byBaseId);
     if (description.length > MAX_ALLIANCE_DESCRIPTION_LENGTH) {
         throw AllianceErrors.DESCRIPTION_TOO_LONG(
             `at most ${MAX_ALLIANCE_DESCRIPTION_LENGTH} characters`
@@ -493,8 +487,8 @@ export function setDescription(
 }
 
 /**
- * Throws `WRONG_GROUP` unless `groupId`, a colony's current group, is the alliance's: grouped
- * colonies join alliances of their own group, ungrouped ones ungrouped alliances.
+ * Throws `WRONG_GROUP` unless `groupId`, a base's current group, is the alliance's: grouped
+ * bases join alliances of their own group, ungrouped ones ungrouped alliances.
  */
 export function requireSameGroup(alliance: Alliance, groupId: string | null): void {
     if (alliance.groupId !== groupId) {
@@ -510,7 +504,7 @@ export type AllianceIdentityChanges = { name?: string; tag?: string };
  * at `now`. A name equal to the current one after trimming, or a tag equal to the current one,
  * changes nothing; when nothing changes it returns `alliance` itself. A case-only change counts.
  * A change, of one field or both, starts the pack's `allianceTag.changeCooldownSeconds`; the
- * acting colony pays for it (see chargeIdentityChange).
+ * acting base pays for it (see chargeIdentityChange).
  *
  * Throws `NOT_PERMITTED` for anyone else, `IDENTITY_COOLDOWN` for a change before the cooldown
  * since the last one is over, and what allianceName and allianceTag throw.
@@ -518,11 +512,11 @@ export type AllianceIdentityChanges = { name?: string; tag?: string };
 export function changeAllianceIdentity(
     pack: ContentPack,
     alliance: Alliance,
-    byColonyId: string,
+    byBaseId: string,
     changes: AllianceIdentityChanges,
     now: Date
 ): Alliance {
-    requirePermission(pack, alliance, byColonyId, "editIdentity");
+    requirePermission(pack, alliance, byBaseId, "editIdentity");
     const name = changes.name === undefined ? alliance.name : allianceName(pack, changes.name);
     // An unchanged tag stays even if the pack's rules have since changed.
     const tag =
@@ -533,7 +527,7 @@ export function changeAllianceIdentity(
         return alliance;
     }
 
-    const cooldown = pack.colony.allianceTag?.changeCooldownSeconds;
+    const cooldown = pack.base.allianceTag?.changeCooldownSeconds;
     const endsAt =
         cooldown !== undefined && alliance.identityChangedAt
             ? addSeconds(alliance.identityChangedAt, cooldown)
@@ -543,34 +537,34 @@ export function changeAllianceIdentity(
     }
 
     // Only a pack with tags has a cooldown; without one, a change leaves no mark to wait out later.
-    const identityChangedAt = pack.colony.allianceTag ? now : alliance.identityChangedAt;
+    const identityChangedAt = pack.base.allianceTag ? now : alliance.identityChangedAt;
 
     return { ...alliance, name, tag, identityChangedAt };
 }
 
-/** Throws `NOT_PERMITTED` unless `colonyId` leads the alliance. */
-export function requireLeader(alliance: Alliance, colonyId: string): void {
-    if (alliance.leaderColonyId !== colonyId) {
+/** Throws `NOT_PERMITTED` unless `baseId` leads the alliance. */
+export function requireLeader(alliance: Alliance, baseId: string): void {
+    if (alliance.leaderBaseId !== baseId) {
         throw AllianceErrors.NOT_PERMITTED("only the leader can");
     }
 }
 
 /**
- * Throws `NOT_PERMITTED` unless `colonyId` leads the alliance or holds a rank granting
+ * Throws `NOT_PERMITTED` unless `baseId` leads the alliance or holds a rank granting
  * `permission`.
  */
 export function requirePermission(
     pack: ContentPack,
     alliance: Alliance,
-    colonyId: string,
+    baseId: string,
     permission: AlliancePermission
 ): void {
-    if (alliance.leaderColonyId === colonyId) {
+    if (alliance.leaderBaseId === baseId) {
         return;
     }
 
-    const rankId = alliance.members.find((member) => member.colonyId === colonyId)?.rankId;
-    const rank = pack.colony.allianceRanks.find((candidate) => candidate.id === rankId);
+    const rankId = alliance.members.find((member) => member.baseId === baseId)?.rankId;
+    const rank = pack.base.allianceRanks.find((candidate) => candidate.id === rankId);
     if (!rank?.permissions.includes(permission)) {
         throw AllianceErrors.NOT_PERMITTED(`needs ${permission}`);
     }
@@ -581,12 +575,12 @@ export function requirePermission(
  * rank the pack no longer lists counts as the lowest.
  */
 function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
-    if (member.colonyId === alliance.leaderColonyId) {
+    if (member.baseId === alliance.leaderBaseId) {
         return Infinity;
     }
 
     return Math.max(
-        pack.colony.allianceRanks.findIndex((rank) => rank.id === member.rankId),
+        pack.base.allianceRanks.findIndex((rank) => rank.id === member.rankId),
         0
     );
 }
@@ -597,28 +591,28 @@ function meetsMinRank(
     member: AllianceMember,
     titleId: string | null
 ): boolean {
-    const minRank = pack.colony.allianceTitles.find((title) => title.id === titleId)?.minRank;
-    const minimum = pack.colony.allianceRanks.findIndex((rank) => rank.id === minRank);
+    const minRank = pack.base.allianceTitles.find((title) => title.id === titleId)?.minRank;
+    const minimum = pack.base.allianceRanks.findIndex((rank) => rank.id === minRank);
 
     return minRank === undefined || rankIndex(pack, alliance, member) >= minimum;
 }
 
 /** Throws `RANK_FULL` when `rankId` already has its cap of members. */
 function requireRankRoom(pack: ContentPack, alliance: Alliance, rankId: string | null): void {
-    const cap = pack.colony.allianceRanks.find((rank) => rank.id === rankId)?.cap;
+    const cap = pack.base.allianceRanks.find((rank) => rank.id === rankId)?.cap;
     const holders = alliance.members.filter((member) => member.rankId === rankId).length;
     if (cap !== undefined && holders >= cap) {
         throw AllianceErrors.RANK_FULL(`at most ${cap}`);
     }
 }
 
-function isMember(alliance: Alliance, colonyId: string): boolean {
-    return alliance.members.some((member) => member.colonyId === colonyId);
+function isMember(alliance: Alliance, baseId: string): boolean {
+    return alliance.members.some((member) => member.baseId === baseId);
 }
 
-/** Throws `NOT_IN_ALLIANCE` for a colony that is not a member. */
-function getMember(alliance: Alliance, colonyId: string): AllianceMember {
-    const member = alliance.members.find((candidate) => candidate.colonyId === colonyId);
+/** Throws `NOT_IN_ALLIANCE` for a base that is not a member. */
+function getMember(alliance: Alliance, baseId: string): AllianceMember {
+    const member = alliance.members.find((candidate) => candidate.baseId === baseId);
     if (!member) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
     }
@@ -626,10 +620,10 @@ function getMember(alliance: Alliance, colonyId: string): AllianceMember {
     return member;
 }
 
-/** Throws `UNKNOWN_MEMBER` for `byColonyId` itself or a colony that is not a member. */
-function getOtherMember(alliance: Alliance, byColonyId: string, colonyId: string): AllianceMember {
-    const member = alliance.members.find((candidate) => candidate.colonyId === colonyId);
-    if (!member || colonyId === byColonyId) {
+/** Throws `UNKNOWN_MEMBER` for `byBaseId` itself or a base that is not a member. */
+function getOtherMember(alliance: Alliance, byBaseId: string, baseId: string): AllianceMember {
+    const member = alliance.members.find((candidate) => candidate.baseId === baseId);
+    if (!member || baseId === byBaseId) {
         throw AllianceErrors.UNKNOWN_MEMBER("not another member");
     }
 
@@ -640,7 +634,7 @@ function replaceMember(alliance: Alliance, changed: AllianceMember): Alliance {
     return {
         ...alliance,
         members: alliance.members.map((member) =>
-            member.colonyId === changed.colonyId ? changed : member
+            member.baseId === changed.baseId ? changed : member
         ),
     };
 }

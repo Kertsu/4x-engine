@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { parseContentPack } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "food", baseStorage: 100 }],
+    resources: [{ id: "food", defaultStorage: 100 }],
     buildings: [],
     items: [{ id: "food-crate", effect: { type: "resources", amounts: { food: 10 } } }],
 };

@@ -2,7 +2,7 @@
     "width": 20,
     "height": 20,
     "secondsPerTile": 10,
-    "colonySize": 2,
+    "baseSize": 2,
     "spawns": [
         {
             "id": "spawn-1",

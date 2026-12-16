@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseContentPack } from "../src/index.js";
 
-const files = { resources: [{ id: "supply", baseStorage: 100 }], buildings: [] };
+const files = { resources: [{ id: "supply", defaultStorage: 100 }], buildings: [] };
 const reward = { resources: { supply: 1 } };
 const countStep = { count: { on: "attack.won", points: 1 }, target: 1, reward };
 const quest = (id: string, after?: string) => ({ id, after, reset: "none", steps: [countStep] });

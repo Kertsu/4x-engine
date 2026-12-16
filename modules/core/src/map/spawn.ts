@@ -49,7 +49,7 @@ export function levelOf(pack: ContentPack, spawn: SpawnDef): EncounterLevel | un
  * arrival while the spawn is up fights its full army; a win depletes it until
  * `arrivesAt + respawnSeconds`. An arrival while it is gone gets `no-target`. Every arrival is
  * recorded when its march is sent, before it can happen, so every reader replays the same list and
- * reaches the same results, whichever colony is read first. Nothing ticks.
+ * reaches the same results, whichever base is read first. Nothing ticks.
  */
 export function replaySpawn(
     pack: ContentPack,
@@ -127,17 +127,17 @@ function resolveArrival(
     const { attackerLossesByOwner, ...fight } = resolveCombat(
         pack,
         {
-            leaderColonyId: rally.leader.colonyId,
-            participants: Object.fromEntries(participants.map((owner) => [owner.colonyId, owner])),
+            leaderBaseId: rally.leader.baseId,
+            participants: Object.fromEntries(participants.map((owner) => [owner.baseId, owner])),
         },
         defenders
     );
-    return participants.map(({ marchId, colonyId }) => [
+    return participants.map(({ marchId, baseId }) => [
         marchId,
         {
             outcome: "fought",
             ...fight,
-            attackerLosses: attackerLossesByOwner[colonyId],
+            attackerLosses: attackerLossesByOwner[baseId],
         },
     ]);
 }

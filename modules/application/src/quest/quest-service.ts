@@ -7,7 +7,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toQuestView, type QuestClaimView, type QuestView } from "./quest-view.js";
 
 export class QuestService {
@@ -17,27 +17,27 @@ export class QuestService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    /** Lists quests after settling and saving any deliveries. Throws `NOT_FOUND` for an unowned colony. */
-    getQuests(accountId: string, colonyId: string): Promise<Array<QuestView>> {
+    /** Lists quests after settling and saving any deliveries. Throws `NOT_FOUND` for an unowned base. */
+    getQuests(accountId: string, baseId: string): Promise<Array<QuestView>> {
         return this.unitOfWork.run(async (repositories) => {
-            const { colony, now } = await this.settleOwnedColony(repositories, accountId, colonyId);
-            await repositories.colonies.update(colony);
+            const { base, now } = await this.settleOwnedBase(repositories, accountId, baseId);
+            await repositories.bases.update(base);
 
-            return questStatuses(this.pack, colony, now).map(toQuestView);
+            return questStatuses(this.pack, base, now).map(toQuestView);
         });
     }
 
-    /** Claims a step atomically. Throws `NOT_FOUND` for an unowned colony and what claimQuestStep throws. */
+    /** Claims a step atomically. Throws `NOT_FOUND` for an unowned base and what claimQuestStep throws. */
     claimStep(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         questId: string,
         step: number
     ): Promise<QuestClaimView> {
         return this.unitOfWork.run(async (repositories) => {
-            const { colony, now } = await this.settleOwnedColony(repositories, accountId, colonyId);
-            const credit = claimQuestStep(this.pack, colony, questId, step, now);
-            await repositories.colonies.update(credit.colony);
+            const { base, now } = await this.settleOwnedBase(repositories, accountId, baseId);
+            const credit = claimQuestStep(this.pack, base, questId, step, now);
+            await repositories.bases.update(credit.base);
 
             return {
                 resources: credit.resources,
@@ -47,17 +47,13 @@ export class QuestService {
         });
     }
 
-    private async settleOwnedColony(
-        repositories: Repositories,
-        accountId: string,
-        colonyId: string
-    ) {
-        const colony = requireOwnedColony(
-            await repositories.colonies.findByIdForUpdate(colonyId),
+    private async settleOwnedBase(repositories: Repositories, accountId: string, baseId: string) {
+        const base = requireOwnedBase(
+            await repositories.bases.findByIdForUpdate(baseId),
             accountId
         );
         const now = this.clock.now();
 
-        return { colony: await settleColony(this.pack, repositories, colony, now), now };
+        return { base: await settleBase(this.pack, repositories, base, now), now };
     }
 }

@@ -1,6 +1,6 @@
-import { sameColony, type Allied } from "../alliance/alliance.js";
-import { getMarch, replaceMarch, type Colony } from "../colony/colony.js";
-import { advanceProduction } from "../colony/economy.js";
+import { sameBase, type Allied } from "../alliance/alliance.js";
+import { getMarch, replaceMarch, type Base } from "../base/base.js";
+import { advanceProduction } from "../base/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
 import {
@@ -12,7 +12,7 @@ import {
     type EventProgress,
 } from "../event/event.js";
 import type { Fact, FactKind } from "../fact/fact.js";
-import { recordColonyFact } from "../fact/record-fact.js";
+import { recordBaseFact } from "../fact/record-fact.js";
 import type { NodeArrival } from "../gather/node.js";
 import { activePerks } from "../item/perk.js";
 import type { SpawnReplayArrival } from "../map/spawn.js";
@@ -42,69 +42,64 @@ import {
 } from "./reinforcement-returns.js";
 import { transferCompletions } from "./transfer-completions.js";
 
-/** What a settle needs from outside the colony; see settle. */
+/** What a settle needs from outside the base; see settle. */
 export type SettleInputs = {
-    /** Other colonies' arrivals at the spawns this colony's marches target, up to `now`. */
+    /** Other bases' arrivals at the spawns this base's marches target, up to `now`. */
     spawnArrivals?: Array<SpawnReplayArrival>;
     /** Deployments and membership history for the spawn timeline and incoming or outgoing rallies. */
     rallies?: RallyReplays;
-    /** What this colony's deployments fought at their hosts, by deployment id; see settleWith. */
+    /** What this base's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
-    /** Shipments sent or received by this colony; each side settles on its own timeline. */
+    /** Shipments sent or received by this base; each side settles on its own timeline. */
     transfers?: Array<Transfer>;
     scoutLandings?: Array<ScoutLanding>;
-    /** Results of this colony's marches on other colonies, by march id. */
+    /** Results of this base's marches on other bases, by march id. */
     attackResults?: ReadonlyMap<string, MarchResult>;
-    /** Every arrival, up to `now`, at the nodes this colony's marches gather from. */
+    /** Every arrival, up to `now`, at the nodes this base's marches gather from. */
     nodeArrivals?: Array<NodeArrival>;
     /** Who is on the same side, at nodes and for attacks landing; see alliedBy. */
     allied?: Allied;
     /** Recurring event schedules; their windows that can take facts up to `now` are added. */
     schedules?: Array<EventSchedule>;
-    /** Other colonies' points in the alliances this colony was in; see withAllianceWindows. */
+    /** Other bases' points in the alliances this base was in; see withAllianceWindows. */
     alliancePoints?: Array<AlliancePoints>;
 };
 
 /**
- * Lazily brings a colony to `now`: finished jobs are applied in time order, and production runs
+ * Lazily brings a base to `now`: finished jobs are applied in time order, and production runs
  * at the rates in force between them, so a finished build changes rates from its endsAt onward.
  *
- * `spawnArrivals` are other colonies' arrivals at the spawns this colony's marches target, up to
+ * `spawnArrivals` are other bases' arrivals at the spawns this base's marches target, up to
  * `now`. A march's outcome depends on who reached its spawn first, so leaving one out can change
- * results; the colony's own ordinary marches are always included. Rally arrivals must be
+ * results; the base's own ordinary marches are always included. Rally arrivals must be
  * supplied with their deployments and membership history in `rallies`.
  *
- * `attackResults` holds the results of this colony's marches on other colonies, by march id: they
+ * `attackResults` holds the results of this base's marches on other bases, by march id: they
  * depend on the target's state, so the caller works them out (see settleWith). A march on a
- * colony without one stays unresolved; one whose return is due must have one.
+ * base without one stays unresolved; one whose return is due must have one.
  *
- * `reinforcementDefences` are the fights the colony's own deployments took part in at their
+ * `reinforcementDefences` are the fights the base's own deployments took part in at their
  * hosts, by deployment id: like attack results, they depend on the host's state, so the caller
  * works them out (see settleWith). Each is reported at its landing; losses come home with the
  * deployment, and a fight that leaves no survivor sends it home empty (see withDefence).
  *
- * `nodeArrivals` are every arrival, up to `now`, at the nodes this colony's marches gather from.
- * Without them, marches that have reached a node are left as they are, so re-settling a colony
+ * `nodeArrivals` are every arrival, up to `now`, at the nodes this base's marches gather from.
+ * Without them, marches that have reached a node are left as they are, so re-settling a base
  * that was settled with them never undoes their progress.
  *
- * `schedules` are the recurring event schedules: the colony gains their windows that end after
+ * `schedules` are the recurring event schedules: the base gains their windows that end after
  * its last settle and start by `now`, so facts landing in them score.
  *
- * `alliancePoints` are other colonies' points for the alliances this colony was in since its last
- * settle: alliance tiers are delivered by them (with the colony's own) at the claim period's end.
+ * `alliancePoints` are other bases' points for the alliances this base was in since its last
+ * settle: alliance tiers are delivered by them (with the base's own) at the claim period's end.
  */
-export function settle(
-    pack: ContentPack,
-    colony: Colony,
-    now: Date,
-    inputs: SettleInputs = {}
-): Colony {
+export function settle(pack: ContentPack, base: Base, now: Date, inputs: SettleInputs = {}): Base {
     const alliancePoints = inputs.alliancePoints ?? [];
     let settled = withAllianceWindows(
         pack,
         withScheduledWindows(
             pack,
-            withResolvedDefences(colony, inputs.reinforcementDefences ?? new Map()),
+            withResolvedDefences(base, inputs.reinforcementDefences ?? new Map()),
             inputs.schedules ?? [],
             now
         ),
@@ -159,23 +154,23 @@ export function settle(
 /** Every change due by `now`, in time order. */
 function dueCompletions(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     now: Date,
     inputs: SettleInputs
 ): Array<Completion> {
     const due: Array<Completion> = [
-        ...dueQuestResets(pack, colony.resourcesAt, now),
-        ...jobCompletions(pack, colony, now),
-        ...marchCompletions(pack, colony, now, inputs),
-        ...reinforcementDefences(colony, colony.resourcesAt, now),
-        ...reinforcementReturns(pack, colony, now),
-        ...attackLandings(pack, colony, now, inputs),
-        ...transferCompletions(pack, colony, now, inputs.transfers ?? []),
-        ...eventDeliveries(pack, colony, now, inputs.alliancePoints ?? []),
+        ...dueQuestResets(pack, base.resourcesAt, now),
+        ...jobCompletions(pack, base, now),
+        ...marchCompletions(pack, base, now, inputs),
+        ...reinforcementDefences(base, base.resourcesAt, now),
+        ...reinforcementReturns(pack, base, now),
+        ...attackLandings(pack, base, now, inputs),
+        ...transferCompletions(pack, base, now, inputs.transfers ?? []),
+        ...eventDeliveries(pack, base, now, inputs.alliancePoints ?? []),
         ...(inputs.scoutLandings ?? []).map(({ scout, result }) => ({
             at: scout.arrivesAt,
-            apply: (current: Colony) =>
-                current.id === scout.senderColonyId
+            apply: (current: Base) =>
+                current.id === scout.senderBaseId
                     ? recordScoutResult(pack, current, scout, result)
                     : recordScoutVisit(current, scout),
         })),
@@ -186,15 +181,15 @@ function dueCompletions(
 
 /**
  * Build, training, heal and research jobs that have finished by `now`. Builds, training and
- * research record a fact as they finish; heals bring back units the colony had already.
+ * research record a fact as they finish; heals bring back units the base had already.
  */
-function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Completion> {
-    const recorded = (current: Colony, at: Date, kind: FactKind, attributes: Fact["attributes"]) =>
-        recordColonyFact(pack, current, { kind, occurredAt: at, attributes });
+function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Completion> {
+    const recorded = (current: Base, at: Date, kind: FactKind, attributes: Fact["attributes"]) =>
+        recordBaseFact(pack, current, { kind, occurredAt: at, attributes });
 
     const due: Array<Completion> = [];
 
-    for (const build of colony.buildQueue.filter((job) => job.endsAt <= now)) {
+    for (const build of base.buildQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: build.endsAt,
             apply: (current) =>
@@ -211,7 +206,7 @@ function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Com
         });
     }
 
-    for (const training of colony.trainingQueue.filter((job) => job.endsAt <= now)) {
+    for (const training of base.trainingQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: training.endsAt,
             apply: (current) =>
@@ -232,7 +227,7 @@ function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Com
         });
     }
 
-    for (const heal of colony.healQueue.filter((job) => job.endsAt <= now)) {
+    for (const heal of base.healQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: heal.endsAt,
             apply: (current) => ({
@@ -246,8 +241,8 @@ function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Com
         });
     }
 
-    // Finished research files no report: it shows on the colony instead.
-    for (const research of colony.researchQueue.filter((job) => job.endsAt <= now)) {
+    // Finished research files no report: it shows on the base instead.
+    for (const research of base.researchQueue.filter((job) => job.endsAt <= now)) {
         due.push({
             at: research.endsAt,
             apply: (current) =>
@@ -273,7 +268,7 @@ function jobCompletions(pack: ContentPack, colony: Colony, now: Date): Array<Com
 /** Marches that arrive, leave their node or come home by `now`. */
 function marchCompletions(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     now: Date,
     inputs: SettleInputs
 ): Array<Completion> {
@@ -282,21 +277,21 @@ function marchCompletions(
         rallies,
         attackResults = new Map(),
         nodeArrivals,
-        allied = sameColony,
+        allied = sameBase,
     } = inputs;
     const due: Array<Completion> = [];
 
-    // The colony's own marches without a result as of the last save, then everyone's rows. A
+    // The base's own marches without a result as of the last save, then everyone's rows. A
     // recalled march never arrives, and older own marches come from the rows alone, so a replay
     // of rows with an unneeded prefix pruned (see spawnPruneBefore) can't bring one back.
     const spawnRows = [
-        ...colony.marches
+        ...base.marches
             .filter((march) => march.spawnId !== null && !march.result && !march.rally)
             .map(arrivalOf),
         ...spawnArrivals,
     ];
 
-    for (const march of colony.marches) {
+    for (const march of base.marches) {
         if (march.rally && !march.result) {
             if (rallies) {
                 due.push(
@@ -313,7 +308,7 @@ function marchCompletions(
 
         if (march.nodeId !== null && hasArrived) {
             if (nodeArrivals) {
-                due.push(...nodeCompletions(pack, colony, march, now, nodeArrivals, allied));
+                due.push(...nodeCompletions(pack, base, march, now, nodeArrivals, allied));
             }
             continue;
         }
@@ -357,7 +352,7 @@ function rallyCompletions(
     const { spawnRows, rallies, attackResult } = inputs;
     const rally = getRallyReplay(rallies, march.rally!.id);
     const turn = rallyTurnaround(pack, rally, rallies.memberships, march.id, now);
-    if (!turn && (march.arrivesAt > now || (march.targetColonyId !== null && !attackResult))) {
+    if (!turn && (march.arrivesAt > now || (march.targetBaseId !== null && !attackResult))) {
         return [];
     }
 
@@ -379,14 +374,14 @@ function rallyCompletions(
                       const landed = attackResult
                           ? attackLanded(pack, current, march.id, attackResult)
                           : marchArrives(pack, current, march.id, spawnRows, rallies);
-                      const participantColonyIds = rallyParticipantsAt(
+                      const participantBaseIds = rallyParticipantsAt(
                           rally,
                           rallies.memberships,
                           march.arrivesAt
-                      ).map(({ colonyId }) => colonyId);
+                      ).map(({ baseId }) => baseId);
                       return replaceMarch(landed, {
                           ...getMarch(landed, march.id),
-                          rally: { ...march.rally!, participantColonyIds },
+                          rally: { ...march.rally!, participantBaseIds },
                       });
                   },
               },
@@ -399,17 +394,17 @@ function rallyCompletions(
 }
 
 /**
- * Attacks on the colony that land by `now`. They land after the colony's own changes due at the
+ * Attacks on the base that land by `now`. They land after the base's own changes due at the
  * same moment, in arrival order (ties by march id), so every reader lands them in the same order.
  * The sort in dueCompletions is stable, so that order holds.
  */
 function attackLandings(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     now: Date,
-    { allied = sameColony, rallies }: SettleInputs
+    { allied = sameBase, rallies }: SettleInputs
 ): Array<Completion> {
-    return colony.incoming
+    return base.incoming
         .filter((attack) => !attack.result && attack.arrivesAt <= now)
         .toSorted(compareArrivals)
         .map((attack) => ({
@@ -420,15 +415,15 @@ function attackLandings(
 
 /**
  * Event windows whose claim period ends by `now` and whose unclaimed tiers aren't delivered yet.
- * They come after the colony's other changes due at the same moment.
+ * They come after the base's other changes due at the same moment.
  */
 function eventDeliveries(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     now: Date,
     alliancePoints: Array<AlliancePoints>
 ): Array<Completion> {
-    return colony.events.flatMap((progress) => {
+    return base.events.flatMap((progress) => {
         const template = templateOf(pack, progress.window);
         if (progress.delivered || !template) {
             return [];
@@ -440,7 +435,7 @@ function eventDeliveries(
             ? [
                   {
                       at,
-                      apply: (current: Colony) =>
+                      apply: (current: Base) =>
                           deliverEvent(pack, current, progress.window.id, alliancePoints),
                   },
               ]
@@ -449,27 +444,23 @@ function eventDeliveries(
 }
 
 /**
- * Adds the windows the colony's alliances scored in that it doesn't have yet, so a member with no
+ * Adds the windows the base's alliances scored in that it doesn't have yet, so a member with no
  * points of its own still gets the alliance tiers at the claim period's end. Windows whose claim
  * period ended by its last settle were delivered then and are left out.
  */
 function withAllianceWindows(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     alliancePoints: Array<AlliancePoints>
-): Colony {
-    const known = new Set(colony.events.map((progress) => progress.window.id));
+): Base {
+    const known = new Set(base.events.map((progress) => progress.window.id));
     const added = new Map<string, EventProgress>();
     for (const { window } of alliancePoints) {
         const template = templateOf(pack, window);
-        if (
-            template &&
-            !known.has(window.id) &&
-            claimEndsAt(template, window) > colony.resourcesAt
-        ) {
+        if (template && !known.has(window.id) && claimEndsAt(template, window) > base.resourcesAt) {
             added.set(window.id, emptyProgress(window));
         }
     }
 
-    return added.size > 0 ? { ...colony, events: [...colony.events, ...added.values()] } : colony;
+    return added.size > 0 ? { ...base, events: [...base.events, ...added.values()] } : base;
 }

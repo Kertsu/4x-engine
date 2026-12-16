@@ -1,7 +1,7 @@
 export type Scout = {
     id: string;
-    senderColonyId: string;
-    targetColonyId: string;
+    senderBaseId: string;
+    targetBaseId: string;
     startedAt: Date;
     arrivesAt: Date;
     returnsAt: Date;

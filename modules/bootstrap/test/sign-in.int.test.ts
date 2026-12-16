@@ -9,10 +9,10 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
 import { createApp } from "../src/app.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindBaseLock } from "./postgres-locks.js";
 
 const files = {
-    resources: [{ id: "food", baseStorage: 100, starting: 30 }],
+    resources: [{ id: "food", defaultStorage: 100, starting: 30 }],
     buildings: [],
     items: [{ id: "food-crate", effect: { type: "resources", amounts: { food: 10 } } }],
     vip: { dayResetHourUtc: 4, levels: [{ points: 0 }, { points: 5 }] },
@@ -52,9 +52,9 @@ beforeAll(async () => {
     connection = connect(databaseUrl);
     const directory = await mkdtemp(join(tmpdir(), "4x-sign-in-"));
     try {
-        const { signIn, ...baseFiles } = files;
+        const { signIn, ...filesWithoutSignIn } = files;
         await Promise.all(
-            Object.entries(baseFiles).map(([name, value]) =>
+            Object.entries(filesWithoutSignIn).map(([name, value]) =>
                 writeFile(join(directory, `${name}.json`), JSON.stringify(value))
             )
         );
@@ -95,25 +95,25 @@ async function signUp(app = api) {
 
 async function found(app = api) {
     const headers = await signUp(app);
-    const response = await app.inject({ method: "POST", url: "/colonies", headers });
+    const response = await app.inject({ method: "POST", url: "/bases", headers });
     expect(response.statusCode).toBe(201);
     const { id } = response.json<{ id: string }>();
-    return { id, headers, root: `/colonies/${id}` };
+    return { id, headers, root: `/bases/${id}` };
 }
 
-it("round-trips a colony's sign-in streak and exact claim time", async () => {
+it("round-trips a base's sign-in streak and exact claim time", async () => {
     const { id } = await found();
     const transactions = new PgUnitOfWork(connection.db);
     const progress = { streak: 2, lastClaimedAt: start };
 
-    await transactions.run(async ({ colonies }) => {
-        const colony = (await colonies.findByIdForUpdate(id))!;
-        expect(colony.signIn).toBeNull();
-        await colonies.update({ ...colony, signIn: progress });
+    await transactions.run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(id))!;
+        expect(base.signIn).toBeNull();
+        await bases.update({ ...base, signIn: progress });
     });
 
-    const colony = await transactions.run(({ colonies }) => colonies.findById(id));
-    expect(colony?.signIn).toEqual(progress);
+    const base = await transactions.run(({ bases }) => bases.findById(id));
+    expect(base?.signIn).toEqual(progress);
 });
 
 it("awards once when two sign-ins wait across the reset hour", async () => {
@@ -145,7 +145,7 @@ it("awards once when two sign-ins wait across the reset hour", async () => {
     });
 
     const reset = new Date("2026-01-01T04:00:00.000Z");
-    const responses = await behindColonyLock(
+    const responses = await behindBaseLock(
         connection.db,
         id,
         () => [claim(), claim()],
@@ -168,8 +168,8 @@ it("awards once when two sign-ins wait across the reset hour", async () => {
     expect(rejected.json()).toMatchObject({ error: "ALREADY_SIGNED_IN" });
     expect((await getStatus()).json()).toMatchObject({ streak: 2, claimedToday: true });
 
-    const colony = await api.inject({ url: root, headers });
-    expect(colony.json()).toMatchObject({
+    const base = await api.inject({ url: root, headers });
+    expect(base.json()).toMatchObject({
         resources: { food: { amount: 45 } },
         items: { "food-crate": 1 },
     });
@@ -189,13 +189,13 @@ it("awards once when two sign-ins wait across the reset hour", async () => {
     ]);
 });
 
-it.each(["GET", "POST"] as const)("requires colony ownership for %s", async (method) => {
+it.each(["GET", "POST"] as const)("requires base ownership for %s", async (method) => {
     const { root, headers } = await found();
     const url = `${root}/sign-in`;
     expect((await api.inject({ method, url })).statusCode).toBe(401);
     expect((await api.inject({ method, url, headers: await signUp() })).statusCode).toBe(404);
     expect(
-        (await api.inject({ method, url: `/colonies/${randomUUID()}/sign-in`, headers })).statusCode
+        (await api.inject({ method, url: `/bases/${randomUUID()}/sign-in`, headers })).statusCode
     ).toBe(404);
 });
 

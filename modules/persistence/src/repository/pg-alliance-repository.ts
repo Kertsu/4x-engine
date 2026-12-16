@@ -45,11 +45,11 @@ function rethrowIdentityConflict(error: unknown): never {
     throw error;
 }
 type RoleStintRow = typeof schema.allianceRoleStints.$inferSelect;
-type RoleSeat = Pick<RoleStintRow, "colonyId" | "kind" | "roleId">;
+type RoleSeat = Pick<RoleStintRow, "baseId" | "kind" | "roleId">;
 
 /**
  * Alliances, with members as the open rows of alliance_memberships. A membership row is never
- * deleted when a colony leaves: its `left_at` is set, so replays can ask who was allied when.
+ * deleted when a base leaves: its `left_at` is set, so replays can ask who was allied when.
  */
 export class PgAllianceRepository implements AllianceRepository {
     constructor(private readonly db: Executor) {}
@@ -93,8 +93,8 @@ export class PgAllianceRepository implements AllianceRepository {
             .for("update");
     }
 
-    async allianceOf(colonyId: string): Promise<string | null> {
-        return (await this.currentMembershipOf(colonyId))?.allianceId ?? null;
+    async allianceOf(baseId: string): Promise<string | null> {
+        return (await this.currentMembershipOf(baseId))?.allianceId ?? null;
     }
 
     async tagsAt(
@@ -106,17 +106,17 @@ export class PgAllianceRepository implements AllianceRepository {
 
         // A stint covers (joinedAt, leftAt], and a kept tag was in effect through its replacedAt.
         const { rows } = await this.db.execute<{
-            colonyId: string;
+            baseId: string;
             /** node-postgres parses timestamptz into a Date. */
             at: Date;
             tag: string | null;
         }>(sql`
-            select moments."colonyId", moments.at,
+            select moments."baseId", moments.at,
                 case when previous.replaced_at is not null then previous.tag else alliances.tag end as tag
-            from jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("colonyId" uuid, at timestamptz)
+            from jsonb_to_recordset(${JSON.stringify(moments)}::jsonb) as moments("baseId" uuid, at timestamptz)
             left join lateral (
                 select alliance_id from alliance_memberships
-                where colony_id = moments."colonyId" and joined_at < moments.at
+                where base_id = moments."baseId" and joined_at < moments.at
                     and (left_at is null or left_at >= moments.at)
                 limit 1
             ) stint on true
@@ -129,22 +129,22 @@ export class PgAllianceRepository implements AllianceRepository {
             left join alliances on alliances.id = stint.alliance_id
         `);
 
-        return rows.map(({ colonyId, at, tag }) => ({ colonyId, at: new Date(at), tag }));
+        return rows.map(({ baseId, at, tag }) => ({ baseId, at: new Date(at), tag }));
     }
 
-    async currentTag(colonyId: string): Promise<string | null> {
+    async currentTag(baseId: string): Promise<string | null> {
         const { allianceMemberships: memberships, alliances } = schema;
         const [row] = await this.db
             .select({ tag: alliances.tag })
             .from(memberships)
             .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
-            .where(and(eq(memberships.colonyId, colonyId), isNull(memberships.leftAt)));
+            .where(and(eq(memberships.baseId, baseId), isNull(memberships.leftAt)));
 
         return row?.tag ?? null;
     }
 
-    async lockCurrentMembership(colonyId: string): Promise<CurrentMembership | null> {
-        const initial = await this.currentMembershipOf(colonyId);
+    async lockCurrentMembership(baseId: string): Promise<CurrentMembership | null> {
+        const initial = await this.currentMembershipOf(baseId);
         if (!initial) {
             return null;
         }
@@ -158,16 +158,16 @@ export class PgAllianceRepository implements AllianceRepository {
             return null;
         }
 
-        const current = await this.currentMembershipOf(colonyId);
+        const current = await this.currentMembershipOf(baseId);
         return current?.allianceId === locked.id ? current : null;
     }
 
-    private async currentMembershipOf(colonyId: string): Promise<CurrentMembership | null> {
+    private async currentMembershipOf(baseId: string): Promise<CurrentMembership | null> {
         const memberships = schema.allianceMemberships;
         const [row] = await this.db
             .select({ id: memberships.id, allianceId: memberships.allianceId })
             .from(memberships)
-            .where(and(eq(memberships.colonyId, colonyId), isNull(memberships.leftAt)));
+            .where(and(eq(memberships.baseId, baseId), isNull(memberships.leftAt)));
 
         return row ?? null;
     }
@@ -175,7 +175,7 @@ export class PgAllianceRepository implements AllianceRepository {
     async update(alliance: Alliance, at: Date): Promise<void> {
         const memberships = schema.allianceMemberships;
         const openStints = await this.db
-            .select({ colonyId: memberships.colonyId })
+            .select({ baseId: memberships.baseId })
             .from(memberships)
             .where(and(eq(memberships.allianceId, alliance.id), isNull(memberships.leftAt)));
 
@@ -186,19 +186,19 @@ export class PgAllianceRepository implements AllianceRepository {
                 name: alliance.name,
                 tag: alliance.tag,
                 identityChangedAt: alliance.identityChangedAt,
-                leaderColonyId: alliance.leaderColonyId,
+                leaderBaseId: alliance.leaderBaseId,
                 description: alliance.description,
             })
             .where(eq(schema.alliances.id, alliance.id))
             .catch(rethrowIdentityConflict);
 
-        const memberIds = alliance.members.map((member) => member.colonyId);
+        const memberIds = alliance.members.map((member) => member.baseId);
         await this.endStints(alliance.id, at, memberIds);
 
-        const formerMemberIds = new Set(openStints.map((stint) => stint.colonyId));
+        const formerMemberIds = new Set(openStints.map((stint) => stint.baseId));
         await this.startStints(
             alliance.id,
-            alliance.members.filter((member) => !formerMemberIds.has(member.colonyId))
+            alliance.members.filter((member) => !formerMemberIds.has(member.baseId))
         );
         await this.saveRoles(alliance, at, await this.activeRoleStints(alliance.id));
     }
@@ -221,16 +221,16 @@ export class PgAllianceRepository implements AllianceRepository {
         const { allianceId, requestedAt } = request;
 
         await this.db.insert(schema.allianceJoinRequests).values(request).onConflictDoUpdate({
-            target: schema.allianceJoinRequests.colonyId,
+            target: schema.allianceJoinRequests.baseId,
             set: { allianceId, requestedAt },
         });
     }
 
-    async findRequest(colonyId: string): Promise<JoinRequest | null> {
+    async findRequest(baseId: string): Promise<JoinRequest | null> {
         const [row] = await this.db
             .select()
             .from(schema.allianceJoinRequests)
-            .where(eq(schema.allianceJoinRequests.colonyId, colonyId));
+            .where(eq(schema.allianceJoinRequests.baseId, baseId));
 
         return row ?? null;
     }
@@ -242,40 +242,40 @@ export class PgAllianceRepository implements AllianceRepository {
             .select()
             .from(requests)
             .where(eq(requests.allianceId, allianceId))
-            .orderBy(asc(requests.requestedAt), asc(requests.colonyId));
+            .orderBy(asc(requests.requestedAt), asc(requests.baseId));
     }
 
-    async deleteRequest(colonyId: string): Promise<boolean> {
+    async deleteRequest(baseId: string): Promise<boolean> {
         const requests = schema.allianceJoinRequests;
         const removed = await this.db
             .delete(requests)
-            .where(eq(requests.colonyId, colonyId))
-            .returning({ colonyId: requests.colonyId });
+            .where(eq(requests.baseId, baseId))
+            .returning({ baseId: requests.baseId });
 
         return removed.length > 0;
     }
 
-    async memberships(colonyIds: Array<string>): Promise<Array<Membership>> {
-        if (colonyIds.length === 0) {
+    async memberships(baseIds: Array<string>): Promise<Array<Membership>> {
+        if (baseIds.length === 0) {
             return [];
         }
 
         const memberships = schema.allianceMemberships;
         return this.db
             .select({
-                colonyId: memberships.colonyId,
+                baseId: memberships.baseId,
                 allianceId: memberships.allianceId,
                 joinedAt: memberships.joinedAt,
                 leftAt: memberships.leftAt,
             })
             .from(memberships)
-            .where(inArray(memberships.colonyId, colonyIds));
+            .where(inArray(memberships.baseId, baseIds));
     }
 
     membersAt(
         allianceIds: Array<string>,
         at: Date
-    ): Promise<Array<{ colonyId: string; allianceId: string }>> {
+    ): Promise<Array<{ baseId: string; allianceId: string }>> {
         if (allianceIds.length === 0) {
             return Promise.resolve([]);
         }
@@ -283,7 +283,7 @@ export class PgAllianceRepository implements AllianceRepository {
         // A stint covers (joinedAt, leftAt], as allianceAt reads it.
         const memberships = schema.allianceMemberships;
         return this.db
-            .select({ colonyId: memberships.colonyId, allianceId: memberships.allianceId })
+            .select({ baseId: memberships.baseId, allianceId: memberships.allianceId })
             .from(memberships)
             .where(
                 and(
@@ -295,17 +295,14 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async pruneMemberships(before: Date): Promise<number> {
-        const { allianceMemberships: memberships, colonies } = schema;
-        // A colony last settled before its stint ended still settles through it: its facts
+        const { allianceMemberships: memberships, bases } = schema;
+        // A base last settled before its stint ended still settles through it: its facts
         // record the alliance, and its event deliveries pay that alliance's tiers.
         const settledPast = this.db
-            .select({ id: colonies.id })
-            .from(colonies)
+            .select({ id: bases.id })
+            .from(bases)
             .where(
-                and(
-                    eq(colonies.id, memberships.colonyId),
-                    gte(colonies.resourcesAt, memberships.leftAt)
-                )
+                and(eq(bases.id, memberships.baseId), gte(bases.resourcesAt, memberships.leftAt))
             );
         const removed = await this.db
             .delete(memberships)
@@ -315,16 +312,13 @@ export class PgAllianceRepository implements AllianceRepository {
         return removed.length;
     }
 
-    roleStints(colonyId: string, cutoff: Date, forClaim?: true): Promise<Array<AllianceRoleStint>> {
+    roleStints(baseId: string, cutoff: Date, forClaim?: true): Promise<Array<AllianceRoleStint>> {
         const roles = schema.allianceRoleStints;
         const query = this.db
             .select()
             .from(roles)
             .where(
-                and(
-                    eq(roles.colonyId, colonyId),
-                    or(isNull(roles.endedAt), gt(roles.endedAt, cutoff))
-                )
+                and(eq(roles.baseId, baseId), or(isNull(roles.endedAt), gt(roles.endedAt, cutoff)))
             )
             .orderBy(asc(roles.id));
 
@@ -356,7 +350,7 @@ export class PgAllianceRepository implements AllianceRepository {
         const titles = alias(schema.allianceRoleStints, "titles");
         const members = await this.db
             .select({
-                colonyId: memberships.colonyId,
+                baseId: memberships.baseId,
                 joinedAt: memberships.joinedAt,
                 rankId: ranks.roleId,
                 titleId: titles.roleId,
@@ -365,7 +359,7 @@ export class PgAllianceRepository implements AllianceRepository {
             .leftJoin(
                 ranks,
                 and(
-                    eq(ranks.colonyId, memberships.colonyId),
+                    eq(ranks.baseId, memberships.baseId),
                     eq(ranks.allianceId, row.id),
                     eq(ranks.kind, "rank"),
                     isNull(ranks.endedAt)
@@ -374,7 +368,7 @@ export class PgAllianceRepository implements AllianceRepository {
             .leftJoin(
                 titles,
                 and(
-                    eq(titles.colonyId, memberships.colonyId),
+                    eq(titles.baseId, memberships.baseId),
                     eq(titles.allianceId, row.id),
                     eq(titles.kind, "title"),
                     isNull(titles.endedAt)
@@ -414,16 +408,16 @@ export class PgAllianceRepository implements AllianceRepository {
     ) {
         const roles = schema.allianceRoleStints;
         const desired: Array<RoleSeat> = [];
-        for (const { colonyId, rankId, titleId } of alliance.members) {
+        for (const { baseId, rankId, titleId } of alliance.members) {
             if (rankId !== null) {
-                desired.push({ colonyId, kind: "rank", roleId: rankId });
+                desired.push({ baseId, kind: "rank", roleId: rankId });
             }
             if (titleId !== null) {
-                desired.push({ colonyId, kind: "title", roleId: titleId });
+                desired.push({ baseId, kind: "title", roleId: titleId });
             }
         }
 
-        const seatKey = ({ colonyId, kind, roleId }: RoleSeat) => `${colonyId}:${kind}:${roleId}`;
+        const seatKey = ({ baseId, kind, roleId }: RoleSeat) => `${baseId}:${kind}:${roleId}`;
         const desiredKeys = new Set(desired.map(seatKey));
         const activeKeys = new Set(active.map(seatKey));
         const ended = active.filter((stint) => !desiredKeys.has(seatKey(stint)));
@@ -455,7 +449,7 @@ export class PgAllianceRepository implements AllianceRepository {
         return this.db
             .select({
                 id: roles.id,
-                colonyId: roles.colonyId,
+                baseId: roles.baseId,
                 kind: roles.kind,
                 roleId: roles.roleId,
             })
@@ -479,9 +473,7 @@ export class PgAllianceRepository implements AllianceRepository {
         try {
             await this.db
                 .insert(schema.allianceMemberships)
-                .values(
-                    members.map(({ colonyId, joinedAt }) => ({ colonyId, joinedAt, allianceId }))
-                );
+                .values(members.map(({ baseId, joinedAt }) => ({ baseId, joinedAt, allianceId })));
         } catch (error) {
             if (uniqueViolation(error) !== null) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
@@ -492,14 +484,14 @@ export class PgAllianceRepository implements AllianceRepository {
         const requests = schema.allianceJoinRequests;
         await this.db.delete(requests).where(
             inArray(
-                requests.colonyId,
-                members.map((member) => member.colonyId)
+                requests.baseId,
+                members.map((member) => member.baseId)
             )
         );
     }
 
-    /** Ends the alliance's open stints at `at`, except those of the colonies in `keepColonyIds`. */
-    private async endStints(allianceId: string, at: Date, keepColonyIds: Array<string> = []) {
+    /** Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`. */
+    private async endStints(allianceId: string, at: Date, keepBaseIds: Array<string> = []) {
         const memberships = schema.allianceMemberships;
 
         await this.db
@@ -509,9 +501,7 @@ export class PgAllianceRepository implements AllianceRepository {
                 and(
                     eq(memberships.allianceId, allianceId),
                     isNull(memberships.leftAt),
-                    keepColonyIds.length > 0
-                        ? notInArray(memberships.colonyId, keepColonyIds)
-                        : undefined
+                    keepBaseIds.length > 0 ? notInArray(memberships.baseId, keepBaseIds) : undefined
                 )
             );
     }

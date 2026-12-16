@@ -12,7 +12,7 @@ import {
     rewardRanking,
     eventState,
     eventStatus,
-    foundColony,
+    foundBase,
     nodeArrivalOf,
     parseContentPack,
     recordFact,
@@ -21,7 +21,7 @@ import {
     startGather,
     startAttack,
     startMarch,
-    type Colony,
+    type Base,
     type EventRule,
     type EventTemplate,
     type EventWindow,
@@ -41,7 +41,7 @@ const files = {
     research: load("research.json"),
     roles: load("roles.json"),
     events: load("events.json"),
-    map: { ...load("map.json"), colonySize: 1 },
+    map: { ...load("map.json"), baseSize: 1 },
 };
 const pack = parseContentPack(files);
 
@@ -55,18 +55,18 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
     createdAt: t0,
 });
 const job = (endsAt: Date) => ({ startedAt: t0, endsAt });
-const withWindows = (colony: Colony, ...windows: Array<EventWindow>): Colony => ({
-    ...colony,
+const withWindows = (base: Base, ...windows: Array<EventWindow>): Base => ({
+    ...base,
     events: windows.map(emptyProgress),
 });
-const colony = (units: Record<string, number> = { "unit-a": 2 }): Colony => ({
-    ...foundColony(pack, { id: "a", accountId: "a" }, t0),
+const base = (units: Record<string, number> = { "unit-a": 2 }): Base => ({
+    ...foundBase(pack, { id: "a", accountId: "a" }, t0),
     position: { x: 6, y: 4 },
     units,
 });
-const rows = (c: Colony): Array<NodeArrival> =>
+const rows = (c: Base): Array<NodeArrival> =>
     c.marches.filter((m) => m.nodeId).map((m) => nodeArrivalOf(c.id, m));
-/** `amount` of `resourceId` gathered at 100 by a colony in no alliance and no group. */
+/** `amount` of `resourceId` gathered at 100 by a base in no alliance and no group. */
 const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => ({
     kind: "resource.gathered",
     occurredAt: at(100),
@@ -74,7 +74,7 @@ const gathered = (amount: number, resourceId = "beta", nodeLevel = 1): Fact => (
     groupId: null,
     attributes: { resourceId, amount, nodeLevel },
 });
-/** 200 beta gathered at 100 by a colony in `allianceId`. */
+/** 200 beta gathered at 100 by a base in `allianceId`. */
 const fact = (allianceId: string | null): Fact => ({ ...gathered(200), allianceId });
 const template = (rules: Array<Omit<EventRule, "scopes">>): EventTemplate => ({
     id: "t",
@@ -185,7 +185,7 @@ describe("scoring a fact", () => {
 
     it("counts only in windows containing occurredAt, and only when requires are met then", () => {
         const c = withWindows(
-            colony(),
+            base(),
             window("w1", "gather-sprint", at(0), at(100)),
             window("w2", "gather-sprint", at(100), at(200)),
             window("w3", "storehouse-gathering", at(0), at(200))
@@ -203,7 +203,7 @@ describe("scoring a fact", () => {
 
     it("keeps when each scope's points last rose, for ranking ties", () => {
         const w = window("w", "gather-sprint", at(0), at(3600));
-        const scored = recordFact(pack, withWindows(colony(), w), {
+        const scored = recordFact(pack, withWindows(base(), w), {
             ...gathered(200),
             allianceId: "x",
             groupId: "red",
@@ -234,13 +234,7 @@ describe("scoring a fact", () => {
 describe("events at settle", () => {
     it("scores resource.gathered when the march comes home, in the window then", () => {
         // Gathers 200 beta, home at 320.
-        const sent = startGather(
-            pack,
-            colony(),
-            { id: "m1", nodeId: "node-1" },
-            { "unit-a": 2 },
-            t0
-        );
+        const sent = startGather(pack, base(), { id: "m1", nodeId: "node-1" }, { "unit-a": 2 }, t0);
         const c = withWindows(
             sent,
             window("before", "gather-sprint", at(0), at(320)),
@@ -251,14 +245,14 @@ describe("events at settle", () => {
     });
 
     it("delivers reached, unclaimed tiers once at endsAt + claimSeconds and files a report", () => {
-        const c = withWindows(colony(), window("w", "gather-sprint", at(0), at(3600)));
+        const c = withWindows(base(), window("w", "gather-sprint", at(0), at(3600)));
         const scored = recordFact(pack, c, gathered(200));
         const claimed = claimEventTier(pack, scored, scored.events[0].window, 0, at(200));
-        expect(claimed.colony.resources.alpha).toBe(c.resources.alpha + 50);
+        expect(claimed.base.resources.alpha).toBe(c.resources.alpha + 50);
 
         // Still claimable until 4200: nothing delivered yet.
-        expect(settle(pack, claimed.colony, at(4199)).events[0].delivered).toBe(false);
-        const done = settle(pack, claimed.colony, at(4200));
+        expect(settle(pack, claimed.base, at(4199)).events[0].delivered).toBe(false);
+        const done = settle(pack, claimed.base, at(4200));
         expect(done.events[0]).toMatchObject({
             delivered: true,
             claims: [
@@ -282,7 +276,7 @@ describe("events at settle", () => {
 describe("claiming a tier", () => {
     const c = recordFact(
         pack,
-        withWindows(colony(), window("w", "gather-sprint", at(0), at(3600))),
+        withWindows(base(), window("w", "gather-sprint", at(0), at(3600))),
         gathered(100)
     );
     const w = c.events[0].window;
@@ -290,7 +284,7 @@ describe("claiming a tier", () => {
     it("refuses tiers not reached, claimed twice, or outside the claim period", () => {
         expect(c.events[0].points).toBe(15);
         expect(() => claimEventTier(pack, c, w, 1, at(200))).toThrow("TIER_NOT_REACHED");
-        const once = claimEventTier(pack, c, w, 0, at(200)).colony;
+        const once = claimEventTier(pack, c, w, 0, at(200)).base;
         expect(() => claimEventTier(pack, once, w, 0, at(200))).toThrow("ALREADY_CLAIMED");
         expect(() => claimEventTier(pack, c, w, 0, at(4200))).toThrow("EVENT_CLOSED");
         const later = { ...w, startsAt: at(500), endsAt: at(900) };
@@ -300,16 +294,16 @@ describe("claiming a tier", () => {
 
     it("can claim while ended, during claimSeconds", () => {
         expect(eventState(pack, w, at(3700))).toBe("ended");
-        expect(claimEventTier(pack, c, w, 0, at(3700)).colony.events[0].claims).toMatchObject([
+        expect(claimEventTier(pack, c, w, 0, at(3700)).base.events[0].claims).toMatchObject([
             { scope: "personal", tier: 0 },
         ]);
     });
 });
 
-describe("the colony's event view", () => {
+describe("the base's event view", () => {
     it("shows state, tiers, eligibility and unmet requirements", () => {
         const w = window("w", "storehouse-gathering", at(0), at(3600));
-        const view = eventStatus(pack, colony(), w, at(10));
+        const view = eventStatus(pack, base(), w, at(10));
         expect(view).toMatchObject({
             eventId: "w",
             state: "active",
@@ -351,7 +345,7 @@ describe("job completion facts", () => {
         });
         const c = withWindows(
             {
-                ...colony(),
+                ...base(),
                 buildQueue: [{ ...job(at(50)), buildingId: "storehouse", targetLevel: 1 }],
                 trainingQueue: [{ ...job(at(150)), unitId: "unit-a", count: 3 }],
                 researchQueue: [{ ...job(at(250)), researchId: "research-a", targetLevel: 1 }],
@@ -365,9 +359,9 @@ describe("job completion facts", () => {
 });
 
 describe("alliance scope", () => {
-    const member = (allianceId: string, joinedAt = at(-10)): Colony => ({
-        ...colony(),
-        memberships: [{ colonyId: "a", allianceId, joinedAt, leftAt: null }],
+    const member = (allianceId: string, joinedAt = at(-10)): Base => ({
+        ...base(),
+        memberships: [{ baseId: "a", allianceId, joinedAt, leftAt: null }],
     });
     const w = window("w", "gather-sprint", at(0), at(3600));
     const others = (points: number, allianceId = "x") => [{ window: w, allianceId, points }];
@@ -406,7 +400,7 @@ describe("alliance scope", () => {
     });
 
     it("gives alliance points to the alliance recorded on the fact, so they stay after a transfer", () => {
-        const c = withWindows(colony(), w);
+        const c = withWindows(base(), w);
         const scored = [fact("x"), fact("y"), fact(null)].reduce(
             (current, next) => recordFact(pack, current, next),
             c
@@ -419,7 +413,7 @@ describe("alliance scope", () => {
     it("lets each member claim its own copy of a tier its alliance reached", () => {
         const c = recordFact(pack, withWindows(member("x"), w), fact("x"));
         expect(() =>
-            claimEventTier(pack, withWindows(colony(), w), w, 0, at(200), { scope: "alliance" })
+            claimEventTier(pack, withWindows(base(), w), w, 0, at(200), { scope: "alliance" })
         ).toThrow("NOT_IN_ALLIANCE");
         expect(() => claimEventTier(pack, c, w, 1, at(200), { scope: "alliance" })).toThrow(
             "TIER_NOT_REACHED"
@@ -430,16 +424,16 @@ describe("alliance scope", () => {
             others: others(20),
         });
         expect(claimed.items).toEqual({ "crate-alpha": 1 });
-        expect(claimed.colony.events[0]).toMatchObject({
+        expect(claimed.base.events[0]).toMatchObject({
             claims: [{ scope: "alliance", tier: 1, allianceId: "x" }],
         });
         expect(() =>
-            claimEventTier(pack, claimed.colony, w, 1, at(200), {
+            claimEventTier(pack, claimed.base, w, 1, at(200), {
                 scope: "alliance",
                 others: others(20),
             })
         ).toThrow("ALREADY_CLAIMED");
-        expect(claimEventTier(pack, claimed.colony, w, 0, at(200)).colony.events[0]).toMatchObject({
+        expect(claimEventTier(pack, claimed.base, w, 0, at(200)).base.events[0]).toMatchObject({
             claims: [
                 { scope: "alliance", tier: 1 },
                 { scope: "personal", tier: 0 },
@@ -457,7 +451,7 @@ describe("alliance scope", () => {
                 { points: 60, reached: false, claimed: false },
             ],
         });
-        expect(eventStatus(pack, colony(), w, at(200)).alliance).toBeNull();
+        expect(eventStatus(pack, base(), w, at(200)).alliance).toBeNull();
     });
 
     it("delivers reached alliance tiers to a member with no points of its own", () => {
@@ -581,7 +575,7 @@ describe("rankings", () => {
     });
 
     it("credits personal and alliance rank rewards with one report", () => {
-        const c = colony();
+        const c = base();
         const rewarded = rewardRanking(
             pack,
             c,
@@ -632,7 +626,7 @@ describe("combat facts", () => {
     const hunter = (units: Record<string, number>, spawnId: string) =>
         startMarch(
             hunt,
-            { ...colony(units), position: { x: 10, y: 4 } },
+            { ...base(units), position: { x: 10, y: 4 } },
             { id: "m1", spawnId },
             units,
             t0
@@ -655,13 +649,13 @@ describe("combat facts", () => {
 
     it("records attack.won when the attacker wins, at the landing, from the result it is given", () => {
         const defender = {
-            ...foundColony(hunt, { id: "b", accountId: "b" }, t0),
+            ...foundBase(hunt, { id: "b", accountId: "b" }, t0),
             position: { x: 6, y: 10 },
         };
         const sent = withWindows(
             startAttack(
                 hunt,
-                colony({ "unit-a": 5 }),
+                base({ "unit-a": 5 }),
                 { id: "m1", target: defender },
                 { "unit-a": 5 },
                 t0

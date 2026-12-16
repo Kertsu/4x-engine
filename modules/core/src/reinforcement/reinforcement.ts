@@ -1,4 +1,4 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { Army, CombatModifier, CombatWinner } from "../combat/combat.js";
 import { addAmounts, isEmpty } from "../shared/amounts.js";
 import { addMilliseconds } from "../shared/time.js";
@@ -8,7 +8,7 @@ export type ReinforcementRecall = { at: Date; returnsAt: Date };
 /** One attack or rally the deployment defended against, as its host landed it. */
 export type ReinforcementDefence = {
     attackId: string;
-    attackerColonyId: string;
+    attackerBaseId: string;
     at: Date;
     winner: CombatWinner;
     lost: Army;
@@ -16,8 +16,8 @@ export type ReinforcementDefence = {
 
 export type Reinforcement = {
     id: string;
-    senderColonyId: string;
-    hostColonyId: string;
+    senderBaseId: string;
+    hostBaseId: string;
     army: Army;
     modifiers: Array<CombatModifier>;
     startedAt: Date;
@@ -58,11 +58,11 @@ export function reinforcementSurvivors(row: Reinforcement): Army {
 }
 
 export function stationedGarrisons(
-    colony: Pick<Colony, "id" | "reinforcements">,
+    base: Pick<Base, "id" | "reinforcements">,
     at: Date
 ): Array<{ row: Reinforcement; army: Army }> {
-    return colony.reinforcements.flatMap((row) => {
-        if (row.hostColonyId !== colony.id || reinforcementStatusAt(row, at) !== "stationed") {
+    return base.reinforcements.flatMap((row) => {
+        if (row.hostBaseId !== base.id || reinforcementStatusAt(row, at) !== "stationed") {
             return [];
         }
         const army = reinforcementSurvivors(row);

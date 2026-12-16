@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ColonyParams, IdSchema } from "../shared/requests.js";
+import { BaseParams, IdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Most report ids one request may mark read. */
@@ -12,17 +12,17 @@ const MarkReadRequest = z.union([
 ]);
 
 export function registerReportRoutes({ app, services, callers }: RouteContext) {
-    app.get("/colonies/:colonyId/reports", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/reports", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
 
-        return services.reports.getReports(await callers.accountIdOf(request), colonyId);
+        return services.reports.getReports(await callers.accountIdOf(request), baseId);
     });
 
-    app.post("/colonies/:colonyId/reports/read", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.post("/bases/:baseId/reports/read", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
         const body = MarkReadRequest.parse(request.body);
         const ids = "all" in body ? "all" : body.ids;
 
-        return services.reports.markReportsRead(await callers.accountIdOf(request), colonyId, ids);
+        return services.reports.markReportsRead(await callers.accountIdOf(request), baseId, ids);
     });
 }

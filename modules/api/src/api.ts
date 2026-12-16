@@ -6,7 +6,7 @@ import { registerAccountRoutes } from "./account/account-routes.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
-import { registerColonyRoutes } from "./colony/colony-routes.js";
+import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGroupAdminRoutes, registerGroupRoutes } from "./group/group-routes.js";
@@ -55,7 +55,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerErrorHandler(app);
 
     registerAccountRoutes(context);
-    registerColonyRoutes(context);
+    registerBaseRoutes(context);
     registerProfileRoutes(context);
     registerMarchRoutes(context);
     registerRallyRoutes(context);

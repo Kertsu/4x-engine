@@ -19,12 +19,14 @@ export const ResourceDefSchema = z.discriminatedUnion("premium", [
     z.object({
         ...resourceFields,
         premium: z.literal(false).optional(),
-        baseStorage: z.number().nonnegative(),
+        defaultStorage: z.number().nonnegative(),
     }),
     z.object({
         ...resourceFields,
         premium: z.literal(true),
-        baseStorage: z.never({ error: "premium resources cannot set baseStorage" }).optional(),
+        defaultStorage: z
+            .never({ error: "premium resources cannot set defaultStorage" })
+            .optional(),
     }),
 ]);
 
@@ -33,7 +35,7 @@ const requires = z
     .default([]);
 
 /**
- * Capacities the engine understands, granted by the colony settings and by building levels and
+ * Capacities the engine understands, granted by the base settings and by building levels and
  * summed over every source. Unknown keys fail validation, so a typo never silently grants nothing.
  */
 export const GrantsSchema = z.strictObject({
@@ -57,7 +59,7 @@ export const GrantsSchema = z.strictObject({
     trainingQueues: z.number().int().nonnegative().optional(),
     /** Research jobs that may run at once. */
     researchQueues: z.number().int().nonnegative().optional(),
-    /** While the sum is above 0, attacks on the colony find no target (usually from a perk). */
+    /** While the sum is above 0, attacks on the base find no target (usually from a perk). */
     shield: z.number().int().nonnegative().optional(),
     rename: z.union([z.literal(0), z.literal(1)]).optional(),
 });
@@ -127,7 +129,7 @@ export const ResearchLevelSchema = z.object({
     requires: levelRequirements,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
-    /** Combat modifiers for the colony's marches while this is the current level. */
+    /** Combat modifiers for the base's marches while this is the current level. */
     modifiers: z.array(CombatModifierSchema).default([]),
     buildHelpBonusSeconds,
 });
@@ -147,15 +149,15 @@ export const BuildingLevelSchema = z.object({
     productionPerHour: amounts.default({}),
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
     consumptionPerHour: amounts.default({}),
-    /** Settled building levels the colony must have before this level can be started. */
+    /** Settled building levels the base must have before this level can be started. */
     requires,
     storage: amounts.default({}),
-    /** Amounts an attacking colony can't take while this is the building's current level. */
+    /** Amounts an attacking base can't take while this is the building's current level. */
     protected: amounts.default({}),
     /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
     trainCapacity: z.number().int().positive().optional(),
     /**
-     * While this is the building's current level, `woundedPercent` % of the colony's combat losses
+     * While this is the building's current level, `woundedPercent` % of the base's combat losses
      * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
      * up; the percent is capped at 100. No hospital means every loss is permanent.
      */
@@ -224,9 +226,9 @@ export const AllianceTitleSchema = z.object({
     reward: AllianceRewardSchema.optional(),
 });
 
-/** Settings for every colony in the game. */
-export const ColonySettingsSchema = z.object({
-    /** Base capacities before any building. Queue counts default to 1 each. */
+/** Settings for every base in the game. */
+export const BaseSettingsSchema = z.object({
+    /** Default capacities before any building. Queue counts default to 1 each. */
     grants: GrantsSchema.default({ marches: 1 }).transform((g) => ({ ...QUEUE_DEFAULTS, ...g })),
     rallyWaitSeconds: z.array(z.number().int().positive()).min(1).optional(),
     transferTaxPercent: z.number().min(0).max(PERCENT).default(0),
@@ -240,10 +242,10 @@ export const ColonySettingsSchema = z.object({
             timePercent: z.number().nonnegative().default(DEFAULT_HEAL_PERCENT),
         })
         .default(DEFAULT_HEAL),
-    /** Most colonies one alliance may hold; no cap if unset. */
+    /** Most bases one alliance may hold; no cap if unset. */
     allianceSize: z.number().int().positive().optional(),
     /**
-     * Seconds after a colony's alliance stint ends (it left, was kicked, or the alliance
+     * Seconds after a base's alliance stint ends (it left, was kicked, or the alliance
      * disbanded) before it may found, ask to join or join an alliance; no wait if unset.
      */
     allianceCooldownSeconds: z.number().int().positive().optional(),
@@ -261,7 +263,7 @@ export const ColonySettingsSchema = z.object({
     /**
      * Alliance tags: a short code shown with member names. Set, every alliance needs one; unset,
      * the game has none. Changing the tag or name waits `changeCooldownSeconds` (none if unset)
-     * and costs the acting colony `changeCost`.
+     * and costs the acting base `changeCost`.
      */
     allianceTag: z
         .strictObject({
@@ -298,7 +300,7 @@ export const UnitDefSchema = z.object({
     trainSeconds: z.number().int().positive(),
     /** Building that must be at level 1 or higher to train this unit. */
     trainedIn: id,
-    /** Settled building levels the colony must have before training can start. */
+    /** Settled building levels the base must have before training can start. */
     requires,
     /** Opaque combat class id, used by the pack's `classDamage` table and by modifiers. */
     class: id.optional(),
@@ -311,7 +313,7 @@ export const UnitDefSchema = z.object({
             def: z.number().nonnegative().default(0),
             /** Within a round, faster stacks strike first; equal speeds strike together. */
             speed: z.number().nonnegative().default(0),
-            /** Resources one unit carries home when it plunders a colony. Not a combat stat. */
+            /** Resources one unit carries home when it plunders a base. Not a combat stat. */
             load: z.number().nonnegative().default(0),
         })
         .optional(),
@@ -376,9 +378,9 @@ export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
  * `type` fails validation.
  */
 export const RoleEffectSchema = z.discriminatedUnion("type", [
-    /** Raises how much the colony's marches carry home from a colony they plunder. */
+    /** Raises how much the base's marches carry home from a base they plunder. */
     z.strictObject({ type: z.literal("load"), percent: z.number().min(-PERCENT) }),
-    /** Speeds up how fast the colony's marches gather at a node. */
+    /** Speeds up how fast the base's marches gather at a node. */
     z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
     z.strictObject({ type: z.literal("transferTax"), percent: z.number() }),
     z.strictObject({ type: z.literal("transferSpeed"), percent: z.number().min(-PERCENT) }),
@@ -386,8 +388,8 @@ export const RoleEffectSchema = z.discriminatedUnion("type", [
 ]);
 
 /**
- * An account class: a colony picks one. Its `grants` add to the colony's like a building's, and
- * its `modifiers` apply to the colony's units in every fight, filtered by `when`.
+ * An account class: a base picks one. Its `grants` add to the base's like a building's, and
+ * its `modifiers` apply to the base's units in every fight, filtered by `when`.
  */
 export const RoleDefSchema = z.object({
     id,
@@ -454,7 +456,7 @@ export const EncounterLevelSchema = z.object({
 });
 
 /**
- * A hostile army colonies can march to and fight (PvE). Each game names and themes its own.
+ * A hostile army bases can march to and fight (PvE). Each game names and themes its own.
  * The number of levels is the pack's max level. Encounters are placed on the map by spawns.
  */
 export const EncounterDefSchema = z.object({
@@ -497,8 +499,8 @@ export const MapDefSchema = z.object({
     height: z.number().int().positive(),
     /** One-way travel time per tile of straight-line distance. */
     secondsPerTile: z.number().positive(),
-    /** A colony covers colonySize × colonySize tiles, on blocks aligned to multiples of it. */
-    colonySize: z.number().int().positive().default(2),
+    /** A base covers baseSize × baseSize tiles, on blocks aligned to multiples of it. */
+    baseSize: z.number().int().positive().default(2),
     spawns: z.array(SpawnDefSchema).default([]),
     nodes: z.array(NodeDefSchema).default([]),
 });
@@ -507,14 +509,14 @@ export const DEFAULT_MAP = {
     width: 100,
     height: 100,
     secondsPerTile: 10,
-    colonySize: 2,
+    baseSize: 2,
     spawns: [],
     nodes: [],
 };
 
 /**
- * An offer in the store: `price` of `currency` (a resource or an item the colony holds) buys
- * `reward`. `limit` caps how often one colony may buy it; `availableFrom` and `availableUntil`
+ * An offer in the store: `price` of `currency` (a resource or an item the base holds) buys
+ * `reward`. `limit` caps how often one base may buy it; `availableFrom` and `availableUntil`
  * (ISO times, the end exclusive) bound when it can be bought.
  */
 export const PurchaseRequirementsSchema = z.strictObject({
@@ -559,7 +561,7 @@ const FactFilterSchema = z.union([
 ]);
 
 /**
- * What a rule's points are multiplied by in each scope: a colony's own (`personal`), its
+ * What a rule's points are multiplied by in each scope: a base's own (`personal`), its
  * alliance's (`alliance`) and its group's (`group`). A missing scope keeps the template's, which
  * defaults to 1.
  */
@@ -589,8 +591,8 @@ export const FactRuleSchema = z.strictObject({
 export const EventRuleSchema = FactRuleSchema.extend({ scopes: EventScopesSchema.default({}) });
 
 /**
- * A tier: reached at `points` (the colony's own, or its alliance's), it grants `reward` once to
- * each colony. Listed lowest first.
+ * A tier: reached at `points` (the base's own, or its alliance's), it grants `reward` once to
+ * each base. Listed lowest first.
  */
 export const EventTierSchema = z.strictObject({
     points: z.number().int().positive(),
@@ -624,11 +626,11 @@ export const EventTemplateSchema = z.strictObject({
     /** How long after a window ends its tiers can still be claimed. */
     claimSeconds: z.number().int().nonnegative().default(0),
     /**
-     * How long after a window ends its leaderboard is finalised, giving colonies time to settle
+     * How long after a window ends its leaderboard is finalised, giving bases time to settle
      * the work that landed before the end.
      */
     settleSeconds: z.number().int().nonnegative().default(0),
-    /** Building or research levels a colony needs, when a fact happens, for it to score. */
+    /** Building or research levels a base needs, when a fact happens, for it to score. */
     requires: levelRequirements,
     /** Each scope's coefficient for every rule that doesn't set its own. */
     scopes: EventScopesSchema.default({}),
@@ -637,7 +639,7 @@ export const EventTemplateSchema = z.strictObject({
     /** Reached by the alliance's points; each member claims its own copy. */
     allianceTiers: z.array(EventTierSchema).default([]),
     /**
-     * Paid once a window is finalised, by rank: `personal` to each ranked colony, `alliance` to
+     * Paid once a window is finalised, by rank: `personal` to each ranked base, `alliance` to
      * each member (at `endsAt`) of a ranked alliance. Ranges are listed best rank first.
      */
     rankRewards: z

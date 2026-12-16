@@ -7,7 +7,7 @@ import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-anno
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
-import { PgColonyRepository } from "../repository/pg-colony-repository.js";
+import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
@@ -18,7 +18,7 @@ import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
-import { RetryColonyLocks } from "./retry-colony-locks.js";
+import { RetryBaseLocks } from "./retry-base-locks.js";
 
 /** Advisory lock key: every unit of work holds it shared, runAlone holds it exclusively. */
 const WORK_LOCK = 4_000_000_001;
@@ -46,7 +46,7 @@ export class PgUnitOfWork implements UnitOfWork {
                     return work(repositoriesOf(transaction));
                 });
             } catch (error) {
-                if (!(error instanceof RetryColonyLocks)) {
+                if (!(error instanceof RetryBaseLocks)) {
                     throw error;
                 }
             }
@@ -57,7 +57,7 @@ export class PgUnitOfWork implements UnitOfWork {
 function repositoriesOf(executor: Executor): Repositories {
     return {
         accounts: new PgAccountRepository(executor),
-        colonies: new PgColonyRepository(executor),
+        bases: new PgBaseRepository(executor),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),

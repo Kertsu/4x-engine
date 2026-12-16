@@ -10,7 +10,7 @@ export class PgAllianceBuildHelpRepository implements AllianceBuildHelpRepositor
     async listActive(allianceId: string, now: Date): Promise<Array<BuildHelpRequest>> {
         return this.activeRequests(allianceId, now).orderBy(
             asc(queueJobs.endsAt),
-            asc(queueJobs.colonyId),
+            asc(queueJobs.baseId),
             asc(queueJobs.position)
         );
     }
@@ -27,7 +27,7 @@ export class PgAllianceBuildHelpRepository implements AllianceBuildHelpRepositor
     private activeRequests(allianceId: string, now: Date, requestId?: string) {
         return this.db
             .select({
-                colonyId: queueJobs.colonyId,
+                baseId: queueJobs.baseId,
                 buildingId: queueJobs.target,
                 targetLevel: queueJobs.amount,
                 endsAt: queueJobs.endsAt,
@@ -37,7 +37,7 @@ export class PgAllianceBuildHelpRepository implements AllianceBuildHelpRepositor
             .innerJoin(
                 queueJobs,
                 and(
-                    eq(queueJobs.colonyId, allianceMemberships.colonyId),
+                    eq(queueJobs.baseId, allianceMemberships.baseId),
                     sql`${queueJobs.buildHelp}->>'requesterMembershipId' = ${allianceMemberships.id}::text`
                 )
             )

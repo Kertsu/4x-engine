@@ -11,7 +11,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import { requireOwnedColony } from "../colony/colony-settlement.js";
+import { requireOwnedBase } from "../base/base-settlement.js";
 import {
     toAllianceAnnouncementView,
     type AllianceAnnouncementsPage,
@@ -27,15 +27,15 @@ export class AllianceAnnouncementService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    /** Throws `NOT_FOUND` for an unowned colony, or `NOT_IN_ALLIANCE` for a nonmember. */
+    /** Throws `NOT_FOUND` for an unowned base, or `NOT_IN_ALLIANCE` for a nonmember. */
     listAnnouncements(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         after?: AllianceAnnouncementCursor
     ): Promise<AllianceAnnouncementsPage> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
-            const announcements = await repositories.allianceAnnouncements.listForMember(colonyId, {
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+            const announcements = await repositories.allianceAnnouncements.listForMember(baseId, {
                 after,
                 limit: ANNOUNCEMENT_PAGE_SIZE + 1,
             });
@@ -58,28 +58,28 @@ export class AllianceAnnouncementService {
 
     /**
      * Locks the alliance through authorization, rate checking, insert and trim.
-     * Throws `NOT_FOUND` for an unowned colony, `NOT_IN_ALLIANCE` for a nonmember,
+     * Throws `NOT_FOUND` for an unowned base, `NOT_IN_ALLIANCE` for a nonmember,
      * `NOT_PERMITTED` without posting permission, `INVALID_ANNOUNCEMENT_TEXT` for blank text
      * or a NUL, `ANNOUNCEMENT_TOO_LONG` above 500 characters, or `ANNOUNCEMENT_RATE_LIMITED`
      * within a minute of the alliance's latest post.
      */
     postAnnouncement(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         text: string
     ): Promise<AllianceAnnouncementView> {
         return this.unitOfWork.run(async (repositories) => {
-            requireOwnedColony(await repositories.colonies.findById(colonyId), accountId);
-            const allianceId = await repositories.alliances.allianceOf(colonyId);
+            requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+            const allianceId = await repositories.alliances.allianceOf(baseId);
             const alliance = allianceId
                 ? await repositories.alliances.findByIdForUpdate(allianceId)
                 : null;
-            requireAnnouncementPosting(this.pack, alliance, colonyId);
+            requireAnnouncementPosting(this.pack, alliance, baseId);
 
             const announcements = repositories.allianceAnnouncements;
             const latestPostedAt = await announcements.findLatestPostedAt(alliance.id);
             const announcement = createAllianceAnnouncement(
-                { id: randomUUID(), allianceId: alliance.id, authorColonyId: colonyId, text },
+                { id: randomUUID(), allianceId: alliance.id, authorBaseId: baseId, text },
                 this.clock.now(),
                 latestPostedAt
             );

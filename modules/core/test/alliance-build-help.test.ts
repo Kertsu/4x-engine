@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    foundColony,
+    foundBase,
     helpBuildUpgrade,
     parseContentPack,
     requestBuildHelp,
@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "resource", starting: 0, baseStorage: 1000 }],
+    resources: [{ id: "resource", starting: 0, defaultStorage: 1000 }],
     buildings: [
         {
             id: "producer",
@@ -64,20 +64,20 @@ const files = {
 };
 const settings = { secondsPerHelp: 30, maxHelpers: 1 };
 const packWith = (allianceBuildHelp?: unknown) =>
-    parseContentPack({ ...files, colony: { allianceBuildHelp, grants: { buildQueues: 2 } } });
+    parseContentPack({ ...files, base: { allianceBuildHelp, grants: { buildQueues: 2 } } });
 const pack = packWith(settings);
 const at = (seconds: number) => new Date(seconds * 1000);
 const target = { buildingId: "producer", targetLevel: 2 };
 const original = { requestId: "request-1", requesterMembershipId: "membership-1" };
 const replacement = { requestId: "request-2", requesterMembershipId: "membership-2" };
-const owner = foundColony(pack, { id: "owner", accountId: "account" }, at(0));
+const owner = foundBase(pack, { id: "owner", accountId: "account" }, at(0));
 const building = startUpgrade(pack, owner, target.buildingId, at(0));
-const requested = requestBuildHelp(building, target, original, at(0)).colony;
+const requested = requestBuildHelp(building, target, original, at(0)).base;
 
 describe("alliance build help settings", () => {
     it("is opt-in and accepts positive whole settings", () => {
-        expect(packWith().colony.allianceBuildHelp).toBeUndefined();
-        expect(pack.colony.allianceBuildHelp).toEqual(settings);
+        expect(packWith().base.allianceBuildHelp).toBeUndefined();
+        expect(pack.base.allianceBuildHelp).toEqual(settings);
         expect(() =>
             helpBuildUpgrade(packWith(), requested, original.requestId, "helper", at(0))
         ).toThrow(expect.objectContaining({ code: "ALLIANCE_BUILD_HELP_DISABLED" }));
@@ -175,7 +175,7 @@ describe("alliance build help", () => {
             {
                 ...requested.buildQueue[0],
                 endsAt: at(30),
-                help: { ...original, helperColonyIds: ["helper"] },
+                help: { ...original, helperBaseIds: ["helper"] },
             },
             parallel.buildQueue[1],
         ]);
@@ -227,7 +227,7 @@ describe("alliance build help", () => {
             { buildingId: "storage", targetLevel: 1 },
             original,
             at(0)
-        ).colony;
+        ).base;
         const researching = startResearch(multiHelpPack, requestedUpgrade, "help-a", at(0));
         const firstHelp = helpBuildUpgrade(
             multiHelpPack,
@@ -273,7 +273,7 @@ describe("alliance build help", () => {
             { buildingId: "storage", targetLevel: 1 },
             original,
             at(0)
-        ).colony;
+        ).base;
         const boosted = useItem(multiHelpPack, requestedUpgrade, "large-build-boost", at(0));
         expect(boosted.buildQueue[0].endsAt).toEqual(at(120));
         const replaced = useItem(multiHelpPack, boosted, "build-boost", at(1));
@@ -299,7 +299,7 @@ describe("alliance build help", () => {
             helpBuildUpgrade(pack, requested, original.requestId, owner.id, at(0))
         ).toThrow(expect.objectContaining({ code: "BUILD_HELP_SELF" }));
         const helped = helpBuildUpgrade(pack, requested, original.requestId, "helper", at(0));
-        const renewed = requestBuildHelp(helped, target, replacement, at(0)).colony;
+        const renewed = requestBuildHelp(helped, target, replacement, at(0)).base;
         expect(() => helpBuildUpgrade(pack, renewed, original.requestId, "helper", at(0))).toThrow(
             expect.objectContaining({ code: "UNKNOWN_BUILD_HELP_REQUEST" })
         );

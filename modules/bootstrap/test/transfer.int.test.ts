@@ -17,7 +17,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { createApp, loadContentPack } from "../src/app.js";
-import { behindColonyLock } from "./postgres-locks.js";
+import { behindBaseLock } from "./postgres-locks.js";
 
 const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const pruneMarginMs = 5_000;
@@ -34,10 +34,10 @@ beforeAll(async () => {
     const directory = await mkdtemp(join(tmpdir(), "4x-transfers-"));
     try {
         await cp(fixture, directory, { recursive: true });
-        const colonyPath = join(directory, "colony.json");
-        const settings = JSON.parse(await readFile(colonyPath, "utf8"));
+        const basePath = join(directory, "base.json");
+        const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
-            colonyPath,
+            basePath,
             JSON.stringify({
                 ...settings,
                 grants: { ...settings.grants, transferLoad: 800 },
@@ -122,10 +122,10 @@ async function player(role?: string) {
         payload: { name: "tester" },
     });
     const headers = { authorization: `Bearer ${account.json().token}` };
-    const created = await app.inject({ method: "POST", url: "/colonies", headers });
+    const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
-    const owner = { id, headers, url: `/colonies/${id}` };
+    const owner = { id, headers, url: `/bases/${id}` };
     if (role) {
         expect((await post(owner, "/role", { roleId: role })).statusCode).toBe(200);
     }
@@ -136,27 +136,27 @@ type Player = Awaited<ReturnType<typeof player>>;
 
 const read = (owner: Player, suffix: string) =>
     app.inject({ url: `${owner.url}${suffix}`, headers: owner.headers });
-const stored = (id: string) => transactions.run(({ colonies }) => colonies.findById(id));
+const stored = (id: string) => transactions.run(({ bases }) => bases.findById(id));
 
 const post = (owner: Player, suffix: string, payload?: object) =>
     app.inject({ method: "POST", url: `${owner.url}${suffix}`, headers: owner.headers, payload });
 
-const send = (sender: Player, toColonyId: string, resources: Amounts) =>
-    post(sender, "/transfers", { toColonyId, resources });
+const send = (sender: Player, toBaseId: string, resources: Amounts) =>
+    post(sender, "/transfers", { toBaseId, resources });
 
 async function ally(leader: Player, member: Player) {
     const created = await post(leader, "/alliance", { name: `shippers-${leader.id}` });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json<{ id: string }>();
     await post(member, "/alliance/request", { allianceId });
-    expect((await post(leader, "/alliance/approve", { colonyId: member.id })).statusCode).toBe(200);
+    expect((await post(leader, "/alliance/approve", { baseId: member.id })).statusCode).toBe(200);
 }
 
 async function seedTransfer(sender: Player, receiver: Player) {
-    return transactions.runAlone(async ({ colonies, transfers }) => {
-        const sending = (await colonies.findByIdForUpdate(sender.id))!;
-        const receiving = (await colonies.findById(receiver.id))!;
-        const { colony, transfer } = startTransfer(
+    return transactions.runAlone(async ({ bases, transfers }) => {
+        const sending = (await bases.findByIdForUpdate(sender.id))!;
+        const receiving = (await bases.findById(receiver.id))!;
+        const { base, transfer } = startTransfer(
             pack,
             sending,
             { id: randomUUID(), receiver: receiving, allied: true, transfers: [] },
@@ -164,7 +164,7 @@ async function seedTransfer(sender: Player, receiver: Player) {
             now
         );
         await transfers.insert(transfer);
-        await colonies.update(colony);
+        await bases.update(base);
         return transfer;
     });
 }
@@ -188,8 +188,8 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
             read: false,
             payload: {
                 transferId: transfer.id,
-                fromColonyId: sender.id,
-                toColonyId: receiver.id,
+                fromBaseId: sender.id,
+                toBaseId: receiver.id,
                 delivered: { beta: 15 },
             },
         },
@@ -211,7 +211,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
         url: "/maintenance/prune",
         headers: { authorization: "Bearer maintenance" },
     });
-    expect(pruned.json()).toMatchObject({ settledColonies: 1, transfers: 1 });
+    expect(pruned.json()).toMatchObject({ settledBases: 1, transfers: 1 });
     expect((await stored(receiver.id))?.resources.beta).toBe(215);
     expect((await read(receiver, "/reports")).json().reports).toMatchObject([
         { id: transfer.id, type: "transfer.received", payload: { delivered: { beta: 15 } } },
@@ -250,8 +250,8 @@ it("dispatches taxed cargo, lists it for either side, and lands it after the rec
     const transfer = sent.json<{ id: string; arrivesAt: string }>();
     expect(transfer).toEqual({
         id: expect.any(String),
-        fromColonyId: sender.id,
-        toColonyId: receiver.id,
+        fromBaseId: sender.id,
+        toBaseId: receiver.id,
         sent: { alpha: 9, beta: 20 },
         delivered: { alpha: 7, beta: 15 },
         sentAt: now.toISOString(),
@@ -361,7 +361,7 @@ it("only spends one slot and one load for concurrent dispatches and reuses the s
     const receiver = await player();
     await ally(sender, receiver);
 
-    const responses = await behindColonyLock(
+    const responses = await behindBaseLock(
         database.db,
         receiver.id,
         () => [send(sender, receiver.id, { beta: 20 }), send(sender, receiver.id, { beta: 20 })],

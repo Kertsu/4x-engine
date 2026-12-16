@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ColonyParams } from "../shared/requests.js";
+import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
@@ -10,7 +10,7 @@ export const EventId = z.union([
     z.string().regex(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}:\S+$/i),
 ]);
 
-const EventParams = ColonyParams.extend({ eventId: EventId });
+const EventParams = BaseParams.extend({ eventId: EventId });
 
 const LeaderboardParams = z.object({ eventId: EventId });
 
@@ -20,7 +20,7 @@ const LeaderboardQuery = z.object({
 
 const ClaimTierRequest = z.object({
     tier: z.number().int().nonnegative(),
-    /** `alliance` claims the colony's own copy of an alliance tier. */
+    /** `alliance` claims the base's own copy of an alliance tier. */
     scope: z.enum(["personal", "alliance"]).default("personal"),
 });
 
@@ -40,24 +40,21 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
         return services.events.leaderboard(eventId, scope);
     });
 
-    app.get("/colonies/:colonyId/events", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.get("/bases/:baseId/events", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
 
         return {
-            events: await services.events.getColonyEvents(
-                await callers.accountIdOf(request),
-                colonyId
-            ),
+            events: await services.events.getBaseEvents(await callers.accountIdOf(request), baseId),
         };
     });
 
-    app.post("/colonies/:colonyId/events/:eventId/claim", async (request) => {
-        const { colonyId, eventId } = EventParams.parse(request.params);
+    app.post("/bases/:baseId/events/:eventId/claim", async (request) => {
+        const { baseId, eventId } = EventParams.parse(request.params);
         const { tier, scope } = ClaimTierRequest.parse(request.body);
 
         return services.events.claimTier(
             await callers.accountIdOf(request),
-            colonyId,
+            baseId,
             eventId,
             tier,
             scope

@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ArmySchema, ColonyParams, IdSchema } from "../shared/requests.js";
+import { ArmySchema, BaseParams, IdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const RallyDeploymentRequest = z.object({
@@ -9,53 +9,53 @@ const RallyDeploymentRequest = z.object({
     army: ArmySchema,
 });
 const StartRallyRequest = z.union([
-    RallyDeploymentRequest.extend({ spawnId: IdSchema, colonyId: z.never().optional() }),
-    RallyDeploymentRequest.extend({ colonyId: z.uuid(), spawnId: z.never().optional() }),
+    RallyDeploymentRequest.extend({ spawnId: IdSchema, baseId: z.never().optional() }),
+    RallyDeploymentRequest.extend({ baseId: z.uuid(), spawnId: z.never().optional() }),
 ]);
 const JoinRallyRequest = z.object({ army: ArmySchema });
-const RallyParams = ColonyParams.extend({ rallyId: z.uuid() });
+const RallyParams = BaseParams.extend({ rallyId: z.uuid() });
 
 export function registerRallyRoutes({ app, callers, services }: RouteContext) {
-    app.get("/colonies/:colonyId/rallies", async (request) => {
-        const { colonyId } = ColonyParams.parse(request.params);
-        return services.rallies.list(await callers.accountIdOf(request), colonyId);
+    app.get("/bases/:baseId/rallies", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        return services.rallies.list(await callers.accountIdOf(request), baseId);
     });
 
-    app.post("/colonies/:colonyId/rallies", async (request, reply) => {
-        const { colonyId } = ColonyParams.parse(request.params);
+    app.post("/bases/:baseId/rallies", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
         const {
             army,
             waitSeconds,
             spawnId,
-            colonyId: targetId,
+            baseId: targetId,
         } = StartRallyRequest.parse(request.body);
         const target =
-            targetId === undefined ? { spawnId, waitSeconds } : { colonyId: targetId, waitSeconds };
-        const colony = await services.rallies.start(
+            targetId === undefined ? { spawnId, waitSeconds } : { baseId: targetId, waitSeconds };
+        const base = await services.rallies.start(
             await callers.accountIdOf(request),
-            colonyId,
+            baseId,
             target,
             army
         );
 
-        return reply.status(StatusCodes.CREATED).send(colony);
+        return reply.status(StatusCodes.CREATED).send(base);
     });
 
-    app.post("/colonies/:colonyId/rallies/:rallyId/join", async (request, reply) => {
-        const { colonyId, rallyId } = RallyParams.parse(request.params);
+    app.post("/bases/:baseId/rallies/:rallyId/join", async (request, reply) => {
+        const { baseId, rallyId } = RallyParams.parse(request.params);
         const { army } = JoinRallyRequest.parse(request.body);
-        const colony = await services.rallies.join(
+        const base = await services.rallies.join(
             await callers.accountIdOf(request),
-            colonyId,
+            baseId,
             rallyId,
             army
         );
 
-        return reply.status(StatusCodes.CREATED).send(colony);
+        return reply.status(StatusCodes.CREATED).send(base);
     });
 
-    app.post("/colonies/:colonyId/rallies/:rallyId/recall", async (request) => {
-        const { colonyId, rallyId } = RallyParams.parse(request.params);
-        return services.rallies.recall(await callers.accountIdOf(request), colonyId, rallyId);
+    app.post("/bases/:baseId/rallies/:rallyId/recall", async (request) => {
+        const { baseId, rallyId } = RallyParams.parse(request.params);
+        return services.rallies.recall(await callers.accountIdOf(request), baseId, rallyId);
     });
 }

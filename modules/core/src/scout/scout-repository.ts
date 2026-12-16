@@ -9,9 +9,9 @@ export type ScoutRepository = {
     findById(id: string): Promise<Scout | null>;
     recall(scout: Scout): Promise<void>;
     /** Sent scouts still away, ordered by dispatch time then id. */
-    outgoing(colonyId: string, now: Date): Promise<Array<Scout>>;
+    outgoing(baseId: string, now: Date): Promise<Array<Scout>>;
     /** Unrecalled arrivals in (after, upTo], ordered by arrival time then id. */
-    arrivals(colonyId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>>;
+    arrivals(baseId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>>;
     result(id: string): Promise<ScoutResult | null>;
     earliestUnsettled(): Promise<Date | null>;
     prune(before: Date): Promise<number>;

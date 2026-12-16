@@ -18,7 +18,7 @@ it("backfills group-scoped names without taking existing suffixes, then enforces
     });
 
     const history = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).toSorted();
-    const migration = history.findIndex((name) => name.endsWith("_add_colony_profiles.sql"));
+    const migration = history.findIndex((name) => name.endsWith("_add_base_profiles.sql"));
     expect(migration).toBeGreaterThan(0);
     for (const file of history.slice(0, migration)) {
         await db.execute(await readFile(join(migrations, file), "utf8"));
@@ -30,9 +30,9 @@ it("backfills group-scoped names without taking existing suffixes, then enforces
             ('00000000-0000-0000-0000-000000000002', 'élan', now()),
             ('00000000-0000-0000-0000-000000000003', 'Élan#2', now()),
             ('00000000-0000-0000-0000-000000000004', 'Élan', now());
-        INSERT INTO colonies (id, account_id, resources, resources_at, buildings, x, y, version)
+        INSERT INTO bases (id, account_id, resources, resources_at, buildings, x, y, version)
             SELECT id, id, '{}', now(), '{}', row_number() OVER (ORDER BY id), 0, 0 FROM accounts;
-        INSERT INTO colony_groups (colony_id, group_id, joined_at, left_at) VALUES
+        INSERT INTO base_groups (base_id, group_id, joined_at, left_at) VALUES
             ('00000000-0000-0000-0000-000000000001', 'old', now() - interval '1 day', now()),
             ('00000000-0000-0000-0000-000000000004', 'other', date_trunc('milliseconds', now()), null);
     `);
@@ -42,30 +42,30 @@ it("backfills group-scoped names without taking existing suffixes, then enforces
 
     const ids = [1, 2, 3, 4].map((index) => `00000000-0000-0000-0000-00000000000${index}`);
     const transactions = new PgUnitOfWork(db);
-    const profiles = await transactions.run(async ({ colonies }) => {
+    const profiles = await transactions.run(async ({ bases }) => {
         const names = [];
         for (const id of ids) {
-            names.push((await colonies.findById(id))?.profile.name);
+            names.push((await bases.findById(id))?.profile.name);
         }
         return names;
     });
     expect(profiles).toEqual(["Élan", "élan#3", "Élan#2", "Élan"]);
     await expect(
-        transactions.run(async ({ colonies }) => {
-            const colony = (await colonies.findByIdForUpdate(ids[1]))!;
-            await colonies.update({ ...colony, profile: { ...colony.profile, name: " éLAN " } });
+        transactions.run(async ({ bases }) => {
+            const base = (await bases.findByIdForUpdate(ids[1]))!;
+            await bases.update({ ...base, profile: { ...base.profile, name: " éLAN " } });
         })
     ).rejects.toMatchObject({ code: "NAME_TAKEN" });
 
     const instant = new Date("2030-01-01T00:00:00Z");
     const move = (id: string, groupId: string) =>
-        transactions.run(async ({ colonies }) => {
-            const colony = (await colonies.findByIdForUpdate(id))!;
-            await colonies.update(assignGroup(colony, groupId, instant));
+        transactions.run(async ({ bases }) => {
+            const base = (await bases.findByIdForUpdate(id))!;
+            await bases.update(assignGroup(base, groupId, instant));
         });
     await move(ids[3], "first");
     await move(ids[3], "second");
-    const moved = await transactions.run(({ colonies }) => colonies.findById(ids[3]));
+    const moved = await transactions.run(({ bases }) => bases.findById(ids[3]));
     expect(moved?.groups.find((stint) => stint.leftAt === null)?.groupId).toBe("second");
     await expect(move(ids[0], "second")).rejects.toMatchObject({ code: "NAME_TAKEN" });
 }, 120_000);

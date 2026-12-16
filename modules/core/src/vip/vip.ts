@@ -1,21 +1,21 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { gameDayAt } from "../shared/time.js";
 
-export function vipStatus(pack: ContentPack, colony: Pick<Colony, "vipPoints">) {
+export function vipStatus(pack: ContentPack, base: Pick<Base, "vipPoints">) {
     const levels = pack.vip?.levels;
-    const level = levels?.findLastIndex(({ points }) => points <= colony.vipPoints) ?? 0;
+    const level = levels?.findLastIndex(({ points }) => points <= base.vipPoints) ?? 0;
     return { level, current: levels?.[level], next: levels?.[level + 1] };
 }
 
 export function hasClaimedVipDaily(
     pack: ContentPack,
-    colony: Pick<Colony, "vipDailyClaimedAt">,
+    base: Pick<Base, "vipDailyClaimedAt">,
     now: Date
 ): boolean {
-    if (!pack.vip || !colony.vipDailyClaimedAt) {
+    if (!pack.vip || !base.vipDailyClaimedAt) {
         return false;
     }
     const resetHour = pack.vip.dayResetHourUtc;
-    return gameDayAt(colony.vipDailyClaimedAt, resetHour) === gameDayAt(now, resetHour);
+    return gameDayAt(base.vipDailyClaimedAt, resetHour) === gameDayAt(now, resetHour);
 }

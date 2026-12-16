@@ -5,7 +5,7 @@
 { "id": "item-a", "effect": { "type": "resources", "amounts": { "food": 500 } } }
 ```
 
-An item is an id plus one `effect` from a fixed set the engine understands; an unknown `type` fails validation, like an unknown `grants` key. Each colony has an inventory `{ itemId: count }`; counts never go below 0. Using an item spends `count` of them (default 1) and applies the effect `count` times; every item asked for is spent, even if part of the effect is wasted (resources past a cap, say). Without enough items it fails with `INSUFFICIENT_ITEMS` and spends nothing. A `count` that isn't a positive integer is `INVALID_COUNT`, and an id the pack doesn't have is `UNKNOWN_ITEM`.
+An item is an id plus one `effect` from a fixed set the engine understands; an unknown `type` fails validation, like an unknown `grants` key. Each base has an inventory `{ itemId: count }`; counts never go below 0. Using an item spends `count` of them (default 1) and applies the effect `count` times; every item asked for is spent, even if part of the effect is wasted (resources past a cap, say). Without enough items it fails with `INSUFFICIENT_ITEMS` and spends nothing. A `count` that isn't a positive integer is `INVALID_COUNT`, and an id the pack doesn't have is `UNKNOWN_ITEM`.
 
 | Effect      | Fields                                                                      | Using it                                                                                   |
 | ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -13,7 +13,7 @@ An item is an id plus one `effect` from a fixed set the engine understands; an u
 | `vipPoints` | `amount` (positive integer)                                                 | Adds permanent [VIP](vip.md) points; requires `vip.json`.                                  |
 | `speedup`   | `seconds`, `queue` (`build`, `training`, `heal`, `research` or `any`)       | Ends one running job in `queue` `seconds` sooner, but no earlier than now.                 |
 | `perk`      | `seconds`; optional `group`, `grants`, `modifiers`, `buildHelpBonusSeconds` | Starts a timed perk. At least one grant, combat modifier, or build help bonus is required. |
-| `unlock`    | Exactly one `avatar` or `frame` ID from [`profile.json`](profiles.md)       | Permanently unlocks that cosmetic for the colony.                                          |
+| `unlock`    | Exactly one `avatar` or `frame` ID from [`profile.json`](profiles.md)       | Permanently unlocks that cosmetic for the base.                                            |
 
 A speed-up needs a `target`, `{ queue, index }`: the queue (`build`, `training`, `heal` or `research`) and the job's index in that queue's list, oldest first. A missing target, an index with no job or a queue the item doesn't cover is `INVALID_TARGET`. Using `count` speed-ups at once ends the job `count × seconds` sooner, still no earlier than now, and spends all of them even if fewer would have done. Only `endsAt` changes, and completion stays lazy: a job whose new end is now finishes at once, and any other finishes at the next settle after it.
 

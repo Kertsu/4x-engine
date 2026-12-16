@@ -2,8 +2,8 @@ import type { Amounts } from "../shared/amounts.js";
 
 export type Transfer = {
     id: string;
-    fromColonyId: string;
-    toColonyId: string;
+    fromBaseId: string;
+    toBaseId: string;
     sent: Amounts;
     delivered: Amounts;
     sentAt: Date;

@@ -1,4 +1,4 @@
-import type { Colony } from "../colony/colony.js";
+import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { addMilliseconds, addSeconds, MS_PER_SECOND } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
@@ -220,22 +220,22 @@ export function findScheduledWindow(
 }
 
 /**
- * Adds to the colony the schedules' windows that can take its facts up to `now` (ending after its
+ * Adds to the base the schedules' windows that can take its facts up to `now` (ending after its
  * last settle, started by `now`) and that it doesn't already have, with no points yet.
  */
 export function withScheduledWindows(
     pack: ContentPack,
-    colony: Colony,
+    base: Base,
     schedules: Array<EventSchedule>,
     now: Date
-): Colony {
-    const known = new Set(colony.events.map((progress) => progress.window.id));
+): Base {
+    const known = new Set(base.events.map((progress) => progress.window.id));
     const added = schedules
-        .flatMap((schedule) => scheduledWindows(pack, schedule, colony.resourcesAt, now))
+        .flatMap((schedule) => scheduledWindows(pack, schedule, base.resourcesAt, now))
         .filter((window) => !known.has(window.id))
         .map(emptyProgress);
 
-    return added.length > 0 ? { ...colony, events: [...colony.events, ...added] } : colony;
+    return added.length > 0 ? { ...base, events: [...base.events, ...added] } : base;
 }
 
 /** The slot's window in the period starting at `periodStartMs`, or null past untilAt. */

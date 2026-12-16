@@ -1,27 +1,22 @@
-import { ColonyErrors, QueueErrors } from "../colony/colony-errors.js";
-import type { Colony } from "../colony/colony.js";
-import { grantsAt } from "../colony/grants.js";
-import { deductItems, deductResources } from "../colony/inventory.js";
-import { requireLevels } from "../colony/requirements.js";
+import { BaseErrors, QueueErrors } from "../base/base-errors.js";
+import type { Base } from "../base/base.js";
+import { grantsAt } from "../base/grants.js";
+import { deductItems, deductResources } from "../base/inventory.js";
+import { requireLevels } from "../base/requirements.js";
 import type { ContentPack, ResearchDef } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { ResearchErrors } from "./research-errors.js";
 
 /**
- * Starts the next level of a research on a settled colony: validates, deducts, queues.
+ * Starts the next level of a research on a settled base: validates, deducts, queues.
  *
  * Throws `UNKNOWN_RESEARCH`, `RESEARCH_BUSY` when every research queue is taken,
  * `ALREADY_QUEUED`, `MAX_LEVEL_REACHED`, `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or
  * `INSUFFICIENT_ITEMS`.
  */
-export function startResearch(
-    pack: ContentPack,
-    colony: Colony,
-    researchId: string,
-    now: Date
-): Colony {
-    const settled = settle(pack, colony, now);
+export function startResearch(pack: ContentPack, base: Base, researchId: string, now: Date): Base {
+    const settled = settle(pack, base, now);
     const research = getResearch(pack, researchId);
 
     if (settled.researchQueue.length >= grantsAt(pack, settled, now).researchQueues) {
@@ -34,7 +29,7 @@ export function startResearch(
     const targetLevel = (settled.research[researchId] ?? 0) + 1;
     const level = research.levels[targetLevel - 1];
     if (!level) {
-        throw ColonyErrors.MAX_LEVEL_REACHED();
+        throw BaseErrors.MAX_LEVEL_REACHED();
     }
 
     requireLevels(settled, level.requires);

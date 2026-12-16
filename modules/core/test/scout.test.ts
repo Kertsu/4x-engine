@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     addSeconds,
-    foundColony,
+    foundBase,
     grantsAt,
     isScoutOut,
     parseContentPack,
@@ -11,7 +11,7 @@ import {
 } from "../src/index.js";
 
 const files = {
-    resources: [{ id: "wood", starting: 100, baseStorage: 100 }],
+    resources: [{ id: "wood", starting: 100, defaultStorage: 100 }],
     buildings: [],
     items: [
         { id: "ward", effect: { type: "perk", seconds: 3600, grants: { shield: 1 } } },
@@ -31,15 +31,15 @@ const files = {
 };
 const pack = parseContentPack({
     ...files,
-    colony: { scoutSpeed: 5, scoutCost: { wood: 12 }, grants: { scouts: 1, marches: 0 } },
+    base: { scoutSpeed: 5, scoutCost: { wood: 12 }, grants: { scouts: 1, marches: 0 } },
 });
 const now = new Date(0);
 const sender = {
-    ...foundColony(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
     position: { x: 0, y: 0 },
 };
 const target = {
-    ...foundColony(pack, { id: "target", accountId: "target" }, now),
+    ...foundBase(pack, { id: "target", accountId: "target" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "scout", target, allied: false, scouts: [] };
@@ -49,17 +49,17 @@ const permit = { ...ward, itemId: "permit" };
 describe("dispatch", () => {
     it("pays in full, ends only shield perks, and rounds both legs at the boosted speed", () => {
         const ranger = { ...sender, role: "ranger", perks: [ward, permit] };
-        const { colony, scout } = startScout(pack, ranger, order, now);
+        const { base, scout } = startScout(pack, ranger, order, now);
 
-        expect(colony.resources).toEqual({ wood: 88 });
-        expect(colony.units).toEqual(sender.units);
-        expect(colony.perks).toEqual([permit]);
-        expect(grantsAt(pack, colony, now)).toMatchObject({ shield: 1, marches: 0 });
+        expect(base.resources).toEqual({ wood: 88 });
+        expect(base.units).toEqual(sender.units);
+        expect(base.perks).toEqual([permit]);
+        expect(grantsAt(pack, base, now)).toMatchObject({ shield: 1, marches: 0 });
         expect(ranger.resources).toEqual({ wood: 100 });
         expect(scout).toMatchObject({
             id: "scout",
-            senderColonyId: sender.id,
-            targetColonyId: target.id,
+            senderBaseId: sender.id,
+            targetBaseId: target.id,
             startedAt: now,
             arrivesAt: addSeconds(now, 2572),
             returnsAt: addSeconds(now, 5144),
@@ -91,7 +91,7 @@ describe("dispatch", () => {
             startScout(
                 pack,
                 sender,
-                { ...next, scouts: [{ ...scout, senderColonyId: target.id }] },
+                { ...next, scouts: [{ ...scout, senderBaseId: target.id }] },
                 now
             ).scout.id
         ).toBe("next");
@@ -106,13 +106,13 @@ describe("dispatch", () => {
         expect(() => startScout(off, sender, extra, now)).toThrow(
             expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
         );
-        const free = parseContentPack({ ...files, colony: { scoutSpeed: 5 } });
-        expect(startScout(free, sender, extra, now).colony.resources).toEqual(sender.resources);
+        const free = parseContentPack({ ...files, base: { scoutSpeed: 5 } });
+        expect(startScout(free, sender, extra, now).base.resources).toEqual(sender.resources);
     });
 
     it.each([
-        [{ target: null }, "UNKNOWN_COLONY", "invalid"],
-        [{ target: sender }, "UNKNOWN_COLONY", "invalid"],
+        [{ target: null }, "UNKNOWN_BASE", "invalid"],
+        [{ target: sender }, "UNKNOWN_BASE", "invalid"],
         [{ allied: true }, "ALLIED_TARGET", "conflict"],
         [{ target: { ...target, perks: [ward] } }, "TARGET_SHIELDED", "conflict"],
     ] as const)("rejects an invalid target (%s)", (overrides, code, kind) => {
@@ -130,7 +130,7 @@ describe("dispatch", () => {
 
 describe("recall", () => {
     it("walks back for exactly the time travelled, holding the slot and leaving the cost paid", () => {
-        const { colony, scout } = startScout(pack, sender, order, now);
+        const { base, scout } = startScout(pack, sender, order, now);
         const turn = new Date(1500);
         const recalled = recallScout(scout, turn);
         const next = { ...order, id: "next", scouts: [recalled] };
@@ -142,10 +142,10 @@ describe("recall", () => {
         });
         expect(isScoutOut(recalled, new Date(2999))).toBe(true);
         expect(isScoutOut(recalled, recalled.returnsAt)).toBe(false);
-        expect(() => startScout(pack, colony, next, turn)).toThrow(
+        expect(() => startScout(pack, base, next, turn)).toThrow(
             expect.objectContaining({ code: "SCOUT_LIMIT_REACHED" })
         );
-        expect(startScout(pack, colony, next, recalled.returnsAt).colony.resources).toEqual({
+        expect(startScout(pack, base, next, recalled.returnsAt).base.resources).toEqual({
             wood: 76,
         });
     });

@@ -1,10 +1,10 @@
 # 4x-engine
 
-A reusable backend for mobile 4X / colony-builder games. The engine knows how a 4X game works: resources, buildings, timers, units, marches and events. It doesn't know which game it runs. Each game supplies a **content pack**, a folder of JSON that names the units, buildings and resources and holds the numbers. A new game is a new pack plus its own art and client, not a fork of this repo.
+A reusable backend for mobile 4X / base-builder games. The engine knows how a 4X game works: resources, buildings, timers, units, marches and events. It doesn't know which game it runs. Each game supplies a **content pack**, a folder of JSON that names the units, buildings and resources and holds the numbers. A new game is a new pack plus its own art and client, not a fork of this repo.
 
 ## Principles
 
-- **Generic core, game content as data.** Engine code uses only generic nouns (player, colony, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
+- **Generic core, game content as data.** Engine code uses only generic nouns (player, base, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
 - **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
 - **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
 - **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
@@ -23,7 +23,7 @@ Each file covers one topic, so read only the one you need.
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
-| Colony profiles                                        | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
+| Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |
 | Sign-in streaks                                        | [docs/content-pack/sign-in.md](docs/content-pack/sign-in.md)                               |
@@ -33,7 +33,7 @@ Each file covers one topic, so read only the one you need.
 | Reinforcements                                         | [docs/content-pack/reinforcements.md](docs/content-pack/reinforcements.md)                 |
 | Resource transfers                                     | [docs/content-pack/transfers.md](docs/content-pack/transfers.md)                           |
 | Scouting                                               | [docs/content-pack/scouting.md](docs/content-pack/scouting.md)                             |
-| Attacking colonies                                     | [docs/content-pack/attacking-colonies.md](docs/content-pack/attacking-colonies.md)         |
+| Attacking bases                                        | [docs/content-pack/attacking-bases.md](docs/content-pack/attacking-bases.md)               |
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
 | Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |

@@ -14,7 +14,7 @@ import {
     type UpgradeTarget,
 } from "@4x-engine/core";
 
-import { requireOwnedColony, settleColony } from "../colony/colony-settlement.js";
+import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toBuildHelpView } from "./alliance-build-help-view.js";
 
 export class AllianceBuildHelpService {
@@ -24,31 +24,27 @@ export class AllianceBuildHelpService {
         private readonly unitOfWork: UnitOfWork
     ) {}
 
-    list(accountId: string, colonyId: string) {
-        return this.runForMember(
-            accountId,
-            colonyId,
-            async (repositories, member, ownedColonyId) => {
-                const requests = await repositories.allianceBuildHelp.listActive(
-                    member.allianceId,
-                    this.clock.now()
-                );
-                return {
-                    requests: requests.map((request) => toBuildHelpView(request, ownedColonyId)),
-                    maxHelpers: requireAllianceBuildHelp(this.pack).maxHelpers,
-                };
-            }
-        );
+    list(accountId: string, baseId: string) {
+        return this.runForMember(accountId, baseId, async (repositories, member, ownedBaseId) => {
+            const requests = await repositories.allianceBuildHelp.listActive(
+                member.allianceId,
+                this.clock.now()
+            );
+            return {
+                requests: requests.map((request) => toBuildHelpView(request, ownedBaseId)),
+                maxHelpers: requireAllianceBuildHelp(this.pack).maxHelpers,
+            };
+        });
     }
 
-    request(accountId: string, colonyId: string, target: UpgradeTarget) {
-        return this.runForMember(accountId, colonyId, async (repositories, member) => {
-            const colony = requireOwnedColony(
-                await repositories.colonies.findByIdForUpdate(colonyId),
+    request(accountId: string, baseId: string, target: UpgradeTarget) {
+        return this.runForMember(accountId, baseId, async (repositories, member) => {
+            const base = requireOwnedBase(
+                await repositories.bases.findByIdForUpdate(baseId),
                 accountId
             );
             const now = this.clock.now();
-            const settled = await settleColony(this.pack, repositories, colony, now);
+            const settled = await settleBase(this.pack, repositories, base, now);
             const requested = requestBuildHelp(
                 settled,
                 target,
@@ -56,52 +52,44 @@ export class AllianceBuildHelpService {
                 now
             );
 
-            await repositories.colonies.update(requested.colony);
+            await repositories.bases.update(requested.base);
 
-            return toBuildHelpView(requested.request, colony.id);
+            return toBuildHelpView(requested.request, base.id);
         });
     }
 
-    help(accountId: string, colonyId: string, requestId: string): Promise<void> {
-        return this.runForMember(
-            accountId,
-            colonyId,
-            async (repositories, member, ownedColonyId) => {
-                const request = await repositories.allianceBuildHelp.findActive(
-                    member.allianceId,
-                    requestId,
-                    this.clock.now()
-                );
-                const colony =
-                    request && (await repositories.colonies.findByIdForUpdate(request.colonyId));
-                if (!colony) {
-                    throw AllianceBuildHelpErrors.UNKNOWN_BUILD_HELP_REQUEST();
-                }
-
-                const now = this.clock.now();
-                const settled = await settleColony(this.pack, repositories, colony, now);
-                await repositories.colonies.update(
-                    helpBuildUpgrade(this.pack, settled, requestId, ownedColonyId, now)
-                );
+    help(accountId: string, baseId: string, requestId: string): Promise<void> {
+        return this.runForMember(accountId, baseId, async (repositories, member, ownedBaseId) => {
+            const request = await repositories.allianceBuildHelp.findActive(
+                member.allianceId,
+                requestId,
+                this.clock.now()
+            );
+            const base = request && (await repositories.bases.findByIdForUpdate(request.baseId));
+            if (!base) {
+                throw AllianceBuildHelpErrors.UNKNOWN_BUILD_HELP_REQUEST();
             }
-        );
+
+            const now = this.clock.now();
+            const settled = await settleBase(this.pack, repositories, base, now);
+            await repositories.bases.update(
+                helpBuildUpgrade(this.pack, settled, requestId, ownedBaseId, now)
+            );
+        });
     }
 
-    /** Holds membership stable through the operation; always locks the alliance before a colony. */
+    /** Holds membership stable through the operation; always locks the alliance before a base. */
     private runForMember<Result>(
         accountId: string,
-        colonyId: string,
+        baseId: string,
         work: (
             repositories: Repositories,
             member: CurrentMembership,
-            ownedColonyId: string
+            ownedBaseId: string
         ) => Promise<Result>
     ): Promise<Result> {
         return this.unitOfWork.run(async (repositories) => {
-            const owned = requireOwnedColony(
-                await repositories.colonies.findById(colonyId),
-                accountId
-            );
+            const owned = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             requireAllianceBuildHelp(this.pack);
             const member = await repositories.alliances.lockCurrentMembership(owned.id);
             if (!member) {
