@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { addSeconds, KEPT_REPORTS, type Report } from "@4x-engine/core";
+import { addSeconds, KEPT_REPORTS, type Base, type March, type Report } from "@4x-engine/core";
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -325,4 +325,83 @@ it("passes over a report that is being marked read, without waiting for it", asy
     });
 
     expect(await writesOf(prune)).toEqual(["reports delete"]);
+});
+
+/** Loads the base, changes it and saves it, as a command does. */
+const change = (baseId: string, apply: (base: Base) => Base) =>
+    unitOfWork.run(async ({ bases }) => {
+        await bases.update(apply((await bases.findByIdForUpdate(baseId))!));
+    });
+
+const load = async (baseId: string) =>
+    (await unitOfWork.run(({ bases }) => bases.findById(baseId)))!;
+
+/** A march that left `seconds` after `start`, with every optional part set. */
+const march = (seconds: number): March => ({
+    id: crypto.randomUUID(),
+    spawnId: null,
+    encounterId: null,
+    level: null,
+    targetBaseId: null,
+    nodeId: "node-1",
+    target: { x: 1, y: 2 },
+    army: { "unit-a": 5, "unit-b": 1 },
+    modifiers: [{ stat: "atk", percent: 50, when: "attacking" }],
+    gather: { loadPercent: 10, speedPercent: 12.5, recalledAt: addSeconds(start, 30) },
+    rally: { id: crypto.randomUUID(), launchAt: start, participantBaseIds: [crypto.randomUUID()] },
+    startedAt: addSeconds(start, seconds),
+    arrivesAt: addSeconds(start, seconds + 60),
+    returnsAt: addSeconds(start, seconds + 120),
+    result: null,
+    returned: false,
+});
+
+it("writes only the marches that changed, and keeps their order", async () => {
+    const base = await player();
+    const [first, second, third] = [march(0), march(1), march(2)];
+    expect(
+        await writesOf(() => change(base.id, (loaded) => ({ ...loaded, marches: [first, second] })))
+    ).toEqual(["bases update", "marches insert", "marches insert"]);
+    expect((await load(base.id)).marches).toEqual([first, second]);
+
+    expect(await writesOf(() => change(base.id, (loaded) => loaded))).toEqual(["bases update"]);
+
+    const landed: March = {
+        ...second,
+        result: { outcome: "gathered", gathered: { beta: 3 }, losses: {} },
+    };
+    const writes = await writesOf(() =>
+        change(base.id, (loaded) => ({ ...loaded, marches: [landed, third] }))
+    );
+    expect(writes).toEqual(["bases update", "marches delete", "marches insert", "marches update"]);
+    expect((await load(base.id)).marches).toEqual([landed, third]);
+});
+
+it("saves every change when a base is saved twice in one transaction", async () => {
+    const base = await player();
+    const [first, second] = [march(0), march(1)];
+    const recalled = { ...first, returned: true };
+
+    await unitOfWork.run(async ({ bases }) => {
+        const loaded = (await bases.findByIdForUpdate(base.id))!;
+        await bases.update({ ...loaded, marches: [first, second] });
+        // Back to what was loaded for the second march, and changed again for the first.
+        await bases.update({ ...loaded, version: loaded.version + 1, marches: [recalled] });
+    });
+
+    expect((await load(base.id)).marches).toEqual([recalled]);
+});
+
+it("compares with the saved rows, not with the base it was given to change", async () => {
+    const base = await player();
+    const sent = march(0);
+    await change(base.id, (loaded) => ({ ...loaded, marches: [sent] }));
+
+    await change(base.id, (loaded) => {
+        // Changed in place, so the loaded base no longer shows what was saved.
+        loaded.marches[0].army["unit-a"] = 1;
+        return loaded;
+    });
+
+    expect((await load(base.id)).marches[0].army).toEqual({ "unit-a": 1, "unit-b": 1 });
 });

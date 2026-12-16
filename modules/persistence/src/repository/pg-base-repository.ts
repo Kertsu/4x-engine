@@ -49,6 +49,7 @@ import {
     toStoredDefences,
     type ReinforcementRow,
 } from "../mapper/reinforcement-mapper.js";
+import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
 import { RetryBaseLocks } from "../unit-of-work/retry-base-locks.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
@@ -82,8 +83,8 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 
 /**
  * Bases and the parts stored in their own tables: marches, queue jobs, and the attacks on them.
- * A save also adds the reports the base filed. Marches and jobs are few per base, so they are
- * rewritten as a set on every save rather than diffed.
+ * A save also adds the reports the base filed, and writes only the marches that changed. Jobs are
+ * few per base, so they are rewritten as a set on every save rather than diffed.
  */
 export class PgBaseRepository implements BaseRepository {
     constructor(private readonly db: Executor) {}
@@ -886,18 +887,32 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    /** Replaces the base's march rows; the list is short, so a rewrite beats diffing. */
+    /**
+     * Writes the marches that changed. They are compared with the rows as they are now, not with
+     * the base as it was loaded: the update of the base row just before locked it and checked its
+     * version, so no one else can change them, and a base saved twice or built by hand is compared
+     * right too.
+     */
     private async saveMarches(base: Base) {
-        await this.db.delete(schema.marches).where(eq(schema.marches.baseId, base.id));
+        const { marches } = schema;
+        const saved = await this.db.select().from(marches).where(eq(marches.baseId, base.id));
+        const { inserted, updated, removedIds } = rowChanges(
+            saved,
+            base.marches.map((march) => toMarchRow(base.id, march))
+        );
 
-        if (base.marches.length > 0) {
-            await this.db
-                .insert(schema.marches)
-                .values(base.marches.map((march) => toMarchRow(base.id, march)));
+        if (removedIds.length > 0) {
+            await this.db.delete(marches).where(inArray(marches.id, removedIds));
+        }
+        for (const row of updated) {
+            await this.db.update(marches).set(row).where(eq(marches.id, row.id));
+        }
+        if (inserted.length > 0) {
+            await this.db.insert(marches).values(inserted);
         }
     }
 
-    /** Same as saveMarches: a few jobs per base at most. */
+    /** Replaces the base's queue jobs; there are a few at most, so a rewrite beats diffing. */
     private async saveJobs(base: Base) {
         await this.db.delete(schema.queueJobs).where(eq(schema.queueJobs.baseId, base.id));
 

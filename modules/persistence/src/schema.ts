@@ -164,8 +164,8 @@ export const receiptVoidCursors = pgTable("receipt_void_cursors", {
 });
 
 /**
- * Marches out now plus the last few returned ones; written as a set with their base. A march
- * has either the spawn columns or `target_base_id`.
+ * Marches out now plus the last few returned ones; saved with their base, one by one by id. A
+ * march has either the spawn columns or `target_base_id`.
  */
 export const marches = pgTable(
     "marches",
