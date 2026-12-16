@@ -1,12 +1,19 @@
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { createServices } from "@4x-engine/application";
 import { schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createApp, type AppConfig } from "../src/app.js";
 import { createPack, writePackInfo } from "./content-packs.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+
+/** Real, but remembers what it was given. */
+vi.mock(import("@4x-engine/application"), async (importOriginal) => {
+    const application = await importOriginal();
+    return { ...application, createServices: vi.fn(application.createServices) };
+});
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -253,4 +260,16 @@ it("has a database that refuses a second active pack", async () => {
             cause: expect.objectContaining({ constraint: "pack_versions_active_key" }),
         })
     );
+});
+
+it("tells the application which version is active", async () => {
+    await boot(await packOf("1"));
+    await boot(await packOf("2"));
+
+    const active = (await history()).find((row) => row.active)!;
+    expect(vi.mocked(createServices).mock.lastCall?.[0].packIdentity).toEqual({
+        packId: "my-game",
+        version: "2",
+        hash: active.hash,
+    });
 });

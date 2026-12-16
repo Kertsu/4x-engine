@@ -14,7 +14,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { createPack } from "./content-packs.js";
+import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
@@ -84,6 +84,7 @@ beforeAll(async () => {
     transactions = new PgUnitOfWork(database.db);
     services = createServices({
         pack,
+        packIdentity: unbootedPack,
         clock: { now: () => now },
         unitOfWork: transactions,
         authenticator: new DevAuthenticator("test"),

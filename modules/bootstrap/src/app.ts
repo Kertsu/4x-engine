@@ -64,8 +64,10 @@ export async function createApp(
         throw error;
     }
 
+    const { packId, version, hash } = pack.version;
     const services = createServices({
         pack: pack.content,
+        packIdentity: { packId, version, hash },
         clock,
         unitOfWork: new PgUnitOfWork(db, limits),
         authenticator: new DevAuthenticator(config.authSecret),

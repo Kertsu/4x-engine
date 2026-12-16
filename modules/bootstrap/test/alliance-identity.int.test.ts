@@ -9,7 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { createPack } from "./content-packs.js";
+import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
@@ -40,6 +40,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
     try {
         const services = createServices({
             pack: loadContentPack(directory),
+            packIdentity: unbootedPack,
             clock: { now: () => now },
             unitOfWork: new PgUnitOfWork(database.db),
             authenticator: new DevAuthenticator("test"),
