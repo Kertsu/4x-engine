@@ -440,12 +440,15 @@ export const reports = pgTable(
 );
 
 /**
- * Running build, training and research jobs; written as a set with their base. `kind` is the
- * queue, `target` the building, unit or research id, and `amount` its target level or unit count.
+ * Running build, training, heal and research jobs; saved with their base, one by one by id. `kind`
+ * is the queue, `target` the building, unit or research id, and `amount` its target level or unit
+ * count. `position` orders a queue's jobs and can have gaps: a job keeps it when one before it
+ * goes.
  */
 export const queueJobs = pgTable(
     "queue_jobs",
     {
+        id: uuid("id").primaryKey().defaultRandom(),
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
@@ -457,7 +460,7 @@ export const queueJobs = pgTable(
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
-    (t) => [primaryKey({ columns: [t.baseId, t.kind, t.position] })]
+    (t) => [index("queue_jobs_base_id_idx").on(t.baseId)]
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";

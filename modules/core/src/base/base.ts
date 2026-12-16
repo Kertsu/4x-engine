@@ -22,19 +22,25 @@ export type TimedJob = {
     endsAt: Date;
 };
 
-export type BuildJob = TimedJob & {
+/**
+ * A job in one of the base's queues. The save gives it an id; a job started since the base was
+ * loaded has none yet. A rule that changes a job keeps its id, so the save knows it again.
+ */
+export type QueuedJob = TimedJob & { id?: string };
+
+export type BuildJob = QueuedJob & {
     buildingId: string;
     targetLevel: number;
     help?: BuildHelp;
 };
 
 /** Trains `count` units at once; they all arrive at endsAt. */
-export type TrainingJob = TimedJob & {
+export type TrainingJob = QueuedJob & {
     unitId: string;
     count: number;
 };
 
-export type ResearchJob = TimedJob & {
+export type ResearchJob = QueuedJob & {
     researchId: string;
     targetLevel: number;
 };

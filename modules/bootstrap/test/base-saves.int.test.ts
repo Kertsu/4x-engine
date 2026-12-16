@@ -119,14 +119,70 @@ const addReports = (baseId: string, filed: Array<Report>) =>
 
 const idsOf = (entries: Array<{ id: string }>) => entries.map(({ id }) => id);
 
-it("leaves a full inbox alone when a build starts", async () => {
+/** Loads the base, changes it and saves it, as a command does. */
+const change = (baseId: string, apply: (base: Base) => Base) =>
+    unitOfWork.run(async ({ bases }) => {
+        await bases.update(apply((await bases.findByIdForUpdate(baseId))!));
+    });
+
+const load = async (baseId: string) =>
+    (await unitOfWork.run(({ bases }) => bases.findById(baseId)))!;
+
+/** A march that left `seconds` after `start`, with every optional part set. */
+const march = (seconds: number): March => ({
+    id: crypto.randomUUID(),
+    spawnId: null,
+    encounterId: null,
+    level: null,
+    targetBaseId: null,
+    nodeId: "node-1",
+    target: { x: 1, y: 2 },
+    army: { "unit-a": 5, "unit-b": 1 },
+    modifiers: [{ stat: "atk", percent: 50, when: "attacking" }],
+    gather: { loadPercent: 10, speedPercent: 12.5, recalledAt: addSeconds(start, 30) },
+    rally: { id: crypto.randomUUID(), launchAt: start, participantBaseIds: [crypto.randomUUID()] },
+    startedAt: addSeconds(start, seconds),
+    arrivesAt: addSeconds(start, seconds + 60),
+    returnsAt: addSeconds(start, seconds + 120),
+    result: null,
+    returned: false,
+});
+
+/** A training job for one unit that ends `seconds` after `start`. */
+const job = (unitId: string, seconds: number) => ({
+    unitId,
+    count: 1,
+    startedAt: start,
+    endsAt: addSeconds(start, seconds),
+});
+
+it("writes one job row and no report row when a build starts with a full inbox", async () => {
     const base = await player();
     await addReports(base.id, reports(KEPT_REPORTS));
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        marches: [{ ...march(0), rally: undefined }],
+        trainingQueue: [job("unit-a", 600)],
+    }));
 
     const writes = await writesOf(() => base.post("/builds", { buildingId: "storehouse" }));
 
     expect(writes).toEqual(["bases update", "queue_jobs insert"]);
     expect(await base.inbox()).toHaveLength(KEPT_REPORTS);
+});
+
+it("writes no march, job or report row when a save changes none", async () => {
+    const base = await player();
+    await addReports(base.id, reports(3));
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        marches: [{ ...march(0), rally: undefined }],
+        trainingQueue: [job("unit-a", 600)],
+    }));
+    now = addSeconds(start, 10);
+
+    // Reading the quests settles the base and always saves it.
+    expect(await writesOf(() => base.get("/quests"))).toEqual(["bases update"]);
 });
 
 it("keeps a report filed twice once and read, whichever way it is filed again", async () => {
@@ -291,7 +347,7 @@ it("doesn't report a fight on a node again once maintenance deleted the report",
         });
         await holder.inbox();
     });
-    expect(writes.filter((write) => write.startsWith("reports"))).toEqual([]);
+    expect(writes).toEqual(["bases update"]);
 
     now = addSeconds(now, 3600);
     expect(idsOf(await holder.inbox())).toEqual([held.id]);
@@ -325,35 +381,6 @@ it("passes over a report that is being marked read, without waiting for it", asy
     });
 
     expect(await writesOf(prune)).toEqual(["reports delete"]);
-});
-
-/** Loads the base, changes it and saves it, as a command does. */
-const change = (baseId: string, apply: (base: Base) => Base) =>
-    unitOfWork.run(async ({ bases }) => {
-        await bases.update(apply((await bases.findByIdForUpdate(baseId))!));
-    });
-
-const load = async (baseId: string) =>
-    (await unitOfWork.run(({ bases }) => bases.findById(baseId)))!;
-
-/** A march that left `seconds` after `start`, with every optional part set. */
-const march = (seconds: number): March => ({
-    id: crypto.randomUUID(),
-    spawnId: null,
-    encounterId: null,
-    level: null,
-    targetBaseId: null,
-    nodeId: "node-1",
-    target: { x: 1, y: 2 },
-    army: { "unit-a": 5, "unit-b": 1 },
-    modifiers: [{ stat: "atk", percent: 50, when: "attacking" }],
-    gather: { loadPercent: 10, speedPercent: 12.5, recalledAt: addSeconds(start, 30) },
-    rally: { id: crypto.randomUUID(), launchAt: start, participantBaseIds: [crypto.randomUUID()] },
-    startedAt: addSeconds(start, seconds),
-    arrivesAt: addSeconds(start, seconds + 60),
-    returnsAt: addSeconds(start, seconds + 120),
-    result: null,
-    returned: false,
 });
 
 it("writes only the marches that changed, and keeps their order", async () => {
@@ -404,4 +431,72 @@ it("compares with the saved rows, not with the base it was given to change", asy
     });
 
     expect((await load(base.id)).marches[0].army).toEqual({ "unit-a": 1, "unit-b": 1 });
+});
+
+it("keeps the order of a queue through an end in the middle and a new job", async () => {
+    const base = await player();
+    const queue = async () => (await load(base.id)).trainingQueue;
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        trainingQueue: [job("a", 500), job("b", 100), job("c", 400)],
+    }));
+    const [first, , third] = await queue();
+
+    const writes = await writesOf(() =>
+        change(base.id, (loaded) => ({
+            ...loaded,
+            trainingQueue: [loaded.trainingQueue[0], loaded.trainingQueue[2], job("d", 300)],
+        }))
+    );
+
+    expect(writes).toEqual(["bases update", "queue_jobs delete", "queue_jobs insert"]);
+    expect(await queue()).toEqual([first, third, { ...job("d", 300), id: expect.any(String) }]);
+
+    // In front of the others: their order changes, so they have to move.
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        trainingQueue: [job("e", 200), ...loaded.trainingQueue],
+    }));
+    expect((await queue()).map(({ unitId }) => unitId)).toEqual(["e", "a", "c", "d"]);
+});
+
+it("keeps the jobs of two queues apart", async () => {
+    const base = await player();
+    const healing = job("wounded", 200);
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        trainingQueue: [job("a", 100)],
+        healQueue: [healing],
+    }));
+
+    const writes = await writesOf(() =>
+        change(base.id, (loaded) => ({ ...loaded, trainingQueue: [] }))
+    );
+
+    expect(writes).toEqual(["bases update", "queue_jobs delete"]);
+    expect((await load(base.id)).healQueue).toMatchObject([healing]);
+});
+
+it("speeds up the job at the place asked for, and writes only that one", async () => {
+    const base = await player();
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        items: { "speedup-1m": 2 },
+        trainingQueue: [job("a", 100), job("b", 200), job("c", 300)],
+    }));
+    await change(base.id, (loaded) => ({
+        ...loaded,
+        trainingQueue: loaded.trainingQueue.toSpliced(0, 1),
+    }));
+    const [first, second] = (await load(base.id)).trainingQueue;
+
+    const writes = await writesOf(() =>
+        base.post("/items/speedup-1m/use", { target: { queue: "training", index: 1 } })
+    );
+
+    expect(writes).toEqual(["bases update", "queue_jobs update"]);
+    expect((await load(base.id)).trainingQueue).toEqual([
+        first,
+        { ...second, endsAt: addSeconds(start, 240) },
+    ]);
 });

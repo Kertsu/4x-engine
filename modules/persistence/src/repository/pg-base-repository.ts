@@ -83,8 +83,7 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 
 /**
  * Bases and the parts stored in their own tables: marches, queue jobs, and the attacks on them.
- * A save also adds the reports the base filed, and writes only the marches that changed. Jobs are
- * few per base, so they are rewritten as a set on every save rather than diffed.
+ * A save also adds the reports the base filed, and writes only the marches and jobs that changed.
  */
 export class PgBaseRepository implements BaseRepository {
     constructor(private readonly db: Executor) {}
@@ -912,13 +911,20 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    /** Replaces the base's queue jobs; there are a few at most, so a rewrite beats diffing. */
+    /** Writes the jobs that changed; see saveMarches. */
     private async saveJobs(base: Base) {
-        await this.db.delete(schema.queueJobs).where(eq(schema.queueJobs.baseId, base.id));
+        const { queueJobs: jobs } = schema;
+        const saved = await this.db.select().from(jobs).where(eq(jobs.baseId, base.id));
+        const { inserted, updated, removedIds } = rowChanges(saved, toJobRows(base, saved));
 
-        const rows = toJobRows(base);
-        if (rows.length > 0) {
-            await this.db.insert(schema.queueJobs).values(rows);
+        if (removedIds.length > 0) {
+            await this.db.delete(jobs).where(inArray(jobs.id, removedIds));
+        }
+        for (const row of updated) {
+            await this.db.update(jobs).set(row).where(eq(jobs.id, row.id));
+        }
+        if (inserted.length > 0) {
+            await this.db.insert(jobs).values(inserted);
         }
     }
 }
