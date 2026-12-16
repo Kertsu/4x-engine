@@ -29,6 +29,7 @@ import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
+import { PgWorldRepository } from "../repository/pg-world-repository.js";
 import { inTransaction, setLockLimit } from "./pg-transaction.js";
 
 type WorkOptions = {
@@ -137,6 +138,7 @@ function repositoriesOf(executor: Executor): Repositories {
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         events: new PgEventRepository(executor),
+        worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),
         receipts: new PgReceiptRepository(executor),

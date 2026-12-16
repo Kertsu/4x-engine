@@ -70,6 +70,24 @@ export const actionKeys = pgTable(
     ]
 );
 
+/**
+ * Game worlds. A new database gets World 1 when the first server boots (see openFirstWorld), and
+ * an operator opens the next ones. None is ever deleted.
+ */
+export const WORLD_NUMBER_KEY = "worlds_number_key";
+
+export const worlds = pgTable(
+    "worlds",
+    {
+        id: uuid("id").primaryKey(),
+        /** 1 for the first world, then one more for each next one; two can't take the same. */
+        number: integer("number").notNull(),
+        name: text("name").notNull(),
+        openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [unique(WORLD_NUMBER_KEY).on(t.number)]
+);
+
 export const BASE_NAME_INDEX = "bases_profile_name_key";
 
 export const bases = pgTable(
@@ -89,8 +107,10 @@ export const bases = pgTable(
             .notNull()
             .default({ avatars: [], frames: [] }),
         renamedAt: timestamp("renamed_at", { withTimezone: true, mode: "date" }),
-        /** Current world projected from the open stint for the profile name index. */
-        profileWorldId: text("profile_world_id"),
+        /** The base's world for good; names are unique per world. */
+        homeWorldId: uuid("home_world_id")
+            .notNull()
+            .references(() => worlds.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -127,7 +147,7 @@ export const bases = pgTable(
     (t) => [
         unique("bases_position_key").on(t.x, t.y),
         uniqueIndex(BASE_NAME_INDEX).on(
-            sql`coalesce(${t.profileWorldId}, '')`,
+            t.homeWorldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
     ]
@@ -529,8 +549,10 @@ export const alliances = pgTable(
     {
         id: uuid("id").primaryKey(),
         name: text("name").notNull(),
-        /** The founder's world at founding; null for an alliance in no world. */
-        worldId: text("world_id"),
+        /** The founder's home world; names and tags are unique per world. */
+        worldId: uuid("world_id")
+            .notNull()
+            .references(() => worlds.id),
         /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
         tag: text("tag"),
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
@@ -538,14 +560,13 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
-    // Alliances in no world share one namespace, as names of bases in no world do.
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
-            sql`coalesce(${t.worldId}, '')`,
+            t.worldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
         uniqueIndex(ALLIANCE_TAG_INDEX)
-            .on(sql`coalesce(${t.worldId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .on(t.worldId, sql`lower(${t.tag} collate pg_c_utf8)`)
             .where(sql`${t.tag} is not null`),
     ]
 );
@@ -652,28 +673,6 @@ export const allianceMemberships = pgTable(
             .where(sql`${t.leftAt} is null`),
         index("alliance_memberships_base_id_joined_at_idx").on(t.baseId, t.joinedAt),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
-    ]
-);
-
-/**
- * Every stint of a base in a world, with `leftAt` null while it lasts; a base is in at most
- * one world at a time. Stints are kept, so a settle replaying the past finds the world then.
- */
-export const baseWorlds = pgTable(
-    "base_worlds",
-    {
-        baseId: uuid("base_id")
-            .notNull()
-            .references(() => bases.id),
-        worldId: text("world_id").notNull(),
-        joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
-        leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
-    },
-    (t) => [
-        primaryKey({ columns: [t.baseId, t.joinedAt] }),
-        uniqueIndex("base_worlds_current_key")
-            .on(t.baseId)
-            .where(sql`${t.leftAt} is null`),
     ]
 );
 

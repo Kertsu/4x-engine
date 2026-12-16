@@ -25,6 +25,7 @@ import {
     type ContentPack,
     type Repositories,
     type UnitOfWork,
+    type Base,
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
@@ -81,7 +82,7 @@ export class AllianceService {
     }
 
     /**
-     * Founds an alliance led by the base, in the base's current world (or none).
+     * Founds an alliance led by the base, in the base's home world.
      *
      * Throws `ALREADY_IN_ALLIANCE` if it is in one, `ALLIANCE_COOLDOWN` while it waits out a past
      * stint, `INVALID_NAME` or `NAME_NOT_ALLOWED` for a blank or banned name, `INVALID_TAG` or
@@ -94,18 +95,18 @@ export class AllianceService {
         identity: { name: string; tag?: string }
     ): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
-            const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+            const owned = await this.ownedBase(repositories, accountId, baseId);
+            const ownedId = owned.id;
             await repositories.bases.lockByIds([ownedId]);
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
-            const worldId = await repositories.bases.currentWorldOf(ownedId);
 
             const alliance = createAlliance(
                 this.pack,
-                { id: randomUUID(), ...identity, worldId },
+                { id: randomUUID(), ...identity, worldId: owned.homeWorldId },
                 ownedId,
                 now
             );
@@ -121,12 +122,12 @@ export class AllianceService {
      * joining or founding one drops the request.
      *
      * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_WORLD` for an
-     * alliance outside the base's current world, and `ALLIANCE_COOLDOWN` while it waits out a
-     * past stint.
+     * alliance of another world, and `ALLIANCE_COOLDOWN` while it waits out a past stint.
      */
     requestToJoin(accountId: string, baseId: string, allianceId: string): Promise<JoinRequestView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
-            const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+            const owned = await this.ownedBase(repositories, accountId, baseId);
+            const ownedId = owned.id;
             const alliance = (await repositories.alliances.lockById(allianceId))
                 ? await repositories.alliances.findById(allianceId)
                 : null;
@@ -137,7 +138,7 @@ export class AllianceService {
             if (await repositories.alliances.allianceOf(ownedId)) {
                 throw AllianceErrors.ALREADY_IN_ALLIANCE();
             }
-            requireSameWorld(alliance, await repositories.bases.currentWorldOf(ownedId));
+            requireSameWorld(alliance, owned.homeWorldId);
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -184,8 +185,8 @@ export class AllianceService {
      * A member with `approveRequests` admits a base that asked to join, under the alliance's lock so two approvals
      * can't pass the size cap together. A refusal keeps the request.
      *
-     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `WRONG_WORLD`,
-     * `ALLIANCE_FULL` and `RANK_FULL`.
+     * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `UNKNOWN_REQUEST`, `ALLIANCE_FULL` and
+     * `RANK_FULL`.
      */
     approveRequest(
         accountId: string,
@@ -203,8 +204,8 @@ export class AllianceService {
             );
             await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
+            // A request is only ever to an alliance of the base's world, which never changes.
             requireRequestTo(this.pack, alliance, ownedId, request);
-            requireSameWorld(alliance, await repositories.bases.currentWorldOf(requesterBaseId));
 
             const now = this.clock.now();
             const joined = approveRequest(this.pack, alliance, ownedId, request, now);
@@ -513,7 +514,15 @@ export class AllianceService {
         accountId: string,
         baseId: string
     ): Promise<string> {
-        return requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId).id;
+        return (await this.ownedBase(repositories, accountId, baseId)).id;
+    }
+
+    private async ownedBase(
+        repositories: Repositories,
+        accountId: string,
+        baseId: string
+    ): Promise<Pick<Base, "id" | "homeWorldId">> {
+        return requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId);
     }
 
     /** The base's alliance, locked. Throws `NOT_IN_ALLIANCE` if it has none. */

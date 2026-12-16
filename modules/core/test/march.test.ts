@@ -54,7 +54,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 // 6 tiles from spawn-1 at (10, 10): 60 s each way at the fixture's 10 s per tile.
 const home0 = { x: 10, y: 4 };
 const withUnits = (units: Record<string, number>, position = home0): Base => ({
-    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+    ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
     position,
     units,
 });
@@ -153,7 +153,7 @@ describe("marches", () => {
         });
         const army = { "unit-a": 2 };
         const base = {
-            ...foundBase(combatPack, { id: "c1", accountId: "a1" }, t0),
+            ...foundBase(combatPack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
             position: home0,
             units: army,
         };

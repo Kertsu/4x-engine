@@ -44,14 +44,14 @@ export type FactKind = keyof typeof FACT_KINDS;
 
 /**
  * Something that happened to a base, recorded during settle at the moment it lands
- * (`occurredAt`), with the base's alliance and world then. Events and quests score facts; they are not
- * stored.
+ * (`occurredAt`), with the base's alliance then and its home world. Events and quests score facts;
+ * they are not stored.
  */
 export type Fact = {
     kind: string;
     occurredAt: Date;
     allianceId: string | null;
-    worldId: string | null;
+    worldId: string;
     attributes: Record<string, string | number | Amounts>;
 };
 

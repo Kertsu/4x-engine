@@ -81,7 +81,11 @@ const src: SettleSources = {
 
 // 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
 function base(id: string, y: number, units: Army = {}): Base {
-    const c = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y }, units };
+    const c = {
+        ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
+        position: { x: 0, y },
+        units,
+    };
     world.set(id, c);
     return c;
 }

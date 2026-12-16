@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import {
-    assignWorld,
     closeSeason,
-    CommonErrors,
     createMatch,
     createSeason,
     WorldErrors,
     matchStandings,
+    openWorld,
     seasonStandings,
     REMOVED_WINDOW_BOARD,
     type Clock,
@@ -20,14 +19,20 @@ import {
     type SeasonRequest,
     type SeasonStandings,
     type SeasonWindow,
+    type Repositories,
     type UnitOfWork,
+    type World,
 } from "@4x-engine/core";
 
-import { settleBase } from "../base/base-settlement.js";
 import type { EventService } from "../event/event-service.js";
 
-/** A base's world now, as an operator sees it. */
-export type BaseWorldView = { baseId: string; worldId: string | null };
+/** A world as a client (or operator) sees it. */
+export type WorldView = { id: string; number: number; name: string; openedAt: string };
+
+/** The world as a client sees it, with its opening time as ISO. */
+export function toWorldView(world: World): WorldView {
+    return { ...world, openedAt: world.openedAt.toISOString() };
+}
 
 /** A match as a client (or operator) sees it. */
 export type MatchView = Omit<Match, "createdAt"> & { createdAt: string };
@@ -65,7 +70,7 @@ function toMatchView(match: Match): MatchView {
     return { ...match, createdAt: match.createdAt.toISOString() };
 }
 
-/** Worlds and the matches between them: assignment and matches for operators, standings for all. */
+/** Worlds and the matches between them: opening worlds and matches for operators, standings for all. */
 export class WorldService {
     constructor(
         private readonly pack: ContentPack,
@@ -75,38 +80,22 @@ export class WorldService {
     ) {}
 
     /**
-     * Puts the base in `worldId` (null: in none) from now on, settling it first so what landed
-     * before counts for its old world. A move drops its request to join an alliance, which can only
-     * be one of its old world. Throws `NOT_FOUND` for an unknown base, `IN_ALLIANCE`
-     * for a move out of its world while it is in an alliance, or `NAME_TAKEN` if its name already
-     * exists in the destination world.
+     * Opens the next world now, named `name` or after its number. Two opened at once get numbers
+     * of their own: the second starts again after the first.
      */
-    assignWorld(baseId: string, worldId: string | null): Promise<BaseWorldView> {
+    openWorld(name?: string): Promise<WorldView> {
         return this.unitOfWork.run(async (repositories) => {
-            const base = await repositories.bases.findByIdForUpdate(baseId);
-            if (!base) {
-                throw CommonErrors.NOT_FOUND("base not found");
-            }
-            const now = this.clock.now();
+            const newest = await repositories.worlds.getNewest();
+            const world = openWorld(randomUUID(), newest, name, this.clock.now());
+            await repositories.worlds.insert(world);
 
-            const settled = await settleBase(this.pack, repositories, base, now);
-            const moved = assignWorld(settled, worldId, now);
-            if (moved !== settled) {
-                // Under the base's lock: joining, founding and asking to join lock it too.
-                if (await repositories.alliances.allianceOf(baseId)) {
-                    throw WorldErrors.IN_ALLIANCE("leave the alliance first");
-                }
-                await repositories.alliances.deleteRequest(baseId);
-            }
-            await repositories.bases.update(moved);
-
-            return { baseId, worldId };
+            return toWorldView(world);
         });
     }
 
     /**
      * Creates a match. Throws `UNKNOWN_EVENT` for an unknown window or one past the event
-     * history, and what createMatch throws.
+     * history, `UNKNOWN_WORLD` for an unknown world, and what createMatch throws.
      */
     createMatch(request: MatchRequest): Promise<MatchView> {
         // The windows are checked with the insert: cleanup keeps the worlds' points of a window
@@ -114,6 +103,7 @@ export class WorldService {
         return this.unitOfWork.run(async (repositories) => {
             const windows = await this.events.getWindows(repositories, request.windowIds);
             const match = createMatch(this.pack, randomUUID(), request, windows, this.clock.now());
+            await requireWorlds(repositories, match.worldIds);
             await repositories.matches.insert(match);
 
             return toMatchView(match);
@@ -144,7 +134,10 @@ export class WorldService {
         return { ...toMatchView(match), ...matchStandings(this.pack, match, boards) };
     }
 
-    /** Creates a season. Throws `UNKNOWN_MATCH` for an unknown match, and what createSeason throws. */
+    /**
+     * Creates a season. Throws `UNKNOWN_MATCH` for an unknown match, `UNKNOWN_WORLD` for an unknown
+     * world, and what createSeason throws.
+     */
     createSeason(request: SeasonRequest): Promise<SeasonView> {
         return this.unitOfWork.run(async (repositories) => {
             for (const matchId of request.matchIds) {
@@ -153,6 +146,7 @@ export class WorldService {
                 }
             }
             const season = createSeason(randomUUID(), request, this.clock.now());
+            await requireWorlds(repositories, season.tiers.flat());
             await repositories.seasons.insert(season);
 
             return toSeasonView(season);
@@ -234,5 +228,17 @@ export class WorldService {
         }
 
         return season;
+    }
+}
+
+/** Throws `UNKNOWN_WORLD` unless every world exists. */
+async function requireWorlds(
+    { worlds }: Repositories,
+    worldIds: ReadonlyArray<string>
+): Promise<void> {
+    for (const worldId of worldIds) {
+        if (!(await worlds.findById(worldId))) {
+            throw WorldErrors.UNKNOWN_WORLD(`unknown world "${worldId}"`);
+        }
     }
 }

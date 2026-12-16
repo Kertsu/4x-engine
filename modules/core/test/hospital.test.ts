@@ -55,7 +55,7 @@ const fought = (r: MarchResult | null | undefined) => {
     return r;
 };
 const base = (pack: ReturnType<typeof packWith>, id: string, y: number, units: Army): Base => ({
-    ...foundBase(pack, { id, accountId: id }, t0),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
     position: { x: 10, y },
     units,
 });
@@ -251,7 +251,10 @@ const largeCapacity = (total: number, effects: Array<unknown> = []) => {
             },
         ],
     });
-    return hospitalFor(bigPack, foundBase(bigPack, { id: "h", accountId: "h" }, t0)).capacity;
+    return hospitalFor(
+        bigPack,
+        foundBase(bigPack, { id: "h", accountId: "h", homeWorldId: "world" }, t0)
+    ).capacity;
 };
 
 describe("hospitalCapacity effects", () => {
@@ -431,7 +434,7 @@ describe("healing", () => {
             base: { heal: { costPercent: 0, timePercent: 0 } },
         });
         const c = {
-            ...foundBase(free, { id: "c1", accountId: "a1" }, t0),
+            ...foundBase(free, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
             wounded: { "unit-a": 4 },
         };
         const healed = settle(

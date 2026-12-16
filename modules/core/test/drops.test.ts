@@ -320,7 +320,7 @@ describe("drop items", () => {
     });
     const t0 = new Date("2026-01-01T00:00:00Z");
     const ready = (extra: Partial<Base> = {}): Base => ({
-        ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+        ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
         resources: { alpha: 0, beta: 0, gems: 0 },
         resourcesAt: t0,
         buildings: {},

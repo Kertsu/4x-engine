@@ -4,7 +4,7 @@ An event is a template in the pack (`events.json`) that scores **facts**, plus *
 
 ## Facts
 
-During a settle the engine records generic facts at the moment they land (`occurredAt`), with the base's alliance and [world](worlds.md) at that moment. Each kind declares typed attributes, and rules are checked against them when the server boots.
+During a settle the engine records generic facts at the moment they land (`occurredAt`), with the base's alliance at that moment and its [home world](worlds.md#home-world). Each kind declares typed attributes, and rules are checked against them when the server boots.
 
 | Kind                   | Attributes                                                     | Recorded                                                                                                                                                                             |
 | ---------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

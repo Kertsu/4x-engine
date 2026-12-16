@@ -2,13 +2,12 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import { EventId } from "../event/event-routes.js";
-import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-/** The longest world id an operator may give. */
-const MAX_WORLD_ID_LENGTH = 100;
+/** The longest name an operator may give a world. */
+const MAX_WORLD_NAME_LENGTH = 100;
 
-const WorldId = z.string().min(1).max(MAX_WORLD_ID_LENGTH);
+const WorldId = z.uuid();
 
 const MatchParams = z.object({ matchId: z.uuid() });
 
@@ -31,7 +30,9 @@ export function registerWorldRoutes({ app, services, callers }: RouteContext) {
     });
 }
 
-const AssignWorldRequest = z.object({ worldId: WorldId.nullable() });
+const OpenWorldRequest = z
+    .object({ name: z.string().trim().min(1).max(MAX_WORLD_NAME_LENGTH).optional() })
+    .optional();
 
 const CreateMatchRequest = z.object({
     formatId: z.string().min(1),
@@ -59,12 +60,11 @@ export function registerWorldAdminRoutes(
     { app, services }: RouteContext,
     requireAdmin: (authorization: string | undefined) => void
 ) {
-    app.put("/admin/bases/:baseId/world", async (request) => {
+    app.post("/admin/worlds", async (request, reply) => {
         requireAdmin(request.headers.authorization);
-        const { baseId } = BaseParams.parse(request.params);
-        const { worldId } = AssignWorldRequest.parse(request.body);
+        const { name } = OpenWorldRequest.parse(request.body) ?? {};
 
-        return services.worlds.assignWorld(baseId, worldId);
+        return reply.status(StatusCodes.CREATED).send(await services.worlds.openWorld(name));
     });
 
     app.post("/admin/matches", async (request, reply) => {

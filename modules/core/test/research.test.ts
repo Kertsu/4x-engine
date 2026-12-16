@@ -48,7 +48,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
 /** Rich, with a storehouse, so research-a can start. */
 const ready = (id = "c1", extra: Partial<Base> = {}): Base => ({
-    ...foundBase(pack, { id, accountId: id }, t0),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
     resources: { alpha: 1000, beta: 1000 },
     buildings: { "alpha-producer": [1], processor: [0], storehouse: [1] },
     ...extra,

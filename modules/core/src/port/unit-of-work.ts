@@ -16,6 +16,7 @@ import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
 import type { MatchRepository } from "../world/match-repository.js";
 import type { SeasonRepository } from "../world/season-repository.js";
+import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
@@ -31,6 +32,7 @@ export type Repositories = {
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
     events: EventRepository;
+    worlds: WorldRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;
     receipts: ReceiptRepository;

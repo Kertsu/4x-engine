@@ -49,7 +49,7 @@ const army = { "unit-a": 10 };
 const spawn = { id: "rally", spawnId: "spawn-1", waitSeconds: 60 };
 const allianceId = "alliance";
 const base = (id: string, y: number) => ({
-    ...foundBase(pack, { id, accountId: id }, at(0)),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, at(0)),
     position: { x: 10, y },
     units: { "unit-a": 30 },
 });

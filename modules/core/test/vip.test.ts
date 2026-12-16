@@ -24,7 +24,8 @@ const files = {
     vip: { levels: [{ points: 0 }, { points: 5 }, { points: 10 }] },
 };
 
-const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
+const found = (pack: ContentPack) =>
+    foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, start);
 
 it("uses stacked VIP items, retains points above max, and records one level-up and quest fact", () => {
     const pack = parseContentPack({

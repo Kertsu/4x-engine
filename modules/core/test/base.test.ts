@@ -43,7 +43,8 @@ const code = (fn: () => unknown) => {
     return undefined;
 };
 
-const fresh = (clock: FakeClock) => foundBase(pack, { id: "c1", accountId: "a1" }, clock.now());
+const fresh = (clock: FakeClock) =>
+    foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, clock.now());
 
 describe("content pack", () => {
     it("rejects unknown resource references", () => {
@@ -413,7 +414,7 @@ describe("training", () => {
 describe("queue limits", () => {
     const t0 = new Date("2026-01-01T00:00:00Z");
     const rich = (p = pack) => ({
-        ...foundBase(p, { id: "c1", accountId: "a1" }, t0),
+        ...foundBase(p, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
         resources: { alpha: 1000, beta: 1000 },
         buildings: { "alpha-producer": [1], processor: [1], storehouse: [1] },
     });

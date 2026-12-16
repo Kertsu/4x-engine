@@ -79,7 +79,7 @@ export type EventProgress = {
     alliancePoints: Record<string, number>;
     /** When this base's facts last gave each alliance points, by alliance id. */
     allianceReachedAt: Record<string, Date>;
-    /** What this base's facts gave each world it was in when they landed, by world id. */
+    /** What this base's facts gave its home world, by world id. */
     worldPoints: Record<string, number>;
     /** When this base's facts last gave each world points, by world id. */
     worldReachedAt: Record<string, Date>;

@@ -44,7 +44,11 @@ const at = (iso: string) => new Date(iso);
 const justBefore = (iso: string) => new Date(Date.parse(iso) - 1);
 
 const ready = (): Base => ({
-    ...foundBase(pack, { id: "b1", accountId: "a1" }, at("2026-01-01T00:00:00Z")),
+    ...foundBase(
+        pack,
+        { id: "b1", accountId: "a1", homeWorldId: "world" },
+        at("2026-01-01T00:00:00Z")
+    ),
     resources: { alpha: 0, beta: 1000 },
     buildings: {},
 });

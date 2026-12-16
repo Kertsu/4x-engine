@@ -8,7 +8,7 @@ const now = new Date(0);
 
 it("defaults to a free avatar and disables renames and mottos without profile.json", () => {
     const pack = parseContentPack(files);
-    const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const base = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
 
     expect(pack.profile).toMatchObject({
         avatars: [{ id: "default", default: true }],
@@ -80,7 +80,7 @@ it("enables renaming from any active grant without stacking", () => {
         items: [{ id: "permit", effect: { type: "perk", seconds: 10, grants: { rename: 1 } } }],
         vip: { levels: [{ points: 0 }, { points: 10, grants: { rename: 1 } }] },
     });
-    const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const base = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
 
     for (const source of [
         { buildings: { tower: [1] } },

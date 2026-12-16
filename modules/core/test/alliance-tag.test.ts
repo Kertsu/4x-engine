@@ -98,7 +98,7 @@ describe("unchanged tags", () => {
     it("pass whatever the pack's rules are now, so a rename still goes through", () => {
         const long = createAlliance(
             loose,
-            { id: "x", name: "X", worldId: null, tag: "LONGTAG" },
+            { id: "x", name: "X", worldId: "world", tag: "LONGTAG" },
             "a",
             t0
         );
@@ -119,13 +119,13 @@ describe("unchanged tags", () => {
 describe("tagged alliances", () => {
     const t0 = new Date("2026-01-01T00:00:00Z");
     const found = (tag?: string) =>
-        createAlliance(tagged, { id: "x", name: "X", worldId: null, tag }, "a", t0);
+        createAlliance(tagged, { id: "x", name: "X", worldId: "world", tag }, "a", t0);
 
     it("are founded with a valid tag", () => {
         expect(found("Ab1").tag).toBe("Ab1");
         expect(() => found()).toThrow(expect.objectContaining({ code: "INVALID_TAG" }));
         expect(
-            createAlliance(untagged, { id: "x", name: "X", worldId: null }, "a", t0).tag
+            createAlliance(untagged, { id: "x", name: "X", worldId: "world" }, "a", t0).tag
         ).toBeNull();
     });
 
@@ -179,17 +179,17 @@ describe("alliance identity changes", () => {
     });
     const founded = createAlliance(
         costly,
-        { id: "x", name: "X", worldId: null, tag: "AB" },
+        { id: "x", name: "X", worldId: "world", tag: "AB" },
         "a",
         t0
     );
     const base = {
-        ...foundBase(costly, { id: "a", accountId: "account" }, t0),
+        ...foundBase(costly, { id: "a", accountId: "account", homeWorldId: "world" }, t0),
         items: { token: 2 },
     };
 
     it("start no cooldown in a pack without tags, so enabling one later doesn't block", () => {
-        const plain = createAlliance(untagged, { id: "p", name: "P", worldId: null }, "a", t0);
+        const plain = createAlliance(untagged, { id: "p", name: "P", worldId: "world" }, "a", t0);
         const renamed = changeAllianceIdentity(untagged, plain, "a", { name: "Q" }, t0);
         expect(renamed).toMatchObject({ name: "Q", identityChangedAt: null });
         expect(changeAllianceIdentity(costly, renamed, "a", { tag: "QQ" }, later(1)).tag).toBe(

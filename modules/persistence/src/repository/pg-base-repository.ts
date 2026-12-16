@@ -124,10 +124,10 @@ export class PgBaseRepository implements BaseRepository {
         );
     }
 
-    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null> {
+    async findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null> {
         const { bases } = schema;
         const [identity] = await this.db
-            .select({ id: bases.id, accountId: bases.accountId })
+            .select({ id: bases.id, accountId: bases.accountId, homeWorldId: bases.homeWorldId })
             .from(bases)
             .where(eq(bases.id, id));
         return identity ?? null;
@@ -186,15 +186,6 @@ export class PgBaseRepository implements BaseRepository {
             )
             .innerJoin(bases, eq(bases.id, sql`moments."baseId"`))
             .leftJoinLateral(previous, sql`true`);
-    }
-
-    async currentWorldOf(id: string): Promise<string | null> {
-        const { bases } = schema;
-        const [row] = await this.db
-            .select({ worldId: bases.profileWorldId })
-            .from(bases)
-            .where(eq(bases.id, id));
-        return row?.worldId ?? null;
     }
 
     async recordProfileReplacement(
@@ -497,15 +488,6 @@ export class PgBaseRepository implements BaseRepository {
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
             memberships,
-            worlds: await this.db
-                .select({
-                    worldId: schema.baseWorlds.worldId,
-                    joinedAt: schema.baseWorlds.joinedAt,
-                    leftAt: schema.baseWorlds.leftAt,
-                })
-                .from(schema.baseWorlds)
-                .where(eq(schema.baseWorlds.baseId, row.id))
-                .orderBy(asc(schema.baseWorlds.joinedAt)),
         };
     }
 
@@ -794,19 +776,6 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    /** Ends old stints before opening the next; equal-time moves replace the empty stint. */
-    private async saveWorlds(base: Base) {
-        for (const stint of base.worlds) {
-            await this.db
-                .insert(schema.baseWorlds)
-                .values({ baseId: base.id, ...stint })
-                .onConflictDoUpdate({
-                    target: [schema.baseWorlds.baseId, schema.baseWorlds.joinedAt],
-                    set: { worldId: stint.worldId, leftAt: stint.leftAt },
-                });
-        }
-    }
-
     private async saveChildren(base: Base, replaceEventClaimsIn: ReadonlySet<string> = new Set()) {
         await this.saveLandedAttacks(base);
         await this.saveReinforcements(base);
@@ -817,7 +786,6 @@ export class PgBaseRepository implements BaseRepository {
         await this.saveJobs(base);
         await this.saveEvents(base, replaceEventClaimsIn);
         await this.saveQuestProgress(base);
-        await this.saveWorlds(base);
     }
 
     private async saveQuestProgress(base: Base): Promise<void> {

@@ -111,6 +111,7 @@ export * from "./quest/quest-errors.js";
 
 export * from "./world/world.js";
 export * from "./world/world-errors.js";
+export * from "./world/world-repository.js";
 export * from "./world/match.js";
 export * from "./world/match-repository.js";
 export * from "./world/season.js";

@@ -30,7 +30,7 @@ export type BaseRepository = {
      */
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
-    findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null>;
+    findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
     /** The account's base, without loading it. */
     findIdByAccount(accountId: string): Promise<string | null>;
     /** Reads profile state and its owner without loading gameplay state. */
@@ -41,15 +41,13 @@ export type BaseRepository = {
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
-    /** The base's world now (null: in none), without loading its state. */
-    currentWorldOf(id: string): Promise<string | null>;
     /** The base's tile without loading its private state. */
     findPosition(id: string): Promise<Tile | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: ReadonlyArray<string>): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
-    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in the destination world. */
+    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** Every base's id and tile. */
     positions(): Promise<Array<BasePosition>>;
