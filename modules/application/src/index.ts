@@ -6,6 +6,7 @@ import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
+import { DropService } from "./drop/drop-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
 import { GroupService } from "./group/group-service.js";
@@ -38,6 +39,8 @@ export * from "./alliance/alliance-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
+export * from "./drop/drop-service.js";
+export * from "./drop/drop-view.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
@@ -94,6 +97,7 @@ export type Services = {
     quests: QuestService;
     groups: GroupService;
     store: StoreService;
+    drops: DropService;
     vip: VipService;
     signIn: SignInService;
     receipts: ReceiptService;
@@ -136,6 +140,7 @@ export function createServices({
         quests: new QuestService(pack, clock, unitOfWork, actions),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
+        drops: new DropService(pack),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),

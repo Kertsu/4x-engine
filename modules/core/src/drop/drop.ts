@@ -66,6 +66,22 @@ export function rollDrop(table: DropTable, count: number, random: RandomSource):
     return { drop: table.id, entries, reward };
 }
 
+/**
+ * The chances of a table that players may see.
+ *
+ * Throws `UNKNOWN_DROP` for a table the pack doesn't have, and `ODDS_HIDDEN` for one that hides
+ * its chances.
+ */
+export function shownChances(pack: ContentPack, dropId: string): Array<DropChance> {
+    const table = getDropTable(pack, dropId);
+
+    if (!table.showOdds) {
+        throw DropErrors.ODDS_HIDDEN(`drop table "${dropId}" hides its chances`);
+    }
+
+    return dropChances(table);
+}
+
 /** Each entry's chance per roll, from the same weights that are rolled. */
 export function dropChances(table: DropTable): Array<DropChance> {
     const total = totalWeight(table);
