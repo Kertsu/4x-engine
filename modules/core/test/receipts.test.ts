@@ -4,12 +4,17 @@ import {
     claimEventTier,
     claimQuestStep,
     clawBackReceipt,
+    DEFAULT_RESERVATION_SECONDS,
     emptyProgress,
     foundBase,
     getProduct,
+    getReservableProduct,
     grantReceipt,
     parseContentPack,
+    productsOf,
     recordReceiptVoid,
+    requireReservable,
+    reservationMatchSince,
     retractReceipt,
     scoreFact,
     type Base,
@@ -57,6 +62,96 @@ describe("receipt products", () => {
                 { ...product, requires: { levels: [{ researchId: "missing", level: 1 }] } },
             ])
         ).toThrow(/unknown research "missing"/);
+    });
+});
+
+describe("product reservations", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const limited = { ...product, id: "limited", limit: 2, reservationSeconds: 60 };
+    const gated = {
+        ...product,
+        id: "gated",
+        requires: { levels: [{ researchId: "r", level: 1 }] },
+    };
+    const pack = parseContentPack({
+        ...files,
+        research: [{ id: "r", levels: [{ researchSeconds: 1 }] }],
+        products: [product, limited, gated],
+    });
+    const base = foundBase(pack, { id: "base", accountId: "account" }, now);
+    const reservation = (productId: string, expiresAt: Date) => ({
+        baseId: base.id,
+        productId,
+        firstReservedAt: now,
+        reservedAt: now,
+        expiresAt,
+    });
+
+    it("validates an optional reservation lifetime of up to 7 days that defaults to 15 minutes", () => {
+        expect(DEFAULT_RESERVATION_SECONDS).toBe(900);
+        expect(parseProducts([{ ...product, reservationSeconds: 1 }]).products).toEqual([
+            { ...product, reservationSeconds: 1 },
+        ]);
+        // Up to the 7 days in which a receipt can still use a reservation.
+        expect(parseProducts([{ ...product, reservationSeconds: 604_800 }]).products).toEqual([
+            { ...product, reservationSeconds: 604_800 },
+        ]);
+        for (const reservationSeconds of [0, -5, 1.5, "60", 604_801]) {
+            expect(() => parseProducts([{ ...product, reservationSeconds }])).toThrow(
+                /reservationSeconds/
+            );
+        }
+    });
+
+    it("counts the base's active reservation toward the limit, and shows until when it holds", () => {
+        const later = new Date(now.getTime() + 60_000);
+        const entries = (granted: number, expiresAt: Date) =>
+            productsOf(
+                pack,
+                base,
+                new Map([["limited", granted]]),
+                [reservation("limited", expiresAt)],
+                now
+            );
+
+        expect(entries(1, later)[1]).toMatchObject({
+            id: "limited",
+            reservationSeconds: 60,
+            soldOut: true,
+            reservedUntil: later,
+        });
+        expect(entries(0, later)[1]).toMatchObject({ soldOut: false, reservedUntil: later });
+        // An expired reservation holds nothing, even at the moment it ends.
+        expect(entries(1, now)[1]).toMatchObject({ soldOut: false, reservedUntil: null });
+        expect(entries(2, now)[1]).toMatchObject({ soldOut: true, reservedUntil: null });
+        expect(productsOf(pack, base, new Map(), [], now)).toMatchObject([
+            { id: product.id, reservationSeconds: 900, soldOut: false, reservedUntil: null },
+            { id: "limited", soldOut: false },
+            { id: "gated", locked: true, soldOut: false },
+        ]);
+    });
+
+    it("refuses a reservation for unknown or locked products, and once grants fill the limit", () => {
+        expect(() => getReservableProduct(pack, "missing")).toThrow(
+            expect.objectContaining({ code: "NOT_FOUND" })
+        );
+        const gatedProduct = getReservableProduct(pack, "gated");
+        expect(() => requireReservable(pack, base, gatedProduct, 0)).toThrow(
+            expect.objectContaining({ code: "OFFER_LOCKED" })
+        );
+        expect(() =>
+            requireReservable(pack, { ...base, research: { r: 1 } }, gatedProduct, 50)
+        ).not.toThrow();
+
+        const limitedProduct = getReservableProduct(pack, "limited");
+        expect(() => requireReservable(pack, base, limitedProduct, 1)).not.toThrow();
+        expect(() => requireReservable(pack, base, limitedProduct, 2)).toThrow(
+            expect.objectContaining({ code: "PURCHASE_LIMIT_REACHED" })
+        );
+    });
+
+    it("lets a receipt use a reservation made up to 7 days before it arrives", () => {
+        expect(reservationMatchSince(now)).toEqual(new Date("2025-12-26T00:00:00Z"));
     });
 });
 

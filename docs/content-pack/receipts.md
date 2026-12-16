@@ -13,11 +13,25 @@ Optional `products.json` maps verified store products to base rewards. Use the e
 
 Product ids are nonempty and unique. Rewards have the same shape as [store offers](store.md): `resources` and/or `items` with known ids and positive integer quantities. Invalid products stop boot. Without this file, no receipt products are configured.
 
-Products may also set the same `requires` as [store offers](store.md) and a positive integer `limit`. The owner-only `GET /bases/:id/products` lists products in pack order with `locked` (unmet prerequisites) and `soldOut` (non-voided grants for the product reach the base's limit). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked or sold-out products; the receipt grant never checks either flag, since the player already paid. Display badges are client data.
+Products may also set the same `requires` as [store offers](store.md), a positive integer `limit`, and `reservationSeconds`, how long a [reservation](#reservations) of the product holds its slot before the player pays: a positive integer of at most 604800 (7 days, as long as a receipt can still use the reservation), default 900. A larger value stops the boot. The owner-only `GET /bases/:id/products` lists products in pack order with `reservationSeconds`, `locked` (unmet prerequisites), `soldOut` (the base's grants that aren't voided and its active reservation of the product reach its limit) and `reservedUntil` (when the base's active reservation expires, or null). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked products, and sold-out products whose `reservedUntil` is null or past. A sold-out product with a `reservedUntil` still to come holds the base's own last slot: keep it available until then, so the player can finish the purchase they reserved it for. The receipt grant never checks either flag, since the player already paid. Display badges are client data.
+
+## Reservations
+
+Reserve a product before opening the store's purchase flow: `POST /bases/:id/products/:productId/reserve` with the player's bearer token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice). Every product can be reserved, also one without `requires` or `limit`, so clients have one flow for all of them. The server locks and settles the base, then checks:
+
+1. the product exists (404 `NOT_FOUND`);
+2. the base meets its `requires` (403 `OFFER_LOCKED`);
+3. the base's grants that aren't voided are fewer than its `limit` (409 `PURCHASE_LIMIT_REACHED`).
+
+It answers `{ productId, reservedUntil }`. A base has at most one reservation of a product. Reserving it again while it's active refreshes it: `reservedUntil` moves to `reservationSeconds` from now, and the reservation keeps when it was first made, so a player who cancels and retries is never locked out and never holds two slots. Once expired, a reservation holds nothing, and reserving again starts a new one. Times are the server's, read after the base's lock. The same `Idempotency-Key` sent again gets the first answer, also once that `reservedUntil` has passed: the repeat doesn't refresh anything, so send a new key to reserve again.
+
+A receipt for the product uses the base's reservation if it was last reserved at most 7 days before the receipt arrives, active or expired, so a slow or pending payment isn't flagged. It deletes it, so one reservation serves one receipt: of two receipts for one reservation, the first to get the base's lock uses it. A receipt without one is still granted, since the player paid, and its ledger row is marked `unreserved` for review. Nothing tells the player. The 7 days are counted by the server's clock when the receipt arrives; the store's purchase time isn't read, so a purchase made more than 7 days ago that arrives now only matches a reservation made since. A replay changes nothing, also its flag.
+
+Maintenance deletes a reservation once it has expired and was last reserved more than 7 days and the [margin](pruning.md#product-reservations) ago.
 
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
-The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, exact resource and item credits, debt paid, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
+The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and group), and points added to each quest period by step. It does not store the raw receipt.
 
 ## Submitting a receipt
 

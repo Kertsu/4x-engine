@@ -54,6 +54,7 @@ export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
 export * from "./rally/rally-service.js";
 export * from "./rally/rally-view.js";
+export * from "./receipt/product-view.js";
 export * from "./receipt/receipt-service.js";
 export * from "./reinforcement/reinforcement-service.js";
 export * from "./reinforcement/reinforcement-view.js";
@@ -136,7 +137,7 @@ export function createServices({
         store: new StoreService(pack, clock, unitOfWork, commands),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
-        receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
+        receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
             events,
