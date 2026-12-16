@@ -6,7 +6,7 @@ Solo attack dispatch locks both bases in id order before settling the attacker. 
 
 ## When it lands
 
-At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment, with any allied troops stationed there (see [Reinforcements](reinforcements.md#defending)). Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's role `load` effect, and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
+At `arrivesAt` the attacker's army fights the defender's garrison (see [Formations and the garrison](map-encounters-marches.md#formations-and-the-garrison)) at that moment, with any allied troops stationed there (see [Reinforcements](reinforcements.md#defending)). Garrison losses die, like the attacker's, except those wounded (see [Wounded and hospitals](wounded-and-hospitals.md)). If the attacker wins, its survivors plunder: their carrying capacity is the sum of their `load`, raised by the attacker's `load` [effect](roles.md), and they take the same share of each regular resource the defender holds above its `protected` amounts, rounded down, until that capacity is full or nothing unprotected is left. [Premium resources](README.md#resources) are never taken or counted when dividing the loot. The defender loses the loot at once; the attacker adds it at `returnsAt`, up to its storage caps, like a spawn reward. A draw or loss takes nothing.
 
 ## Base rallies
 
@@ -18,7 +18,7 @@ On a win, plunder uses the combined carrying capacity of all surviving attackers
 
 ## What is snapshotted and what is read at the fight
 
-The attacker's side is fixed when the march is sent: its army, its modifiers (buildings, research, role and active perks then) and its role's load percent are written with the attack. The defender's side is read from the defender's own state at landing: the garrison (ticked formations, units at home), its building and research levels, role and active perks, and its resources and `protected` amounts. The host uses its `defending`, `always` and `garrisoning` modifiers, even when it defends alone. Builds and research that finish by landing count on defense, even if they were still under way at dispatch.
+The attacker's side is fixed when the march is sent: its army, its modifiers (buildings, research, role and active perks then) and its `load` effect percent are written with the attack. The defender's side is read from the defender's own state at landing: the garrison (ticked formations, units at home), its building and research levels, role and active perks, and its resources and `protected` amounts. The host uses its `defending`, `always` and `garrisoning` modifiers, even when it defends alone. Builds and research that finish by landing count on defense, even if they were still under way at dispatch.
 
 ## Reports
 
