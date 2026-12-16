@@ -146,6 +146,7 @@ export * from "./store/store.js";
 export * from "./store/store-errors.js";
 export * from "./store/store-commands.js";
 
+export * from "./receipt/product-reservation.js";
 export * from "./receipt/receipt.js";
 export * from "./receipt/receipt-commands.js";
 export * from "./receipt/receipt-errors.js";

@@ -134,7 +134,7 @@ describe("anyOf", () => {
         }
 
         expect(storeOf(pack, base, now)[0].locked).toBe(!met);
-        expect(productsOf(pack, base, new Map())[0].locked).toBe(!met);
+        expect(productsOf(pack, base, new Map(), [], now)[0].locked).toBe(!met);
     });
 
     it("is ANDed with the other entries, each unmet one listed whole", () => {

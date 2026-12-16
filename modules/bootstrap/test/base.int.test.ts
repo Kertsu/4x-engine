@@ -3110,6 +3110,7 @@ describe("receipt persistence", () => {
             accountId,
             baseId,
             grantedAt: clock.now(),
+            unreserved: true,
             voidedAt: null,
             amounts: { alpha: 4.5 },
             debtPaid: { alpha: 2 },

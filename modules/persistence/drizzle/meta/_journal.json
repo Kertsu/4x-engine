@@ -435,6 +435,13 @@
       "when": 1797444612789,
       "tag": "20261216181012_add_period_purchases",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797447385205,
+      "tag": "20261216185625_product_reservations",
+      "breakpoints": true
     }
   ]
 }

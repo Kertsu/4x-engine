@@ -7,7 +7,7 @@ import {
     SHORTEST_FALLBACK_LENGTH,
 } from "../profile/base-profile.js";
 import { PERCENT } from "../shared/percent.js";
-import { HOURS_PER_DAY } from "../shared/time.js";
+import { HOURS_PER_DAY, SECONDS_PER_DAY } from "../shared/time.js";
 
 /** Engine-owned ids are lowercase slugs. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
@@ -607,11 +607,23 @@ export const StoreOfferSchema = z.strictObject({
         .optional(),
 });
 
+/**
+ * How long a receipt can still use a reservation, from when it was last made: 7 days. A
+ * reservation may not last longer, or a receipt paid while it holds its slot would be flagged.
+ */
+export const RESERVATION_MATCH_SECONDS = 7 * SECONDS_PER_DAY;
+
+/**
+ * A real-money product a store sells. `limit` and `requires` gate reservations, never receipts;
+ * `reservationSeconds` is how long a reservation holds a slot (DEFAULT_RESERVATION_SECONDS), at
+ * most RESERVATION_MATCH_SECONDS.
+ */
 export const ProductSchema = z.strictObject({
     id: z.string().min(1),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
     requires: PurchaseRequirementsSchema.optional(),
+    reservationSeconds: z.number().int().positive().max(RESERVATION_MATCH_SECONDS).optional(),
 });
 
 const factValue = z.union([z.string(), z.number()]);
