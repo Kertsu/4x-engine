@@ -7,14 +7,14 @@ TypeScript (Node 24), Fastify, Postgres 17 via Drizzle, Zod. Tests run against a
 ## Setup
 
 ```bash
-pnpm install
-pnpm build      # tsc -b over every module, in dependency order
+pnpm install --frozen-lockfile
+pnpm check      # oxfmt --check, tsc -b, type-aware oxlint (warnings fail)
 pnpm test       # builds, then unit tests (core) and integration tests (bootstrap)
-pnpm check      # oxfmt --check, type-aware oxlint (warnings fail), tsc
+pnpm build      # tsc -b over every module, in dependency order
 pnpm fmt        # format in place; `oxlint --type-aware --fix` applies lint fixes
 ```
 
-Integration tests start a `postgres:17` container with Testcontainers, so Docker must be running. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
+CI runs the first three commands with Node 24 and the pnpm version in `package.json`. To match CI locally, run them with Docker running and `TEST_DATABASE_URL` unset. The integration tests start Postgres 17 with Testcontainers. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
 
 Run the server against the fixture pack (migrations run on boot):
 
