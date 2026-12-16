@@ -7,6 +7,7 @@ import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
 import { EventService } from "./event/event-service.js";
+import { GameTimeService } from "./game-time/game-time-service.js";
 import { GroupService } from "./group/group-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
@@ -39,6 +40,8 @@ export * from "./base/base-service.js";
 export * from "./base/base-view.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
+export * from "./game-time/game-time-service.js";
+export * from "./game-time/game-time-view.js";
 export * from "./group/group-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
@@ -80,6 +83,7 @@ export type Services = {
     transfers: TransferService;
     scouts: ScoutService;
     reports: ReportService;
+    gameTime: GameTimeService;
     map: MapService;
     alliances: AllianceService;
     allianceAnnouncements: AllianceAnnouncementService;
@@ -119,6 +123,7 @@ export function createServices({
         transfers: new TransferService(pack, clock, unitOfWork, commands),
         scouts: new ScoutService(pack, clock, unitOfWork, commands),
         reports: new ReportService(pack, clock, unitOfWork, actions),
+        gameTime: new GameTimeService(pack, clock),
         map: new MapService(pack, clock, unitOfWork),
         alliances: new AllianceService(pack, clock, unitOfWork, actions),
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
