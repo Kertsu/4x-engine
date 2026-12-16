@@ -3180,6 +3180,7 @@ describe("receipt persistence", () => {
             accountId,
             baseId,
             grantedAt: clock.now(),
+            countedAt: clock.now(),
             unreserved: true,
             voidedAt: null,
             amounts: { alpha: 4.5 },

@@ -111,6 +111,7 @@ describe("product reservations", () => {
                 base,
                 new Map([["limited", granted]]),
                 [reservation("limited", expiresAt)],
+                new Map(),
                 now
             );
 
@@ -124,7 +125,7 @@ describe("product reservations", () => {
         // An expired reservation holds nothing, even at the moment it ends.
         expect(entries(1, now)[1]).toMatchObject({ soldOut: false, reservedUntil: null });
         expect(entries(2, now)[1]).toMatchObject({ soldOut: true, reservedUntil: null });
-        expect(productsOf(pack, base, new Map(), [], now)).toMatchObject([
+        expect(productsOf(pack, base, new Map(), [], new Map(), now)).toMatchObject([
             { id: product.id, reservationSeconds: 900, soldOut: false, reservedUntil: null },
             { id: "limited", soldOut: false },
             { id: "gated", locked: true, soldOut: false },

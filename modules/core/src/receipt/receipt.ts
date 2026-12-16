@@ -4,6 +4,7 @@ import type { ContentPack, Product } from "../content/content-pack.js";
 import type { EventContribution } from "../event/event.js";
 import type { QuestContribution } from "../quest/quest.js";
 import type { Amounts } from "../shared/amounts.js";
+import { heldSlots, type ProductLimitWindow } from "./product-limit.js";
 import {
     isReservationActive,
     reservationSecondsOf,
@@ -28,6 +29,11 @@ export type Receipt = ReceiptKey &
         accountId: string;
         baseId: string;
         grantedAt: Date;
+        /**
+         * The moment the grant counts for toward the product's limit: when its reservation was
+         * first made, so the period the player tapped Buy in, or `grantedAt` without one.
+         */
+        countedAt: Date;
         /** No reservation of the base's matched it, so it was granted past the gates. */
         unreserved: boolean;
         voidedAt: Date | null;
@@ -38,34 +44,47 @@ export type ProductEntry = Product & {
     reservationSeconds: number;
     locked: boolean;
     soldOut: boolean;
-    /** When the base's active reservation of the product expires, or null without one. */
+    /** When the current period of `limitResets` ends; null for a limit for life. */
+    limitResetsAt: Date | null;
+    /**
+     * When the base's active reservation of the product expires, of this period or an earlier
+     * one, the last if it holds several; null without one.
+     */
     reservedUntil: Date | null;
 };
 
 /**
- * Catalog statuses for a settled base at `now`. A product is sold out once the grants that aren't
- * voided and the base's active reservation fill its limit. Neither flag constrains verified
- * receipt grants.
+ * Catalog statuses for a settled base at `now`, with the window of each product's limit (see
+ * productLimitWindow). A product is sold out once the grants that aren't voided of the window
+ * and the base's active reservation of its period fill the limit, also when receipts paid
+ * without a slot pass it. Neither flag constrains verified receipt grants.
  */
 export function productsOf(
     pack: ContentPack,
     settled: Base,
     grantedByProduct: ReadonlyMap<string, number>,
     reservations: ReadonlyArray<ProductReservation>,
+    windows: ReadonlyMap<string, ProductLimitWindow>,
     now: Date
 ): Array<ProductEntry> {
     return pack.products.map((product) => {
-        const reservation = reservations.find(
-            (candidate) => candidate.productId === product.id && isReservationActive(candidate, now)
-        );
-        const held = (grantedByProduct.get(product.id) ?? 0) + (reservation ? 1 : 0);
+        const window = windows.get(product.id) ?? { at: now, period: null };
+        const own = reservations.filter(({ productId }) => productId === product.id);
+        const held = heldSlots(grantedByProduct.get(product.id) ?? 0, own, window, now);
+        const reservedUntil = own
+            .filter((reservation) => isReservationActive(reservation, now))
+            .reduce<Date | null>(
+                (latest, { expiresAt }) => (latest && latest >= expiresAt ? latest : expiresAt),
+                null
+            );
 
         return {
             ...product,
             reservationSeconds: reservationSecondsOf(product),
             locked: isPurchaseLocked(pack, settled, product.requires),
             soldOut: product.limit !== undefined && held >= product.limit,
-            reservedUntil: reservation?.expiresAt ?? null,
+            limitResetsAt: window.period?.endsAt ?? null,
+            reservedUntil,
         };
     });
 }

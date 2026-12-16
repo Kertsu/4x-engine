@@ -189,6 +189,8 @@ export const receipts = pgTable(
             .notNull()
             .references(() => bases.id),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** The moment the grant counts for toward the product's limit. */
+        countedAt: timestamp("counted_at", { withTimezone: true, mode: "date" }).notNull(),
         /** No reservation matched the grant: for abuse review. */
         unreserved: boolean("unreserved").notNull().default(false),
         amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
@@ -206,13 +208,20 @@ export const receipts = pgTable(
     },
     (table) => [
         primaryKey({ columns: [table.provider, table.transactionId] }),
-        index("receipts_base_product_status_idx").on(table.baseId, table.productId, table.status),
+        // Counts a product's grants of a period, and finds its last, without reading the others.
+        index("receipts_base_product_status_counted_idx").on(
+            table.baseId,
+            table.productId,
+            table.status,
+            table.countedAt
+        ),
     ]
 );
 
 /**
- * A base's hold on a slot of a product, one per base and product. Deleted when a receipt uses it,
- * or by maintenance once no receipt can match it.
+ * A base's hold on a slot of a product, one per base, product and period of the product's limit,
+ * told apart by when it was first made. Deleted when a receipt uses it, or by maintenance once no
+ * receipt can match it.
  */
 export const productReservations = pgTable(
     "product_reservations",
@@ -229,7 +238,7 @@ export const productReservations = pgTable(
         expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (table) => [
-        primaryKey({ columns: [table.baseId, table.productId] }),
+        primaryKey({ columns: [table.baseId, table.productId, table.firstReservedAt] }),
         index("product_reservations_reserved_at_idx").on(table.reservedAt),
     ]
 );
