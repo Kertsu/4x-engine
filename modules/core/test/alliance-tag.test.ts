@@ -5,10 +5,10 @@ import {
     changeAllianceIdentity,
     chargeIdentityChange,
     createAlliance,
-    fileTagChangedReport,
     foundBase,
     parseContentPack,
     questStatuses,
+    tagChangedReport,
 } from "../src/index.js";
 
 const files = {
@@ -251,14 +251,14 @@ describe("alliance identity changes", () => {
 
     it("file a tag change report", () => {
         const retagged = changeAllianceIdentity(costly, founded, "a", { tag: "ab" }, t0);
-        const informed = fileTagChangedReport(base, {
+        const report = tagChangedReport({
             reportId: "r",
             alliance: retagged,
             oldTag: "AB",
             byBaseId: "a",
             at: t0,
         });
-        expect(informed.reports.at(-1)).toEqual({
+        expect(report).toEqual({
             id: "r",
             type: "alliance.tagChanged",
             at: t0,

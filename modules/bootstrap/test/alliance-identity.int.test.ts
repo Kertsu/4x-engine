@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import { createServices } from "@4x-engine/application";
 import { addSeconds, assignGroup } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { connect, PgUnitOfWork, runMigrations, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -445,6 +445,51 @@ it("charges the acting base once per change, waits out the cooldown and tells ev
     expect((await leader.get()).json().alliance.tag).toBe(lastTag);
     expect(await tagReports(member)).toHaveLength(3);
     expect(await retagScore(leader)).toBe(3);
+});
+
+it("tells 100 members of a tag change without locking, settling or saving their bases", async () => {
+    const leader = await foundPlayer(tagged);
+    const { id: allianceId } = await found(leader, { tag: nextTag() });
+    const { accounts, allianceMemberships, bases, reports } = schema;
+    const template = (await database.db.select().from(bases)).find(({ id }) => id === leader.id)!;
+    const members = Array.from({ length: 99 }, (_, index) => ({
+        ...template,
+        id: crypto.randomUUID(),
+        accountId: crypto.randomUUID(),
+        name: `member-${crypto.randomUUID()}`,
+        x: 10_000 + index,
+        y: 10_000,
+    }));
+    await database.db
+        .insert(accounts)
+        .values(members.map(({ accountId, name }) => ({ id: accountId, name, createdAt: now })));
+    await database.db.insert(bases).values(members);
+    await database.db
+        .insert(allianceMemberships)
+        .values(members.map(({ id }) => ({ baseId: id, allianceId, joinedAt: now })));
+    const memberIds = members.map(({ id }) => id);
+    // xmin is the transaction that last wrote a row, whatever it changed.
+    const savedBases = async () =>
+        (
+            await database.db.execute<{ id: string }>("select id, xmin from bases order by id")
+        ).rows.filter(({ id }) => memberIds.includes(id));
+    const before = await savedBases();
+    now = addSeconds(now, 1);
+
+    // Another transaction holds every member's base until the change has gone through.
+    await new PgUnitOfWork(database.db).run(async (repositories) => {
+        await repositories.bases.lockByIds(memberIds);
+        expect((await leader.editIdentity({ tag: nextTag() })).statusCode).toBe(200);
+    });
+
+    expect(before).toHaveLength(memberIds.length);
+    expect(await savedBases()).toEqual(before);
+    const told = (await database.db.select().from(reports)).filter(({ baseId }) =>
+        [leader.id, ...memberIds].includes(baseId)
+    );
+    expect(told.map(({ baseId }) => baseId).toSorted()).toEqual(
+        [leader.id, ...memberIds].toSorted()
+    );
 });
 
 it("shows the live alliance tag wherever a public profile appears", async () => {

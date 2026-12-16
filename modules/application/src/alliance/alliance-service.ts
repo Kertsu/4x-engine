@@ -6,7 +6,6 @@ import {
     changeAllianceIdentity,
     chargeIdentityChange,
     createAlliance,
-    fileTagChangedReport,
     kickMember,
     leaveAlliance,
     recallReinforcement,
@@ -17,6 +16,7 @@ import {
     setDescription,
     setMemberRank,
     setMemberTitle,
+    tagChangedReport,
     transferLeadership,
     type Alliance,
     type AllianceIdentityChanges,
@@ -348,8 +348,8 @@ export class AllianceService {
      * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
      * values are a no-op. A change starts the pack's cooldown and the base pays its cost, once
      * for both fields; a tag change also scores `alliance.tagChanged` for the base and files a
-     * report to every member. Locks the alliance, then the base and, for a tag change, every
-     * member, in ascending id order.
+     * report to every member. Locks the alliance, then the base; the other members' bases are
+     * neither locked, settled nor saved.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `IDENTITY_COOLDOWN`, `INVALID_NAME`,
      * `NAME_NOT_ALLOWED`, `INVALID_TAG`, `TAG_NOT_ALLOWED`, `NAME_TAKEN`, `TAG_TAKEN`,
@@ -361,12 +361,10 @@ export class AllianceService {
         changes: AllianceIdentityChanges
     ): Promise<AllianceView> {
         return this.unitOfWork.run(async (repositories) => {
-            const { alliances, bases } = repositories;
+            const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const retagged = changes.tag !== undefined && changes.tag !== alliance.tag;
-            const memberIds = alliance.members.map((member) => member.baseId);
-            await bases.lockByIds(retagged ? memberIds : [ownedId]);
+            await bases.lockByIds([ownedId]);
 
             const now = this.clock.now();
             const changed = changeAllianceIdentity(this.pack, alliance, ownedId, changes, now);
@@ -375,27 +373,25 @@ export class AllianceService {
             }
             await alliances.update(changed, now);
 
-            const reportId = randomUUID();
-            for (const memberId of retagged ? memberIds : [ownedId]) {
-                let base = await settleBase(
-                    this.pack,
-                    repositories,
-                    (await bases.findById(memberId))!,
-                    now
+            const base = await settleBase(
+                this.pack,
+                repositories,
+                (await bases.findById(ownedId))!,
+                now
+            );
+            await bases.update(chargeIdentityChange(this.pack, base, alliance, changed, now));
+
+            if (changed.tag !== alliance.tag) {
+                const report = tagChangedReport({
+                    reportId: randomUUID(),
+                    alliance: changed,
+                    oldTag: alliance.tag,
+                    byBaseId: ownedId,
+                    at: now,
+                });
+                await reports.add(
+                    alliance.members.map(({ baseId: id }) => ({ baseId: id, report }))
                 );
-                if (memberId === ownedId) {
-                    base = chargeIdentityChange(this.pack, base, alliance, changed, now);
-                }
-                if (retagged) {
-                    base = fileTagChangedReport(base, {
-                        reportId,
-                        alliance: changed,
-                        oldTag: alliance.tag,
-                        byBaseId: ownedId,
-                        at: now,
-                    });
-                }
-                await bases.update(base);
             }
 
             return this.allianceView(repositories, changed);

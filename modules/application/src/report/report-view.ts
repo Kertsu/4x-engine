@@ -1,4 +1,4 @@
-import type { Base } from "@4x-engine/core";
+import type { Report } from "@4x-engine/core";
 
 export type ReportView = {
     id: string;
@@ -11,10 +11,8 @@ export type ReportView = {
 /** A base's inbox as a client sees it, newest first. */
 export type ReportsView = { reports: Array<ReportView> };
 
-export function toReportsView(base: Base): ReportsView {
+export function toReportsView(inbox: Array<Report>): ReportsView {
     return {
-        reports: base.reports
-            .toReversed()
-            .map((report) => ({ ...report, at: report.at.toISOString() })),
+        reports: inbox.map((report) => ({ ...report, at: report.at.toISOString() })),
     };
 }

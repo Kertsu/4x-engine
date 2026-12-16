@@ -1,11 +1,12 @@
-import type { Base, IncomingAttack, March, Report } from "@4x-engine/core";
+import { randomUUID } from "node:crypto";
+
+import type { Base, IncomingAttack, March, QueuedJob } from "@4x-engine/core";
 
 import type * as schema from "../schema.js";
 
 export type BaseRow = typeof schema.bases.$inferSelect;
 export type JobRow = typeof schema.queueJobs.$inferSelect;
 export type MarchRow = typeof schema.marches.$inferSelect;
-export type ReportRow = typeof schema.reports.$inferSelect;
 export type AttackRow = typeof schema.baseAttacks.$inferSelect;
 
 /** Parts of a base stored in their own tables. */
@@ -27,12 +28,12 @@ export type BaseQueues = Pick<Base, "buildQueue" | "trainingQueue" | "healQueue"
 
 type QueueKind = JobRow["kind"];
 
-type Timed = { startedAt: Date; endsAt: Date };
-
 /** A job as a queue_jobs row stores it: its target id and its level or count. */
-type StoredJob = Timed & Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
+type StoredJob = QueuedJob &
+    Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
 
-const timesOf = (job: Timed): Timed => ({ startedAt: job.startedAt, endsAt: job.endsAt });
+/** The parts every job has, whichever queue it is in. */
+const commonOf = ({ id, startedAt, endsAt }: QueuedJob): QueuedJob => ({ id, startedAt, endsAt });
 
 export function toBaseRow(base: Base): BaseRow {
     return {
@@ -110,16 +111,20 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
     };
 }
 
-/** Every queue's jobs as queue_jobs rows, numbered by their place in their queue. */
-export function toJobRows(base: Base): Array<JobRow> {
-    const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> =>
-        jobs.map(({ buildHelp = null, ...job }, position) => ({
-            baseId: base.id,
-            kind,
-            position,
-            buildHelp,
-            ...job,
-        }));
+/**
+ * Every queue's jobs as queue_jobs rows, with an id for each job that has none. A job keeps its
+ * position in `saved` unless the jobs before it have reached that, so one that ends or joins the
+ * queue changes no other row.
+ */
+export function toJobRows(base: Base, saved: ReadonlyArray<JobRow>): Array<JobRow> {
+    const savedPositions = new Map(saved.map((row) => [row.id, row.position]));
+    const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> => {
+        let position = -1;
+        return jobs.map(({ id = randomUUID(), buildHelp = null, ...job }) => {
+            position = Math.max(position + 1, savedPositions.get(id) ?? 0);
+            return { id, baseId: base.id, kind, position, buildHelp, ...job };
+        });
+    };
 
     return [
         ...rowsOf(
@@ -128,7 +133,7 @@ export function toJobRows(base: Base): Array<JobRow> {
                 target: job.buildingId,
                 amount: job.targetLevel,
                 buildHelp: job.help,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -136,7 +141,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.trainingQueue.map((job) => ({
                 target: job.unitId,
                 amount: job.count,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -144,7 +149,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.healQueue.map((job) => ({
                 target: job.unitId,
                 amount: job.count,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -152,7 +157,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.researchQueue.map((job) => ({
                 target: job.researchId,
                 amount: job.targetLevel,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
     ];
@@ -167,22 +172,22 @@ export function fromJobRows(rows: Array<JobRow>): BaseQueues {
             buildingId: row.target,
             targetLevel: row.amount,
             ...(row.buildHelp && { help: row.buildHelp }),
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         trainingQueue: rowsOf("training").map((row) => ({
             unitId: row.target,
             count: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         healQueue: rowsOf("heal").map((row) => ({
             unitId: row.target,
             count: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         researchQueue: rowsOf("research").map((row) => ({
             researchId: row.target,
             targetLevel: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
     };
 }
@@ -233,17 +238,6 @@ export function toMarchRow(baseId: string, march: March): MarchRow {
         targetY: target.y,
         baseId,
     };
-}
-
-export function fromReportRow(row: ReportRow): Report {
-    return { id: row.id, type: row.type, at: row.at, payload: row.payload, read: row.read };
-}
-
-export function toReportRow(baseId: string, report: Report): ReportRow {
-    if (report.profileBaseIds) {
-        throw new Error(`Report ${report.id} has unresolved profiles`);
-    }
-    return { ...report, baseId };
 }
 
 export function fromAttackRow(row: AttackRow): IncomingAttack {

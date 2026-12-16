@@ -12,6 +12,7 @@ import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
+import type { ReportRepository } from "../report/report-repository.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
 
@@ -32,6 +33,7 @@ export type Repositories = {
     matches: MatchRepository;
     seasons: SeasonRepository;
     receipts: ReceiptRepository;
+    reports: ReportRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;

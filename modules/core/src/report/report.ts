@@ -12,22 +12,17 @@ export type Report = {
     profileBaseIds?: Array<string>;
 };
 
-/** Reports kept per base; once past it, the oldest are dropped. */
+/** Reports an inbox shows; older ones are hidden, and maintenance deletes them. */
 export const KEPT_REPORTS = 50;
 
 /**
- * Files a new unread report at the end of the inbox, replacing one with the same id, so filing
- * the same event twice keeps one report. Drops the oldest past KEPT_REPORTS.
+ * Adds a new unread report to the ones filed since the base was loaded (see Base.reports). Filing
+ * an id twice keeps the first, here and in the inbox, where the save adds only ids it doesn't
+ * have. The rule that files a report makes sure its event happens once; nothing here remembers a
+ * report that maintenance has deleted.
  */
 export function fileReport(reports: Array<Report>, report: Omit<Report, "read">): Array<Report> {
-    const filed: Report = { ...report, read: false };
-
-    return [...reports.filter((existing) => existing.id !== filed.id), filed].slice(-KEPT_REPORTS);
-}
-
-/** Marks the given reports read, or every report with "all". Unknown ids are ignored. */
-export function markRead(reports: Array<Report>, ids: Array<string> | "all"): Array<Report> {
-    const isPicked = ids === "all" ? () => true : (report: Report) => ids.includes(report.id);
-
-    return reports.map((report) => (isPicked(report) ? { ...report, read: true } : report));
+    return reports.some((filed) => filed.id === report.id)
+        ? reports
+        : [...reports, { ...report, read: false }];
 }

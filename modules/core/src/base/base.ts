@@ -22,19 +22,25 @@ export type TimedJob = {
     endsAt: Date;
 };
 
-export type BuildJob = TimedJob & {
+/**
+ * A job in one of the base's queues. The save gives it an id; a job started since the base was
+ * loaded has none yet. A rule that changes a job keeps its id, so the save knows it again.
+ */
+export type QueuedJob = TimedJob & { id?: string };
+
+export type BuildJob = QueuedJob & {
     buildingId: string;
     targetLevel: number;
     help?: BuildHelp;
 };
 
 /** Trains `count` units at once; they all arrive at endsAt. */
-export type TrainingJob = TimedJob & {
+export type TrainingJob = QueuedJob & {
     unitId: string;
     count: number;
 };
 
-export type ResearchJob = TimedJob & {
+export type ResearchJob = QueuedJob & {
     researchId: string;
     targetLevel: number;
 };
@@ -86,7 +92,11 @@ export type Base = {
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: Array<March>;
     reinforcements: Array<Reinforcement>;
-    /** The inbox, oldest first, at most KEPT_REPORTS. */
+    /**
+     * Reports filed since the base was loaded, in filing order; the save adds them to the inbox.
+     * Always loaded empty: only ReportRepository reads the inbox, so no rule may look here for
+     * whether something happened before.
+     */
     reports: Array<Report>;
     /** Newly resolved intel to commit atomically with this base's settlement checkpoint. */
     scoutResults?: ReadonlyMap<string, ScoutResult>;
