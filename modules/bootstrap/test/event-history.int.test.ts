@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
 import {
     createServices,
+    DomainEventBus,
     PruneService,
     type EventClaimView,
     type LeaderboardView,
@@ -74,6 +75,7 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
+        domainEvents: new DomainEventBus(() => {}),
         authenticator: new DevAuthenticator("test"),
         eventHistoryMs: HISTORY_MS,
         ...changes,

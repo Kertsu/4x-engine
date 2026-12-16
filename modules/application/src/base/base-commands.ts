@@ -6,7 +6,7 @@ import {
     type Repositories,
 } from "@4x-engine/core";
 
-import type { PlayerActions, Savable } from "../action/player-actions.js";
+import type { ActionRepositories, PlayerActions, Savable } from "../action/player-actions.js";
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
@@ -14,18 +14,18 @@ import { readBase } from "./read-base.js";
 
 /**
  * A change to a settled base at `now`. It may write other rows through `repositories` (an
- * arrival, an attack); the runner saves the base it returns.
+ * arrival, an attack) and publish domain events; the runner saves the base it returns.
  */
 export type BaseCommand = (
     settled: Base,
     now: Date,
-    repositories: Repositories
+    repositories: ActionRepositories
 ) => Base | Promise<Base>;
 
 type AllianceBaseCommand = (
     settled: Base,
     now: Date,
-    repositories: Repositories,
+    repositories: ActionRepositories,
     allianceId: string | null
 ) => Base | Promise<Base>;
 
@@ -33,7 +33,7 @@ type CommandOutcome<Result> = { base: Base; result: Result };
 type ResultCommand<Result> = (
     settled: Base,
     now: Date,
-    repositories: Repositories
+    repositories: ActionRepositories
 ) => Promise<CommandOutcome<Result>>;
 
 /** Known row ids or a lookup of immutable participants before taking any row locks. */
@@ -155,7 +155,7 @@ export class BaseCommandRunner {
 
     /** Runs a command in the caller's transaction, after it has locked all affected bases. */
     async runLocked(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         accountId: string,
         baseId: string,
         command: BaseCommand
@@ -185,7 +185,7 @@ export class BaseCommandRunner {
     }
 
     private async execute<Result>(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         accountId: string,
         found: Base | null,
         command: ResultCommand<Result>

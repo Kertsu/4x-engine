@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices, type Services } from "@4x-engine/application";
+import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
 import {
     addSeconds,
     updateBaseProfile,
@@ -93,6 +93,7 @@ beforeAll(async () => {
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork: transactions,
+        domainEvents: new DomainEventBus(() => {}),
         authenticator: new DevAuthenticator("test"),
     });
     app = withActionKeys(buildApi(services, { adminToken: "admin" }));

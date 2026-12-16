@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     CommonErrors,
+    getMarch,
     joinRally,
     rallyMemberships,
     rallyStatusAt,
@@ -18,11 +19,12 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
-import type { PlayerActions } from "../action/player-actions.js";
+import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import type { BaseCommandRunner } from "../base/base-commands.js";
 import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
+import { publishMarchDispatched } from "../march/march-dispatched.js";
 import { rallyReplayBaseIds } from "./rally-locks.js";
 import { toRallyView, type RallyView } from "./rally-view.js";
 
@@ -30,6 +32,7 @@ import { toRallyView, type RallyView } from "./rally-view.js";
  * Rally writes lock the alliance and the bases that replay its roster or landing.
  * Two joiners cannot both reserve the last space.
  * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
+ * Starting and joining publish `march.dispatched` for the march they send.
  */
 export class RallyService {
     constructor(
@@ -74,7 +77,7 @@ export class RallyService {
     }
 
     private async dispatch(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         base: Base,
         allianceId: string | null,
         target: ({ spawnId: string } | { baseId: string }) & { waitSeconds: number },
@@ -101,12 +104,14 @@ export class RallyService {
             );
             await repositories.rallies.insert(started.rally);
             await repositories.attacks.add(target.baseId, started.attack);
+            publishMarchDispatched(repositories.domainEvents, base.id, getMarch(started.base, id));
             return started.base;
         }
 
         const started = startSpawnRally(this.pack, base, { ...target, id }, army, allianceId, now);
         await repositories.rallies.insert(started.rally);
         await repositories.spawns.addArrival(started.arrival);
+        publishMarchDispatched(repositories.domainEvents, base.id, getMarch(started.base, id));
         return started.base;
     }
 
@@ -118,17 +123,15 @@ export class RallyService {
             rallyId,
             async (base, rally, now, repositories) => {
                 const allianceId = await repositories.alliances.allianceOf(baseId);
-                const joined = joinRally(
-                    this.pack,
-                    base,
-                    rally,
-                    randomUUID(),
-                    army,
-                    allianceId,
-                    now
-                );
+                const marchId = randomUUID();
+                const joined = joinRally(this.pack, base, rally, marchId, army, allianceId, now);
 
                 await repositories.rallies.addJoin(rally.id, joined.join);
+                publishMarchDispatched(
+                    repositories.domainEvents,
+                    baseId,
+                    getMarch(joined.base, marchId)
+                );
                 return joined.base;
             }
         );
@@ -155,7 +158,12 @@ export class RallyService {
         accountId: string,
         baseId: string,
         rallyId: string,
-        change: (base: Base, rally: Rally, now: Date, repositories: Repositories) => Promise<Base>
+        change: (
+            base: Base,
+            rally: Rally,
+            now: Date,
+            repositories: ActionRepositories
+        ) => Promise<Base>
     ): Promise<BaseView> {
         return this.actions.runForBase(accountId, baseId, async (repositories) => {
             const { bases, alliances } = repositories;
