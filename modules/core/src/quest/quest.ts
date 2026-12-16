@@ -1,13 +1,7 @@
 import type { Base } from "../base/base.js";
 import { unmetRequirements } from "../base/requirements.js";
 import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../base/reward.js";
-import type {
-    ContentPack,
-    QuestDef,
-    QuestPack,
-    QuestStep,
-    Requirement,
-} from "../content/content-pack.js";
+import type { ContentPack, QuestDef, QuestStep, Requirement } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
 
@@ -44,11 +38,11 @@ export type QuestStatus = {
 
 /** What the base sees of its quests at `now`, in pack order. The base is already settled. */
 export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<QuestStatus> {
-    return pack.quests.quests.map((quest) => questStatus(pack.quests, base, quest, now));
+    return pack.quests.quests.map((quest) => questStatus(pack, base, quest, now));
 }
 
-export function questStatus(quests: QuestPack, base: Base, quest: QuestDef, at: Date): QuestStatus {
-    const progress = progressOf(quests, base, quest, at);
+export function questStatus(pack: ContentPack, base: Base, quest: QuestDef, at: Date): QuestStatus {
+    const progress = progressOf(pack, base, quest, at);
     const { locked, unmet } = questGate(base, quest, at);
 
     return {
@@ -92,10 +86,10 @@ function questGate(base: Base, quest: QuestDef, at: Date) {
 }
 
 /** Scores each matching count step in the period containing the fact. */
-export function recordQuestFact(quests: QuestPack, base: Base, fact: Fact) {
+export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
     let current = base;
     const contributions: Array<QuestContribution> = [];
-    for (const quest of quests.quests) {
+    for (const quest of pack.quests.quests) {
         const scored = quest.steps.flatMap((step, index) => {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
             return points > 0 ? [{ index, points }] : [];
@@ -104,7 +98,7 @@ export function recordQuestFact(quests: QuestPack, base: Base, fact: Fact) {
             continue;
         }
 
-        const progress = progressOf(quests, current, quest, fact.occurredAt);
+        const progress = progressOf(pack, current, quest, fact.occurredAt);
         const points = { ...progress.points };
         const added: QuestContribution["points"] = {};
         for (const score of scored) {
@@ -156,12 +150,12 @@ export function retractQuestProgress(
 }
 
 export function progressOf(
-    quests: QuestPack,
+    pack: ContentPack,
     base: Base,
     quest: QuestDef,
     at: Date
 ): QuestProgress {
-    const period = questPeriod(quest.reset, quests.reset, at);
+    const period = questPeriod(quest.reset, pack.time, at);
     const key = { questId: quest.id, ...period };
 
     return (

@@ -4,7 +4,6 @@ Optional `quests.json` defines per-base quests. Without it there are no quests.
 
 ```json
 {
-    "reset": { "offsetSeconds": 0, "weekStartsOn": "monday" },
     "quests": [
         {
             "id": "hunts",
@@ -26,7 +25,7 @@ Optional `quests.json` defines per-base quests. Without it there are no quests.
 }
 ```
 
-- The pack-wide `reset` defaults to the example. `offsetSeconds` is an integer from 0 to 86,399 after UTC midnight. `weekStartsOn` is a lowercase weekday name. Each quest chooses `daily`, `weekly`, or `none` (permanent).
+- Each quest's `reset` is `daily`, `weekly`, or `none` (permanent). When a day and a week start is set for the whole game in [`time.json`](time.md).
 - A quest can specify `requires` (a list of [requirements](README.md#requirements)) and `after` (the id of a quest with `reset: "none"`). Daily and weekly quests can unlock after a permanent quest. Quest ids are unique and chains cannot cycle.
 - Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of [requirements](README.md#requirements) instead; it has no points, only the entries still `unmet`.
 - Each step grants a `reward` with resources and/or items. `activity` is a nonnegative integer and defaults to 0.

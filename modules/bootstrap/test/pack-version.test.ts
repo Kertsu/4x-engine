@@ -76,6 +76,24 @@ it("gives every file a hash and the pack one of all of them", async () => {
     expect(changed).toEqual(["units.json"]);
 });
 
+it("counts time.json towards the hash of the pack", async () => {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [],
+        time: { dayStartsAtHourUtc: 0 },
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const before = versionOf(directory);
+    await writeFile(join(directory, "time.json"), '{ "dayStartsAtHourUtc": 4 }');
+    const after = versionOf(directory);
+
+    expect(after.hash).not.toBe(before.hash);
+    expect(after.fileHashes).toEqual({
+        ...before.fileHashes,
+        "time.json": hashOf('{ "dayStartsAtHourUtc": 4 }'),
+    });
+});
+
 it("gives a pack another hash when only its version changes", async () => {
     const directory = await fixtureCopy();
     await writePackInfo(directory, { version: "1" });
@@ -132,6 +150,7 @@ it("lists the ids of every content file", async () => {
         profile: { avatars: [{ id: "plain", default: true }], frames: [{ id: "gold" }] },
         matches: [{ id: "week", victoryPoints: [1] }],
         vip: { levels: [{ points: 0 }] },
+        time: { weekStartsOn: "sunday" },
     });
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     await mkdir(join(directory, "roles"));
@@ -147,6 +166,7 @@ it("lists the ids of every content file", async () => {
         "profile.json": ["avatars.plain", "frames.gold"],
         "matches.json": ["week"],
         "vip.json": [],
+        "time.json": [],
         "roles/a.json": ["scout"],
         "roles/b.json": ["smith", "miner"],
     });

@@ -22,16 +22,12 @@ const levels = [
     },
 ];
 
-it("opts into VIP and defaults the shared reset to midnight UTC", () => {
+it("opts into VIP", () => {
     expect(parseContentPack(files).vip).toBeUndefined();
     expect(parseContentPack({ ...files, vip: { levels } }).vip).toEqual({
-        dayResetHourUtc: 0,
         pointsPerPremiumSpent: {},
         levels: [{ points: 0, grants: {}, modifiers: [], effects: [] }, levels[1]],
     });
-    expect(
-        parseContentPack({ ...files, vip: { levels, dayResetHourUtc: 23 } }).vip?.dayResetHourUtc
-    ).toBe(23);
 });
 
 it.each([
@@ -40,9 +36,6 @@ it.each([
     { levels: [{ points: 0 }, { points: 10 }, { points: 10 }] },
     { levels: [{ points: 0 }, { points: 10 }, { points: 5 }] },
     { levels: [{ points: 0 }, { points: 1.5 }] },
-    { levels, dayResetHourUtc: -1 },
-    { levels, dayResetHourUtc: 24 },
-    { levels, dayResetHourUtc: 1.5 },
 ])("rejects invalid VIP configuration: %j", (vip) => {
     expect(() => parseContentPack({ ...files, vip })).toThrow(/invalid content pack/);
 });

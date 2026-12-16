@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { PERCENT } from "../shared/percent.js";
-import { DEFAULT_DAY_RESET_HOUR_UTC, HOURS_PER_DAY, SECONDS_PER_DAY } from "../shared/time.js";
+import { HOURS_PER_DAY } from "../shared/time.js";
 
 /** Engine-owned ids are lowercase slugs. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
@@ -452,11 +452,8 @@ const VipLevelSchema = z.strictObject({
 export const VipPackSchema = z.strictObject({
     levels: z.array(VipLevelSchema).min(1),
     dayResetHourUtc: z
-        .number()
-        .int()
-        .nonnegative()
-        .lt(HOURS_PER_DAY)
-        .default(DEFAULT_DAY_RESET_HOUR_UTC),
+        .never({ error: "dayResetHourUtc moved to time.json; set dayStartsAtHourUtc there" })
+        .optional(),
     pointsPerPremiumSpent: z.record(id, z.number().int().nonnegative()).default({}),
 });
 
@@ -692,12 +689,13 @@ export const WEEKDAYS = [
     "saturday",
 ] as const;
 
-const DEFAULT_QUEST_RESET = { offsetSeconds: 0, weekStartsOn: "monday" } as const;
-
-const QuestResetSchema = z.strictObject({
-    offsetSeconds: z.number().int().nonnegative().lt(SECONDS_PER_DAY).default(0),
-    weekStartsOn: z.enum(WEEKDAYS).default("monday"),
-});
+/** When a new day and week start, for everything in the game that counts in days. */
+export const TimeSettingsSchema = z
+    .strictObject({
+        dayStartsAtHourUtc: z.number().int().nonnegative().lt(HOURS_PER_DAY).default(0),
+        weekStartsOn: z.enum(WEEKDAYS).default("monday"),
+    })
+    .prefault({});
 
 const stepReward = { reward: RewardSchema, activity: z.number().int().nonnegative().default(0) };
 
@@ -717,7 +715,11 @@ const QuestDefSchema = z.strictObject({
 
 export const QuestPackSchema = z
     .strictObject({
-        reset: QuestResetSchema.default(DEFAULT_QUEST_RESET),
+        reset: z
+            .never({
+                error: "reset moved to time.json; set dayStartsAtHourUtc and weekStartsOn there",
+            })
+            .optional(),
         quests: z.array(QuestDefSchema),
     })
-    .default({ reset: DEFAULT_QUEST_RESET, quests: [] });
+    .default({ quests: [] });

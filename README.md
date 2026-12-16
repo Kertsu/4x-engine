@@ -22,6 +22,7 @@ Each file covers one topic, so read only the one you need.
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
 | Pack identity and versions                             | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
+| Game days, weeks and months                            | [docs/content-pack/time.md](docs/content-pack/time.md)                                     |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |

@@ -1,6 +1,6 @@
 import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { gameDayAt } from "../shared/time.js";
+import { gameDaysBetween } from "../game-time/game-time.js";
 
 export function vipStatus(pack: ContentPack, base: Pick<Base, "vipPoints">) {
     const levels = pack.vip?.levels;
@@ -16,6 +16,5 @@ export function hasClaimedVipDaily(
     if (!pack.vip || !base.vipDailyClaimedAt) {
         return false;
     }
-    const resetHour = pack.vip.dayResetHourUtc;
-    return gameDayAt(base.vipDailyClaimedAt, resetHour) === gameDayAt(now, resetHour);
+    return gameDaysBetween(pack.time, base.vipDailyClaimedAt, now) === 0;
 }

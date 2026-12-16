@@ -24,7 +24,7 @@ export function claimQuestStep(
         throw QuestErrors.UNKNOWN_QUEST(`unknown quest "${questId}"`);
     }
 
-    const status = questStatus(pack.quests, base, quest, now);
+    const status = questStatus(pack, base, quest, now);
     const step = status.steps[stepIndex];
     if (!step) {
         throw QuestErrors.UNKNOWN_STEP(`unknown step ${stepIndex} for quest "${questId}"`);
@@ -39,7 +39,7 @@ export function claimQuestStep(
         throw QuestErrors.STEP_NOT_REACHED();
     }
 
-    const progress = progressOf(pack.quests, base, quest, now);
+    const progress = progressOf(pack, base, quest, now);
     const claimedSteps = [...progress.claimedSteps, stepIndex];
     const { base: paid, ...credit } = creditRewards(pack, base, [step.reward]);
     const claimed = withQuestProgress(paid, {
@@ -58,5 +58,5 @@ export function claimQuestStep(
         attributes: { questId, step: stepIndex, activity: step.activity },
     });
 
-    return { ...credit, base: scored, quest: questStatus(pack.quests, scored, quest, now) };
+    return { ...credit, base: scored, quest: questStatus(pack, scored, quest, now) };
 }
