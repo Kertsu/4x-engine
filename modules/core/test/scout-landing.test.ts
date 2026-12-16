@@ -136,7 +136,7 @@ function targetAtArrival(): Base {
     );
 }
 
-const basicIntel = { resources: { wood: 37.5, gems: 3 }, hasGarrison: true };
+const basicIntel = { resources: { wood: 37.5 }, hasGarrison: true };
 const exactGarrison = { own: { guard: 7 }, allies: { ally: { guard: 3, rider: 1 } } };
 
 it.each([
@@ -179,6 +179,15 @@ it.each([
         expect(landed?.result).toEqual({ outcome: "scouted", intel });
     }
 );
+
+it.each([0, 3])("shows protected but never premium resources at level %s", (level) => {
+    const holding = settle(pack, { ...target, resources: { wood: 20, gems: 500 } }, at);
+    const landed = landScout(pack, holding, scout, { allied: neutral, senderScoutDetail: level });
+
+    expect(landed?.base.resources).toEqual({ wood: 37.5, gems: 500 });
+    expect(landed?.result).toMatchObject({ outcome: "scouted", intel: { level } });
+    expect(landed?.result).toHaveProperty("intel.resources", { wood: 37.5 });
+});
 
 it("counts only defending units and stationed allies toward garrison presence", () => {
     const targetWithReserves = settle(pack, { ...target, units: { guard: 5 } }, at);

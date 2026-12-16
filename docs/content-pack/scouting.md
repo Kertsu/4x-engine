@@ -20,7 +20,7 @@ The detail level is the sender's `scoutDetail` at arrival minus the target's `an
 
 | Level | Intel                                                                                                                     |
 | ----- | ------------------------------------------------------------------------------------------------------------------------- |
-| 0     | Exact stored resource balances (including premium and protected resources) and whether a garrison exists.                 |
+| 0     | Exact stored regular resources (including protected); premium balances are never shown. Also whether a garrison exists.   |
 | 1     | Also the combined garrison count per unit type: `floor(count × 0.75)` through `ceil(count × 1.25)`.                       |
 | 2     | Replaces ranges with exact counts, split between the target and each reinforcing sender base id.                          |
 | 3     | Also building and research levels and the number of march slots occupied (including outbound reinforcements, not scouts). |
