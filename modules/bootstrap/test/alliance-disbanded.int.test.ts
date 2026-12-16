@@ -1,6 +1,11 @@
 import { rm } from "node:fs/promises";
 
-import { DomainEventBus, type AllianceDisbanded } from "@4x-engine/application";
+import {
+    DomainEventBus,
+    type AllianceDisbanded,
+    type DomainEventListener,
+    type DomainEventType,
+} from "@4x-engine/application";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -15,7 +20,19 @@ let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let app: FastifyInstance;
 /** Each event the listener got, with whether its alliance was still there to be read. */
 let heard: Array<{ payload: AllianceDisbanded; found: boolean }>;
-const bus = new DomainEventBus(() => {});
+/** A bus that keeps the type of every listener added to it. */
+class CountingBus extends DomainEventBus {
+    readonly types: Array<DomainEventType> = [];
+
+    override listen<Type extends DomainEventType>(
+        type: Type,
+        listener: DomainEventListener<Type>
+    ): void {
+        this.types.push(type);
+        super.listen(type, listener);
+    }
+}
+const bus = new CountingBus(() => {});
 bus.listen("alliance.disbanded", async ({ payload }, { repositories }) => {
     heard.push({
         payload,
@@ -24,6 +41,8 @@ bus.listen("alliance.disbanded", async ({ payload }, { repositories }) => {
 });
 
 beforeAll(async () => {
+    // From here on, only the app adds listeners.
+    bus.types.length = 0;
     postgres = await startPostgres();
     const directory = await createPack({
         resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
@@ -49,6 +68,10 @@ afterAll(async () => {
 
 beforeEach(() => {
     heard = [];
+});
+
+it("has the app's listeners on the bus once, also with the loops' own services", () => {
+    expect(bus.types.filter((type) => type === "alliance.disbanded")).toHaveLength(1);
 });
 
 async function player() {
