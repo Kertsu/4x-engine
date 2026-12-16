@@ -1,0 +1,1 @@
+CREATE INDEX "alliance_memberships_base_id_joined_at_idx" ON "alliance_memberships" USING btree ("base_id","joined_at");

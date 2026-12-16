@@ -593,6 +593,7 @@ export const allianceMemberships = pgTable(
         uniqueIndex("alliance_memberships_current_key")
             .on(t.baseId)
             .where(sql`${t.leftAt} is null`),
+        index("alliance_memberships_base_id_joined_at_idx").on(t.baseId, t.joinedAt),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
     ]
 );
