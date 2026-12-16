@@ -3,6 +3,7 @@ import type { Membership } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import type { DropCount } from "../drop/drop-count.js";
 import type { EventProgress } from "../event/event.js";
 import type { PeriodCount } from "../game-time/period-count.js";
 import { placeBase } from "../map/placement.js";
@@ -95,6 +96,8 @@ export type Base = {
     purchases: Record<string, number>;
     /** Each offer's purchases in the game period it was last bought in (see offerPurchases). */
     periodPurchases: Record<string, PeriodCount>;
+    /** Its rolls in a row without a guaranteed entry, per drop table and roller; none at 0. */
+    dropCounts: Array<DropCount>;
     /** Saved line-ups by slot; slots past the end are empty and don't defend. */
     formations: Array<Formation>;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
@@ -166,6 +169,7 @@ export function foundBase(
         perks: [],
         purchases: {},
         periodPurchases: {},
+        dropCounts: [],
         formations: [],
         marches: [],
         reinforcements: [],

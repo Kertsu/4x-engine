@@ -17,15 +17,16 @@ A drop table is a named list of possible rewards with their chances. The pack de
 ]
 ```
 
-| Field      | Meaning                                                                                                                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | The table, a lowercase slug, unique among tables.                                                                                                                                                 |
-| `showOdds` | Optional, default `true`. `false` keeps the table's chances from players. Tables that are [for sale](#hidden-chances) can't hide them.                                                            |
-| `entries`  | At least one. Each has an `id`, unique within its table, a `weight` and a `reward`.                                                                                                               |
-| `weight`   | A whole number from 1. An entry comes up for its share of the table's weights: 3 out of 3 + 27 + 69 + 1 = 100 is 3%.                                                                              |
-| `reward`   | `{ resources?, items? }` with known ids and positive whole amounts, like a store offer's, each at most 900,719,925,474 so that 10,000 rolls stay a safe whole number. It may be `{}`, for a miss. |
+| Field       | Meaning                                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`        | The table, a lowercase slug, unique among tables.                                                                                                                                                 |
+| `showOdds`  | Optional, default `true`. `false` keeps the table's chances from players. Tables that are [for sale](#hidden-chances) can't hide them.                                                            |
+| `entries`   | At least one. Each has an `id`, unique within its table, a `weight` and a `reward`.                                                                                                               |
+| `weight`    | A whole number from 1. An entry comes up for its share of the table's weights: 3 out of 3 + 27 + 69 + 1 = 100 is 3%.                                                                              |
+| `reward`    | `{ resources?, items? }` with known ids and positive whole amounts, like a store offer's, each at most 900,719,925,474 so that 10,000 rolls stay a safe whole number. It may be `{}`, for a miss. |
+| `guarantee` | Optional: at least one of `entries` within `within` rolls in a row (see [Guarantees](#guarantees)).                                                                                               |
 
-Boot fails with `INVALID_CONTENT_PACK` for a repeated table or entry id, a table without entries, a weight that isn't a whole number from 1, an unknown resource or item, an amount above 900,719,925,474, any other field, a table whose weights add up to more than 281,474,976,710,655 (2^48 − 1, the most the random source rolls from), and a chance that players would see as 0% (below).
+Boot fails with `INVALID_CONTENT_PACK` for a repeated table or entry id, a table without entries, a weight that isn't a whole number from 1, an unknown resource or item, an amount above 900,719,925,474, a [guarantee](#guarantees) that isn't valid, any other field, a table whose weights add up to more than 281,474,976,710,655 (2^48 − 1, the most the random source rolls from), and a chance that players would see as 0% (below).
 
 Prefer giving items to plain resources: resources past a storage cap are lost, while items are always kept in full.
 
@@ -62,6 +63,39 @@ The answer to the use route has the base and, beside it, what the rolls gave:
 
 The rolls happen in the transaction of the player's action, and their result is saved with its [`Idempotency-Key`](../getting-started.md#sending-a-request-twice). A request sent again gets the same `opened` with the base as it is now, and nothing is rolled again. When the transaction has to start over, after a lost lock for example, the rolls are made again from scratch, and nothing of the first ones is kept.
 
+## Guarantees
+
+With a 3% chance, about 1 player in 20 still has nothing after 100 rolls. A guarantee puts a limit on that bad luck: `"guarantee": { "within": 30, "entries": ["rare-hero"] }` gives at least one of the named entries in any 30 rolls in a row.
+
+| Field     | Meaning                                                                                                                                                |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `within`  | A whole number from 2 to 2,147,483,647.                                                                                                                |
+| `entries` | At least one entry of the same table, each named once.                                                                                                 |
+| `count`   | Optional, default `"separate"`: each item that rolls on the table has its own count per base. `"shared"`: everything that rolls on it counts together. |
+
+Boot fails with `INVALID_CONTENT_PACK` for a `within` that isn't a whole number in that range, no entries, an entry the table doesn't have or one named twice, an unknown `count`, and any other field.
+
+**The count** is how many rolls in a row gave none of the named entries. When the last `within - 1` rolls gave none, the next roll is guaranteed: it picks only among the named entries, by their own weights. With `within: 30` that is the 30th roll after 29 misses, never the 31st. Any roll that gives one of them, lucky or guaranteed, sets the count back to 0. A guaranteed roll is one whole number below the sum of the named entries' weights, from the same random source as any roll, so among them too each comes up for exactly its share: with `"entries": ["gold", "silver"]` of weights 2 and 3, a guaranteed roll gives gold 2 times in 5.
+
+Several rolls in one use count one by one, so using 30 at once always gives at least one, and 90 at once at least 3. A table without a guarantee counts nothing.
+
+The count never expires. It is saved with the base in the transaction of the use, together with the items and the [result](#drop-items) the rolls gave, so a request sent again counts nothing, and a transaction that starts over counts from the saved count again. Uses on one base wait for each other's lock, also on two servers, so each counts on from the one before. A base keeps only counts above 0, so one that never missed keeps none.
+
+### Pack updates
+
+A [pack update](versioning.md) takes effect at the next roll. Counts stay with the base whatever changes, so nothing a player has counted is lost by a change that is undone later.
+
+| Change                                          | What the count does                                                                                                                                                                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `within` lower                                  | Counts on. A count at or past the new `within - 1` makes the next roll guaranteed.                                                                                                                                                                           |
+| `within` higher                                 | Counts on from where it is, towards the new `within`.                                                                                                                                                                                                        |
+| A guarantee added to a table that had none      | Starts at 0: the misses before weren't counted, since a table without a guarantee counts nothing.                                                                                                                                                            |
+| A guarantee taken away                          | Stays as it is, unshown, and nothing is counted while it is gone. Put back, it counts on from there.                                                                                                                                                         |
+| `"separate"` to `"shared"`                      | The shared count starts at the highest count saved on the table. The first roll replaces the items' counts with it.                                                                                                                                          |
+| `"shared"` to `"separate"`                      | Each item's count starts at the shared one. The first roll gives every item that rolls on the table its own copy of it and removes the shared one. So going to `"shared"` and back gives every item the highest count.                                       |
+| An item that rolls on another table now         | Its count on the old table stays there, for if it rolls there again, and is unused unless that table is or becomes `"shared"`: then it counts towards the highest count saved there. On the new table it has that table's count, 0 if it never missed there. |
+| Entries named in the guarantee added or removed | Counts on: from then on a miss is a roll without one of the entries named now. An entry that leaves the table must leave the guarantee too, or the boot fails.                                                                                               |
+
 ## Chances
 
 Players read a table's chances with [`GET /drops/:dropId`](../getting-started.md#api), which answers `404 ODDS_HIDDEN` for a table with `showOdds: false`. The chance the engine shows for an entry is its weight out of the sum of the table's weights, in percent, rounded half up to 4 decimals: 1 out of 3 is `33.3333`. It is worked out from the same weights that are rolled, so it can't drift from them. The chances of a table add up to 100 within that rounding.
@@ -75,6 +109,8 @@ An entry whose chance would round to `0` can still come up, so a table that show
 ```
 HIDDEN_ODDS_FOR_SALE: drop table "golden-egg" hides its chances but is for sale: product "starter.pack" gives item "ticket", offer "egg-deal", priced in item "ticket", gives item "golden-egg", item "golden-egg" rolls on drop table "golden-egg"
 ```
+
+A [guarantee](#guarantees) changes none of this: it picks only among entries of the table, whose weights are at least 1 and whose chances are checked like any other.
 
 What counts as bought starts from what is sold: the rewards of every real-money [product](receipts.md) and of every [store offer](store.md) priced in a [premium resource](README.md#resources). From there the engine follows, step by step, the table each drop item rolls on and what that table's entries give, the resources that a `resources` item gives, and the offers priced in any item or resource found this way: a ticket bought with gems, or an egg bought with gold that a product sells. It goes on until it finds nothing new, so circles end, and it names one way to buy the table, starting with the seller. The other item effects give nothing to follow: speed-ups, perks and unlocks, and VIP points, which count as a reward for paying (below).
 

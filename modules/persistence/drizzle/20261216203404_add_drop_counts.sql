@@ -1,0 +1,1 @@
+ALTER TABLE "bases" ADD COLUMN "drop_counts" jsonb DEFAULT '[]'::jsonb NOT NULL;

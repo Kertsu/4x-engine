@@ -60,6 +60,7 @@ export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";
 export * from "./drop/drop.js";
 export * from "./drop/drop-commands.js";
+export * from "./drop/drop-count.js";
 export * from "./drop/drop-errors.js";
 export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";

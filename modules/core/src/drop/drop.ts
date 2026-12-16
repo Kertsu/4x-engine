@@ -41,14 +41,42 @@ export function getDropTable(pack: ContentPack, dropId: string): DropTable {
 }
 
 /**
- * Rolls `count` times on `table`, each roll on its own, with `random`. `count` is a whole number
- * from 1 to `MAX_DROP_ROLLS`; the caller checks it.
+ * Rolls `count` times on `table`, each roll on its own, with `random`, counting towards its
+ * guarantee from 0. `count` is a whole number from 1 to `MAX_DROP_ROLLS`; the caller checks it.
  */
 export function rollDrop(table: DropTable, count: number, random: RandomSource): DropRoll {
+    return rollCounting(table, count, random, 0).rolled;
+}
+
+/**
+ * Rolls `count` times on `table` like rollDrop, counting the rolls of its guarantee one by one
+ * from `misses`, the rolls in a row that gave none of its entries so far. A roll after
+ * `within - 1` of them picks among those entries only, by their own weights; a roll that gives one
+ * starts the count again. Answers the count after the last roll, 0 for a table without a
+ * guarantee.
+ */
+export function rollCounting(
+    table: DropTable,
+    count: number,
+    random: RandomSource,
+    misses: number
+): { rolled: DropRoll; misses: number } {
     const cumulative = cumulativeWeights(table.entries.map((entry) => entry.weight));
+    const guarantee = guaranteedPick(table);
     const times = Array.from(table.entries, () => 0);
+    let counted = guarantee ? misses : 0;
     for (let roll = 0; roll < count; roll++) {
-        times[pickWeighted(cumulative, random)] += 1;
+        if (!guarantee) {
+            times[pickWeighted(cumulative, random)] += 1;
+            continue;
+        }
+
+        const index =
+            counted >= guarantee.within - 1
+                ? guarantee.indexes[pickWeighted(guarantee.cumulative, random)]
+                : pickWeighted(cumulative, random);
+        times[index] += 1;
+        counted = guarantee.named[index] ? 0 : counted + 1;
     }
 
     const entries: DropRoll["entries"] = [];
@@ -63,7 +91,29 @@ export function rollDrop(table: DropTable, count: number, random: RandomSource):
         }
     });
 
-    return { drop: table.id, entries, reward };
+    return { rolled: { drop: table.id, entries, reward }, misses: counted };
+}
+
+/**
+ * What a guaranteed roll picks from: the indexes of the entries the guarantee names, in the
+ * table's order, and the running sums of their own weights, so that it rolls below their sum and
+ * nothing is biased. `named` says for each entry of the table whether the guarantee names it.
+ */
+function guaranteedPick(table: DropTable) {
+    if (!table.guarantee) {
+        return null;
+    }
+
+    const names = new Set(table.guarantee.entries);
+    const named = table.entries.map((entry) => names.has(entry.id));
+    const indexes = table.entries.flatMap((_, index) => (named[index] ? [index] : []));
+
+    return {
+        within: table.guarantee.within,
+        named,
+        indexes,
+        cumulative: cumulativeWeights(indexes.map((index) => table.entries[index].weight)),
+    };
 }
 
 /**
