@@ -1,5 +1,6 @@
 import type { Clock, ContentPack, Repositories, UnitOfWork } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toReportsView, type ReportsView } from "./report-view.js";
 
@@ -12,7 +13,8 @@ export class ReportService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     getReports(accountId: string, baseId: string): Promise<ReportsView> {
@@ -29,7 +31,7 @@ export class ReportService {
         baseId: string,
         ids: Array<string> | "all"
     ): Promise<ReportsView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             // First, so "all" also covers reports filed by returns not yet saved.
             await this.saveNewReports(repositories, accountId, baseId);
             await repositories.reports.markRead(baseId, ids);

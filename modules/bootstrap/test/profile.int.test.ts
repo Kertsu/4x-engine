@@ -16,6 +16,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadContentPack } from "../src/app.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { withActionKeys } from "./test-app.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -89,7 +90,7 @@ beforeAll(async () => {
         unitOfWork: transactions,
         authenticator: new DevAuthenticator("test"),
     });
-    app = buildApi(services, { adminToken: "admin" });
+    app = withActionKeys(buildApi(services, { adminToken: "admin" }));
 }, 120_000);
 
 afterAll(async () => {

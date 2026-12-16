@@ -11,6 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadContentPack } from "../src/app.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { withActionKeys } from "./test-app.js";
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -45,7 +46,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
             unitOfWork: new PgUnitOfWork(database.db),
             authenticator: new DevAuthenticator("test"),
         });
-        return buildApi(services, { adminToken: "admin" });
+        return withActionKeys(buildApi(services, { adminToken: "admin" }));
     } finally {
         await rm(directory, { force: true, recursive: true });
     }

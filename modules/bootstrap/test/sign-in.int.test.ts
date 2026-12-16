@@ -7,9 +7,9 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 
-import { createApp } from "../src/app.js";
 import { createPack, writePackInfo } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 const files = {
     resources: [{ id: "food", defaultStorage: 100, starting: 30 }],

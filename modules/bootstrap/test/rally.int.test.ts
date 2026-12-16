@@ -8,9 +8,10 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 const waitSeconds = 300;
 let timestamp = Date.parse("2026-01-01T00:00:00Z");

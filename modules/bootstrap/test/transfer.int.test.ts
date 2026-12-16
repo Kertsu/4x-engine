@@ -14,9 +14,10 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");

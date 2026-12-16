@@ -12,6 +12,7 @@ import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "../config/database
 import type { Db, Executor } from "../config/database.js";
 import { limitReached } from "../error/postgres-errors.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
+import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
@@ -140,5 +141,6 @@ function repositoriesOf(executor: Executor): Repositories {
         seasons: new PgSeasonRepository(executor),
         receipts: new PgReceiptRepository(executor),
         reports: new PgReportRepository(executor),
+        actionKeys: new PgActionKeyRepository(executor),
     };
 }

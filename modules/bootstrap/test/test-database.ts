@@ -128,6 +128,13 @@ export async function startProxy(databaseUrl: string) {
                 socket.pause();
             }
         },
+        /** Ends every connection. New ones get through again. */
+        cut() {
+            frozen = false;
+            for (const socket of sockets) {
+                socket.destroy();
+            }
+        },
         thaw() {
             frozen = false;
             for (const socket of sockets) {

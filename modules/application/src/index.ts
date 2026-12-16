@@ -1,4 +1,5 @@
 import { AccountService } from "./account/account-service.js";
+import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
@@ -26,6 +27,7 @@ import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
 
 export * from "./account/account-service.js";
+export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
 export * from "./alliance-build-help/alliance-build-help-service.js";
@@ -68,6 +70,7 @@ export * from "./vip/vip-view.js";
 
 /** Every service the API calls, one per feature. */
 export type Services = {
+    actions: PlayerActions;
     accounts: AccountService;
     bases: BaseService;
     profiles: ProfileService;
@@ -96,30 +99,33 @@ export type Services = {
 export function createServices({
     pack,
     clock,
-    unitOfWork,
+    unitOfWork: anyWork,
     authenticator,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
-    const commands = new BaseCommandRunner(pack, clock, unitOfWork);
-    const events = new EventService(pack, clock, unitOfWork);
+    const actions = new PlayerActions(pack, clock, anyWork);
+    const unitOfWork = actions.otherWork;
+    const commands = new BaseCommandRunner(pack, clock, actions);
+    const events = new EventService(pack, clock, unitOfWork, actions);
 
     return {
+        actions,
         accounts: new AccountService(clock, unitOfWork, authenticator),
-        bases: new BaseService(pack, clock, unitOfWork, commands),
+        bases: new BaseService(pack, clock, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, unitOfWork, commands),
         marches: new MarchService(pack, commands),
-        rallies: new RallyService(pack, clock, unitOfWork, commands),
+        rallies: new RallyService(pack, clock, unitOfWork, actions, commands),
         reinforcements: new ReinforcementService(pack, commands),
         transfers: new TransferService(pack, clock, unitOfWork, commands),
         scouts: new ScoutService(pack, clock, unitOfWork, commands),
-        reports: new ReportService(pack, clock, unitOfWork),
+        reports: new ReportService(pack, clock, unitOfWork, actions),
         map: new MapService(pack, clock, unitOfWork),
-        alliances: new AllianceService(pack, clock, unitOfWork),
-        allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork),
-        allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork),
-        allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
+        alliances: new AllianceService(pack, clock, unitOfWork, actions),
+        allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
+        allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
+        allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         events,
-        quests: new QuestService(pack, clock, unitOfWork),
+        quests: new QuestService(pack, clock, unitOfWork, actions),
         groups: new GroupService(pack, clock, unitOfWork, events),
         store: new StoreService(pack, clock, unitOfWork, commands),
         vip: new VipService(pack, clock, unitOfWork, commands),

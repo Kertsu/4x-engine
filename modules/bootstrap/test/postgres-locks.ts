@@ -2,6 +2,8 @@ import type { BaseRepository, Repositories } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import { expect } from "vitest";
 
+import { WAIT } from "./test-database.js";
+
 type LockTable = "alliances" | "bases";
 
 export async function expectRowLockWaiters(
@@ -19,7 +21,7 @@ export async function expectRowLockWaiters(
                 and query like '%from "${table}"%for update'
             `);
             return row.count;
-        })
+        }, WAIT)
         .toBe(count);
 }
 

@@ -1,0 +1,14 @@
+import type { PlayerAction, SavedAction } from "./player-action.js";
+
+export type ActionKeyRepository = {
+    /**
+     * Saves the action's key, or returns the action that already has it. While another unit of
+     * work is carrying out an action with this key, waits for it to end: its result if it
+     * commits, the key if it doesn't.
+     *
+     * `Result` is what an equal request saves. Don't use the result when the hash differs.
+     */
+    claim<Result>(action: PlayerAction, at: Date): Promise<SavedAction<Result> | null>;
+    /** Adds the result to a key this unit of work claimed. It has to survive JSON. */
+    saveResult(action: PlayerAction, result: unknown): Promise<void>;
+};

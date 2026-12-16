@@ -18,6 +18,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import type { BaseCommandRunner } from "../base/base-commands.js";
 import { requireOwnedBase, settleBase, settleSourcesOf } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
@@ -35,6 +36,7 @@ export class RallyService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions,
         private readonly commands: BaseCommandRunner
     ) {}
 
@@ -155,7 +157,7 @@ export class RallyService {
         rallyId: string,
         change: (base: Base, rally: Rally, now: Date, repositories: Repositories) => Promise<Base>
     ): Promise<BaseView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForBase(accountId, baseId, async (repositories) => {
             const { bases, alliances } = repositories;
             requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const { allianceId } = await getRally(repositories, rallyId);

@@ -7,6 +7,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toQuestView, type QuestClaimView, type QuestView } from "./quest-view.js";
 
@@ -14,7 +15,8 @@ export class QuestService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     /** Lists quests after settling and saving any deliveries. Throws `NOT_FOUND` for an unowned base. */
@@ -34,7 +36,7 @@ export class QuestService {
         questId: string,
         step: number
     ): Promise<QuestClaimView> {
-        return this.unitOfWork.run(async (repositories) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { base, now } = await this.settleOwnedBase(repositories, accountId, baseId);
             const credit = claimQuestStep(this.pack, base, questId, step, now);
             await repositories.bases.update(credit.base);

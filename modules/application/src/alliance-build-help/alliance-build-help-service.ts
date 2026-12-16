@@ -14,6 +14,7 @@ import {
     type UpgradeTarget,
 } from "@4x-engine/core";
 
+import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toBuildHelpView } from "./alliance-build-help-view.js";
 
@@ -21,11 +22,13 @@ export class AllianceBuildHelpService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions
     ) {}
 
     list(accountId: string, baseId: string) {
-        return this.runForMember(accountId, baseId, async (repositories, member, ownedBaseId) => {
+        return this.unitOfWork.run(async (repositories) => {
+            const { member, ownedBaseId } = await this.lockMember(repositories, accountId, baseId);
             const requests = await repositories.allianceBuildHelp.listActive(
                 member.allianceId,
                 this.clock.now()
@@ -38,7 +41,8 @@ export class AllianceBuildHelpService {
     }
 
     request(accountId: string, baseId: string, target: UpgradeTarget) {
-        return this.runForMember(accountId, baseId, async (repositories, member) => {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            const { member } = await this.lockMember(repositories, accountId, baseId);
             const base = requireOwnedBase(
                 await repositories.bases.findByIdForUpdate(baseId),
                 accountId
@@ -58,8 +62,9 @@ export class AllianceBuildHelpService {
         });
     }
 
-    help(accountId: string, baseId: string, requestId: string): Promise<void> {
-        return this.runForMember(accountId, baseId, async (repositories, member, ownedBaseId) => {
+    async help(accountId: string, baseId: string, requestId: string): Promise<void> {
+        await this.actions.runForResult(accountId, baseId, async (repositories) => {
+            const { member, ownedBaseId } = await this.lockMember(repositories, accountId, baseId);
             const request = await repositories.allianceBuildHelp.findActive(
                 member.allianceId,
                 requestId,
@@ -75,27 +80,26 @@ export class AllianceBuildHelpService {
             await repositories.bases.update(
                 helpBuildUpgrade(this.pack, settled, requestId, ownedBaseId, now)
             );
+
+            return null;
         });
     }
 
-    /** Holds membership stable through the operation; always locks the alliance before a base. */
-    private runForMember<Result>(
+    /**
+     * Holds the base's membership stable through the operation; always locks the alliance before a
+     * base. Throws `NOT_FOUND` for an unowned base and `NOT_IN_ALLIANCE` for a nonmember.
+     */
+    private async lockMember(
+        repositories: Repositories,
         accountId: string,
-        baseId: string,
-        work: (
-            repositories: Repositories,
-            member: CurrentMembership,
-            ownedBaseId: string
-        ) => Promise<Result>
-    ): Promise<Result> {
-        return this.unitOfWork.run(async (repositories) => {
-            const owned = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
-            requireAllianceBuildHelp(this.pack);
-            const member = await repositories.alliances.lockCurrentMembership(owned.id);
-            if (!member) {
-                throw AllianceErrors.NOT_IN_ALLIANCE();
-            }
-            return work(repositories, member, owned.id);
-        });
+        baseId: string
+    ): Promise<{ member: CurrentMembership; ownedBaseId: string }> {
+        const owned = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+        requireAllianceBuildHelp(this.pack);
+        const member = await repositories.alliances.lockCurrentMembership(owned.id);
+        if (!member) {
+            throw AllianceErrors.NOT_IN_ALLIANCE();
+        }
+        return { member, ownedBaseId: owned.id };
     }
 }

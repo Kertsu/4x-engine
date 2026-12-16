@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
+import { withActionKeys } from "./test-app.js";
 
 vi.mock("node:crypto", async (importOriginal) => {
     const original = await importOriginal<typeof nodeCrypto>();
@@ -51,14 +52,16 @@ beforeAll(async () => {
         runAlone: (work) => transactions.runAlone(work),
         tryAlone: (work) => transactions.tryAlone(work),
     };
-    app = buildApi(
-        createServices({
-            pack,
-            packIdentity: unbootedPack,
-            clock,
-            unitOfWork,
-            authenticator: new DevAuthenticator("test"),
-        })
+    app = withActionKeys(
+        buildApi(
+            createServices({
+                pack,
+                packIdentity: unbootedPack,
+                clock,
+                unitOfWork,
+                authenticator: new DevAuthenticator("test"),
+            })
+        )
     );
 }, 120_000);
 

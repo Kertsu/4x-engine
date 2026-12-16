@@ -11,8 +11,9 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, type AppConfig } from "../src/app.js";
+import type { AppConfig } from "../src/app.js";
 import { spawnServer } from "./server-process.js";
+import { createApp } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,

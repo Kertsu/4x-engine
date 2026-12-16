@@ -172,13 +172,37 @@ Each base `resources` entry is `{ amount, cap, perHour }`. `cap` is `null` for [
 
 `marches` is a list, oldest first, of `{ id, spawnId, encounterId, level, targetBaseId, nodeId, target: { x, y }, army, phase, startedAt, arrivesAt, returnsAt, result }`; `phase` is `outbound`, `gathering`, `returning` or `done`; `result` is null until arrival (until it leaves, for a node march), then `{ outcome: "fought", winner, rounds, attackerLosses, defenderLosses }` (plus `loot` against a base), `{ outcome: "gathered", gathered, losses }`, `{ outcome: "no-target" }`, `{ outcome: "occupied" }` or `{ outcome: "recalled" }`.
 
+### Sending a request twice
+
+Every `POST`, `PUT`, `PATCH` and `DELETE` a player sends needs an `Idempotency-Key` header with a UUID of any version. Make a new one for each tap, and send the same one again when the answer didn't arrive. The action then runs once, however often it is sent:
+
+```bash
+curl -X POST http://localhost:3000/bases/$BASE_ID/training \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Idempotency-Key: 0b6f4c1e-5d0a-4f0e-9a53-6c1f1f0e2f77" \
+    -H "Content-Type: application/json" \
+    -d '{ "unitId": "unit-a", "count": 5 }'
+```
+
+A repeat changes nothing. It gets the status and the result of the first, with the header `Idempotent-Replayed: true`. A result that is the caller's base is the base as it is now. Any other result is as it was, such as what a claim gave. A repeat sent while the first is still running waits for it.
+
+| Error                          | When                                                                                                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400 `IDEMPOTENCY_KEY_REQUIRED` | The header is missing.                                                                                                                                                               |
+| 400 `BAD_REQUEST`              | It isn't a UUID.                                                                                                                                                                     |
+| 409 `IDEMPOTENCY_KEY_REUSED`   | The account used the key for another action: another method, path, query or body. The order of the fields in the body and the spaces between them don't matter. Nothing was changed. |
+
+A failed action saves nothing, also not its key. So after a 503, or a 4xx whose reason is gone, the same key runs it. Keys belong to the account.
+
+These take no key: `POST /accounts`, `POST /bases/:id/receipts` (the store's transaction id already [counts a receipt once](content-pack/receipts.md#submitting-a-receipt)), and the `/admin` and `/maintenance` routes.
+
 ### Busy server
 
-Any route can return `503 SERVER_BUSY` with `Retry-After` (seconds): the work hit a [limit](#setup), or the server couldn't reach the database. Nothing of the stopped work was saved, so the client can send the request again. The server never does that itself. The log says which limit was hit (`reason`).
+Any route can return `503 SERVER_BUSY` with `Retry-After` (seconds): the work hit a [limit](#setup), or the server couldn't reach the database. Nothing of the stopped work was saved, so the client can send the request again, with the [same key](#sending-a-request-twice). The server never does that itself. The log says which limit was hit (`reason`).
 
 A server that is stopping answers new requests on open connections with a plain 503, and a maintenance pass it cut short with `503 SERVER_STOPPING`.
 
-A connection that is lost while the server saves returns 500 `INTERNAL`, because the change may have been saved. Read the state before trying again.
+A connection that is lost while the server saves returns 500 `INTERNAL`, because the change may have been saved. Send the request again with the [same key](#sending-a-request-twice): it runs if nothing was saved, and gets the result if it was. For a route that takes no key, read the state before trying again.
 
 ### Base profiles
 
@@ -241,7 +265,7 @@ All three routes are owner-only (404 `NOT_FOUND` otherwise); recall also returns
 
 `GET /bases/:id/reports` returns `{ reports }`, newest first. `POST /bases/:id/reports/read` accepts `{ ids }` or `{ all: true }` and returns the updated inbox in the same shape. Both are owner-only. Each entry is `{ id, type, at, payload, read }`. For new scout, attack, rally and reinforcement reports, `payload.profiles` is `{ [baseId]: { name, avatar } }` at `at`. Older reports may omit it. See [report snapshots](content-pack/profiles.md#public-display).
 
-Send `Authorization: Bearer <token>` on every base route and on `/map` and `/events`. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
+Send `Authorization: Bearer <token>` on every base route and on `/map` and `/events`, and an [`Idempotency-Key`](#sending-a-request-twice) on every one that changes something. The `/admin/event-windows` and `/admin/event-schedules` routes exist only when `ADMIN_TOKEN` is set, and take `Authorization: Bearer <ADMIN_TOKEN>` (401 otherwise).
 
 All build-help routes return 404 `ALLIANCE_BUILD_HELP_DISABLED` for a pack that has not opted in, or 409 `NOT_IN_ALLIANCE` for a caller without a current alliance.
 

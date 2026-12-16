@@ -7,7 +7,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
+import { createApp } from "./test-app.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));

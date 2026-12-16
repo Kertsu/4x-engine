@@ -44,6 +44,7 @@ function send(agent: Agent, url: string, path: string, token?: string): Promise<
     return new Promise((resolve, reject) => {
         const headers = {
             "content-type": "application/json",
+            "idempotency-key": crypto.randomUUID(),
             ...(token ? { authorization: `Bearer ${token}` } : {}),
         };
         const sent = request(`${url}${path}`, { method: "POST", agent, headers }, (response) => {
