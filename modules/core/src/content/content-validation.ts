@@ -7,6 +7,7 @@ import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
 import type {
     AllianceReward,
     BaseEffect,
+    ChatPack,
     DropEntry,
     DropTable,
     EventTemplate,
@@ -49,6 +50,7 @@ export type UncheckedPack = {
     roles: Array<z.infer<typeof RoleDefSchema>>;
     vip?: VipPack;
     signIn?: SignInPack;
+    chat?: ChatPack;
     map: z.infer<typeof MapDefSchema>;
     events: Array<EventTemplate>;
     quests: QuestPack;
@@ -123,6 +125,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
+    validateChat(pack, known, report);
     validateDropItems(pack, validateDrops(pack, known, report), report);
 }
 
@@ -315,6 +318,19 @@ function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIs
             report
         );
     });
+}
+
+/** What a base needs to post in each kind of chat names known ids and configured VIP levels. */
+function validateChat({ chat, vip }: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    for (const [kind, settings] of Object.entries(chat ?? {})) {
+        validatePurchaseRequirements(
+            settings?.requires,
+            vip,
+            known,
+            ["chat", kind, "requires"],
+            report
+        );
+    }
 }
 
 /** Match format ids are unique. */

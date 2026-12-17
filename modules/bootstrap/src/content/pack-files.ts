@@ -23,6 +23,7 @@ const FILE_KINDS = [
     "time",
     "vip",
     "signIn",
+    "chat",
     "map",
     "matches",
 ] as const satisfies ReadonlyArray<Kind>;
