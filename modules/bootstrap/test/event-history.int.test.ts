@@ -38,7 +38,7 @@ import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack, fixturePack, unbootedPack } from "./content-packs.js";
 import { TEST_AUTH } from "./test-app.js";
-import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -765,9 +765,9 @@ describe("windows the cursor has passed", () => {
             await query(`select 1 from alliance_memberships where base_id = '${leaver.id}'`)
         ).toHaveLength(1);
 
-        // Back 3 days later.
+        // Back 3 days later, also for the next two days' windows, which nobody scored in.
         now = at(3 * DAY + 60);
-        expect(await startServer().freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+        expect(await startServer().freezer.freezeDue()).toMatchObject({ frozenWindows: 3 });
         expect(await prizesOf(player)).toMatchObject([{ details: { rank: 1, allianceRank: 1 } }]);
         expect(await prizesOf(leaver)).toMatchObject([
             { details: { rank: null, allianceRank: 1 } },
@@ -958,6 +958,335 @@ describe("a window whose template is missing", () => {
                 { worldId: blue.homeWorldId, victoryPoints: 0 },
             ],
         ]);
+    });
+});
+
+/** A pack whose templates score a finished build. */
+const buildScoring = withEvents({
+    rules: [{ on: "building.upgraded", where: {}, points: 7, scopes: {} }],
+});
+
+/**
+ * Two members of one alliance: one with a build that finishes before the end of an hour from
+ * `start`, in a base nobody has loaded since, and one who leaves after that end.
+ */
+async function insertMembers() {
+    const [worker, leaver] = await insertPlayers(2);
+    await insertAlliance([worker, leaver]);
+    await database.insert(schema.queueJobs).values({
+        baseId: worker.id,
+        kind: "build",
+        position: 0,
+        target: "storehouse",
+        amount: 1,
+        startedAt: at(60),
+        endsAt: at(3599),
+    });
+    await query(`
+        update alliance_memberships set left_at = '${at(3700).toISOString()}'
+        where base_id = '${leaver.id}'
+    `);
+
+    return { worker, leaver };
+}
+
+const stintsOf = async ({ id }: Player) =>
+    (await query(`select 1 from alliance_memberships where base_id = '${id}'`)).length;
+
+const passedWindows = async () =>
+    (
+        await query<{ kind: string; sourceId: string; since: string; through: string }>(`
+            select kind, source_id as "sourceId", since, through from event_passed_windows
+            order by since
+        `)
+    ).map((row) => ({ ...row, since: new Date(row.since), through: new Date(row.through) }));
+
+const scheduleOf = (window: EventWindow) => scheduleIdOf(window.id)!;
+
+/** A server whose freeze calls `name` of the event repository through `wrap`. */
+function startWrapped(
+    changes: Partial<ServiceDependencies>,
+    name: "notePassed" | "notePassedLookedAt" | "advanceFrozenThrough",
+    wrap: (call: () => unknown) => Promise<unknown>
+) {
+    class Wrapped extends PgUnitOfWork {
+        override run<T>(work: Work<T>): Promise<T> {
+            return super.run((repositories) => {
+                const events = new Proxy(repositories.events, {
+                    get(target, key) {
+                        const value: unknown = Reflect.get(target, key);
+                        if (typeof value !== "function") {
+                            return value;
+                        }
+                        const bound = (...args: Array<unknown>): unknown =>
+                            Reflect.apply(value, target, args);
+
+                        return key === name
+                            ? (...args: Array<unknown>) => wrap(() => bound(...args))
+                            : bound;
+                    },
+                });
+
+                return work({ ...repositories, events });
+            });
+        }
+    }
+
+    return startServer({ unitOfWork: new Wrapped(connectForTest(databaseUrl)), ...changes });
+}
+
+describe("a window passed without its template and without points", () => {
+    it.each([
+        { what: "a one-off window", create: () => insertWindow("gather-race"), frozen: 1 },
+        {
+            what: "a schedule's window",
+            create: () => dailyWindow(startServer(), "gather-race"),
+            // Also the next two days' windows, which nobody scores in.
+            frozen: 3,
+        },
+    ])("pays a member who left after the end of $what, with cleanup in between", async (test) => {
+        const { leaver } = await insertMembers();
+        const window = await test.create();
+
+        // Past the alliance cooldown, without the template, with cleanup and no margin.
+        const missing = startServer({ pack: without("gather-race") });
+        now = at(3 * DAY);
+        await visit(missing, leaver);
+        expect(await missing.maintenance.run(0)).toMatchObject({
+            frozenWindows: 0,
+            memberships: 0,
+        });
+        expect(await stintsOf(leaver)).toBe(1);
+
+        // Back, buildScoring the build: the alliance gets its first points at the freeze.
+        now = at(3 * DAY + 60);
+        const back = startServer({ pack: buildScoring });
+        expect(await back.freezer.freezeDue()).toMatchObject({
+            frozenWindows: test.frozen,
+            failedWindows: [],
+        });
+        expect(await prizesOf(leaver)).toMatchObject([
+            { sourceId: window.id, details: { rank: null, allianceRank: 1, alliancePoints: 7 } },
+        ]);
+        expect(await passedWindows()).toEqual([]);
+        expect(await back.maintenance.run(0)).toMatchObject({ frozenWindows: 0, memberships: 1 });
+        expect(await stintsOf(leaver)).toBe(0);
+    });
+
+    it("pays a member who left while it ran, also when it comes back shorter", async () => {
+        const [worker, leaver] = await insertPlayers(2);
+        await insertAlliance([worker, leaver]);
+        await database.insert(schema.queueJobs).values({
+            baseId: worker.id,
+            kind: "build",
+            position: 0,
+            target: "storehouse",
+            amount: 1,
+            startedAt: at(60),
+            endsAt: at(1100),
+        });
+        await query(`
+            update alliance_memberships set left_at = '${at(1500).toISOString()}'
+            where base_id = '${leaver.id}'
+        `);
+        const server = startServer();
+        const window = await dailyWindow(server, "gather-race");
+        now = at(1800);
+        await server.freezer.freezeDue();
+
+        // It leaves while the window runs, and the cursor passes where the stint ended.
+        const missing = startServer({ pack: without("gather-race") });
+        now = at(2400);
+        await missing.freezer.freezeDue();
+        now = at(3 * DAY);
+        await visit(missing, leaver);
+        expect(await missing.maintenance.run(0)).toMatchObject({ memberships: 0 });
+        expect(await stintsOf(leaver)).toBe(1);
+
+        // Back, 20 minutes long: the window ended before the cursor that passed it.
+        const shorter = withEvents({
+            durationSeconds: 1200,
+            rules: [{ on: "building.upgraded", where: {}, points: 7, scopes: {} }],
+        });
+        now = at(3 * DAY + 60);
+        await startServer({ pack: shorter }).maintenance.run(0);
+        expect(await resultsOf(window.id)).toMatchObject([{ endsAt: at(1200) }]);
+        expect(await prizesOf(leaver)).toMatchObject([
+            { sourceId: window.id, details: { rank: null, allianceRank: 1, alliancePoints: 7 } },
+        ]);
+        expect(await passedWindows()).toEqual([]);
+    });
+
+    it("is frozen once by two servers at once, one of them without its template", async () => {
+        const { leaver } = await insertMembers();
+        const window = await dailyWindow(startServer(), "gather-race");
+        now = at(DAY);
+        await startServer({ pack: without("gather-race") }).freezer.freezeDue();
+
+        now = at(2 * DAY);
+        const servers = [
+            startServer({ pack: without("gather-race") }),
+            startServer({ pack: buildScoring }),
+            startServer({ pack: buildScoring }),
+        ];
+        const passes = await Promise.all(servers.map(({ freezer }) => freezer.freezeDue()));
+
+        // Today's and yesterday's windows.
+        expect(passes[0].frozenWindows).toBe(0);
+        expect(passes.reduce((total, pass) => total + pass.frozenWindows, 0)).toBe(2);
+        expect(await resultsOf(window.id)).toHaveLength(1);
+        expect(await prizesOf(leaver)).toMatchObject([{ sourceId: window.id }]);
+        // A record the server without it wrote meanwhile goes with the next look.
+        now = at(2 * DAY + 60);
+        await servers[1].freezer.freezeDue();
+        expect(await passedWindows()).toEqual([]);
+    });
+
+    it("keeps what a server without its template passes while another looks", async () => {
+        const window = await dailyWindow(startServer(), "gather-race");
+        now = at(2 * DAY);
+        await startServer({ pack: without("gather-race") }).freezer.freezeDue();
+        const [first] = await passedWindows();
+        expect(first).toMatchObject({ kind: "schedule", sourceId: scheduleOf(window) });
+
+        // A day later it passes today's window too, and stops before it commits.
+        let noted!: () => void;
+        const isNoted = new Promise<void>((resolve) => (noted = resolve));
+        let commit!: () => void;
+        const committing = new Promise<void>((resolve) => (commit = resolve));
+        const paused = startWrapped(
+            { pack: without("gather-race") },
+            "advanceFrozenThrough",
+            async (call) => {
+                noted();
+                await committing;
+                await call();
+            }
+        );
+        now = at(3 * DAY);
+        const pausedPass = paused.freezer.freezeDue();
+        await isNoted;
+
+        // Meanwhile a server with it, whose clock is still before the end of today's window,
+        // freezes what it can see of the record, and waits for the record's row.
+        const behind = startServer({ clock: { now: () => at(2 * DAY + 1800) } });
+        const behindPass = behind.freezer.freezeDue();
+        await expect
+            .poll(async () => {
+                const [row] = await query<{ count: number }>(`
+                    select count(*)::int as count from pg_stat_activity
+                    where datname = current_database() and wait_event_type = 'Lock'
+                        and query like '%event_passed_windows%'
+                `);
+                return row.count;
+            }, WAIT)
+            .toBe(1);
+        commit();
+        await pausedPass;
+        expect(await behindPass).toMatchObject({ frozenWindows: 2 });
+
+        // Today's window is still remembered, and is frozen once its end has passed.
+        expect(await passedWindows()).toMatchObject([
+            { since: first.through, through: await freezeCursor() },
+        ]);
+        now = at(3 * DAY + 60);
+        expect(await startServer().freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+        expect(await resultsOf(`${scheduleOf(window)}:${at(2 * DAY).toISOString()}`)).toHaveLength(
+            1
+        );
+        expect(await passedWindows()).toEqual([]);
+    });
+
+    it("loses nothing when a server stops between its steps", async () => {
+        const { leaver } = await insertMembers();
+        const window = await dailyWindow(startServer(), "gather-race");
+
+        // Without it, the pass fails as it notes what it passes: the cursor stays.
+        now = at(3 * DAY);
+        const failing = startWrapped({ pack: without("gather-race") }, "notePassed", () =>
+            Promise.reject(new Error("stopped"))
+        );
+        await expect(failing.freezer.freezeDue()).rejects.toThrow("stopped");
+        expect(await freezeCursor()).toBeNull();
+        await visit(failing, leaver);
+        await startServer({ pack: without("gather-race") }).maintenance.run(0);
+        expect(await stintsOf(leaver)).toBe(1);
+
+        // With it, the pass freezes and fails before it notes so.
+        now = at(3 * DAY + 60);
+        const stopping = startWrapped({ pack: buildScoring }, "notePassedLookedAt", () =>
+            Promise.reject(new Error("stopped"))
+        );
+        await expect(stopping.freezer.freezeDue()).rejects.toThrow("stopped");
+        expect(await resultsOf(window.id)).toHaveLength(1);
+        expect(await passedWindows()).toHaveLength(1);
+
+        now = at(3 * DAY + 120);
+        expect(await startServer({ pack: buildScoring }).maintenance.run(0)).toMatchObject({
+            frozenWindows: 0,
+            memberships: 1,
+        });
+        expect(await passedWindows()).toEqual([]);
+        expect(await prizesOf(leaver)).toMatchObject([
+            { sourceId: window.id, details: { allianceRank: 1, alliancePoints: 7 } },
+        ]);
+    });
+
+    it("leaves nothing behind for events stopped or cancelled before their template left", async () => {
+        const { leaver } = await insertMembers();
+        const server = startServer();
+        const window = await dailyWindow(server, "gather-race");
+        const oneOff = await insertWindow("gather-race");
+        const cancelled = await insertWindow("gather-race", at(2 * DAY));
+        await server.events.deleteWindow(cancelled.id);
+
+        now = at(DAY + 1800);
+        await server.events.stopSchedule(scheduleOf(window));
+        now = at(DAY + FROZEN_AT + 60);
+        expect(await server.maintenance.run(0)).toMatchObject({ frozenWindows: 3 });
+        expect((await resultsOf(oneOff.id)).length + (await resultsOf(window.id)).length).toBe(2);
+
+        now = at(3 * DAY);
+        const missing = startServer({ pack: without("gather-race") });
+        await visit(missing, leaver);
+        expect(await missing.maintenance.run(0)).toMatchObject({ memberships: 1 });
+        expect(await passedWindows()).toEqual([]);
+        expect(await stintsOf(leaver)).toBe(0);
+    });
+
+    it("reads the results of a stopped schedule's old windows once", async () => {
+        const server = startServer();
+        const window = await dailyWindow(server, "gather-race");
+        const scheduleId = scheduleOf(window);
+        await query(`
+            update event_schedules set period_seconds = 3600, until_at = '${at(100 * DAY).toISOString()}'
+            where id = '${scheduleId}'
+        `);
+        // 2,400 hourly windows, all frozen while the pack had their template.
+        await query(`
+            insert into event_results (window_id, template_id, starts_at, ends_at, created_at,
+                claim_ends_at, finalized_at)
+            select '${scheduleId}:' || to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                'gather-race', at, at + interval '1 hour', at, at + interval '2 hours', at
+            from generate_series(timestamptz '${start.toISOString()}',
+                timestamptz '${at(100 * DAY - 3600).toISOString()}', interval '1 hour') as at
+        `);
+        await query(`
+            insert into event_freeze_cursor (id, frozen_through)
+            values (1, '${at(100 * DAY + 3600).toISOString()}')
+        `);
+
+        const counting = new CountingUnitOfWork(connectForTest(databaseUrl));
+        const missing = startServer({ pack: without("gather-race"), unitOfWork: counting });
+        now = at(101 * DAY);
+        await missing.freezer.freezeDue();
+        expect(counting.rowsRead.event_results).toBeGreaterThanOrEqual(2400);
+        expect(await passedWindows()).toEqual([]);
+
+        now = at(101 * DAY + 60);
+        await missing.freezer.freezeDue();
+        expect(counting.rowsRead.event_results).toBeLessThan(10);
+        expect(await passedWindows()).toEqual([]);
     });
 });
 

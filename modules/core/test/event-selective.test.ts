@@ -8,6 +8,7 @@ import {
     findScheduledWindow,
     parseContentPack,
     scheduledWindows,
+    windowsWithoutTemplate,
     type EventSchedule,
     type ScheduleRequest,
 } from "../src/index.js";
@@ -167,5 +168,48 @@ describe("selective event slots", () => {
         expect(
             withSlot({ templateId: "training", options: ["training", "building"] })().slots[0]
         ).toEqual({ offsetSeconds: 0, templateId: "training", options: ["training", "building"] });
+    });
+});
+
+describe("windows without their template", () => {
+    const withoutBuilding = { ...pack, events: pack.events.filter(({ id }) => id !== "building") };
+    const startsOf = (schedule: EventSchedule, from: Date, to: Date) =>
+        [...windowsWithoutTemplate(withoutBuilding, schedule, from, to)].map(({ startsAt }) =>
+            startsAt.toISOString()
+        );
+
+    it("are listed by start, though their length is unknown, from the pack's choices", () => {
+        // Building runs on days 1 and 2, then training.
+        const chosen = choose(
+            choose(created, "building", hours(12)),
+            "training",
+            hours(2 * 24 + 12)
+        );
+
+        expect(startsOf(chosen, start, hours(10 * 24))).toEqual([
+            hours(24 + 13).toISOString(),
+            hours(2 * 24 + 13).toISOString(),
+        ]);
+        expect(startsOf(chosen, hours(24 + 14), hours(10 * 24))).toEqual([
+            hours(2 * 24 + 13).toISOString(),
+        ]);
+        expect(startsOf(chosen, start, hours(24 + 13))).toEqual([hours(24 + 13).toISOString()]);
+        expect(
+            [...windowsWithoutTemplate(withoutBuilding, chosen, start, hours(24 + 13))].map(
+                ({ id }) => id
+            )
+        ).toEqual([`daily:${hours(24 + 13).toISOString()}`]);
+    });
+
+    it("end with the schedule, and are none while the pack has every template it names", () => {
+        const building = choose(created, "building", hours(12));
+
+        expect(startsOf({ ...building, untilAt: hours(3 * 24) }, start, hours(10 * 24))).toEqual([
+            hours(24 + 13).toISOString(),
+            hours(2 * 24 + 13).toISOString(),
+        ]);
+        expect([...windowsWithoutTemplate(pack, building, start, hours(10 * 24))]).toEqual([]);
+        // Building is an option nobody chose.
+        expect(startsOf(created, start, hours(10 * 24))).toEqual([]);
     });
 });

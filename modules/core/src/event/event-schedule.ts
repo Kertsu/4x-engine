@@ -227,6 +227,48 @@ export function findScheduledWindow(
 }
 
 /**
+ * The schedule's windows that run a template the pack doesn't have and start at or after `from`
+ * and by `to`, soonest start first, as ids with their starts. Their length comes from the missing
+ * template, so their ends are unknown; their starts and templates aren't. Lists nothing, at once,
+ * when the pack has every template the schedule names.
+ */
+export function* windowsWithoutTemplate(
+    pack: ContentPack,
+    schedule: EventSchedule,
+    from: Date,
+    to: Date
+): Generator<{ id: string; startsAt: Date }> {
+    const known = new Set(pack.events.map((template) => template.id));
+    const named = [
+        ...schedule.slots.map((slot) => defaultTemplateId(schedule, slot)),
+        ...schedule.choices.map((choice) => choice.templateId),
+    ];
+    if (named.every((templateId) => known.has(templateId))) {
+        return;
+    }
+
+    const periodMs = schedule.periodSeconds * MS_PER_SECOND;
+    const anchorMs = schedule.anchorAt.getTime();
+    const firstPeriod = Math.max(0, Math.floor((from.getTime() - anchorMs) / periodMs));
+    const lastPeriod = Math.floor((to.getTime() - anchorMs) / periodMs);
+    for (let period = firstPeriod; period <= lastPeriod; period++) {
+        for (const slot of schedule.slots) {
+            const startsAt = addSeconds(new Date(anchorMs + period * periodMs), slot.offsetSeconds);
+            if (schedule.untilAt !== null && startsAt >= schedule.untilAt) {
+                return;
+            }
+            if (
+                startsAt >= from &&
+                startsAt <= to &&
+                !known.has(templateAt(schedule, slot, startsAt))
+            ) {
+                yield { id: scheduledWindowId(schedule.id, startsAt), startsAt };
+            }
+        }
+    }
+}
+
+/**
  * The schedules' windows that can take the base's facts up to `now` (ending after its last settle,
  * started by `now`) and that it doesn't already have.
  */

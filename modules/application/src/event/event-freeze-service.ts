@@ -13,11 +13,14 @@ import {
     scoresReceipts,
     SETTLE_PATIENCE_SECONDS,
     templateOf,
+    windowsWithoutTemplate,
     type Clock,
     type ContentPack,
     type EventTemplate,
+    type EventSchedule,
     type EventWindow,
     type FrozenPlaces,
+    type PassedWindows,
     type Repositories,
     type TierScope,
     type UnitOfWork,
@@ -46,6 +49,9 @@ export const UNFROZEN_SWEEP_MS = 60 * MS_PER_SECOND;
  * write only once in a while. Windows in between are looked at again, and found frozen.
  */
 const CURSOR_WRITE_MS = 60 * MS_PER_SECOND;
+
+/** How many windows whose template is missing one read looks up the results of. */
+const RESULT_BATCH_SIZE = 100;
 
 /** A base that failed to settle before a window could freeze, the first time it did. */
 export type SettleFailure = { windowId: string; baseId: string; error: unknown };
@@ -87,6 +93,17 @@ export type FreezeOptions = {
 type Candidate = { window: EventWindow; searchEnd: Date | null };
 
 /**
+ * A record of passed windows that a sweep looks at: those of its windows that end by `limit` are
+ * all frozen once `windows`, the ones without a result, are. Each has the earlier of its saved and
+ * its computed end.
+ */
+type PassedLook = {
+    passed: PassedWindows;
+    limit: Date;
+    windows: Array<{ window: EventWindow; endsAt: Date }>;
+};
+
+/**
  * How freezing one window went: frozen, by this call (`here`) or by another server meanwhile, or
  * left to wait for a base or for refunds.
  */
@@ -102,7 +119,10 @@ type WindowFreeze =
  *
  * It finds windows after a cursor that every pass moves on, and every UNFROZEN_SWEEP_MS also
  * every window with points or in a match that has no result, so none is lost when a pack changes
- * a window's end, its template goes missing, or a server's clock runs ahead.
+ * a window's end, its template goes missing, or a server's clock runs ahead. A server whose pack
+ * lacks a template records the windows of it that its cursor passes without a result, with or
+ * without points, in the transaction that moves the cursor; a sweep on a server whose pack has
+ * the template freezes them, and the record goes once none is left.
  *
  * Exactly one transaction freezes a window, under the window's lock, which a refund of points in
  * it takes too. A window waits while a base fails to settle, at most SETTLE_PATIENCE_SECONDS from
@@ -112,6 +132,11 @@ type WindowFreeze =
 export class EventFreezeService {
     /** When this server last swept (see UNFROZEN_SWEEP_MS), by its clock. */
     private lastSweepAt: Date | null = null;
+    /**
+     * By schedule: every window of it that runs a template missing from the pack and starts
+     * before `from` has a result, as long as its stop and choices are as `key` says.
+     */
+    private readonly withResultsBefore = new Map<string, { key: string; from: Date }>();
 
     constructor(
         private readonly pack: ContentPack,
@@ -140,9 +165,10 @@ export class EventFreezeService {
             last === null ||
             now < last ||
             now.getTime() - last.getTime() >= UNFROZEN_SWEEP_MS;
-        const { candidates, after, upTo, missingTemplates } = await this.unitOfWork.run(
-            (repositories) => this.unfrozenWindows(repositories, now, sweeping)
+        const found = await this.unitOfWork.run((repositories) =>
+            this.unfrozenWindows(repositories, now, sweeping)
         );
+        const { candidates, after, upTo, missingTemplates } = found;
         if (sweeping) {
             this.lastSweepAt = now;
         }
@@ -151,18 +177,45 @@ export class EventFreezeService {
         const receipts = { reconciled, error: undefined as unknown };
         // Where the next pass has to look from: the earliest window this one leaves unfrozen.
         let frozenThrough = upTo;
+        const unfrozenIds = new Set<string>();
         for (const { window, searchEnd } of candidates) {
             const outcome = isFreezeDue(this.pack, window, now, this.delayMs)
                 ? await this.tryFreeze(window, pass, receipts, signal)
                 : { frozen: false };
+            if (!outcome.frozen) {
+                unfrozenIds.add(window.id);
+            }
             if (!outcome.frozen && searchEnd !== null && searchEnd <= frozenThrough) {
                 frozenThrough = addMilliseconds(searchEnd, -1);
             }
         }
 
+        for (const { passed, limit, windows } of found.passedLooks) {
+            signal?.throwIfAborted();
+            const lookedThrough = new Date(
+                Math.min(
+                    limit.getTime(),
+                    ...windows
+                        .filter(({ window }) => unfrozenIds.has(window.id))
+                        .map(({ endsAt }) => endsAt.getTime() - 1)
+                )
+            );
+            if (lookedThrough > passed.since) {
+                await this.unitOfWork.run(({ events }) =>
+                    events.notePassedLookedAt(passed, lookedThrough)
+                );
+            }
+        }
+
         signal?.throwIfAborted();
         if (frozenThrough.getTime() - after.getTime() >= CURSOR_WRITE_MS) {
-            await this.unitOfWork.run(({ events }) => events.advanceFrozenThrough(frozenThrough));
+            // In the same transaction, so no window is passed without being remembered.
+            await this.unitOfWork.run(async ({ events }) => {
+                await events.notePassed(
+                    await this.passedWithoutTemplate(events, found, frozenThrough)
+                );
+                await events.advanceFrozenThrough(frozenThrough);
+            });
         }
         if (receipts.error !== undefined) {
             pass.reconcileError = receipts.error;
@@ -431,30 +484,31 @@ export class EventFreezeService {
      *   it before the pack does. A window whose template is missing isn't one of them.
      * - With `sweep`, also every window that bases have points in, or a match counts, whatever its
      *   end, with its saved times. One whose template is missing waits for it, in
-     *   `missingTemplates`.
+     *   `missingTemplates`. And the windows of each record of passed windows that can be looked
+     *   at (see lookAtPassed).
      */
     private async unfrozenWindows(
         repositories: Repositories,
         now: Date,
         sweep: boolean
-    ): Promise<{
-        candidates: Array<Candidate>;
-        after: Date;
-        upTo: Date;
-        missingTemplates: FreezePass["missingTemplates"];
-    }> {
+    ): Promise<UnfrozenWindows> {
         const { events } = repositories;
         const after = (await events.frozenThrough()) ?? BEGINNING;
         const upTo = addMilliseconds(now, -this.delayMs);
         const candidates = new Map<string, Candidate>();
+        let schedules: Array<EventSchedule> = [];
+        let withoutTemplate: Array<EventWindow> = [];
 
         if (upTo > after) {
+            const oneOff = await events.windowsEndingBetween(after, upTo);
+            schedules = await events.schedules();
             const found = [
-                ...(await events.windowsEndingBetween(after, upTo)),
-                ...(await events.schedules()).flatMap((schedule) =>
+                ...oneOff,
+                ...schedules.flatMap((schedule) =>
                     scheduledWindows(this.pack, schedule, after, upTo)
                 ),
             ].filter((window) => templateOf(this.pack, window) !== undefined);
+            withoutTemplate = oneOff.filter((window) => !templateOf(this.pack, window));
             const ids = found.map((window) => window.id);
             const saved = new Map(
                 (await events.savedWindows(ids)).map((window) => [window.id, window])
@@ -482,6 +536,21 @@ export class EventFreezeService {
             }
         }
 
+        const passedLooks: Array<PassedLook> = [];
+        if (sweep) {
+            for (const passed of await events.passedWindows()) {
+                const look = await this.lookAtPassed(repositories, passed, upTo);
+                for (const { window } of look?.windows ?? []) {
+                    if (!candidates.has(window.id)) {
+                        candidates.set(window.id, { window, searchEnd: null });
+                    }
+                }
+                if (look) {
+                    passedLooks.push(look);
+                }
+            }
+        }
+
         return {
             candidates: [...candidates.values()].toSorted(
                 (left, right) =>
@@ -491,9 +560,164 @@ export class EventFreezeService {
             after,
             upTo: upTo > after ? upTo : after,
             missingTemplates,
+            schedules,
+            withoutTemplate,
+            passedLooks,
         };
     }
+
+    /**
+     * What a cursor moved from `after` to `to` passes without a result because the pack lacks the
+     * template: each one-off window it found without its template and no result, and each
+     * schedule with a window without its template and no result that starts by `to`. Of such a
+     * schedule, any window that ends after `after`, or after the start of the first of those if
+     * that is earlier, may be one, as their length is unknown.
+     */
+    private async passedWithoutTemplate(
+        events: Repositories["events"],
+        { after, schedules, withoutTemplate }: UnfrozenWindows,
+        to: Date
+    ): Promise<Array<PassedWindows>> {
+        const frozenIds = new Set(
+            await events.finalizedWindowIds(withoutTemplate.map(({ id }) => id))
+        );
+        const passed: Array<PassedWindows> = withoutTemplate
+            .filter(({ id, endsAt }) => !frozenIds.has(id) && endsAt <= to)
+            .map(({ id, endsAt }) => ({
+                kind: "window",
+                id,
+                since: addMilliseconds(endsAt, -1),
+                through: endsAt,
+            }));
+        for (const schedule of schedules) {
+            const first = await this.firstWithoutResult(events, schedule, to);
+            if (first !== null) {
+                // One that began before the cursor may end before it too, in the pack it comes
+                // back in.
+                const since = first <= after ? addMilliseconds(first, -1) : after;
+                passed.push({ kind: "schedule", id: schedule.id, since, through: to });
+            }
+        }
+
+        return passed;
+    }
+
+    /**
+     * What a sweep does about a record of passed windows: the windows of it to freeze, and how far
+     * they reach. Null when it can't look at any yet: the template is still missing from the pack,
+     * or the windows aren't due.
+     */
+    private async lookAtPassed(
+        { events }: Repositories,
+        passed: PassedWindows,
+        upTo: Date
+    ): Promise<PassedLook | null> {
+        // A window can't be deleted once it ended, nor a schedule once it started.
+        const nothingLeft = { passed, limit: passed.through, windows: [] };
+        const bound = passed.through < upTo ? passed.through : upTo;
+        let found: Array<EventWindow>;
+        let limit = bound;
+        if (passed.kind === "window") {
+            const [window] = await events.windowsByIds([passed.id]);
+            if (!window || (await events.finalizedWindowIds([window.id])).length > 0) {
+                return nothingLeft;
+            }
+            if (!templateOf(this.pack, window)) {
+                return null;
+            }
+            found = window.endsAt <= bound ? [window] : [];
+        } else {
+            const schedule = await events.findSchedule(passed.id);
+            if (!schedule) {
+                return nothingLeft;
+            }
+            // Windows without their template that end by the limit start before the first one
+            // without a result, so they all have one.
+            const first = await this.firstWithoutResult(events, schedule, bound);
+            if (first !== null) {
+                limit = addMilliseconds(first, -1);
+            }
+            found = scheduledWindows(this.pack, schedule, passed.since, limit).filter(
+                (window) => window.endsAt <= limit && templateOf(this.pack, window) !== undefined
+            );
+        }
+        if (limit <= passed.since) {
+            return null;
+        }
+
+        const ids = found.map(({ id }) => id);
+        const frozenIds = new Set(await events.finalizedWindowIds(ids));
+        const saved = new Map(
+            (await events.savedWindows(ids)).map((window) => [window.id, window])
+        );
+        const windows = found
+            .filter(({ id }) => !frozenIds.has(id))
+            .map((window) => {
+                const fixed = saved.get(window.id) ?? window;
+
+                return {
+                    window: fixed,
+                    endsAt: fixed.endsAt < window.endsAt ? fixed.endsAt : window.endsAt,
+                };
+            });
+
+        return { passed, limit, windows };
+    }
+
+    /**
+     * The start of the schedule's first window that runs a template missing from the pack, starts
+     * by `to` and has no result, or null when there is none. Remembers how far all of them have a
+     * result, as results stay, so it reads each such window's result about once.
+     */
+    private async firstWithoutResult(
+        events: Repositories["events"],
+        schedule: EventSchedule,
+        to: Date
+    ): Promise<Date | null> {
+        // Windows that started can't change their template; a new choice or stop starts afresh.
+        const key = `${schedule.untilAt?.toISOString()}/${schedule.choices.length}`;
+        const known = this.withResultsBefore.get(schedule.id);
+        const from = known?.key === key ? known.from : schedule.anchorAt;
+        const windows = windowsWithoutTemplate(this.pack, schedule, from, to);
+
+        while (true) {
+            // Not for...of, which would end the generator at the first batch.
+            const batch: Array<{ id: string; startsAt: Date }> = [];
+            for (let next = windows.next(); !next.done; next = windows.next()) {
+                batch.push(next.value);
+                if (batch.length === RESULT_BATCH_SIZE) {
+                    break;
+                }
+            }
+            if (batch.length === 0) {
+                return null;
+            }
+            const frozenIds = new Set(await events.finalizedWindowIds(batch.map(({ id }) => id)));
+            const first = batch.find(({ id }) => !frozenIds.has(id));
+            this.withResultsBefore.set(schedule.id, {
+                key,
+                from: first?.startsAt ?? addMilliseconds(batch.at(-1)!.startsAt, 1),
+            });
+            if (first) {
+                return first.startsAt;
+            }
+        }
+    }
 }
+
+/** What unfrozenWindows finds. */
+type UnfrozenWindows = {
+    candidates: Array<Candidate>;
+    after: Date;
+    upTo: Date;
+    missingTemplates: FreezePass["missingTemplates"];
+    /** Every schedule, read when the cursor may move. */
+    schedules: Array<EventSchedule>;
+    /** One-off windows after the cursor whose template is missing. */
+    withoutTemplate: Array<EventWindow>;
+    /** What the sweep does about each record of passed windows. */
+    passedLooks: Array<PassedLook>;
+};
 
 /** A pass that has done nothing yet. */
 function emptyPass(): Omit<FreezePass, "swept" | "missingTemplates"> {
