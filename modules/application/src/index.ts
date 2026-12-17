@@ -150,7 +150,7 @@ export function createServices({
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
-    const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
+    const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
     listenForChat(domainEvents);
     const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
@@ -159,7 +159,13 @@ export function createServices({
         actions,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
-        accounts: new AccountService(clock, unitOfWork, sessions, auth.devAuth ?? false),
+        accounts: new AccountService(
+            clock,
+            unitOfWork,
+            domainEvents,
+            sessions,
+            auth.devAuth ?? false
+        ),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

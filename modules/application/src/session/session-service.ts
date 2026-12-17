@@ -21,6 +21,7 @@ import {
     type VerifiedAccess,
 } from "@4x-engine/core";
 
+import type { DomainEventBus, PublishingRepositories } from "../domain-event/domain-event-bus.js";
 import { safeEquals } from "../shared/safe-equals.js";
 import type { AccessTokens } from "./access-token.js";
 import {
@@ -55,6 +56,7 @@ export class SessionService {
     constructor(
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly domainEvents: DomainEventBus,
         private readonly tokens: AccessTokens,
         settings: AuthSettings
     ) {
@@ -66,8 +68,8 @@ export class SessionService {
 
     /** Starts a session of the account in a unit of work of its own. */
     start(accountId: string, options: SessionStart = {}): Promise<SessionTokens> {
-        return this.unitOfWork.run((repositories) =>
-            this.startIn(repositories, accountId, options)
+        return this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+            this.startIn({ ...repositories, domainEvents }, accountId, options)
         );
     }
 
@@ -81,7 +83,7 @@ export class SessionService {
      * Throws `NOT_FOUND` for an account that doesn't exist.
      */
     async startIn(
-        repositories: Repositories,
+        repositories: PublishingRepositories,
         accountId: string,
         { deviceLabel }: SessionStart = {}
     ): Promise<SessionTokens> {
@@ -140,20 +142,28 @@ export class SessionService {
             throw SessionErrors.INVALID_REFRESH_TOKEN();
         }
 
-        const outcome = await this.unitOfWork.run(async (repositories): Promise<RefreshOutcome> => {
-            const refreshable = await repositories.sessions.lockForRefresh(presented.sessionId);
-            if (!refreshable) {
-                return { refused: "INVALID_REFRESH_TOKEN" };
-            }
-            if (safeEquals(refreshable.refreshTokenHash, presented.hash)) {
-                return this.rotate(repositories, refreshable, "current");
-            }
-            if (this.isRetry(refreshable, presented.hash)) {
-                return this.rotate(repositories, refreshable, "retry");
-            }
+        // A refresh that ends its session commits that, and its event, before it refuses.
+        const outcome = await this.domainEvents.run(
+            this.unitOfWork,
+            async (repositories, domainEvents): Promise<RefreshOutcome> => {
+                const refreshable = await repositories.sessions.lockForRefresh(presented.sessionId);
+                if (!refreshable) {
+                    return { refused: "INVALID_REFRESH_TOKEN" };
+                }
+                if (safeEquals(refreshable.refreshTokenHash, presented.hash)) {
+                    return this.rotate(repositories, refreshable, "current");
+                }
+                if (this.isRetry(refreshable, presented.hash)) {
+                    return this.rotate(repositories, refreshable, "retry");
+                }
 
-            return this.answerSpent(repositories, refreshable.session, presented.hash);
-        });
+                return this.answerSpent(
+                    { ...repositories, domainEvents },
+                    refreshable.session,
+                    presented.hash
+                );
+            }
+        );
 
         if ("tokens" in outcome) {
             return outcome.tokens;
@@ -166,23 +176,29 @@ export class SessionService {
 
     /** Ends the caller's session. Its tokens stop working at once. */
     async logout({ accountId, sessionId }: VerifiedAccess): Promise<void> {
-        await this.unitOfWork.run((repositories) =>
-            this.revokeSessions(repositories, {
-                accountId,
-                sessionIds: [sessionId],
-                reason: "logout",
-            })
+        await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+            this.revokeSessions(
+                { ...repositories, domainEvents },
+                {
+                    accountId,
+                    sessionIds: [sessionId],
+                    reason: "logout",
+                }
+            )
         );
     }
 
     /** Ends every session of the caller's account, the caller's own too. */
     async signOutEverywhere({ accountId }: VerifiedAccess): Promise<void> {
-        await this.unitOfWork.run((repositories) =>
-            this.revokeSessions(repositories, {
-                accountId,
-                sessionIds: "all",
-                reason: "sign-out-everywhere",
-            })
+        await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+            this.revokeSessions(
+                { ...repositories, domainEvents },
+                {
+                    accountId,
+                    sessionIds: "all",
+                    reason: "sign-out-everywhere",
+                }
+            )
         );
     }
 
@@ -191,19 +207,32 @@ export class SessionService {
      * whatever else that work changes commits or rolls back together with the revocation. Returns
      * the ids it revoked; those revoked before keep their first reason.
      *
+     * It publishes `account.sessions-revoked` with the ids it revoked, if any, on the publisher of
+     * the same try. A session revoked before is in no event of this call: of two calls at once that
+     * end the same session, the second waits for the first's lock and finds it revoked.
+     *
      * For "all" it locks the account first, so a session that starts meanwhile is either revoked
      * too or starts after. A caller that holds the lock of one of the account's sessions must
      * name its sessions instead, or it takes the two locks in the wrong order.
      */
     async revokeSessions(
-        repositories: Repositories,
+        repositories: PublishingRepositories,
         revocation: SessionRevocation
     ): Promise<ReadonlyArray<string>> {
         if (revocation.sessionIds === "all") {
             await repositories.accounts.lockForSessions(revocation.accountId);
         }
 
-        return repositories.sessions.revoke(revocation, this.clock.now());
+        const revoked = await repositories.sessions.revoke(revocation, this.clock.now());
+        if (revoked.length > 0) {
+            // The ids, also for "all": a session that starts after the commit is no part of it.
+            repositories.domainEvents.publish("account.sessions-revoked", {
+                accountId: revocation.accountId,
+                sessionIds: revoked,
+                reason: revocation.reason,
+            });
+        }
+        return revoked;
     }
 
     /**
@@ -268,7 +297,7 @@ export class SessionService {
      * replaced: by then its holder could have refreshed with it.
      */
     private async answerSpent(
-        repositories: Repositories,
+        repositories: PublishingRepositories,
         session: Session,
         hash: string
     ): Promise<RefreshOutcome> {

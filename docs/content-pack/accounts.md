@@ -93,6 +93,17 @@ A session that has ended never works again, and keeps the reason it ended with f
 
 Every way a session ends goes through one method, `SessionService.revokeSessions`, in the transaction that ends it: it takes the account, the session ids or "all", and the reason. To end all of them it locks the account's row first, so a session that starts at the same time either ends too or starts after.
 
+### Other features hear of it
+
+`revokeSessions` publishes the [domain event](../conventions.md#domain-events) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
+
+- **Only sessions this call ended.** `sessionIds` lists each session the call ended, and no other. A session that had ended before is in no event of a later call: a logout sent again, or signing out everywhere again, publishes nothing. Two calls at once that end the same session publish it once, also on two servers: the second waits for the first's lock on the row and then finds the session ended. A call that ends nothing, such as a new session under the limit, publishes no event.
+- **Always a list, never `"all"`.** Signing out everywhere lists every session it ended too. A session that starts after the commit is never in the list, so a consumer that closes what the list names closes every ended session's sockets, and never one of a session that started later, however late its message arrives. `"all"` is in the event's type from the decision that made it, but nothing sends it: a consumer that got it couldn't tell which sessions started after.
+- **Ids only.** The account and session ids and the reason: never a token or a hash of one.
+- **Once.** Listeners get it when the work has finished, before the commit, and their writes commit with it. A unit of work that runs again starts with no event, so each listener gets it once, from the try that commits. A consumer that acts outside the database, such as closing live sockets, asks for after-commit work, which runs once after the commit and never after a rollback, a time limit, a listener that throws, or a connection lost during the commit.
+
+Its listeners run while the transaction holds the rows of the sessions it ended, and the account's row when it locked it. They lock no base or alliance: sessions come after both in the lock order.
+
 ## Tokens
 
 An access token is `<payload>.<signature>`, both base64url without padding. The payload is the JSON of `{ accountId, sessionId, exp }`, `exp` in whole seconds since 1970. The signature is an HMAC-SHA256 with `AUTH_SECRET` of `access-token-v1.` followed by the payload as sent. The name of the kind is signed with it, so a later kind of token signed with the same secret can never pass for an access token. A client needn't read the payload. The token works while the server's clock is before `exp`, and not at `exp` itself.
