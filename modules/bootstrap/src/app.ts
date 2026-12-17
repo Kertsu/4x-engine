@@ -1,6 +1,6 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
-import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
+import { CommonErrors, isAnalyticsKind, type ReceiptProvider } from "@4x-engine/core";
 import {
     activatePack,
     connect,
@@ -8,11 +8,12 @@ import {
     openFirstWorld,
     PgUnitOfWork,
     runMigrations,
+    type AnalyticsSettings,
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
 import { systemClock } from "./clock/system-clock.js";
-import type { AppConfig } from "./config/app-config.js";
+import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
 import { schedulePruning } from "./maintenance/prune-scheduler.js";
 import { cryptoRandom } from "./random/crypto-random.js";
@@ -26,19 +27,41 @@ export type { AppConfig } from "./config/app-config.js";
 export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
 /**
+ * What this server writes to analytics. Throws for a disabled kind the engine doesn't know, so a
+ * typo stops the boot instead of leaving a kind on.
+ */
+function analyticsSettings(
+    { enabled = true, disabledKinds = [] }: AnalyticsConfig,
+    packVersion: string
+): AnalyticsSettings {
+    const unknown = disabledKinds.filter((kind) => !isAnalyticsKind(kind));
+    if (unknown.length > 0) {
+        throw new Error(
+            `ANALYTICS_DISABLED_KINDS names kinds the engine doesn't record: ${unknown.join(", ")}`
+        );
+    }
+
+    return enabled
+        ? { enabled, packVersion, disabledKinds: new Set(disabledKinds.filter(isAnalyticsKind)) }
+        : { enabled };
+}
+
+/**
  * Composition root: validates the pack, migrates the database, opens its first world if it has
  * none, makes the pack its active one and wires every layer.
  *
  * Closing the app finishes the requests in progress, then stops the background work, then lets the
  * after-commit work of domain events finish, then closes the connection pool. Throws
  * `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a broken
- * pack, and those of `activatePack` for one that this database refuses.
+ * pack, those of `activatePack` for one that this database refuses, and an error for an unknown
+ * kind in `ANALYTICS_DISABLED_KINDS`.
  */
 export async function createApp(
     config: AppConfig,
     fakeReceipts = new FakeReceiptProvider()
 ): Promise<FastifyInstance> {
     const pack = loadPack(config.contentPackDir);
+    const analytics = analyticsSettings(config.analytics ?? {}, pack.version.version);
     const clock = config.clock ?? systemClock;
     const receiptProviders = new Map<string, ReceiptProvider>();
     if (config.receiptsFake) {
@@ -81,7 +104,7 @@ export async function createApp(
         packIdentity: { packId, version, hash },
         clock,
         random: config.random ?? cryptoRandom,
-        unitOfWork: new PgUnitOfWork(db, limits),
+        unitOfWork: new PgUnitOfWork(db, limits, analytics),
         domainEvents,
         auth: {
             secret: config.authSecret,

@@ -5,6 +5,7 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { DropCount } from "../drop/drop-count.js";
 import type { EventProgress } from "../event/event.js";
+import type { Fact } from "../fact/fact.js";
 import type { PeriodCount } from "../game-time/period-count.js";
 import { placeBase } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
@@ -114,6 +115,12 @@ export type Base = {
      * whether something happened before.
      */
     reports: Array<Report>;
+    /**
+     * Facts recorded since the base was loaded, in recording order; the save writes them to
+     * analytics. Always loaded empty, like `reports`: a settle that isn't saved loses them, and the
+     * settle that is saved records them again.
+     */
+    analytics: Array<Fact>;
     /** Newly resolved intel to commit atomically with this base's settlement checkpoint. */
     scoutResults?: ReadonlyMap<string, ScoutResult>;
     /** Attacks on this base not yet landed when it was loaded, plus any a settle has landed. */
@@ -181,6 +188,7 @@ export function foundBase(
         marches: [],
         reinforcements: [],
         reports: [],
+        analytics: [],
         incoming: [],
         events: [],
         questProgress: [],

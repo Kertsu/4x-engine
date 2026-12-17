@@ -26,6 +26,8 @@ During a settle the engine records generic facts at the moment they land (`occur
 | `alliance.tagChanged`  | `oldTag` (string), `newTag` (string)                           | When a member changes its [alliance tag](alliances.md#tags), for that member; `oldTag` is `""` for an alliance that had none. Renames and founding do not score.                     |
 | `quest.claimed`        | `questId` (string), `step` (number), `activity` (number)       | When a player claims a [quest](quests.md) step. `step` is its zero-based index; automatic delivery records no claim.                                                                 |
 
+Facts are also written to [analytics](analytics.md), once each, when the base that recorded them is saved, without the names and tags of `base.renamed` and `alliance.tagChanged`.
+
 A fact counts when it lands, not when the march was sent or the job started, so a march sent (or a build started) before a window that finishes inside it scores there. A finished build or research counts toward `requires` for its own fact.
 
 ## Templates

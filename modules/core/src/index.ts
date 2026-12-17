@@ -70,6 +70,8 @@ export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";
 export * from "./profile/profile-errors.js";
 
+export * from "./analytics/analytics.js";
+export * from "./analytics/analytics-repository.js";
 export { FACT_KINDS, type Fact, type FactAttributeType, type FactKind } from "./fact/fact.js";
 export { recordFact } from "./fact/record-fact.js";
 export {
