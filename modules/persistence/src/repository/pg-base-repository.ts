@@ -9,6 +9,7 @@ import {
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type LockWait,
     type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
@@ -54,6 +55,7 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
+import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
@@ -209,19 +211,21 @@ export class PgBaseRepository implements BaseRepository {
             .onConflictDoNothing();
     }
 
-    async lockByIds(ids: ReadonlyArray<string>): Promise<void> {
+    async lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void> {
         if (ids.length === 0) {
             return;
         }
 
         const required = await scoutLockIds(this.db, ids);
         const { bases } = schema;
-        await this.db
-            .select({ id: bases.id })
-            .from(bases)
-            .where(inArray(bases.id, required))
-            .orderBy(asc(bases.id))
-            .for("update");
+        await withLockWait(this.db, wait, () =>
+            this.db
+                .select({ id: bases.id })
+                .from(bases)
+                .where(inArray(bases.id, required))
+                .orderBy(asc(bases.id))
+                .for("update")
+        );
 
         const locked = new Set(required);
         if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {

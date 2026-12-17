@@ -18,6 +18,7 @@ Each file covers one topic, so read only the one you need.
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | Stack, setup, environment and HTTP API                 | [docs/getting-started.md](docs/getting-started.md)                                         |
 | Modules and their dependency graph                     | [docs/architecture.md](docs/architecture.md)                                               |
+| On-time arrivals: the scheduled list and its worker    | [docs/arrivals.md](docs/arrivals.md)                                                       |
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
