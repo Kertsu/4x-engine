@@ -3,6 +3,7 @@ import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 
+import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
 export type AppConfig = {
@@ -24,6 +25,10 @@ export type AppConfig = {
      * development and tests (IDENTITY_FAKE). Off by default.
      */
     identityFake?: boolean;
+    /** Enables the `google` identity provider for these client ids (GOOGLE_CLIENT_IDS). */
+    googleSignIn?: IdTokenConfig;
+    /** Enables the `apple` identity provider for these client ids (APPLE_CLIENT_IDS). */
+    appleSignIn?: IdTokenConfig;
     /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */

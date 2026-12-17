@@ -16,6 +16,8 @@ beforeEach(() => {
     vi.stubEnv("AUTH_SECRET", SECRET);
     vi.stubEnv("DEV_AUTH", undefined);
     vi.stubEnv("IDENTITY_FAKE", undefined);
+    vi.stubEnv("GOOGLE_CLIENT_IDS", undefined);
+    vi.stubEnv("APPLE_CLIENT_IDS", undefined);
     vi.stubEnv("RECEIPTS_FAKE", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
@@ -447,4 +449,55 @@ describe("TRUST_PROXY", () => {
             expect(() => appConfigFromEnvironment()).toThrow("TRUST_PROXY must be");
         }
     );
+});
+
+describe("GOOGLE_CLIENT_IDS and APPLE_CLIENT_IDS", () => {
+    it.each([undefined, "", " ", " , ,"])("leave the providers off as %j", (value) => {
+        vi.stubEnv("GOOGLE_CLIENT_IDS", value);
+        vi.stubEnv("APPLE_CLIENT_IDS", value);
+
+        const config = appConfigFromEnvironment();
+        expect(config.googleSignIn).toBeUndefined();
+        expect(config.appleSignIn).toBeUndefined();
+    });
+
+    it("take every client id, trimmed, once", () => {
+        vi.stubEnv(
+            "GOOGLE_CLIENT_IDS",
+            " 1234-web.apps.googleusercontent.com , 1234-ios.apps.googleusercontent.com,,1234-web.apps.googleusercontent.com"
+        );
+        vi.stubEnv("APPLE_CLIENT_IDS", "com.example.game, com.example.game.web ");
+
+        expect(appConfigFromEnvironment()).toMatchObject({
+            googleSignIn: {
+                clientIds: [
+                    "1234-web.apps.googleusercontent.com",
+                    "1234-ios.apps.googleusercontent.com",
+                ],
+            },
+            appleSignIn: { clientIds: ["com.example.game", "com.example.game.web"] },
+        });
+    });
+
+    it.each([
+        ["GOOGLE_CLIENT_IDS", "com.example.game"],
+        ["GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com;1234-ios"],
+        ["GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com, GOCSPX-secret"],
+        ["GOOGLE_CLIENT_IDS", "1234 web.apps.googleusercontent.com"],
+        ["APPLE_CLIENT_IDS", "game"],
+        ["APPLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com/x"],
+        ["APPLE_CLIENT_IDS", "com.example.game com.example.web"],
+        ["APPLE_CLIENT_IDS", `com.${"x".repeat(300)}`],
+    ])("stop the boot by name for %s=%s", (name, value) => {
+        vi.stubEnv(name, value);
+
+        expect(appConfigFromEnvironment).toThrow(name);
+    });
+
+    it("never repeat an entry, which may be a secret pasted by mistake", () => {
+        vi.stubEnv("GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com, GOCSPX-secret");
+
+        expect(appConfigFromEnvironment).toThrow("entry 2 isn't one");
+        expect(appConfigFromEnvironment).not.toThrow("GOCSPX");
+    });
 });

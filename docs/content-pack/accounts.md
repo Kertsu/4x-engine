@@ -7,7 +7,7 @@ An account is a player. It signs in on a device with a **session**, and each ses
 
 The access token is signed with `AUTH_SECRET`. Its session is checked on every request, so a session that ends ends its access tokens at once.
 
-A player signs in with an **identity**: a way to prove who they are, such as a secret their device keeps, or later a Google or Apple account. An account can have several, one of each provider, and each one signs in to it.
+A player signs in with an **identity**: a way to prove who they are, such as a secret their device keeps, or a Google or Apple account. An account can have several, one of each provider, and each one signs in to it.
 
 These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
@@ -23,18 +23,19 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 
 `POST /auth/sign-in { provider, credential, deviceLabel? }` takes no access token. `provider` names an [identity provider](#identity-providers) of the server, and `credential` is whatever that provider takes. When the identity belongs to an account, it starts a session of that account and returns `{ accountId, accessToken, refreshToken }` (200). When it belongs to none, it creates an account with that identity, and its first session, and returns the same (201): the account, its identity and its session are saved together or not at all. `deviceLabel` is as for `POST /accounts`. Like any new session, it ends the account's others past the [limit](#one-device-at-a-time): with the default of 1, the device that signed in before gets `SESSION_REVOKED` with `signed-in-elsewhere`, and [`account.sessions-revoked`](#other-features-hear-of-it) names the sessions it ended. A sign-in that ends none, such as a first one, publishes nothing.
 
-| Answer                          | When                                                                                                                                                                                             | The client                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| 200                             | The identity's account signed in.                                                                                                                                                                | Keeps the tokens.                                       |
-| 201                             | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.           |
-| 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider. |
-| 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.       |
-| 403 `ACCOUNT_BANNED`            | The identity's account is [banned](#bans), with `until` (null: for good) and `reasonCode`. Nothing changes.                                                                                      | Tells the player, and doesn't try again before `until`. |
-| 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.                                                                                                         | Has a bug.                                              |
-| 413                             | The body is larger than 16 KiB.                                                                                                                                                                  | Has a bug.                                              |
-| 503 `SERVER_BUSY`               | Nothing was changed.                                                                                                                                                                             | Sends the same request again after `Retry-After`.       |
-| 429 `RATE_LIMITED`              | The address sent too many requests to these routes this minute, or the identity is new and the address created too many accounts this hour ([limits](#limits-per-address)). Nothing was changed. | Sends the same request again after `Retry-After`.       |
-| 500 `INTERNAL`                  | The connection was lost while saving, so the account and session may or may not exist.                                                                                                           | Sends the same request again.                           |
+| Answer                              | When                                                                                                                                                                                             | The client                                                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| 200                                 | The identity's account signed in.                                                                                                                                                                | Keeps the tokens.                                                                                        |
+| 201                                 | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.                                                            |
+| 400 `UNKNOWN_IDENTITY_PROVIDER`     | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider.                                                  |
+| 401 `INVALID_CREDENTIAL`            | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.                                                        |
+| 403 `ACCOUNT_BANNED`                | The identity's account is [banned](#bans), with `until` (null: for good) and `reasonCode`. Nothing changes.                                                                                      | Tells the player, and doesn't try again before `until`.                                                  |
+| 400 `BAD_REQUEST`                   | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.                                                                                                         | Has a bug.                                                                                               |
+| 503 `IDENTITY_PROVIDER_UNAVAILABLE` | The provider couldn't be asked whether the credential is valid, as when [Google's or Apple's keys](#google-and-apple) can't be fetched. Nothing changes.                                         | Sends the same request again after `Retry-After`, with a new credential if this one has expired by then. |
+| 413                                 | The body is larger than 16 KiB.                                                                                                                                                                  | Has a bug.                                                                                               |
+| 503 `SERVER_BUSY`                   | Nothing was changed.                                                                                                                                                                             | Sends the same request again after `Retry-After`.                                                        |
+| 429 `RATE_LIMITED`                  | The address sent too many requests to these routes this minute, or the identity is new and the address created too many accounts this hour ([limits](#limits-per-address)). Nothing was changed. | Sends the same request again after `Retry-After`.                                                        |
+| 500 `INTERNAL`                      | The connection was lost while saving, so the account and session may or may not exist.                                                                                                           | Sends the same request again.                                                                            |
 
 Neither an answer, a log line nor an analytics row ever repeats a credential, and the database keeps none: an identity is kept as its provider and **subject**, what the provider knows the player by. An email a provider gives is not kept.
 
@@ -60,13 +61,14 @@ The server refuses with `INVALID_CREDENTIAL` a secret that isn't base64url (with
 
 `POST /auth/link { provider, credential }` links another identity to the caller's account: then it signs in to that account too. It takes an access token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), and returns the account's identities, `{ identities: [{ provider, linkedAt }] }`; a repeat with the same key gets them as they are then. An account has one identity of each provider:
 
-| Answer                          | When                                                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 200                             | Linked, or the account had this identity already, which changes nothing.                               |
-| 409 `IDENTITY_IN_USE`           | The identity belongs to another account. With `account`, what anybody could see of it in game (below). |
-| 409 `PROVIDER_ALREADY_LINKED`   | The account has another identity of this provider. Unlink that one first.                              |
-| 400 `UNKNOWN_IDENTITY_PROVIDER` | As for sign-in.                                                                                        |
-| 401 `INVALID_CREDENTIAL`        | As for sign-in. Nothing changes.                                                                       |
+| Answer                              | When                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 200                                 | Linked, or the account had this identity already, which changes nothing.                               |
+| 409 `IDENTITY_IN_USE`               | The identity belongs to another account. With `account`, what anybody could see of it in game (below). |
+| 409 `PROVIDER_ALREADY_LINKED`       | The account has another identity of this provider. Unlink that one first.                              |
+| 400 `UNKNOWN_IDENTITY_PROVIDER`     | As for sign-in.                                                                                        |
+| 401 `INVALID_CREDENTIAL`            | As for sign-in. Nothing changes.                                                                       |
+| 503 `IDENTITY_PROVIDER_UNAVAILABLE` | As for sign-in. Nothing changes.                                                                       |
 
 Accounts are never merged. When the player links an identity that already has an account, as when they played on another phone before, `IDENTITY_IN_USE` carries `account: { createdAt, bases: [{ world: { id, number, name }, name, level }] }`, so the client can show "This Google account already has a base, Rivertown, level 12 in World 3. Switch to it?" That is all it tells: when the account was created, and each base's world, name and level, which other players see in game too. Never an account or base id, an email, or the account's other identities. `level` is the level of the building the pack names as [`profile.levelBuildingId`](profiles.md), as last saved, or null without one. To **switch**, the client signs in with the same credential, keeps the new tokens and logs out of the session it had. From then on it signs in with that identity: the device's guest secret still reaches the account it left, which keeps its identities and stays as it is.
 
@@ -82,12 +84,58 @@ Linking, unlinking and signing in to an account take turns: each locks the accou
 
 Each provider is a small adapter of the `IdentityProvider` port in core, `verify(credential) → { provider, subject, email? }`, which throws `INVALID_CREDENTIAL` for a credential that proves nothing. The server registers each under its name, as it does [receipt providers](receipts.md): core knows none of them, and a new one is a new adapter, not a change of the rules above.
 
-| Provider | On                                     | Credential                                                                                     |
-| -------- | -------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `guest`  | every server                           | the device's [secret](#guests).                                                                |
-| `fake`   | `IDENTITY_FAKE=true`, never production | `{ subject, email? }`: whoever it names, believed. For development and tests, like `DEV_AUTH`. |
+| Provider | On                                     | Credential                                                                                        |
+| -------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `guest`  | every server                           | the device's [secret](#guests).                                                                   |
+| `fake`   | `IDENTITY_FAKE=true`, never production | `{ subject, email? }`: whoever it names, believed. For development and tests, like `DEV_AUTH`.    |
+| `google` | `GOOGLE_CLIENT_IDS` set                | the ID token of Sign in with Google, as it is: a text. See [Google and Apple](#google-and-apple). |
+| `apple`  | `APPLE_CLIENT_IDS` set                 | the identity token of Sign in with Apple, as it is: a text.                                       |
 
-The boot refuses `IDENTITY_FAKE=true` with `NODE_ENV=production`, as it refuses `DEV_AUTH=true`.
+The boot refuses `IDENTITY_FAKE=true` with `NODE_ENV=production`, as it refuses `DEV_AUTH=true`. A provider that is off answers `UNKNOWN_IDENTITY_PROVIDER`.
+
+### Google and Apple
+
+A player signs in with their Google or Apple account: the client gets an **ID token** from the platform's sign-in (a JWT the provider signed, for the game, which says who the player is), and sends it as the credential, such as `{ "provider": "apple", "credential": "eyJraWQi..." }`. The same Google or Apple account always reaches the same game account: the subject is the token's `sub`, which the provider never changes for the same person and developer. Nothing else is taken from the token. The email and name in it are neither kept nor logged, and the token is never kept.
+
+**What the server checks**, and refuses with `INVALID_CREDENTIAL` when one fails:
+
+- the signature, by one of the keys the provider publishes ([Google's](https://www.googleapis.com/oauth2/v3/certs), [Apple's](https://appleid.apple.com/auth/keys)), with RS256 only: a token can't choose another algorithm, or none;
+- the issuer, exactly: `https://accounts.google.com` or `accounts.google.com` for Google, `https://appleid.apple.com` for Apple;
+- the audience: every entry of `aud` must be one of the game's client ids, and so must `azp` when the token has one. A token with more than one audience must have an `azp`;
+- the time, by the server's clock: `exp` not past and `iat` (and `nbf`, if any) not ahead, each within **2 minutes**, for clocks that differ a little;
+- `sub`, a text of 1 to 255 characters. A token over 8 KiB isn't read.
+
+**The client ids** say which apps' tokens the server takes: tokens for other apps, also another developer's, are refused. List every one the game's clients use, separated by commas:
+
+| Client                                            | Its token's `aud` (and `azp`)                                                                       | List in                                                                                                                                |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Android, Sign in with Google (Credential Manager) | the **web** client id, which the app passes as its server client id; `azp` is the Android client id | `GOOGLE_CLIENT_IDS`: the web client id and every Android client id (one for each signing certificate: debug, upload, Play app signing) |
+| iOS, Google Sign-In                               | the iOS client id; with a server client id set, that one, and `azp` the iOS client id               | `GOOGLE_CLIENT_IDS`: the iOS client id, and the web one if the app sets it                                                             |
+| Web, Sign in with Google                          | the web client id                                                                                   | `GOOGLE_CLIENT_IDS`                                                                                                                    |
+| iOS, Sign in with Apple                           | the app's bundle id                                                                                 | `APPLE_CLIENT_IDS`                                                                                                                     |
+| Web or Android, Sign in with Apple                | the Services ID                                                                                     | `APPLE_CLIENT_IDS`                                                                                                                     |
+
+Google's client ids are in the Google Cloud console of the game's project, under APIs & Services, Credentials, and look like `1234-abc.apps.googleusercontent.com`. Apple's are in the Apple Developer account, under Certificates, Identifiers & Profiles: the App ID with the Sign in with Apple capability, and a Services ID for the web.
+
+**The provider's keys** are fetched once and kept as long as the provider's answer says (`Cache-Control: max-age`, at least a minute and at most a day). A token signed by a key they don't have fetches them again, as when the provider has added one, but not more than once a minute, so made-up tokens can't make the server call Google or Apple all day. When the keys can't be fetched within 5 seconds, sign-ins answer `503 IDENTITY_PROVIDER_UNAVAILABLE`, and the server logs why, once a minute at most. Keys that have expired are still used for up to a day while new ones can't be fetched; a token signed by another key then answers 503 as well, since it may be valid. The server waits for the keys before it touches the database, so a slow provider holds no connection.
+
+**A copied token can take the identity for good.** A token isn't tied to one request or one device, and the server can't tell a copy from the original. Whoever copies one, from a device, a log or a proxy, can until its `exp`:
+
+- **sign in** to the owner's game account, if it has one, which ends the owner's session as signed in elsewhere;
+- **link** it to an account of their own, if no game account has that Google or Apple identity yet. The link outlasts the token: from then on the owner's own sign-ins with that Google or Apple account land in the copier's account, and the owner can't link it anywhere else (`IDENTITY_IN_USE`). Nothing in the game undoes that but the copier unlinking it.
+
+What a game can do about it:
+
+- send the token only to `/auth/sign-in` and `/auth/link`, over HTTPS, as soon as the platform hands it over, and never log, cache or forward it;
+- have the player link Google or Apple early, on their first device, so their identity has its game account before anybody could link a copy.
+
+A one-use **nonce** would close both: the server hands each sign-in a value that the provider writes into the token, and takes the token only with that value, once. It isn't built yet.
+
+**Apple sends the name and email only the first time** a player signs in to the game with Apple, to the app, and not again. The engine keeps neither, so a game that wants a name asks the player in game, as for any [profile](profiles.md).
+
+**App Store guideline 4.8.** An iOS app that lets players sign in with Google must also offer a sign-in that collects no more than name and email, lets the player hide their email, and doesn't track them without consent. Sign in with Apple is one, so a game that turns `google` on for iOS turns `apple` on too.
+
+**Deleting an account** will have to tell Apple too: Apple asks a game to revoke a player's Apple tokens when it deletes their account. That belongs to account deletion (#185), which this server doesn't have yet.
 
 ## Limits per address
 
