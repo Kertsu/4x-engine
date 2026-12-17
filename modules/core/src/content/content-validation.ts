@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import { targetOf } from "../base/requirements.js";
+import { countOf, targetOf } from "../base/requirements.js";
+import { slotCount } from "../building/building-slots.js";
 import { chancePercent, MAX_DROP_ROLLS, totalWeight } from "../drop/drop.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
@@ -69,7 +70,8 @@ type ReportIssue = (path: IssuePath, message: string) => void;
 /** The ids each section declares, collected as the sections are checked in order. */
 type KnownIds = {
     resources: ReadonlyMap<string, ResourceDef>;
-    buildings: Set<string>;
+    /** How many slots each building has. */
+    buildings: ReadonlyMap<string, number>;
     units: Set<string>;
     classes: Set<string>;
     research: Set<string>;
@@ -89,7 +91,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
 
     const known: KnownIds = {
         resources: validateResources(pack, report),
-        buildings: new Set(),
+        buildings: new Map(),
         units: new Set(),
         classes: new Set(pack.units.flatMap((unit) => (unit.class ? [unit.class] : []))),
         research: new Set(pack.research.map((research) => research.id)),
@@ -423,9 +425,10 @@ function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, repo
 }
 
 /**
- * Every id in `requirements` exists, also inside `anyOf`. For the requirements of a building or
- * research level, `ownLevel` is that level: an entry that only it or a higher one can meet is
- * rejected, since the level could never start.
+ * Every id in `requirements` exists, also inside `anyOf`, and no `count` asks for more instances
+ * than the building has slots. For the requirements of a building or research level, `ownLevel`
+ * is that level: an entry that only it or a higher one can meet is rejected, since the level could
+ * never start.
  */
 function validateRequirements(
     requirements: Array<Requirement>,
@@ -460,10 +463,19 @@ function requireKnownLevel(
     report: ReportIssue
 ) {
     const { kind, id } = targetOf(requirement);
-    const ids = kind === "building" ? known.buildings : known.research;
+    if (kind === "research") {
+        if (!known.research.has(id)) {
+            report(path, `unknown research "${id}"`);
+        }
+        return;
+    }
 
-    if (!ids.has(id)) {
-        report(path, `unknown ${kind} "${id}"`);
+    const slots = known.buildings.get(id);
+    const count = countOf(requirement);
+    if (slots === undefined) {
+        report(path, `unknown building "${id}"`);
+    } else if (count > slots) {
+        report([...path, "count"], `building "${id}" has ${slots} slot${slots === 1 ? "" : "s"}`);
     }
 }
 
@@ -679,7 +691,12 @@ const BUILDING_RESOURCE_FIELDS = [
     ["protected", "allowed"],
 ] as const;
 
-function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+/** Checks every building, and returns how many slots each has by id. */
+function validateBuildings(
+    pack: UncheckedPack,
+    known: KnownIds,
+    report: ReportIssue
+): Map<string, number> {
     const buildingIds = new Set<string>();
 
     pack.buildings.forEach((building, buildingIndex) => {
@@ -701,7 +718,7 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
         });
     });
 
-    return buildingIds;
+    return new Map(pack.buildings.map((building) => [building.id, slotCount(building)]));
 }
 
 function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {

@@ -28,7 +28,9 @@ A finished build raises only its own slot and records the [`building.upgraded`](
 
 ## Requirements naming the building itself
 
-A slot may require its own building, which any other instance meets: the second barracks above can be built once one barracks is at level 5. A slot's own instance can't meet it, since the slot is at 0 then. Boot rejects a slot that could never be built this way: one whose entry names only its own building, also in every option of an `anyOf`, at a level above the building's last one, or when no other slot could be built before it. Slot 0 with a `startingLevel` is built from the start. Other requirements of other buildings aren't followed: check that they can be met.
+A slot may require its own building, which any other instance meets: the second barracks above can be built once one barracks is at level 5. A slot's own instance can't meet it, since the slot is at 0 then. With `count`, a slot or a level can ask for several instances: `{ "buildingId": "barracks", "level": 2, "count": 2 }` on level 3 lets one barracks rise to 3 once two are at level 2 or higher, and the one rising counts as one of them. A `count` above the building's number of slots is rejected anywhere.
+
+Boot rejects a slot that could never be built this way: one whose entry names only its own building, also in every option of an `anyOf`, at a level above the building's last one, or when no other slot could be built before it. Slot 0 with a `startingLevel` is built from the start. Other requirements of other buildings aren't followed: check that they can be met.
 
 ## Everything else counts every instance
 
@@ -38,7 +40,7 @@ Training and hospitals pool their slots. A unit trains if any instance of its `t
 
 ## When the pack changes
 
-A base saved before its pack gained slots reads the slots it doesn't have as unbuilt, with no migration: building slot 2 of `[5]` gives `[5, 0, 1]`. Instances in slots a pack no longer has keep their levels and still count, but can't be upgraded (`UNKNOWN_SLOT`).
+A base saved before its pack gained slots reads the slots it doesn't have as unbuilt, with no migration: building slot 2 of `[5]` gives `[5, 0, 1]`. Instances in slots a pack no longer has keep their levels and still count, also towards a requirement's `count`, but can't be upgraded (`UNKNOWN_SLOT`). Boot checks `count` against the slots the pack has now, so such a base may meet a `count` sooner than a new one.
 
 ## In the base view
 
