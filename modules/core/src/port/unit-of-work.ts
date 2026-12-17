@@ -3,6 +3,7 @@ import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
+import type { AnalyticsRepository } from "../analytics/analytics-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
 import type { BaseRepository } from "../base/base-repository.js";
 import type { ChatRepository } from "../chat/chat-repository.js";
@@ -42,6 +43,7 @@ export type Repositories = {
     receipts: ReceiptRepository;
     reports: ReportRepository;
     actionKeys: ActionKeyRepository;
+    analytics: AnalyticsRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;

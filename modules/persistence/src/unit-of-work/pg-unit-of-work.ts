@@ -16,6 +16,11 @@ import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
+import {
+    ANALYTICS_OFF,
+    PgAnalyticsRepository,
+    type AnalyticsSettings,
+} from "../repository/pg-analytics-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgChatRepository } from "../repository/pg-chat-repository.js";
@@ -56,12 +61,14 @@ const WORK_LOCK_FUNCTION: Record<"shared" | "exclusive", string> = {
 
 /**
  * Runs each unit of work in a Postgres transaction under `limits`, holding the work lock until it
- * ends, but for `runWithoutWorkLock`.
+ * ends, but for `runWithoutWorkLock`. Its repositories write analytics by `analytics`, which is
+ * off unless given.
  */
 export class PgUnitOfWork implements UnitOfWork {
     constructor(
         private readonly db: Db,
-        private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS
+        private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS,
+        private readonly analytics: AnalyticsSettings = ANALYTICS_OFF
     ) {}
 
     run<T>(work: Work<T>): Promise<T> {
@@ -108,7 +115,7 @@ export class PgUnitOfWork implements UnitOfWork {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
                     if (lock === "none") {
-                        return work(repositoriesOf(executor));
+                        return work(repositoriesOf(executor, this.analytics));
                     }
 
                     const lockWork = sql`select ${sql.raw(WORK_LOCK_FUNCTION[lock])}(${WORK_LOCK})`;
@@ -123,7 +130,7 @@ export class PgUnitOfWork implements UnitOfWork {
                         await executor.execute(setLockLimit(this.limits.lockMs));
                     }
 
-                    return work(repositoriesOf(executor));
+                    return work(repositoriesOf(executor, this.analytics));
                 });
             } catch (error) {
                 if (!(error instanceof RetryWork)) {
@@ -134,11 +141,13 @@ export class PgUnitOfWork implements UnitOfWork {
     }
 }
 
-function repositoriesOf(executor: Executor): Repositories {
+function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Repositories {
+    const analytics = new PgAnalyticsRepository(executor, settings);
+
     return {
         accounts: new PgAccountRepository(executor),
         sessions: new PgSessionRepository(executor),
-        bases: new PgBaseRepository(executor),
+        bases: new PgBaseRepository(executor, analytics),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
@@ -157,5 +166,6 @@ function repositoriesOf(executor: Executor): Repositories {
         receipts: new PgReceiptRepository(executor),
         reports: new PgReportRepository(executor),
         actionKeys: new PgActionKeyRepository(executor),
+        analytics,
     };
 }

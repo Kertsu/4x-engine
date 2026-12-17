@@ -12,6 +12,7 @@ export type BaseChildren =
     | "marches"
     | "reinforcements"
     | "reports"
+    | "analytics"
     | "buildQueue"
     | "trainingQueue"
     | "healQueue"

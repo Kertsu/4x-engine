@@ -52,6 +52,7 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
+import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import {
@@ -83,10 +84,14 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 
 /**
  * Bases and the parts stored in their own tables: marches, queue jobs, and the attacks on them.
- * A save also adds the reports the base filed, and writes only the marches and jobs that changed.
+ * A save also adds the reports the base filed and the facts it recorded for analytics, and writes
+ * only the marches and jobs that changed.
  */
 export class PgBaseRepository implements BaseRepository {
-    constructor(private readonly db: Executor) {}
+    constructor(
+        private readonly db: Executor,
+        private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF)
+    ) {}
 
     async insert(base: Base): Promise<void> {
         try {
@@ -499,6 +504,7 @@ export class PgBaseRepository implements BaseRepository {
             marches: marches.map(fromMarchRow),
             reinforcements: reinforcements.map(fromReinforcementRow),
             reports: [],
+            analytics: [],
             incoming: pendingAttacks.map(fromAttackRow),
             events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
@@ -801,6 +807,7 @@ export class PgBaseRepository implements BaseRepository {
         await this.saveJobs(base);
         await this.saveEvents(base, replaceEventClaimsIn);
         await this.saveQuestProgress(base);
+        await this.analytics.appendFacts(base);
     }
 
     private async saveQuestProgress(base: Base): Promise<void> {
