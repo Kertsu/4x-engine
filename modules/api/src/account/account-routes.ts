@@ -29,6 +29,10 @@ export function registerAccountRoutes({ app, services, callers }: RouteContext) 
             .send(await services.accounts.createAccount(name, { deviceLabel }));
     });
 
+    app.get("/accounts/me", async (request) =>
+        services.accounts.getAccount(await callers.accountIdOf(request))
+    );
+
     app.get("/accounts/me/bases", async (request) => ({
         bases: await services.bases.listBases(await callers.accountIdOf(request)),
     }));

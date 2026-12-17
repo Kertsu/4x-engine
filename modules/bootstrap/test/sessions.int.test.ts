@@ -20,6 +20,10 @@ const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.
 /** A whole second, so an access token expires exactly its lifetime later. */
 const START = new Date("2026-01-01T00:00:00Z");
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const daysAfterStart = (days: number) => new Date(START.getTime() + days * DAY_MS);
+
 /** The lifetime of access tokens in production, which these tests use. */
 const ACCESS_TOKEN_TTL_SECONDS = 900;
 
@@ -116,6 +120,18 @@ describe("a new account", () => {
             },
         ]);
         expect(refreshToken.startsWith(`${payloadOf(accessToken).sessionId}.`)).toBe(true);
+    });
+
+    it("reads its own id and when it was created", async () => {
+        const app = await startApp();
+        const { accountId, headers } = await createAccount(app);
+        now = new Date(START.getTime() + 60_000);
+
+        const answer = await app.inject({ method: "GET", url: "/accounts/me", headers });
+
+        expect(answer.statusCode).toBe(200);
+        expect(answer.json()).toEqual({ id: accountId, createdAt: START.toISOString() });
+        expect((await app.inject({ method: "GET", url: "/accounts/me" })).statusCode).toBe(401);
     });
 
     it.each([
@@ -411,10 +427,6 @@ describe("signing out everywhere", () => {
 
 const refresh = (app: FastifyInstance, refreshToken: unknown) =>
     app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken } });
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-const daysAfterStart = (days: number) => new Date(START.getTime() + days * DAY_MS);
 
 /** The row of the session that this access token belongs to. */
 async function sessionOf(accessToken: string) {

@@ -34,6 +34,7 @@ import { VipService } from "./vip/vip-service.js";
 import { WorldService } from "./world/world-service.js";
 
 export * from "./account/account-service.js";
+export * from "./account/account-view.js";
 export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
