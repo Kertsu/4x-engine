@@ -19,6 +19,8 @@ export type AppConfig = {
     accessTokenTtlSeconds?: number;
     /** How long a session lasts after its last refresh; default 60 days. */
     refreshTokenTtlDays?: number;
+    /** How many sessions an account may have at once; default 1. */
+    maxSessionsPerAccount?: number;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;

@@ -47,14 +47,25 @@ Refreshes of one session take turns: each locks the session's row (`for update`)
 
 A server whose clock is a little behind another's doesn't move a session's last refresh back: the later of the two times counts.
 
+## One device at a time
+
+An account has at most `MAX_SESSIONS_PER_ACCOUNT` sessions at once (default 1). A new session, for now only that of a new account, revokes the account's other sessions past the limit: with a limit of 1 all of them (`signed-in-elsewhere`), above it the oldest by when they started (`session-cap`), so that the new one and the newest others make up the limit. A session that has expired takes no place: it is revoked whenever another session starts, however new it is. Refreshing never revokes another session.
+
+New sessions of one account take turns: each locks the account's row first, so two at once, also on two servers, never leave more than the limit.
+
 ## Ending sessions
 
 `POST /auth/logout` ends the caller's session, and `POST /auth/sign-out-everywhere` every session of the caller's account, its own too. Both return 204, and from then on every request with a token of an ended session returns 401 `SESSION_REVOKED` with `{ reason }`: the session is read on every request, so nothing waits for an access token to run out.
 
-| `reason`              | The session ended because                      |
-| --------------------- | ---------------------------------------------- |
-| `logout`              | its device logged out.                         |
-| `sign-out-everywhere` | a device of the account signed out everywhere. |
+| `reason`              | The session ended because                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `logout`              | its device logged out.                                                                   |
+| `sign-out-everywhere` | a device of the account signed out everywhere.                                           |
+| `signed-in-elsewhere` | the account signed in on another device, with a [limit](#one-device-at-a-time) of 1.     |
+| `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
+| `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
+
+After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
 
 A session that has ended never works again, and keeps the reason it ended with first. Neither route takes an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): a second copy, sent because the answer to the first was lost, finds the session ended and gets `SESSION_REVOKED` with the reason of the first, which tells the client that the first one worked.
 
@@ -70,6 +81,7 @@ A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in 
 
 - A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once.
 - A shorter `ACCESS_TOKEN_TTL_SECONDS` applies to the access tokens issued from then on.
+- A lower `MAX_SESSIONS_PER_ACCOUNT` leaves the sessions of each account as they are until the account starts a new one, which revokes all past the new limit.
 - `REFRESH_TOKEN_TTL_DAYS` counts from each session's last refresh whenever it is read, so a lower one expires at once every session that wasn't refreshed for that long, and a higher one gives every session more time.
 
 ## Cost

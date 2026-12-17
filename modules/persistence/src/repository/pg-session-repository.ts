@@ -5,7 +5,7 @@ import type {
     SessionRepository,
     SessionRevocation,
 } from "@4x-engine/core";
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { sessions, spentRefreshTokens } from "../schema.js";
@@ -35,6 +35,14 @@ export class PgSessionRepository implements SessionRepository {
             .where(eq(sessions.id, id));
 
         return row ?? null;
+    }
+
+    async listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>> {
+        return this.db
+            .select(SESSION_COLUMNS)
+            .from(sessions)
+            .where(and(eq(sessions.accountId, accountId), isNull(sessions.revokedAt)))
+            .orderBy(desc(sessions.createdAt), desc(sessions.id));
     }
 
     async lockForRefresh(id: string): Promise<RefreshableSession | null> {

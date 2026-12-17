@@ -35,3 +35,26 @@ export function sessionExpiresAt(session: Session, refreshTokenTtlDays: number):
 export function isSessionLive(session: Session, now: Date, refreshTokenTtlDays: number): boolean {
     return session.revokedAt === null && now < sessionExpiresAt(session, refreshTokenTtlDays);
 }
+
+/**
+ * Which of the account's sessions that aren't revoked, newest first, a new session leaves live
+ * under the limit: the newest live ones, `maxSessions - 1` at most. It returns the others, expired
+ * ones too. With a limit of 1 that is all of them.
+ */
+export function sessionsPastCap(
+    unrevoked: ReadonlyArray<Session>,
+    { now, maxSessions, refreshTokenTtlDays }: SessionLimits
+): ReadonlyArray<Session> {
+    const live = unrevoked.filter((session) => isSessionLive(session, now, refreshTokenTtlDays));
+    const kept = new Set(live.slice(0, maxSessions - 1));
+
+    return unrevoked.filter((session) => !kept.has(session));
+}
+
+/** What sessionsPastCap needs to know. */
+export type SessionLimits = { now: Date; maxSessions: number; refreshTokenTtlDays: number };
+
+/** Why a new session revokes the ones past the limit: one at a time means "elsewhere". */
+export function capReason(maxSessions: number): SessionRevokeReason {
+    return maxSessions === 1 ? "signed-in-elsewhere" : "session-cap";
+}

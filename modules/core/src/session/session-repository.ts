@@ -25,6 +25,8 @@ export type SessionRepository = {
     create(session: Session, refreshTokenHash: string): Promise<void>;
     /** The session, or null. Takes no lock: this is the check of every request. */
     findById(id: string): Promise<Session | null>;
+    /** The account's sessions that aren't revoked, expired or not, newest first. */
+    listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>>;
     /**
      * The session with the hash of its refresh token, locked until the unit of work ends so that
      * refreshes, revocations and new sessions of the account wait for it; null when it doesn't

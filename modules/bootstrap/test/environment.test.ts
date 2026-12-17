@@ -26,6 +26,7 @@ it("uses the defaults for what is unset or empty", () => {
         authSecret: "dev-secret",
         accessTokenTtlSeconds: undefined,
         refreshTokenTtlDays: undefined,
+        maxSessionsPerAccount: undefined,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -44,6 +45,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("EVENT_HISTORY_DAYS", "1.5");
     vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
+    vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -60,6 +62,7 @@ it("reads each limit in seconds", () => {
         eventHistoryMs: 129_600_000,
         accessTokenTtlSeconds: 60,
         refreshTokenTtlDays: 30,
+        maxSessionsPerAccount: 3,
     });
 });
 
@@ -91,6 +94,11 @@ it.each([
     ["REFRESH_TOKEN_TTL_DAYS", "1.5"],
     ["REFRESH_TOKEN_TTL_DAYS", "3651"],
     ["REFRESH_TOKEN_TTL_DAYS", "60d"],
+    // An account without a session can't sign in at all.
+    ["MAX_SESSIONS_PER_ACCOUNT", "0"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "1.5"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "101"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "one"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

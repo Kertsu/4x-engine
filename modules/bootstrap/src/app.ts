@@ -87,6 +87,7 @@ export async function createApp(
             secret: config.authSecret,
             accessTokenTtlSeconds: config.accessTokenTtlSeconds,
             refreshTokenTtlDays: config.refreshTokenTtlDays,
+            maxSessionsPerAccount: config.maxSessionsPerAccount,
         },
         eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
