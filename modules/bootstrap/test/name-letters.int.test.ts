@@ -60,9 +60,9 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-    await databases[0].db.delete(schema.baseProfileHistory);
-    await databases[0].db.delete(schema.bases);
-    await databases[0].db.delete(schema.accounts);
+    // Truncated, not deleted: after the test with 100 000 bases, a delete checks every row
+    // against each table that refers to bases, which took over two minutes on GitHub's runner.
+    await databases[0].db.execute("truncate base_profile_history, bases, accounts cascade");
     beforeInsert = async () => {};
     transactionCount = 0;
 });
