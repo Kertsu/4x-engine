@@ -136,6 +136,9 @@ const link = (app: FastifyInstance, headers: object, subject: string) =>
         payload: { provider: "guest", credential: subject },
     });
 
+const lookUp = (app: FastifyInstance, accountId: string, headers: object = ADMIN) =>
+    app.inject({ url: `/admin/accounts/${accountId}`, headers });
+
 async function banRows(accountId: string) {
     const rows = await database.select().from(schema.accountBans);
     return rows.filter((row) => row.accountId === accountId);
@@ -594,6 +597,103 @@ describe("the account's bases", () => {
             const answer = await app.inject({ url: `/bases/${baseId}`, headers: player.headers });
             expect(answer.json()).toMatchObject(revokedByBan);
         }
+    });
+});
+
+describe("looking an account up", () => {
+    it("shows its bases, identities, sessions, bans and refunds", async () => {
+        const app = await startApp();
+        const secret = newGuestSecret();
+        const phone = await device(app, "player");
+        expect((await link(app, phone.headers, secret)).statusCode).toBe(200);
+        const opened = await app.inject({ method: "POST", url: "/admin/worlds", headers: ADMIN });
+        const founded = await app.inject({
+            method: "POST",
+            url: "/bases",
+            headers: phone.headers,
+            payload: { worldId: opened.json().id },
+        });
+        await database.execute(
+            `update accounts set refund_count = 3 where id = '${phone.accountId}'`
+        );
+        const first = await ban(app, phone.accountId, {
+            until: IN_AN_HOUR.toISOString(),
+            reasonCode: "spam",
+        });
+        now = new Date(START.getTime() + 1000);
+        const second = await ban(app, phone.accountId, { reasonCode: "cheating", note: "x" });
+
+        const answer = await lookUp(app, phone.accountId);
+
+        expect(answer.statusCode).toBe(200);
+        expect(answer.json()).toEqual({
+            id: phone.accountId,
+            createdAt: START.toISOString(),
+            refundCount: 3,
+            ban: second.json(),
+            bases: [
+                {
+                    id: founded.json().id,
+                    name: expect.any(String),
+                    world: { id: opened.json().id, number: 2, name: opened.json().name },
+                },
+            ],
+            identities: [
+                { provider: "fake", linkedAt: START.toISOString() },
+                { provider: "guest", linkedAt: START.toISOString() },
+            ],
+            sessions: [
+                {
+                    id: phone.refreshToken.split(".")[0],
+                    deviceLabel: null,
+                    createdAt: START.toISOString(),
+                    lastRefreshedAt: START.toISOString(),
+                    revokedAt: START.toISOString(),
+                    revokeReason: "ban",
+                },
+            ],
+            bans: [second.json(), { ...first.json(), liftedAt: now.toISOString() }],
+        });
+    });
+
+    it("shows nothing that signs in: no subject, secret or hash", async () => {
+        const app = await startApp();
+        const secret = newGuestSecret();
+        const phone = await device(app, "player-subject");
+        await link(app, phone.headers, secret);
+        await refresh(app, phone.refreshToken);
+        const kept = await database.execute<{ value: string }>(`
+            select subject as value from account_identities
+            union all select refresh_token_hash from sessions
+            union all select retry_token_hash from sessions where retry_token_hash is not null
+            union all select token_hash from spent_refresh_tokens
+        `);
+
+        const body = (await lookUp(app, phone.accountId)).body;
+
+        expect(kept.rows.length).toBeGreaterThanOrEqual(5);
+        for (const hidden of [secret, phone.refreshToken, ...kept.rows.map(({ value }) => value)]) {
+            expect(body).not.toContain(hidden);
+        }
+        expect(body).not.toContain(phone.refreshToken.split(".")[1]);
+    });
+
+    it("of an unknown account is not found, of a malformed id a bad request", async () => {
+        const app = await startApp();
+
+        expect((await lookUp(app, crypto.randomUUID())).statusCode).toBe(404);
+        expect((await lookUp(app, "nope")).json()).toMatchObject({ error: "BAD_REQUEST" });
+    });
+
+    it("needs the admin token and the operator's name", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+
+        const noToken = await lookUp(app, player.accountId, { "x-admin-actor": "Ops Alice" });
+        const noActor = await lookUp(app, player.accountId, { authorization: "Bearer admin" });
+
+        expect(noToken.statusCode).toBe(401);
+        expect(noActor.json()).toMatchObject({ error: "ADMIN_ACTOR_REQUIRED" });
     });
 });
 

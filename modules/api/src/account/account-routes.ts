@@ -86,6 +86,14 @@ export function registerAccountAdminRoutes(
         return reply.status(created ? StatusCodes.CREATED : StatusCodes.OK).send(ban);
     });
 
+    app.get("/admin/accounts/:accountId", async (request) => {
+        requireAdmin(request.headers.authorization);
+        adminActorOf(request);
+        const { accountId } = AccountParams.parse(request.params);
+
+        return services.accountAdmin.lookUp(accountId);
+    });
+
     app.delete("/admin/accounts/:accountId/ban", async (request, reply) => {
         requireAdmin(request.headers.authorization);
         const actor = adminActorOf(request);

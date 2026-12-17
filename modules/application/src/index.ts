@@ -42,6 +42,7 @@ import { VipService } from "./vip/vip-service.js";
 import { WorldService } from "./world/world-service.js";
 
 export * from "./account/account-admin-service.js";
+export * from "./account/account-admin-view.js";
 export * from "./account/account-ban-view.js";
 export * from "./account/account-service.js";
 export * from "./account/account-view.js";

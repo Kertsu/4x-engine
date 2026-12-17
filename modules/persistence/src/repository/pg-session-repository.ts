@@ -37,6 +37,15 @@ export class PgSessionRepository implements SessionRepository {
         return row ?? null;
     }
 
+    async listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>> {
+        return this.db
+            .select(SESSION_COLUMNS)
+            .from(sessions)
+            .where(eq(sessions.accountId, accountId))
+            .orderBy(desc(sessions.createdAt), desc(sessions.id))
+            .limit(limit);
+    }
+
     async listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>> {
         return this.db
             .select(SESSION_COLUMNS)

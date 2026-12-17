@@ -229,6 +229,24 @@ An operator can keep an account out of the game: a **ban** ends all its sessions
 
 Why an access token gets `SESSION_REVOKED` and not `ACCOUNT_BANNED`: each request reads only its session, by its id, and the ban has ended that session. Reading the account's bans on every request would cost a second read, and tell the player nothing that the next sign-in doesn't.
 
+### Finding an account
+
+Every admin route about an account takes its id. A player finds theirs in the client, which shows the `id` of [`GET /accounts/me`](#creating-an-account) on its support or settings screen, where the player can copy it into a support request. Ask for that id: a base's name can change, and the same name can be in several worlds.
+
+`GET /admin/accounts/<account id>`, with the two headers below, shows the account:
+
+| Field             | What                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `id`, `createdAt` | The account.                                                                                                         |
+| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                  |
+| `ban`             | Its active ban, as below, or null.                                                                                   |
+| `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                         |
+| `identities`      | How it signs in: `{ provider, linkedAt }`, oldest first.                                                             |
+| `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`. |
+| `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                       |
+
+Nothing in it signs anybody in. An identity shows only its provider, not its subject: a guest's subject is a hash of the device's secret, and a Google or Apple subject names the person at that company, which an operator needs neither to help the player nor to ban them. Sessions show no token and no hash.
+
 ### Banning and lifting
 
 Bans are [admin routes](../getting-started.md#api): they exist when the server has `ADMIN_TOKEN`, and take `Authorization: Bearer <ADMIN_TOKEN>` and `X-Admin-Actor: <your name>`. Send the header once; twice is refused. The name is kept with the ban as who gave it; a lift doesn't keep it yet.

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
     AccountErrors,
     CommonErrors,
+    isBanActive,
     isSameBan,
     liftedAt,
     type AccountBan,
@@ -11,8 +12,13 @@ import {
 } from "@4x-engine/core";
 
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import { toIdentityViews } from "../identity/identity-view.js";
 import type { SessionService } from "../session/session-service.js";
+import { toAdminSessionView, type AdminAccountView } from "./account-admin-view.js";
 import { toAccountBanView, type AccountBanView } from "./account-ban-view.js";
+
+/** How many of an account's sessions its lookup shows, newest first. */
+export const LOOKUP_SESSIONS = 100;
 
 /** What an operator bans an account with. */
 export type BanRequest = Pick<AccountBan, "until" | "reasonCode" | "note">;
@@ -102,5 +108,42 @@ export class AccountAdminService {
                 await accountBans.lift(active.id, liftedAt(active, now));
             }
         });
+    }
+
+    /**
+     * The account as an operator sees it (`AdminAccountView`): its bases in every world, its
+     * identities by provider only, its newest LOOKUP_SESSIONS sessions, and its bans, newest
+     * first. Reads only. Throws `NOT_FOUND` for an account that doesn't exist.
+     */
+    async lookUp(accountId: string): Promise<AdminAccountView> {
+        const found = await this.unitOfWork.run(
+            async ({ accounts, accountBans, bases, identities, sessions }) => ({
+                account: await accounts.findById(accountId),
+                bases: await bases.listByAccount(accountId),
+                identities: await identities.listByAccount(accountId),
+                sessions: await sessions.listByAccount(accountId, LOOKUP_SESSIONS),
+                bans: await accountBans.listByAccount(accountId),
+            })
+        );
+        if (!found.account) {
+            throw CommonErrors.NOT_FOUND("no such account");
+        }
+
+        const now = this.clock.now();
+        const active = found.bans.find((ban) => isBanActive(ban, now));
+        return {
+            id: found.account.id,
+            createdAt: found.account.createdAt.toISOString(),
+            refundCount: found.account.refundCount,
+            ban: active ? toAccountBanView(active) : null,
+            bases: found.bases.map(({ base, world }) => ({
+                id: base.id,
+                name: base.profile.name,
+                world: { id: world.id, number: world.number, name: world.name },
+            })),
+            identities: toIdentityViews(found.identities),
+            sessions: found.sessions.map(toAdminSessionView),
+            bans: found.bans.map(toAccountBanView),
+        };
     }
 }
