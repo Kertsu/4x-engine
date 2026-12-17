@@ -6,6 +6,7 @@ import type {
     EventSchedule,
     EventScope,
     EventWindow,
+    PassedWindows,
     ProgressKey,
     RankingPage,
     RankingQuery,
@@ -22,6 +23,7 @@ const {
     eventAlliancePoints,
     eventClaims,
     eventFreezeCursor,
+    eventPassedWindows,
     eventSettleFailures,
     eventWorldPoints,
     eventProgress,
@@ -530,6 +532,72 @@ export class PgEventRepository implements EventRepository {
                     frozenThrough: sql`greatest(${eventFreezeCursor.frozenThrough}, excluded.frozen_through)`,
                 },
             });
+    }
+
+    async passedWindows(): Promise<Array<PassedWindows>> {
+        const rows = await this.db
+            .select()
+            .from(eventPassedWindows)
+            .orderBy(asc(eventPassedWindows.since), asc(eventPassedWindows.sourceId));
+
+        return rows.map(({ kind, sourceId, since, through }) => ({
+            kind,
+            id: sourceId,
+            since,
+            through,
+        }));
+    }
+
+    async passedSince(): Promise<Date | null> {
+        const [row] = await this.db
+            .select({ since: sql<string | null>`min(${eventPassedWindows.since})` })
+            .from(eventPassedWindows);
+
+        return row?.since ? new Date(row.since) : null;
+    }
+
+    async notePassed(passed: Array<PassedWindows>): Promise<void> {
+        if (passed.length === 0) {
+            return;
+        }
+
+        await this.db
+            .insert(eventPassedWindows)
+            .values(
+                passed.map(({ kind, id, since, through }) => ({
+                    kind,
+                    sourceId: id,
+                    since,
+                    through,
+                }))
+            )
+            .onConflictDoUpdate({
+                target: [eventPassedWindows.kind, eventPassedWindows.sourceId],
+                set: {
+                    since: sql`least(${eventPassedWindows.since}, excluded.since)`,
+                    through: sql`greatest(${eventPassedWindows.through}, excluded.through)`,
+                },
+            });
+    }
+
+    async notePassedLookedAt(passed: PassedWindows, lookedThrough: Date): Promise<void> {
+        const source = and(
+            eq(eventPassedWindows.kind, passed.kind),
+            eq(eventPassedWindows.sourceId, passed.id)
+        );
+        // A server that passed more of them since may have moved `since` back; what it added is
+        // left for a later look.
+        const unchanged = and(source, eq(eventPassedWindows.since, passed.since));
+        const removed = await this.db
+            .delete(eventPassedWindows)
+            .where(and(unchanged, lte(eventPassedWindows.through, lookedThrough)))
+            .returning({ id: eventPassedWindows.sourceId });
+        if (removed.length === 0) {
+            await this.db
+                .update(eventPassedWindows)
+                .set({ since: lookedThrough })
+                .where(and(unchanged, gt(eventPassedWindows.through, lookedThrough)));
+        }
     }
 
     async settleFailures(windowId: string): Promise<Map<string, Date>> {

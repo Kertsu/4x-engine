@@ -36,6 +36,17 @@ export type RankingPage = {
 /** One base's progress in one window. */
 export type ProgressKey = { baseId: string; windowId: string };
 
+/**
+ * Windows the freeze cursor passed without a result because the pack lacked their template: those
+ * of the one-off window or the schedule `id` that end after `since` and by `through`.
+ */
+export type PassedWindows = {
+    kind: "window" | "schedule";
+    id: string;
+    since: Date;
+    through: Date;
+};
+
 /** The event schedule. A base's progress is loaded and saved with the base. */
 export type EventRepository = {
     insertWindow(window: EventWindow): Promise<void>;
@@ -105,6 +116,20 @@ export type EventRepository = {
     frozenThrough(): Promise<Date | null>;
     /** Moves frozenThrough to `to`, unless it is past that already. */
     advanceFrozenThrough(to: Date): Promise<void>;
+    /** Every record of windows the cursor passed without a result; see PassedWindows. */
+    passedWindows(): Promise<Array<PassedWindows>>;
+    /** The earliest `since` of passedWindows, or null when there is none. */
+    passedSince(): Promise<Date | null>;
+    /**
+     * Records these windows as passed: for a source with a record already, its span grows to
+     * cover both.
+     */
+    notePassed(passed: Array<PassedWindows>): Promise<void>;
+    /**
+     * Notes that the windows of the record that end by `lookedThrough` have been looked at, unless
+     * its `since` is no longer `passed.since`; removes the record once that covers its `through`.
+     */
+    notePassedLookedAt(passed: PassedWindows, lookedThrough: Date): Promise<void>;
     /** The bases that failed to settle before the window could freeze, since when. */
     settleFailures(windowId: string): Promise<Map<string, Date>>;
     /** Notes that the base failed to settle at `at`, unless it is noted already; returns whether it was new. */

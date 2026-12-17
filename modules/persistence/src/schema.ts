@@ -1101,6 +1101,29 @@ export const eventFreezeCursor = pgTable(
 );
 
 /**
+ * Windows the freeze cursor passed without a result because the pack of the server that moved it
+ * lacked their template: those of the one-off window or schedule `source_id` (by `kind`) that end
+ * after `since` and by `through` haven't been looked at. A schedule's windows can't even be listed
+ * without their template, as their length comes from it. Written with the cursor that passes them;
+ * gone once a freeze, or finding nothing left to freeze, has looked at all of them. Cleanup keeps
+ * alliance stints from the earliest `since` on.
+ */
+export const eventPassedWindows = pgTable(
+    "event_passed_windows",
+    {
+        kind: text("kind").$type<"window" | "schedule">().notNull(),
+        sourceId: text("source_id").notNull(),
+        since: timestamp("since", { withTimezone: true, mode: "date" }).notNull(),
+        through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.kind, t.sourceId] }),
+        check("event_passed_windows_kind", sql`${t.kind} in ('window', 'schedule')`),
+        check("event_passed_windows_span", sql`${t.since} < ${t.through}`),
+    ]
+);
+
+/**
  * Bases that failed to settle before a window's rankings could freeze, since when, so that every
  * server counts the same time, also after a restart. Gone when the window freezes.
  */

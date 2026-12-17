@@ -439,9 +439,10 @@ export class PruneService {
     }
 
     /**
-     * The time by which every window with points has frozen, for the stints a freeze still asks
-     * about: the freeze cursor, or earlier for a window it has passed that has points and no
-     * result yet (say its template is missing). Null before the first freeze.
+     * The time by which every window has frozen, for the stints a freeze still asks about: the
+     * freeze cursor, or earlier for a window it has passed that has points and no result yet (say
+     * its template is missing), and for the windows it passed without a result because their
+     * template was missing (see EventRepository.passedWindows). Null before the first freeze.
      */
     private async frozenThrough({ events }: Repositories): Promise<Date | null> {
         const cursor = await events.frozenThrough();
@@ -458,8 +459,15 @@ export class PruneService {
             ...unfrozen.flatMap(({ savedEndsAt }) => (savedEndsAt ? [savedEndsAt] : [])),
             ...windows.map((window) => window.endsAt),
         ];
+        const passedSince = await events.passedSince();
 
-        return new Date(Math.min(cursor.getTime(), ...ends.map((end) => end.getTime() - 1)));
+        return new Date(
+            Math.min(
+                cursor.getTime(),
+                ...ends.map((end) => end.getTime() - 1),
+                ...(passedSince ? [passedSince.getTime()] : [])
+            )
+        );
     }
 
     /**
