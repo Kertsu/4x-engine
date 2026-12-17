@@ -21,8 +21,22 @@ A request that needs a signed-in player and doesn't get one returns 401 with one
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ACCESS_TOKEN_EXPIRED` | The access token is genuine, but its time is up.                                                                                                   |
 | `UNAUTHORIZED`         | No token, or one this server didn't sign: changed, cut short, signed with another secret, or of another kind. Also when its session doesn't exist. |
+| `SESSION_REVOKED`      | The session was [ended](#ending-sessions). `reason` says why.                                                                                      |
 
-A token is checked in this order, and the first failure answers: its shape, its signature (in constant time), its time, then its session. Only a token with a good signature and time costs a read of the database.
+A token is checked in this order, and the first failure answers: its shape, its signature (in constant time), its time, then whether its session exists and isn't revoked. Only a token with a good signature and time costs a read of the database.
+
+## Ending sessions
+
+`POST /auth/logout` ends the caller's session, and `POST /auth/sign-out-everywhere` every session of the caller's account, its own too. Both return 204, and from then on every request with a token of an ended session returns 401 `SESSION_REVOKED` with `{ reason }`: the session is read on every request, so nothing waits for an access token to run out.
+
+| `reason`              | The session ended because                      |
+| --------------------- | ---------------------------------------------- |
+| `logout`              | its device logged out.                         |
+| `sign-out-everywhere` | a device of the account signed out everywhere. |
+
+A session that has ended never works again, and keeps the reason it ended with first. Neither route takes an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): a second copy, sent because the answer to the first was lost, finds the session ended and gets `SESSION_REVOKED` with the reason of the first, which tells the client that the first one worked.
+
+Every way a session ends goes through one method, `SessionService.revokeSessions`, in the transaction that ends it: it takes the account, the session ids or "all", and the reason. To end all of them it locks the account's row first, so a session that starts at the same time either ends too or starts after.
 
 ## Tokens
 

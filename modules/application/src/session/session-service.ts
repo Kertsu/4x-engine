@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 
-import { addSeconds, type Clock, type Repositories, type UnitOfWork } from "@4x-engine/core";
+import {
+    addSeconds,
+    type Clock,
+    type Repositories,
+    type SessionRevocation,
+    type UnitOfWork,
+    type VerifiedAccess,
+} from "@4x-engine/core";
 
 import type { AccessTokens } from "./access-token.js";
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, type AuthSettings } from "./auth-settings.js";
@@ -15,7 +22,7 @@ export type SessionStart = {
     deviceLabel?: string;
 };
 
-/** Responsible for sessions and their tokens: starting them. */
+/** Responsible for sessions and their tokens: starting and ending them. */
 export class SessionService {
     private readonly accessTokenTtlSeconds: number;
 
@@ -63,6 +70,48 @@ export class SessionService {
             accessToken: this.accessToken(accountId, session.id),
             refreshToken: refreshToken.token,
         };
+    }
+
+    /** Ends the caller's session. Its tokens stop working at once. */
+    async logout({ accountId, sessionId }: VerifiedAccess): Promise<void> {
+        await this.unitOfWork.run((repositories) =>
+            this.revokeSessions(repositories, {
+                accountId,
+                sessionIds: [sessionId],
+                reason: "logout",
+            })
+        );
+    }
+
+    /** Ends every session of the caller's account, the caller's own too. */
+    async signOutEverywhere({ accountId }: VerifiedAccess): Promise<void> {
+        await this.unitOfWork.run((repositories) =>
+            this.revokeSessions(repositories, {
+                accountId,
+                sessionIds: "all",
+                reason: "sign-out-everywhere",
+            })
+        );
+    }
+
+    /**
+     * The one way a session is revoked, in the unit of work that has the reason to, and with it:
+     * whatever else that work changes commits or rolls back together with the revocation. Returns
+     * the ids it revoked; those revoked before keep their first reason.
+     *
+     * For "all" it locks the account first, so a session that starts meanwhile is either revoked
+     * too or starts after. A caller that holds the lock of one of the account's sessions must
+     * name its sessions instead, or it takes the two locks in the wrong order.
+     */
+    async revokeSessions(
+        repositories: Repositories,
+        revocation: SessionRevocation
+    ): Promise<ReadonlyArray<string>> {
+        if (revocation.sessionIds === "all") {
+            await repositories.accounts.lockForSessions(revocation.accountId);
+        }
+
+        return repositories.sessions.revoke(revocation, this.clock.now());
     }
 
     private accessToken(accountId: string, sessionId: string): string {

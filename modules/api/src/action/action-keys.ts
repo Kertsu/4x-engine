@@ -12,6 +12,12 @@ const CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** The changing routes that take no key, each with what makes sending it twice safe without one. */
 const ROUTES_WITHOUT_KEY = new Map([
     ["POST /accounts", "there is no account yet to keep a key for"],
+    // A key would never answer a repeat: the session it ended is checked before the key.
+    ["POST /auth/logout", "a second copy finds the session revoked, and changes nothing"],
+    [
+        "POST /auth/sign-out-everywhere",
+        "a second copy finds the session revoked, and changes nothing",
+    ],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
 ]);
 

@@ -1,5 +1,5 @@
-import type { Session, SessionRepository } from "@4x-engine/core";
-import { eq } from "drizzle-orm";
+import type { Session, SessionRepository, SessionRevocation } from "@4x-engine/core";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { sessions } from "../schema.js";
@@ -29,5 +29,28 @@ export class PgSessionRepository implements SessionRepository {
             .where(eq(sessions.id, id));
 
         return row ?? null;
+    }
+
+    async revoke(
+        { accountId, sessionIds, reason }: SessionRevocation,
+        at: Date
+    ): Promise<ReadonlyArray<string>> {
+        if (sessionIds !== "all" && sessionIds.length === 0) {
+            return [];
+        }
+
+        const revoked = await this.db
+            .update(sessions)
+            .set({ revokedAt: at, revokeReason: reason })
+            .where(
+                and(
+                    eq(sessions.accountId, accountId),
+                    isNull(sessions.revokedAt),
+                    sessionIds === "all" ? undefined : inArray(sessions.id, [...sessionIds])
+                )
+            )
+            .returning({ id: sessions.id });
+
+        return revoked.map(({ id }) => id);
     }
 }

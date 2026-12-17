@@ -19,8 +19,8 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
 const RETRY_AFTER_SECONDS = 2;
 
 /**
- * Answers a domain error with its code and the status of its kind (a 503 also says when to try
- * again, and SERVER_BUSY logs which limit was hit), a request that fails
+ * Answers a domain error with its code, its details and the status of its kind (a 503 also says
+ * when to try again, and SERVER_BUSY logs which limit was hit), a request that fails
  * validation with BAD_REQUEST, and anything else with INTERNAL after logging it.
  */
 export function registerErrorHandler(app: FastifyInstance) {
@@ -35,7 +35,7 @@ export function registerErrorHandler(app: FastifyInstance) {
 
             return reply
                 .status(STATUS_BY_KIND[error.kind])
-                .send({ error: error.code, message: error.message });
+                .send({ ...error.details, error: error.code, message: error.message });
         }
         if (error instanceof z.ZodError) {
             return reply
