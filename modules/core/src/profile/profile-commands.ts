@@ -7,15 +7,12 @@ import { fileReport } from "../report/report.js";
 import { settle } from "../settle/settle.js";
 import { compareDates, MS_PER_SECOND } from "../shared/time.js";
 import {
-    defaultBaseName,
+    findProfileNameProblem,
     isProfileTextAllowed,
-    profileNameCandidate,
     requireCosmetic,
     type ProfileChanges,
 } from "./base-profile.js";
 import { ProfileErrors } from "./profile-errors.js";
-
-const NAME_CHARACTERS = /^[\p{L}\p{Nd} _-]+$/u;
 
 function requireAllowedText(rules: ContentPack["profile"], text: string): void {
     if (!isProfileTextAllowed(rules, text)) {
@@ -72,15 +69,10 @@ export function updateBaseProfile(
     if (!grantsAt(pack, settled, now).rename) {
         throw ProfileErrors.RENAME_NOT_ALLOWED();
     }
-    const length = Array.from(name).length;
-    if (
-        length < rules.nameMinLength ||
-        length > rules.nameMaxLength ||
-        !NAME_CHARACTERS.test(name)
-    ) {
-        throw ProfileErrors.INVALID_NAME();
+    const problem = findProfileNameProblem(rules, name);
+    if (problem !== null) {
+        throw ProfileErrors[problem]();
     }
-    requireAllowedText(rules, name);
     if (
         profile.renamedAt &&
         compareDates(now, profile.renamedAt) < rules.renameCooldownSeconds * MS_PER_SECOND
@@ -101,13 +93,15 @@ export function updateBaseProfile(
     });
 }
 
-/** Resets a settled base's name and motto without a player rename, and files a report. */
+/**
+ * Resets a settled base's name and motto without a player rename, and files a report. The
+ * name is the base's fallback name, picked by the caller with `profileNameCandidate`.
+ */
 export function resetBaseProfile(
     base: Base,
     now: Date,
-    { reportId, attempt }: { reportId: string; attempt: number }
+    { reportId, name }: { reportId: string; name: string }
 ): Base {
-    const name = profileNameCandidate(defaultBaseName(base.id), attempt);
     return {
         ...base,
         profile: { ...base.profile, name, motto: null },

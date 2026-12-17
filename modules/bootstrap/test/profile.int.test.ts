@@ -1,22 +1,26 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rm } from "node:fs/promises";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices, type Services } from "@4x-engine/application";
+import { buildApi } from "@4x-engine/api";
+import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
 import {
     addSeconds,
     updateBaseProfile,
     type ContentPack,
     type ProfileChanges,
 } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { connect, openFirstWorld, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { WAIT } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -27,58 +31,53 @@ let services: Services;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-    const directory = await mkdtemp(join(tmpdir(), "4x-profiles-"));
-    try {
-        const files = {
-            resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
-            buildings: [],
-            base: { scoutSpeed: 3600 },
-            roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
-            profile: {
-                avatars: [
-                    { id: "basic", default: true },
-                    { id: "second", default: true },
-                    { id: "badge" },
-                ],
-                frames: [{ id: "border" }],
-                mottoMaxLength: 24,
-                bannedNamePatterns: ["forbidden"],
-                renameCost: { resources: { supply: 3 } },
-                renameCooldownSeconds: 60,
-            },
-            items: [
-                { id: "badge-token", effect: { type: "unlock", avatar: "badge" } },
-                { id: "frame-token", effect: { type: "unlock", frame: "border" } },
+    const files = {
+        resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
+        buildings: [],
+        base: { scoutSpeed: 3600 },
+        roles: [{ id: "writer", grants: { rename: 1, scouts: 1 } }],
+        profile: {
+            avatars: [
+                { id: "basic", default: true },
+                { id: "second", default: true },
+                { id: "badge" },
             ],
-            store: [
+            frames: [{ id: "border" }],
+            mottoMaxLength: 24,
+            bannedNamePatterns: ["forbidden"],
+            renameCost: { resources: { supply: 3 } },
+            renameCooldownSeconds: 60,
+        },
+        items: [
+            { id: "badge-token", effect: { type: "unlock", avatar: "badge" } },
+            { id: "frame-token", effect: { type: "unlock", frame: "border" } },
+        ],
+        store: [
+            {
+                id: "cosmetics",
+                currency: "supply",
+                price: 1,
+                reward: { items: { "badge-token": 2, "frame-token": 1 } },
+            },
+        ],
+        quests: {
+            quests: [
                 {
-                    id: "cosmetics",
-                    currency: "supply",
-                    price: 1,
-                    reward: { items: { "badge-token": 2, "frame-token": 1 } },
+                    id: "rename",
+                    reset: "none",
+                    steps: [
+                        {
+                            count: { on: "base.renamed", points: 1 },
+                            target: 2,
+                            reward: { resources: { supply: 1 } },
+                        },
+                    ],
                 },
             ],
-            quests: {
-                quests: [
-                    {
-                        id: "rename",
-                        reset: "none",
-                        steps: [
-                            {
-                                count: { on: "base.renamed", points: 1 },
-                                target: 2,
-                                reward: { resources: { supply: 1 } },
-                            },
-                        ],
-                    },
-                ],
-            },
-        };
-        await Promise.all(
-            Object.entries(files).map(([file, contents]) =>
-                writeFile(join(directory, `${file}.json`), JSON.stringify(contents))
-            )
-        );
+        },
+    };
+    const directory = await createPack(files);
+    try {
         pack = loadContentPack(directory);
     } finally {
         await rm(directory, { force: true, recursive: true });
@@ -87,14 +86,18 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
+    await openFirstWorld(database.db, new Date());
     transactions = new PgUnitOfWork(database.db);
     services = createServices({
         pack,
+        packIdentity: unbootedPack,
         clock: { now: () => now },
+        random: cryptoRandom,
         unitOfWork: transactions,
-        authenticator: new DevAuthenticator("test"),
+        domainEvents: new DomainEventBus(() => {}),
+        auth: TEST_AUTH,
     });
-    app = buildApi(services, { adminToken: "admin" });
+    app = withActionKeys(buildApi(services, { adminToken: "admin" }));
 }, 120_000);
 
 afterAll(async () => {
@@ -104,10 +107,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(name: string) {
-    const account = await app.inject({ method: "POST", url: "/accounts", payload: { name } });
-    expect(account.statusCode).toBe(201);
-    const accountId = account.json<{ accountId: string }>().accountId;
-    const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    const { accountId, headers } = await createAccount(app, name);
     const base = await app.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();
@@ -121,13 +121,17 @@ const patch = (player: Player, payload: ProfileChanges) =>
     app.inject({ method: "PATCH", url: `${player.url}/profile`, headers: player.headers, payload });
 const post = (player: Player, path: string, payload?: object) =>
     app.inject({ method: "POST", url: `${player.url}${path}`, headers: player.headers, payload });
-const group = (player: Player, groupId: string | null) =>
-    app.inject({
-        method: "PUT",
-        url: `/admin${player.url}/group`,
-        headers: { authorization: "Bearer admin" },
-        payload: { groupId },
-    });
+/** Opens the next world: from now on, bases are founded there. */
+const openWorld = async () =>
+    expect(
+        (
+            await app.inject({
+                method: "POST",
+                url: "/admin/worlds",
+                headers: { authorization: "Bearer admin" },
+            })
+        ).statusCode
+    ).toBe(201);
 
 async function allowRename(player: Player) {
     expect((await post(player, "/role", { roleId: "writer" })).statusCode).toBe(200);
@@ -137,7 +141,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
     const owner = await foundPlayer("  North  ");
     const viewer = await foundPlayer("nOrTh");
 
-    expect((await get(viewer)).json().name).toBe("nOrTh#2");
+    expect((await get(viewer)).json().name).toBe("nOrTh 2");
     expect((await app.inject({ url: `${owner.url}/profile` })).statusCode).toBe(401);
     const visitor = { ...owner, headers: viewer.headers };
     expect((await get(visitor)).json()).toEqual({
@@ -166,15 +170,19 @@ it("shows only the public profile to other signed-in players and keeps changes o
 it("shows the current public profile on the base's map marker", async () => {
     const owner = await foundPlayer("Map Base");
     const viewer = await foundPlayer("Map Viewer");
-    const { position } = (await get(owner, "")).json();
+    const { position, mapWorldId } = (await get(owner, "")).json();
     const marker = async () => {
-        const response = await app.inject({ url: "/map", headers: viewer.headers });
+        const response = await app.inject({
+            url: `/map?worldId=${mapWorldId}`,
+            headers: viewer.headers,
+        });
         expect(response.statusCode).toBe(200);
         return response.json().bases.find((base: { id: string }) => base.id === owner.id);
     };
 
     expect(await marker()).toEqual({
         id: owner.id,
+        homeWorldId: mapWorldId,
         ...position,
         profile: {
             baseId: owner.id,
@@ -278,26 +286,34 @@ it("snapshots scout identities at arrival even when the other inbox settles afte
     ]);
 });
 
-it("applies the unique name rule on group moves and frees old names immediately", async () => {
+it("keeps names unique per world: another world may reuse one, a rename in the same may not", async () => {
     const left = await foundPlayer("Pioneer");
-    expect((await group(left, "red")).statusCode).toBe(200);
+    await openWorld();
     const right = await foundPlayer("pIoNeEr");
     expect((await get(right)).json().name).toBe("pIoNeEr");
-    expect((await group(right, "blue")).statusCode).toBe(200);
-    expect((await group(right, "red")).json().error).toBe("NAME_TAKEN");
-    await allowRename(left);
-    expect((await patch(left, { name: "Explorer" })).statusCode).toBe(200);
+    const neighbour = await foundPlayer("PIONEER");
+    expect((await get(neighbour)).json().name).toBe("PIONEER 2");
+
+    await allowRename(neighbour);
+    const clash = await patch(neighbour, { name: "pioneer" });
+    expect(clash.json().error).toBe("NAME_TAKEN");
+    await allowRename(right);
+    expect((await patch(right, { name: "Explorer" })).statusCode).toBe(200);
     now = addSeconds(now, 1);
-    expect((await group(right, "red")).statusCode).toBe(200);
+    expect((await patch(neighbour, { name: "pioneer" })).statusCode).toBe(200);
+    expect((await get(left)).json().name).toBe("Pioneer");
 });
 
-it("does not publish a banned login label when founding a base", async () => {
-    const owner = await foundPlayer("forbidden label");
-    expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
-    await expect(
-        transactions.run(({ accounts }) => accounts.findById(owner.accountId))
-    ).resolves.toMatchObject({ name: "forbidden label" });
-});
+it.each(["forbidden label", "🏰 Castle", "me@home", "A label much too long", "Ab"])(
+    "founds with the fallback name for a label a rename would reject: %j",
+    async (label) => {
+        const owner = await foundPlayer(label);
+        expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
+        await expect(
+            transactions.run(({ accounts }) => accounts.findById(owner.accountId))
+        ).resolves.toMatchObject({ name: label });
+    }
+);
 
 it("persists store unlocks, consumes only one concurrent token, and scores the rename", async () => {
     const owner = await foundPlayer("Collector");
@@ -349,7 +365,7 @@ it("rolls back the losing rename while the competing index entry is uncommitted"
                     AND query LIKE 'update "bases" set %'
                 `);
                     return rows[0].count;
-                })
+                }, WAIT)
                 .toBe(1);
         });
     } finally {
@@ -374,7 +390,7 @@ it("resets by service only, reports the reset, and keeps an active rename cooldo
 
     await services.profiles.resetProfile(owner.id);
 
-    expect((await get(owner)).json()).toMatchObject({ name: `${replacement}#2`, motto: null });
+    expect((await get(owner)).json()).toMatchObject({ name: `${replacement} 2`, motto: null });
     expect((await get(owner, "")).json().resources.supply.amount).toBe(17);
     expect((await get(owner, "/quests")).json().quests[0].steps[0].points).toBe(1);
     expect((await patch(owner, { name: "Third Name" })).json().error).toBe("RENAME_COOLDOWN");

@@ -117,7 +117,7 @@ const code = (fn: () => unknown) => {
 };
 
 const ready = (extra: Partial<Base> = {}): Base => ({
-    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+    ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
     resources: { alpha: 500, beta: 500 },
     resourcesAt: t0,
     buildings: {},
@@ -143,7 +143,7 @@ describe("buying an offer", () => {
             ],
         });
         const eligible = ready({
-            buildings: { "alpha-producer": 1 },
+            buildings: { "alpha-producer": [1] },
             research: { "research-a": 1 },
             vipPoints: 5,
         });
@@ -226,7 +226,7 @@ describe("buying an offer", () => {
             points: 0,
             claims: [],
             alliancePoints: {},
-            groupPoints: {},
+            worldPoints: {},
             delivered: false,
         };
         const base = ready({ events: [progress] });

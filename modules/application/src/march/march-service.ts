@@ -18,10 +18,12 @@ import {
     type Repositories,
 } from "@4x-engine/core";
 
+import type { ActionRepositories } from "../action/player-actions.js";
 import type { BaseCommandRunner } from "../base/base-commands.js";
 import { settleSourcesOf } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "./base-attack-target.js";
+import { publishMarchDispatched } from "./march-dispatched.js";
 
 /** A march goes to a spawn, gathers at a node or attacks another base. */
 export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: string };
@@ -29,6 +31,7 @@ export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: s
 /**
  * Responsible for sending marches out and calling them back. Every march's arrival is recorded
  * in the same unit of work that sends it, before it can happen, so every later replay sees it.
+ * Each march sent publishes `march.dispatched`.
  *
  * Every operation throws `NOT_FOUND` for a base the account doesn't own, and what its core rule
  * throws.
@@ -96,7 +99,7 @@ export class MarchService {
     }
 
     private async marchToSpawn(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         base: Base,
         march: { id: string; spawnId: string },
         army: Army,
@@ -106,12 +109,13 @@ export class MarchService {
 
         // Recorded before it can happen, so every later read of the spawn replays it.
         await repositories.spawns.addArrival(arrivalOf(latestMarch(sent)));
+        publishMarchDispatched(repositories.domainEvents, sent.id, latestMarch(sent));
 
         return sent;
     }
 
     private async marchToNode(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         base: Base,
         march: { id: string; nodeId: string },
         army: Army,
@@ -121,12 +125,13 @@ export class MarchService {
 
         // Recorded before it can arrive, so every later replay of the node sees it.
         await repositories.nodes.addArrival(nodeArrivalOf(sent.id, latestMarch(sent)));
+        publishMarchDispatched(repositories.domainEvents, sent.id, latestMarch(sent));
 
         return sent;
     }
 
     private async attackBase(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         base: Base,
         march: { id: string; baseId: string },
         army: Army,
@@ -144,6 +149,7 @@ export class MarchService {
 
         // Recorded on the defender before it can land, so every later settle of it lands it.
         await repositories.attacks.add(march.baseId, attackOf(this.pack, sent, latestMarch(sent)));
+        publishMarchDispatched(repositories.domainEvents, sent.id, latestMarch(sent));
 
         return sent;
     }

@@ -1,12 +1,15 @@
 import { z } from "zod";
 
+import { requireOddsShownForSale } from "../drop/odds-for-sale.js";
 import { defineErrors } from "../shared/domain-error.js";
 import type {
     ALLIANCE_PERMISSIONS,
     AllianceRankSchema,
     AllianceRewardSchema,
     AllianceTitleSchema,
+    BaseEffectSchema,
     BuildingLevelSchema,
+    DropEntrySchema,
     EncounterLevelSchema,
     FactRuleSchema,
     GrantsSchema,
@@ -14,13 +17,14 @@ import type {
     NodeDefSchema,
     ResearchLevelSchema,
     RewardSchema,
-    RoleEffectSchema,
     SpawnDefSchema,
 } from "./content-schemas.js";
 import {
     BuildingDefSchema,
     BaseSettingsSchema,
+    ChatPackSchema,
     DEFAULT_MAP,
+    DropTableSchema,
     EncounterDefSchema,
     EventTemplateSchema,
     id,
@@ -29,19 +33,25 @@ import {
     MapDefSchema,
     ProductSchema,
     ProfileSchema,
+    type LevelRequirementSchema,
     type PurchaseRequirementsSchema,
+    type RequirementSchema,
     QuestPackSchema,
     ResearchDefSchema,
     ResourceDefSchema,
     RoleDefSchema,
     SignInPackSchema,
     StoreOfferSchema,
+    TimeSettingsSchema,
     UnitDefSchema,
     VipPackSchema,
 } from "./content-schemas.js";
 import { validateContentPack } from "./content-validation.js";
 
-export const ContentErrors = defineErrors({ INVALID_CONTENT_PACK: "internal" });
+export const ContentErrors = defineErrors({
+    INVALID_CONTENT_PACK: "internal",
+    PACK_DUPLICATE_KIND_SOURCE: "internal",
+});
 
 export const ContentPackSchema = z
     .object({
@@ -56,7 +66,9 @@ export const ContentPackSchema = z
         roles: z.array(RoleDefSchema).default([]),
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
+        chat: ChatPackSchema.optional(),
         base: BaseSettingsSchema.prefault({}),
+        time: TimeSettingsSchema,
         profile: ProfileSchema,
         map: MapDefSchema.default(DEFAULT_MAP),
         events: z.array(EventTemplateSchema).default([]),
@@ -64,6 +76,7 @@ export const ContentPackSchema = z
         matches: z.array(MatchFormatSchema).default([]),
         store: z.array(StoreOfferSchema).default([]),
         products: z.array(ProductSchema).default([]),
+        drops: z.array(DropTableSchema).default([]),
     })
     .superRefine(validateContentPack);
 
@@ -99,9 +112,11 @@ export type AlliancePermission = (typeof ALLIANCE_PERMISSIONS)[number];
 export type ItemEffect = z.infer<typeof ItemEffectSchema>;
 export type ItemDef = z.infer<typeof ItemDefSchema>;
 export type RoleDef = z.infer<typeof RoleDefSchema>;
-export type RoleEffect = z.infer<typeof RoleEffectSchema>;
+export type BaseEffect = z.infer<typeof BaseEffectSchema>;
+export type TimeSettings = z.infer<typeof TimeSettingsSchema>;
 export type VipPack = z.infer<typeof VipPackSchema>;
 export type SignInPack = z.infer<typeof SignInPackSchema>;
+export type ChatPack = z.infer<typeof ChatPackSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -119,6 +134,11 @@ export type QuestStep = QuestDef["steps"][number];
 export type MatchFormat = z.infer<typeof MatchFormatSchema>;
 export type StoreOffer = z.infer<typeof StoreOfferSchema>;
 export type Product = z.infer<typeof ProductSchema>;
+export type DropTable = z.infer<typeof DropTableSchema>;
+export type DropEntry = z.infer<typeof DropEntrySchema>;
+export type DropGuarantee = NonNullable<DropTable["guarantee"]>;
+export type LevelRequirement = z.infer<typeof LevelRequirementSchema>;
+export type Requirement = z.infer<typeof RequirementSchema>;
 export type PurchaseRequirements = z.infer<typeof PurchaseRequirementsSchema>;
 export type ContentPack = z.infer<typeof ContentPackSchema>;
 
@@ -136,6 +156,8 @@ export type ContentPackFiles = {
     base?: unknown;
     /** Optional: a pack without profile.json uses the engine's profile defaults. */
     profile?: unknown;
+    /** Optional: without time.json days start at midnight UTC and weeks on Monday. */
+    time?: unknown;
     /** Optional: a pack without research.json passes undefined. */
     research?: unknown;
     /** Optional: a pack without items.json passes undefined. */
@@ -144,6 +166,8 @@ export type ContentPackFiles = {
     roles?: unknown;
     vip?: unknown;
     signIn?: unknown;
+    /** Optional: a pack without chat.json has no chat. */
+    chat?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */
@@ -156,21 +180,45 @@ export type ContentPackFiles = {
     store?: unknown;
     /** Optional: a pack without products.json has no receipt products. */
     products?: unknown;
+    /** Optional: a pack without drops.json has no drop tables. */
+    drops?: unknown;
 };
+
+/** For a kind whose entries come from several files: the file of each entry, in the same order. */
+export type EntryFiles = Partial<Record<keyof ContentPackFiles, ReadonlyArray<string>>>;
 
 /**
  * Validates already-parsed pack files. Reading them from disk is the caller's job (core does no I/O).
  *
- * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation.
+ * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation. A problem
+ * in an entry that `entryFiles` knows names its file. Throws `HIDDEN_ODDS_FOR_SALE` for a valid
+ * pack that sells a drop table whose chances it hides.
  */
-export function parseContentPack(files: ContentPackFiles): ContentPack {
+export function parseContentPack(
+    files: ContentPackFiles,
+    entryFiles: EntryFiles = {}
+): ContentPack {
     const result = ContentPackSchema.safeParse(files);
 
     if (!result.success) {
+        const issues = result.error.issues.map((issue) => {
+            const file = fileOfEntry(issue.path, entryFiles);
+            return file ? { ...issue, message: `${issue.message} (in ${file})` } : issue;
+        });
         throw ContentErrors.INVALID_CONTENT_PACK(
-            `invalid content pack:\n${z.prettifyError(result.error)}`
+            `invalid content pack:\n${z.prettifyError({ issues })}`
         );
     }
 
+    requireOddsShownForSale(result.data);
+
     return result.data;
+}
+
+/** The first number in the path of a problem is the entry's index: `["quests", "quests", 3]`. */
+function fileOfEntry(path: ReadonlyArray<PropertyKey>, entryFiles: EntryFiles): string | undefined {
+    const files = new Map(Object.entries(entryFiles)).get(String(path[0]));
+    const index = path.find((key) => typeof key === "number");
+
+    return index === undefined ? undefined : files?.[index];
 }

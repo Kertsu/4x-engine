@@ -1,7 +1,5 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join as joinPath } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import type {
     AllianceAnnouncementView,
@@ -10,8 +8,10 @@ import type {
     BaseView,
     MarchView,
 } from "@4x-engine/application";
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     claimQuestStep,
+    MS_PER_DAY,
     parseContentPack,
     questStatuses,
     recordFact,
@@ -24,10 +24,14 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
+import { createApp } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 class FakeClock {
     t = Date.parse("2026-01-01T00:00:00Z");
@@ -53,10 +57,7 @@ const MAP_SIZE = 22;
 
 /** A copy of the fixture pack on a MAP_SIZE map. */
 async function largerMapPack(): Promise<string> {
-    const directory = await mkdtemp(joinPath(tmpdir(), "larger-map-pack-"));
-    await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
-        recursive: true,
-    });
+    const directory = await copyFixturePack();
     const mapPath = joinPath(directory, "map.json");
     const map = JSON.parse(await readFile(mapPath, "utf8"));
     await writeFile(mapPath, JSON.stringify({ ...map, width: MAP_SIZE, height: MAP_SIZE }));
@@ -95,13 +96,7 @@ afterAll(async () => {
 });
 
 async function signUp(api = app) {
-    const res = await api.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: `tester-${crypto.randomUUID()}` },
-    });
-    expect(res.statusCode).toBe(201);
-    return { authorization: `Bearer ${res.json().token}` };
+    return (await createAccount(api, `tester-${crypto.randomUUID()}`)).headers;
 }
 
 /** A new base with 3 unit-a and a storehouse (marchSize 3), ready to march. */
@@ -129,8 +124,13 @@ async function armedBase() {
         (await app.inject({ method: "GET", url: `/bases/${id}`, headers })).json();
     return { headers, id, position: founded.position, march, get };
 }
-const getMap = async (headers: object) =>
-    (await app.inject({ method: "GET", url: "/map", headers })).json();
+/** The map of the world of the caller's first base. */
+const getMap = async (headers: object) => {
+    const [base] = (await app.inject({ url: "/accounts/me/bases", headers })).json().bases;
+    return (
+        await app.inject({ method: "GET", url: `/map?worldId=${base.world.id}`, headers })
+    ).json();
+};
 const spawn1 = async (headers: object) =>
     (await getMap(headers)).spawns.find((s: { id: string }) => s.id === "spawn-1");
 type ReportJson = { id: string; type: string; at: string; read: boolean; payload: object };
@@ -149,6 +149,13 @@ const markRead = (c: { id: string; headers: object }, payload: object) =>
         headers: c.headers,
         payload,
     });
+/** The prizes the base can claim, newest first. */
+const prizesOf = async (c: { id: string; headers: object }) =>
+    (await app.inject({ method: "GET", url: `/bases/${c.id}/prizes`, headers: c.headers })).json<{
+        prizes: Array<{ id: string; sourceId: string; details: object; reward: object }>;
+    }>().prizes;
+/** Seconds past `endsAt + settleSeconds` before the rankings freeze, by default. */
+const FREEZE_DELAY_SECONDS = DEFAULT_FREEZE_DELAY_MS / 1000;
 const prune = (token = "maintenance") =>
     app.inject({
         method: "POST",
@@ -228,7 +235,7 @@ describe("base flow against Postgres", () => {
 
         clock.advance(120);
         const after = (await app.inject({ method: "GET", url: `/bases/${id}`, headers })).json();
-        expect(after.buildings["alpha-producer"]).toBe(2);
+        expect(after.buildings["alpha-producer"]).toEqual([2]);
         expect(after.buildQueue).toEqual([]);
         expect(after.resources.alpha.amount).toBe(478);
         expect(after.resources.alpha.perHour).toBe(720);
@@ -500,7 +507,7 @@ describe("base flow against Postgres", () => {
             headers,
             payload: { buildingId: "alpha-producer" },
         });
-        expect(build.json().buildQueue).toHaveLength(1);
+        const [job] = build.json().buildQueue;
         clock.advance(10);
         const use = (payload: object) =>
             app.inject({
@@ -510,12 +517,15 @@ describe("base flow against Postgres", () => {
                 payload,
             });
         expect((await use({})).json().error).toBe("INVALID_TARGET");
-        const sped = await use({ target: { queue: "build", index: 0 } });
+        // Its first answer already names the job as the saved one is named.
+        expect((await get()).buildQueue[0].id).toBe(job.id);
+        const target = { queue: "build", jobId: job.id };
+        const sped = await use({ target });
         expect(sped.statusCode).toBe(200);
         expect(sped.json().buildQueue).toEqual([]);
-        expect(sped.json().buildings["alpha-producer"]).toBe(2);
+        expect(sped.json().buildings["alpha-producer"]).toEqual([2]);
         expect(sped.json().items["speedup-1m"]).toBe(0);
-        expect((await get()).buildings["alpha-producer"]).toBe(2);
+        expect((await get()).buildings["alpha-producer"]).toEqual([2]);
     });
 
     it("recalls a march so it never reaches its spawn", async () => {
@@ -797,7 +807,7 @@ describe("base flow against Postgres", () => {
                 result: { outcome: "fought" },
                 profiles: {
                     [attacker.id]: {
-                        name: expect.stringMatching(/^tester-/),
+                        name: `Base-${attacker.id.slice(0, 8)}`,
                         avatar: "default",
                         allianceTag: null,
                     },
@@ -1563,15 +1573,8 @@ describe("alliance build help against Postgres", () => {
     afterAll(async () => enabled?.close());
 
     async function createBuildHelpApp(maxHelpers: number) {
-        const directory = await mkdtemp(joinPath(tmpdir(), "build-help-pack-"));
+        const directory = await copyFixturePack();
         try {
-            await cp(
-                fileURLToPath(new URL("../../../content/fixture", import.meta.url)),
-                directory,
-                {
-                    recursive: true,
-                }
-            );
             const settingsPath = joinPath(directory, "base.json");
             const settings = JSON.parse(await readFile(settingsPath, "utf8"));
             await writeFile(
@@ -1745,7 +1748,7 @@ describe("alliance build help against Postgres", () => {
 
         clock.advance(30);
         expect((await list(helper)).json().requests).toEqual([]);
-        expect((await read(owner)).json().buildings[buildTarget.buildingId]).toBe(2);
+        expect((await read(owner)).json().buildings[buildTarget.buildingId]).toEqual([2]);
         expect((await help(helper, request.id)).json().error).toBe("UNKNOWN_BUILD_HELP_REQUEST");
         expect((await build(owner, "hospital")).statusCode).toBe(201);
         expect((await help(helper, request.id)).statusCode).toBe(404);
@@ -1845,13 +1848,13 @@ describe("alliance build help against Postgres", () => {
 
             clock.advance(bonusBuildSeconds);
             expect((await read(owner, api)).json()).toMatchObject({
-                buildings: { [buildHelpBuildingId]: 1 },
+                buildings: { [buildHelpBuildingId]: [1] },
                 buildQueue: [{ ...target, endsAt: afterFirstHelp.endsAt }],
             });
             expect((await help(second, request.id)).statusCode).toBe(204);
             const endsAt = new Date(firstEnd - 45_000).toISOString();
             expect((await read(owner, api)).json()).toMatchObject({
-                buildings: { [buildHelpBuildingId]: 1 },
+                buildings: { [buildHelpBuildingId]: [1] },
                 research: { [buildHelpResearchId]: 1 },
                 buildQueue: [{ ...target, endsAt }],
             });
@@ -2012,6 +2015,12 @@ const admin = (
     });
 /** `offsetSeconds` from the fake clock's now, as ISO. */
 const iso = (offsetSeconds: number) => new Date(clock.t + offsetSeconds * 1000).toISOString();
+/** Opens the next world and returns its id: from now on, bases are founded there. */
+const openWorld = async (): Promise<string> => {
+    const opened = await admin("POST", "/admin/worlds");
+    expect(opened.statusCode).toBe(201);
+    return opened.json().id;
+};
 
 type EventJson = {
     eventId: string;
@@ -2429,8 +2438,9 @@ describe("timed events", () => {
             payload: { tier: 0 },
         });
 
-        // Past the end (gather-sprint settles at once), a leaderboard read freezes 60.
-        clock.advance(3600 - 3000);
+        // Past the end (gather-sprint settles at once) and the delay, the freeze saves 60.
+        clock.advance(3600 - 3000 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         const board = await app.inject({
             method: "GET",
             url: `/events/${window.id}/leaderboard?scope=alliance`,
@@ -2506,7 +2516,7 @@ describe("timed events", () => {
         });
     });
 
-    it("ranks provisionally, finalises once after settleSeconds and pays rank rewards", async () => {
+    it("ranks provisionally, freezes once on time and makes prizes of the rank rewards", async () => {
         clock.advance(7200);
         const first = await armedBase();
         const second = await armedBase();
@@ -2559,14 +2569,15 @@ describe("timed events", () => {
         clock.advance(3600 - 1200 - 1800);
         expect((await board()).json().final).toBe(false);
 
-        // Reads and a maintenance pass at once: the window is finalised exactly once, after the
-        // bases whose marches landed before the end were settled.
+        // Due, but within the delay of the freeze: a read still freezes nothing.
         clock.advance(60);
-        const [personal, allianceBoard] = await Promise.all([
-            board(),
-            board("alliance", second),
-            prune(),
-        ]);
+        expect((await board()).json()).toMatchObject({ final: false, entries: [] });
+        expect(await prizesOf(first)).toEqual([]);
+
+        // The freeze settles the bases whose marches landed before the end, then ranks them.
+        clock.advance(FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
+        const [personal, allianceBoard] = await Promise.all([board(), board("alliance", second)]);
         const entries: Array<{ id: string; points: number; rank: number }> =
             personal.json().entries;
         expect(personal.json().final).toBe(true);
@@ -2582,31 +2593,41 @@ describe("timed events", () => {
             entries: [{ id: allianceId, points: 30, rank: 1 }],
         });
 
-        const rankReports = async (c: { id: string; headers: object }) =>
-            (await inbox(c)).filter((r) => r.id === `event-rank:${window.id}`);
-        expect(await rankReports(winner)).toMatchObject([
+        // One prize each, with the personal and alliance rewards together, credited on claim.
+        const rankPrizes = async (c: { id: string; headers: object }) =>
+            (await prizesOf(c)).filter((prize) => prize.sourceId === window.id);
+        expect(await rankPrizes(winner)).toMatchObject([
             {
-                type: "event.rewarded",
-                payload: {
+                details: {
+                    eventId: window.id,
                     rank: 1,
                     points: 20,
                     allianceId,
                     allianceRank: 1,
                     alliancePoints: 30,
-                    reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
                 },
+                reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
             },
         ]);
-        expect(await rankReports(runnerUp)).toMatchObject([
-            { payload: { rank: 2, reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } } } },
+        expect(await rankPrizes(runnerUp)).toMatchObject([
+            { details: { rank: 2 }, reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } } },
         ]);
-        expect((await winner.get()).items["crate-alpha"]).toBe(1);
+        const crates = (await winner.get()).items["crate-alpha"] ?? 0;
+        const [prize] = await rankPrizes(winner);
+        const claimed = await app.inject({
+            method: "POST",
+            url: `/bases/${winner.id}/prizes/${prize.id}/claim`,
+            headers: winner.headers,
+        });
+        expect(claimed.statusCode).toBe(200);
+        expect((await winner.get()).items["crate-alpha"]).toBe(crates + 1);
 
-        // Later points can't change a frozen ranking, and it is never paid twice.
+        // Later points can't change a frozen ranking, and it is never won twice.
         clock.advance(60);
-        expect((await prune()).json().finalizedWindows).toBe(0);
+        expect((await prune()).json().frozenWindows).toBe(0);
         expect((await board()).json().entries).toHaveLength(2);
-        expect(await rankReports(winner)).toHaveLength(1);
+        expect(await rankPrizes(runnerUp)).toHaveLength(1);
+        expect(await rankPrizes(winner)).toEqual([]);
     });
 
     it("ranks equal scores by who reached them first, before the lower id", async () => {
@@ -2617,10 +2638,8 @@ describe("timed events", () => {
                 .id;
             bases.push({ id, headers });
         }
-        // The base with the higher id, in the later group name, scores first.
+        // The base with the higher id scores first.
         const [late, early] = bases.toSorted((left, right) => (left.id < right.id ? -1 : 1));
-        await admin("PUT", `/admin/bases/${early.id}/group`, { groupId: "tie-b" });
-        await admin("PUT", `/admin/bases/${late.id}/group`, { groupId: "tie-a" });
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2651,13 +2670,47 @@ describe("timed events", () => {
             { id: early.id, points: 10, rank: 1 },
             { id: late.id, points: 10, rank: 2 },
         ]);
-        expect(await board("group")).toEqual([
-            { id: "tie-b", points: 10, rank: 1 },
-            { id: "tie-a", points: 10, rank: 2 },
+
+        // Worlds tie the same way: the one with the higher id scores first.
+        const worlds = [];
+        for (let index = 0; index < 2; index++) {
+            const worldId = await openWorld();
+            const headers = await signUp();
+            const id: string = (await app.inject({ method: "POST", url: "/bases", headers })).json()
+                .id;
+            worlds.push({ worldId, id, headers });
+        }
+        const [lower, higher] = worlds.toSorted((left, right) =>
+            left.worldId < right.worldId ? -1 : 1
+        );
+        clock.advance(1);
+        const later = (
+            await admin("POST", "/admin/event-windows", {
+                templateId: "spend-drive",
+                startsAt: iso(0),
+            })
+        ).json();
+        for (const c of [higher, lower]) {
+            const bought = await app.inject({
+                method: "POST",
+                url: `/bases/${c.id}/store/crate-deal/purchase`,
+                headers: c.headers,
+            });
+            expect(bought.statusCode).toBe(200);
+            clock.advance(60);
+        }
+        const worldBoard = await app.inject({
+            method: "GET",
+            url: `/events/${later.id}/leaderboard?scope=world`,
+            headers: lower.headers,
+        });
+        expect(worldBoard.json().entries).toEqual([
+            { id: higher.worldId, points: 10, rank: 1 },
+            { id: lower.worldId, points: 10, rank: 2 },
         ]);
     });
 
-    it("finalises a scheduled window with rank rewards in the maintenance pass", async () => {
+    it("freezes a scheduled window with rank rewards in the maintenance pass", async () => {
         clock.advance(7200);
         const c = await armedBase();
         const schedule = (
@@ -2671,10 +2724,11 @@ describe("timed events", () => {
         const windowId = `${schedule.id}:${iso(0)}`;
 
         expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
-        clock.advance(3600 + 60);
-        expect((await prune()).json().finalizedWindows).toBe(1);
-        expect((await inbox(c)).find((r) => r.id === `event-rank:${windowId}`)).toMatchObject({
-            payload: { eventId: windowId, rank: 1, reward: { resources: { alpha: 100 } } },
+        clock.advance(3600 + 60 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
+        expect((await prizesOf(c)).find((prize) => prize.sourceId === windowId)).toMatchObject({
+            details: { eventId: windowId, rank: 1 },
+            reward: { resources: { alpha: 100 } },
         });
         expect(
             (
@@ -2691,20 +2745,27 @@ describe("timed events", () => {
     });
 });
 
-describe("groups and matches", () => {
-    it("assigns groups behind ADMIN_TOKEN and ranks groups by their bases' facts", async () => {
+describe("worlds and matches", () => {
+    it("opens worlds behind ADMIN_TOKEN and ranks worlds by their bases' facts", async () => {
         clock.advance(7200);
-        const red = await armedBase();
-        const blue = await armedBase();
-        const assign = (baseId: string, groupId: string | null, token?: string) =>
-            admin("PUT", `/admin/bases/${baseId}/group`, { groupId }, token);
+        const open = (payload?: object, token?: string) =>
+            admin("POST", "/admin/worlds", payload, token);
 
-        expect((await assign(red.id, "red", "wrong")).statusCode).toBe(401);
-        expect((await assign(crypto.randomUUID(), "red")).statusCode).toBe(404);
-        expect((await assign(red.id, "")).statusCode).toBe(400);
-        expect((await assign(red.id, "red")).json()).toEqual({ baseId: red.id, groupId: "red" });
-        expect((await assign(blue.id, "blue")).statusCode).toBe(200);
-        // A stint covers (joinedAt, leftAt]: the group counts from just after the assignment.
+        expect((await open({}, "wrong")).statusCode).toBe(401);
+        expect((await open({ name: " " })).statusCode).toBe(400);
+        const named = await open({ name: " Red " });
+        expect(named.statusCode).toBe(201);
+        expect(named.json()).toMatchObject({
+            name: "Red",
+            openedAt: new Date(clock.t).toISOString(),
+        });
+        const red = await armedBase();
+        const next = (await open()).json();
+        expect(next).toMatchObject({
+            number: named.json().number + 1,
+            name: `World ${named.json().number + 1}`,
+        });
+        const blue = await armedBase();
         clock.advance(1);
         const window = (
             await admin("POST", "/admin/event-windows", {
@@ -2724,35 +2785,33 @@ describe("groups and matches", () => {
         expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
             201
         );
-        clock.advance(1200);
-        // Moving the base later leaves the points with the group it was in when they landed.
-        expect((await assign(red.id, "blue")).statusCode).toBe(200);
-        expect((await assign(blue.id, null)).json()).toEqual({ baseId: blue.id, groupId: null });
-        clock.advance(3600);
+        clock.advance(1200 + 3600);
+        expect((await prune()).statusCode).toBe(200);
 
         const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
             .entries;
-        const groupOf = (baseId: string) => (baseId === red.id ? "red" : "blue");
+        const [redWorld, blueWorld]: Array<string> = [named.json().id, next.id];
+        const worldOf = (baseId: string) => (baseId === red.id ? redWorld : blueWorld);
         const expected = personal
             .map((entry, index) => ({
-                id: groupOf(entry.id),
+                id: worldOf(entry.id),
                 points: entry.points,
                 rank: index + 1,
             }))
             .filter((entry) => entry.points > 0);
         expect(personal).toHaveLength(2);
-        expect((await board("group")).json()).toMatchObject({
-            scope: "group",
+        expect((await board("world")).json()).toMatchObject({
+            scope: "world",
             final: true,
             entries: expected,
         });
     });
-    it("pairs groups over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
+    it("pairs worlds over windows behind ADMIN_TOKEN and gives each window's winner its victory points", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2766,7 +2825,7 @@ describe("groups and matches", () => {
             admin(
                 "POST",
                 "/admin/matches",
-                { formatId: "weekly", groupIds: ["red", "blue"], windowIds, ...changes },
+                { formatId: "weekly", worldIds: [redWorld, blueWorld], windowIds, ...changes },
                 token
             );
         const standings = (matchId: string) =>
@@ -2777,14 +2836,22 @@ describe("groups and matches", () => {
         expect((await create({ windowIds: windowIds.slice(1) })).json().error).toBe(
             "INVALID_MATCH"
         );
-        expect((await create({ groupIds: ["red"] })).json().error).toBe("INVALID_MATCH");
+        expect((await create({ worldIds: [redWorld] })).json().error).toBe("INVALID_MATCH");
+        expect((await create({ worldIds: [redWorld, "blue"] })).statusCode).toBe(400);
+        const unknown = await create({ worldIds: [redWorld, crypto.randomUUID()] });
+        expect(unknown.statusCode).toBe(404);
+        expect(unknown.json().error).toBe("UNKNOWN_WORLD");
         expect(
             (await create({ windowIds: [...windowIds.slice(1), crypto.randomUUID()] })).statusCode
         ).toBe(404);
         const created = await create();
         expect(created.statusCode).toBe(201);
         const match = created.json();
-        expect(match).toMatchObject({ formatId: "weekly", groupIds: ["red", "blue"], windowIds });
+        expect(match).toMatchObject({
+            formatId: "weekly",
+            worldIds: [redWorld, blueWorld],
+            windowIds,
+        });
         expect((await admin("GET", "/admin/matches")).json().matches[0]).toEqual(match);
         expect((await standings(crypto.randomUUID())).json().error).toBe("UNKNOWN_MATCH");
 
@@ -2795,37 +2862,48 @@ describe("groups and matches", () => {
             201
         );
         clock.advance(1800);
+        expect((await prune()).statusCode).toBe(200);
         const live = (await standings(match.id)).json();
         expect(live.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, false]);
-        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerGroupId: "red" });
-        expect(live.windows[0].points.red).toBeGreaterThan(0);
+        expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerWorldId: redWorld });
+        expect(live.windows[0].points[redWorld]).toBeGreaterThan(0);
         expect(live.windows[1]).toMatchObject({
             victoryPoints: 1,
-            points: { red: 0, blue: 0 },
-            winnerGroupId: null,
+            points: { [redWorld]: 0, [blueWorld]: 0 },
+            winnerWorldId: null,
         });
-        expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerGroupId: null });
+        expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerWorldId: null });
 
+        // Past the third window's due time a read is still provisional, until the freeze.
         clock.advance(3600);
+        expect((await standings(match.id)).json()).toMatchObject({
+            windows: [{}, {}, { final: false, winnerWorldId: null }],
+            worlds: [
+                { worldId: redWorld, victoryPoints: 1 },
+                { worldId: blueWorld, victoryPoints: 0 },
+            ],
+        });
+        expect((await prune()).statusCode).toBe(200);
         expect((await standings(match.id)).json()).toMatchObject({
             id: match.id,
             windows: [
-                { winnerGroupId: "red" },
-                { winnerGroupId: null },
-                { final: true, victoryPoints: 3, winnerGroupId: "blue" },
+                { winnerWorldId: redWorld },
+                { winnerWorldId: null },
+                { final: true, victoryPoints: 3, winnerWorldId: blueWorld },
             ],
-            groups: [
-                { groupId: "blue", victoryPoints: 3 },
-                { groupId: "red", victoryPoints: 1 },
+            worlds: [
+                { worldId: blueWorld, victoryPoints: 3 },
+                { worldId: redWorld, victoryPoints: 1 },
             ],
         });
     });
-    it("ranks a season's tiers by ranked-phase victory points and moves groups on close", async () => {
+    it("ranks a season's tiers by ranked-phase victory points and moves worlds on close", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
+        const [greenWorld, goldWorld] = [await openWorld(), await openWorld()];
         clock.advance(1);
         const windowIds: Array<string> = [];
         for (const offset of [0, 3600, 7200]) {
@@ -2838,15 +2916,15 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (body: object = {}) =>
             admin("POST", "/admin/seasons", {
                 tiers: [
-                    ["red", "green"],
-                    ["blue", "gold"],
+                    [redWorld, greenWorld],
+                    [blueWorld, goldWorld],
                 ],
                 promote: 1,
                 demote: 1,
@@ -2859,6 +2937,11 @@ describe("groups and matches", () => {
             });
 
         expect((await season({ promote: 2 })).json().error).toBe("INVALID_SEASON");
+        const unknownTiers = [
+            [redWorld, crypto.randomUUID()],
+            [blueWorld, goldWorld],
+        ];
+        expect((await season({ tiers: unknownTiers })).json().error).toBe("UNKNOWN_WORLD");
         expect((await season({ matchIds: [crypto.randomUUID()] })).json().error).toBe(
             "UNKNOWN_MATCH"
         );
@@ -2879,45 +2962,58 @@ describe("groups and matches", () => {
             url: `/seasons/${id}`,
             headers: red.headers,
         });
+        // Red and green tie with nothing: the lower id ranks first. The ranked window is due,
+        // but nothing has frozen it, so blue's win doesn't count yet.
+        const [first, second] = [redWorld, greenWorld].toSorted();
+        const blueFirst = [blueWorld, goldWorld].toSorted();
         expect(read.json()).toMatchObject({
             closedAt: null,
             nextTiers: null,
             standings: [
                 [
-                    { groupId: "green", victoryPoints: 0 },
-                    { groupId: "red", victoryPoints: 0 },
+                    { worldId: first, victoryPoints: 0 },
+                    { worldId: second, victoryPoints: 0 },
                 ],
-                [
-                    { groupId: "blue", victoryPoints: 3 },
-                    { groupId: "gold", victoryPoints: 0 },
-                ],
+                blueFirst.map((worldId) => ({ worldId, victoryPoints: 0 })),
             ],
         });
 
+        // Closing freezes the due windows first, so it closes on blue's win.
         const close = () => admin("POST", `/admin/seasons/${id}/close`);
         const closed = await close();
         expect(closed.statusCode).toBe(200);
         expect(closed.json()).toMatchObject({
+            standings: [
+                [
+                    { worldId: first, victoryPoints: 0 },
+                    { worldId: second, victoryPoints: 0 },
+                ],
+                [
+                    { worldId: blueWorld, victoryPoints: 3 },
+                    { worldId: goldWorld, victoryPoints: 0 },
+                ],
+            ],
             closedAt: new Date(clock.t).toISOString(),
             nextTiers: [
-                ["green", "blue"],
-                ["gold", "red"],
+                [first, blueWorld],
+                [goldWorld, second],
             ],
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
     });
-    it("runs a competition week: a selective schedule, a match, finalisation and a season", async () => {
+    it("runs a competition week: a selective schedule, a match, a freeze and a season", async () => {
         clock.advance(4 * 7200);
         const day = 86_400;
         // Red only shops; blue gathers.
+        const redWorld = await openWorld();
         const redHeaders = await signUp();
         const redId: string = (
             await app.inject({ method: "POST", url: "/bases", headers: redHeaders })
         ).json().id;
         const red = { id: redId, headers: redHeaders };
+        const blueWorld = await openWorld();
         const blue = await armedBase();
-        await admin("PUT", `/admin/bases/${red.id}/group`, { groupId: "red" });
-        await admin("PUT", `/admin/bases/${blue.id}/group`, { groupId: "blue" });
+        const [greenWorld, goldWorld] = [await openWorld(), await openWorld()];
 
         // One window a day, its theme chosen per day before a cutoff an hour ahead.
         const schedule = (
@@ -2941,15 +3037,15 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (
             await admin("POST", "/admin/seasons", {
                 tiers: [
-                    ["red", "green"],
-                    ["blue", "gold"],
+                    [redWorld, greenWorld],
+                    [blueWorld, goldWorld],
                 ],
                 promote: 1,
                 demote: 1,
@@ -2987,33 +3083,44 @@ describe("groups and matches", () => {
             headers: red.headers,
         });
         expect(bought.statusCode).toBe(200);
-        clock.advance(3600);
+        clock.advance(3600 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).statusCode).toBe(200);
         expect((await standings()).windows).toMatchObject([
-            { final: true, victoryPoints: 1, points: { red: 10, blue: 0 }, winnerGroupId: "red" },
-            { final: false, winnerGroupId: null },
-            { final: false, winnerGroupId: null },
+            {
+                final: true,
+                victoryPoints: 1,
+                points: { [redWorld]: 10, [blueWorld]: 0 },
+                winnerWorldId: redWorld,
+            },
+            { final: false, winnerWorldId: null },
+            { final: false, winnerWorldId: null },
         ]);
 
-        // Day 3, worth 3: blue gathers; the maintenance pass finalises the race and pays its
-        // winner, after which the match reads the frozen ranking.
+        // Day 3, worth 3: blue gathers; the maintenance pass freezes the race and gives its
+        // winner a prize, after which the match reads the frozen ranking.
         advanceTo(starts[2]);
         expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
             201
         );
-        clock.advance(3600 + 60);
-        expect((await prune()).json().finalizedWindows).toBeGreaterThanOrEqual(1);
-        // Its alpha is at the storage cap by now, so the reward credits what fits.
+        clock.advance(3600 + 60 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         expect(
-            (await inbox(blue)).find((r) => r.id === `event-rank:${windowIds[2]}`)
-        ).toMatchObject({ payload: { eventId: windowIds[2], rank: 1 } });
+            (await prizesOf(blue)).find((prize) => prize.sourceId === windowIds[2])
+        ).toMatchObject({
+            details: { eventId: windowIds[2], rank: 1 },
+        });
         const week = await standings();
         expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
-        expect(week.windows[2].points.blue).toBeGreaterThan(0);
+        expect(week.windows[2].points[blueWorld]).toBeGreaterThan(0);
         expect(week).toMatchObject({
-            windows: [{ winnerGroupId: "red" }, { winnerGroupId: null }, { winnerGroupId: "blue" }],
-            groups: [
-                { groupId: "blue", victoryPoints: 3 },
-                { groupId: "red", victoryPoints: 1 },
+            windows: [
+                { winnerWorldId: redWorld },
+                { winnerWorldId: null },
+                { winnerWorldId: blueWorld },
+            ],
+            worlds: [
+                { worldId: blueWorld, victoryPoints: 3 },
+                { worldId: redWorld, victoryPoints: 1 },
             ],
         });
 
@@ -3022,17 +3129,17 @@ describe("groups and matches", () => {
         expect(closed.json()).toMatchObject({
             standings: [
                 [
-                    { groupId: "red", victoryPoints: 1 },
-                    { groupId: "green", victoryPoints: 0 },
+                    { worldId: redWorld, victoryPoints: 1 },
+                    { worldId: greenWorld, victoryPoints: 0 },
                 ],
                 [
-                    { groupId: "blue", victoryPoints: 3 },
-                    { groupId: "gold", victoryPoints: 0 },
+                    { worldId: blueWorld, victoryPoints: 3 },
+                    { worldId: goldWorld, victoryPoints: 0 },
                 ],
             ],
             nextTiers: [
-                ["red", "blue"],
-                ["gold", "green"],
+                [redWorld, blueWorld],
+                [goldWorld, greenWorld],
             ],
         });
         expect((await admin("POST", `/admin/event-schedules/${schedule.id}/stop`)).statusCode).toBe(
@@ -3041,7 +3148,9 @@ describe("groups and matches", () => {
     });
     it("reads and closes a match and season whose window was deleted", async () => {
         clock.advance(4 * 7200);
+        const redWorld = await openWorld();
         const red = await armedBase();
+        const blueWorld = await openWorld();
         const windowIds: Array<string> = [];
         for (const offset of [10, 3600, 7200]) {
             const created = await admin("POST", "/admin/event-windows", {
@@ -3053,13 +3162,13 @@ describe("groups and matches", () => {
         const match = (
             await admin("POST", "/admin/matches", {
                 formatId: "weekly",
-                groupIds: ["red", "blue"],
+                worldIds: [redWorld, blueWorld],
                 windowIds,
             })
         ).json();
         const season = (
             await admin("POST", "/admin/seasons", {
-                tiers: [["red", "blue"]],
+                tiers: [[redWorld, blueWorld]],
                 promote: 0,
                 demote: 0,
                 matchIds: [match.id],
@@ -3083,8 +3192,8 @@ describe("groups and matches", () => {
             windowId: windowIds[2],
             victoryPoints: 3,
             final: true,
-            points: { red: 0, blue: 0 },
-            winnerGroupId: null,
+            points: { [redWorld]: 0, [blueWorld]: 0 },
+            winnerWorldId: null,
         });
         const read = await app.inject({
             method: "GET",
@@ -3098,15 +3207,9 @@ describe("groups and matches", () => {
 
 describe("receipt persistence", () => {
     it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
-        const { accountId, token } = (
-            await app.inject({ method: "POST", url: "/accounts", payload: { name: "buyer" } })
-        ).json();
+        const { accountId, headers } = await createAccount(app, "buyer");
         const { id: baseId } = (
-            await app.inject({
-                method: "POST",
-                url: "/bases",
-                headers: { authorization: `Bearer ${token}` },
-            })
+            await app.inject({ method: "POST", url: "/bases", headers })
         ).json();
         const receipt: Receipt = {
             provider: "fake",
@@ -3116,13 +3219,15 @@ describe("receipt persistence", () => {
             accountId,
             baseId,
             grantedAt: clock.now(),
+            countedAt: clock.now(),
+            unreserved: true,
             voidedAt: null,
             amounts: { alpha: 4.5 },
             debtPaid: { alpha: 2 },
             items: { "crate-alpha": 1 },
             unrecoveredItems: {},
             eventPoints: [
-                { windowId: "window", personalPoints: 2, group: { id: "group", points: 1 } },
+                { windowId: "window", personalPoints: 2, world: { id: "world", points: 1 } },
             ],
             questProgress: [
                 {
@@ -3287,34 +3392,29 @@ describe("store", () => {
     });
 
     it("credits premium rewards without a cap and accepts them as payment", async () => {
-        const directory = await mkdtemp(joinPath(tmpdir(), "premium-pack-"));
+        const directory = await createPack({
+            resources: [
+                { id: "gems", premium: true },
+                { id: "supply", starting: 5, defaultStorage: 10 },
+            ],
+            buildings: [],
+            store: [
+                {
+                    id: "earn",
+                    currency: "supply",
+                    price: 1,
+                    reward: { resources: { gems: 1000000 } },
+                },
+                {
+                    id: "spend",
+                    currency: "gems",
+                    price: 100,
+                    reward: { resources: { supply: 20 } },
+                },
+            ],
+        });
         let premiumApp: FastifyInstance | undefined;
         try {
-            await writeFile(
-                joinPath(directory, "resources.json"),
-                JSON.stringify([
-                    { id: "gems", premium: true },
-                    { id: "supply", starting: 5, defaultStorage: 10 },
-                ])
-            );
-            await writeFile(joinPath(directory, "buildings.json"), "[]");
-            await writeFile(
-                joinPath(directory, "store.json"),
-                JSON.stringify([
-                    {
-                        id: "earn",
-                        currency: "supply",
-                        price: 1,
-                        reward: { resources: { gems: 1000000 } },
-                    },
-                    {
-                        id: "spend",
-                        currency: "gems",
-                        price: 100,
-                        reward: { resources: { supply: 20 } },
-                    },
-                ])
-            );
             const api = await createApp({
                 databaseUrl,
                 contentPackDir: directory,
@@ -3388,7 +3488,7 @@ it("persists quest progress and claims, pruning old periods only after a saved s
                     kind: "attack.won",
                     occurredAt: now,
                     allianceId: null,
-                    groupId: null,
+                    worldId: base.homeWorldId,
                     attributes: {},
                 })
             );
@@ -3543,6 +3643,7 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
 
 describe("receipts", () => {
     const receiptClock = new FakeClock();
+    let receiptsStartAt: Date;
     const fakeReceipts = new FakeReceiptProvider();
     const productId = "starter.pack";
     const windowSeconds = 120;
@@ -3566,6 +3667,10 @@ describe("receipts", () => {
                 adminToken: "receipts-admin",
                 maintenanceToken: "receipt-maintenance",
                 clock: receiptClock,
+                // The tests freeze rankings through maintenance, not behind their back.
+                eventFreezePollMs: undefined,
+                // The tests go back to the first pack after trying a changed one.
+                allowPackDowngrade: true,
                 logger: false,
             };
         } finally {
@@ -3574,6 +3679,10 @@ describe("receipts", () => {
     }
 
     beforeAll(async () => {
+        // Both apps freeze rankings in one database, so the receipts' time can't be behind. It
+        // starts at a midnight, as the other's did.
+        receiptClock.t = Math.ceil(clock.t / MS_PER_DAY) * MS_PER_DAY;
+        receiptsStartAt = receiptClock.now();
         directory = await largerMapPack();
         const resources = JSON.parse(await readFile(joinPath(directory, "resources.json"), "utf8"));
         const receiptEvent = {
@@ -3645,14 +3754,7 @@ describe("receipts", () => {
     });
 
     async function buyer(api = receiptApp) {
-        const account = await api.inject({
-            method: "POST",
-            url: "/accounts",
-            payload: { name: "buyer" },
-        });
-        expect(account.statusCode).toBe(201);
-        const { accountId, token } = account.json<{ accountId: string; token: string }>();
-        const headers = { authorization: `Bearer ${token}` };
+        const { accountId, headers } = await createAccount(api, "buyer");
         const founded = await api.inject({ method: "POST", url: "/bases", headers });
         expect(founded.statusCode).toBe(201);
         const { id } = founded.json<{ id: string }>();
@@ -3693,8 +3795,7 @@ describe("receipts", () => {
         );
         expect((await request(receiptApp, "/items/crate-alpha/use", "POST")).statusCode).toBe(200);
 
-        const changed = await mkdtemp(joinPath(tmpdir(), "refund-products-"));
-        await cp(directory, changed, { recursive: true });
+        const changed = await copyPack(directory);
         await writeFile(
             joinPath(changed, "products.json"),
             JSON.stringify([
@@ -3817,12 +3918,20 @@ describe("receipts", () => {
                 questProgress: [
                     {
                         questId: "receipt-quest",
-                        periodStart: new Date("2026-01-01T00:00:00Z"),
+                        periodStart: receiptsStartAt,
                         points: { 0: 3 },
                     },
                 ],
             });
-            expect(saved?.eventPoints).toContainEqual({ windowId, personalPoints: 50 });
+            // Every base has a home world, which the points count for too.
+            const homeWorldId = (await new PgUnitOfWork(db).run(({ bases }) =>
+                bases.findIdentity(base.id)
+            ))!.homeWorldId;
+            expect(saved?.eventPoints).toContainEqual({
+                windowId,
+                personalPoints: 50,
+                world: { id: homeWorldId, points: 50 },
+            });
         } finally {
             await close();
         }
@@ -3888,7 +3997,9 @@ describe("receipts", () => {
         receiptClock.advance(1);
         expect((await request(teammate, "POST", "/alliance/leave")).statusCode).toBe(200);
 
-        receiptClock.advance(windowSeconds - 1);
+        // The immediate window freezes once its end and the freeze delay have passed.
+        receiptClock.advance(windowSeconds - 1 + DEFAULT_FREEZE_DELAY_MS / 1000);
+        expect((await reconcile()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         const board = (windowId: string, scope = "personal") =>
             receiptApp.inject({
                 url: `/events/${windowId}/leaderboard?scope=${scope}`,
@@ -4093,10 +4204,9 @@ describe("receipts", () => {
         expect(rejected.statusCode).toBe(400);
         expect(rejected.json()).toMatchObject({ error: "UNKNOWN_PRODUCT" });
 
-        const fixedDirectory = await mkdtemp(joinPath(tmpdir(), "fixed-receipt-pack-"));
+        const fixedDirectory = await copyPack(directory);
         let fixedApp: FastifyInstance | undefined;
         try {
-            await cp(directory, fixedDirectory, { recursive: true });
             await writeFile(
                 joinPath(fixedDirectory, "products.json"),
                 JSON.stringify([{ id: pending.productId, reward: { resources: { gems: 15 } } }])

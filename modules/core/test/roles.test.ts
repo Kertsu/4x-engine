@@ -27,7 +27,7 @@ const files = {
 };
 const pack = parseContentPack(files);
 const t0 = new Date("2026-01-01T00:00:00Z");
-const fresh = (): Base => foundBase(pack, { id: "c1", accountId: "a1" }, t0);
+const fresh = (): Base => foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0);
 
 const code = (fn: () => unknown) => {
     try {

@@ -1,16 +1,24 @@
+import { MS_PER_DAY, type Authenticator } from "@4x-engine/core";
+
 import { AccountService } from "./account/account-service.js";
+import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
-import { EventService } from "./event/event-service.js";
-import { GroupService } from "./group/group-service.js";
+import { listenForChat } from "./chat/chat-listeners.js";
+import { ChatService } from "./chat/chat-service.js";
+import { DropService } from "./drop/drop-service.js";
+import { EventFreezeService } from "./event/event-freeze-service.js";
+import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
+import { GameTimeService } from "./game-time/game-time-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
+import { PrizeService } from "./prize/prize-service.js";
 import { ProfileService } from "./profile/profile-service.js";
 import { QuestService } from "./quest/quest-service.js";
 import { RallyService } from "./rally/rally-service.js";
@@ -19,13 +27,21 @@ import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
 import { ScoutService } from "./scout/scout-service.js";
+import { AccessTokens } from "./session/access-token.js";
+import { DEFAULT_REFRESH_TOKEN_TTL_DAYS } from "./session/auth-settings.js";
+import { SessionAuthenticator } from "./session/session-authenticator.js";
+import { SessionService } from "./session/session-service.js";
+import { DEFAULT_FREEZE_DELAY_MS } from "./shared/service-dependencies.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { SignInService } from "./sign-in/sign-in-service.js";
 import { StoreService } from "./store/store-service.js";
 import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
+import { WorldService } from "./world/world-service.js";
 
 export * from "./account/account-service.js";
+export * from "./account/account-view.js";
+export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
 export * from "./alliance-build-help/alliance-build-help-service.js";
@@ -35,11 +51,22 @@ export * from "./alliance/alliance-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
+export * from "./chat/chat-service.js";
+export * from "./chat/chat-view.js";
+export * from "./domain-event/domain-event-bus.js";
+export * from "./domain-event/domain-events.js";
+export * from "./drop/drop-service.js";
+export * from "./drop/drop-view.js";
+export * from "./event/event-freeze-service.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
-export * from "./group/group-service.js";
+export * from "./game-time/game-time-service.js";
+export * from "./game-time/game-time-view.js";
+export * from "./world/world-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
+export * from "./prize/prize-service.js";
+export * from "./prize/prize-view.js";
 export * from "./profile/profile-service.js";
 export * from "./profile/profile-view.js";
 export * from "./map/map-service.js";
@@ -49,12 +76,17 @@ export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
 export * from "./rally/rally-service.js";
 export * from "./rally/rally-view.js";
+export * from "./receipt/product-view.js";
 export * from "./receipt/receipt-service.js";
 export * from "./reinforcement/reinforcement-service.js";
 export * from "./reinforcement/reinforcement-view.js";
 export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
+export * from "./session/auth-settings.js";
+export * from "./session/session-authenticator.js";
+export * from "./session/session-service.js";
+export * from "./shared/safe-equals.js";
 export * from "./shared/service-dependencies.js";
 export * from "./sign-in/sign-in-service.js";
 export * from "./scout/scout-service.js";
@@ -68,6 +100,10 @@ export * from "./vip/vip-view.js";
 
 /** Every service the API calls, one per feature. */
 export type Services = {
+    actions: PlayerActions;
+    /** Tells who sent a request, from its access token. */
+    authenticator: Authenticator;
+    sessions: SessionService;
     accounts: AccountService;
     bases: BaseService;
     profiles: ProfileService;
@@ -77,15 +113,20 @@ export type Services = {
     transfers: TransferService;
     scouts: ScoutService;
     reports: ReportService;
+    gameTime: GameTimeService;
     map: MapService;
     alliances: AllianceService;
     allianceAnnouncements: AllianceAnnouncementService;
     allianceBuildHelp: AllianceBuildHelpService;
     allianceRewards: AllianceRewardService;
+    chat: ChatService;
     events: EventService;
+    freezer: EventFreezeService;
+    prizes: PrizeService;
     quests: QuestService;
-    groups: GroupService;
+    worlds: WorldService;
     store: StoreService;
+    drops: DropService;
     vip: VipService;
     signIn: SignInService;
     receipts: ReceiptService;
@@ -96,39 +137,64 @@ export type Services = {
 export function createServices({
     pack,
     clock,
-    unitOfWork,
-    authenticator,
+    random,
+    unitOfWork: anyWork,
+    domainEvents,
+    auth,
+    eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
+    freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
-    const commands = new BaseCommandRunner(pack, clock, unitOfWork);
-    const events = new EventService(pack, clock, unitOfWork);
+    const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
+    const unitOfWork = actions.otherWork;
+    const commands = new BaseCommandRunner(pack, clock, actions);
+    const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
+    const accessTokens = new AccessTokens(auth.secret);
+    const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
+    listenForChat(domainEvents);
+    const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
+    const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
 
     return {
-        accounts: new AccountService(clock, unitOfWork, authenticator),
-        bases: new BaseService(pack, clock, unitOfWork, commands),
-        profiles: new ProfileService(pack, clock, unitOfWork, commands),
+        actions,
+        authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
+        sessions,
+        accounts: new AccountService(clock, unitOfWork, sessions),
+        bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
+        profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),
-        rallies: new RallyService(pack, clock, unitOfWork, commands),
+        rallies: new RallyService(pack, clock, unitOfWork, actions, commands),
         reinforcements: new ReinforcementService(pack, commands),
         transfers: new TransferService(pack, clock, unitOfWork, commands),
         scouts: new ScoutService(pack, clock, unitOfWork, commands),
-        reports: new ReportService(pack, clock, unitOfWork),
+        reports: new ReportService(pack, clock, unitOfWork, actions),
+        gameTime: new GameTimeService(pack, clock),
         map: new MapService(pack, clock, unitOfWork),
-        alliances: new AllianceService(pack, clock, unitOfWork),
-        allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork),
-        allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork),
-        allianceRewards: new AllianceRewardService(pack, clock, unitOfWork),
+        alliances: new AllianceService(pack, clock, unitOfWork, actions),
+        allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
+        allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
+        allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
+        chat: new ChatService(pack, clock, unitOfWork, actions),
         events,
-        quests: new QuestService(pack, clock, unitOfWork),
-        groups: new GroupService(pack, clock, unitOfWork, events),
+        freezer,
+        prizes: new PrizeService(pack, clock, unitOfWork, actions),
+        quests: new QuestService(pack, clock, unitOfWork, actions),
+        worlds: new WorldService(pack, clock, unitOfWork, events, freezer),
         store: new StoreService(pack, clock, unitOfWork, commands),
+        drops: new DropService(pack, unitOfWork),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
-        receipts: new ReceiptService(pack, clock, unitOfWork, receiptProviders),
+        receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
         maintenance: new MaintenanceService(
-            new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
-            events,
-            new PruneService(pack, clock, unitOfWork)
+            refunds,
+            freezer,
+            new PruneService(
+                pack,
+                clock,
+                unitOfWork,
+                eventHistoryMs,
+                (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY
+            )
         ),
     };
 }

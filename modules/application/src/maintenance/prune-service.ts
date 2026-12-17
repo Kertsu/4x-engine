@@ -1,19 +1,42 @@
 import {
+    ACTION_KEY_LIFETIME_MS,
+    addMilliseconds,
     allianceRewardCutoff,
     alliesAt,
+    historyEndsAt,
     membershipPruneBefore,
     nodePruneBefore,
     rallyReplaysFor,
+    scheduleIdOf,
+    reservationMatchSince,
     spawnPruneBefore,
-    type ArrivalTarget,
     type Clock,
     type ContentPack,
+    type NodePoint,
     type Repositories,
+    type SpawnPoint,
     type UnitOfWork,
     type Work,
 } from "@4x-engine/core";
 
 import { settleBase, settleSourcesOf } from "../base/base-settlement.js";
+
+/**
+ * How many rows one step may delete, so a transaction stays short when a big event is cleaned up.
+ */
+const EVENT_BATCH_SIZE = 1_000;
+
+/** How many keys one unit of work deletes, so that none holds many locks or runs long. */
+const ACTION_KEY_BATCH_SIZE = 1000;
+
+/** How many product reservations one unit of work deletes, for the same reason. */
+const RESERVATION_BATCH_SIZE = 1000;
+
+/** How many sessions, or spent refresh tokens, one unit of work deletes, for the same reason. */
+const SESSION_BATCH_SIZE = 1000;
+
+/** How many prizes one unit of work deletes, for the same reason. */
+const PRIZE_BATCH_SIZE = 1000;
 
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
@@ -29,6 +52,19 @@ export type PruneCounts = {
     memberships: number;
     roleStints: number;
     questProgress: number;
+    /** Bases' progress in frozen windows, each with its points and claims. */
+    eventProgress: number;
+    /** Ranks of leaderboards past the event history. */
+    eventRankings: number;
+    actionKeys: number;
+    /** Product reservations that no receipt can use any more. */
+    productReservations: number;
+    /** Sessions that expired, revoked or not, with their spent refresh tokens. */
+    sessions: number;
+    /** Spent refresh tokens that would have expired by themselves. */
+    spentRefreshTokens: number;
+    /** Prizes claimed or expired before the margin. */
+    prizes: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -42,26 +78,30 @@ type PrunePass = {
 };
 
 /**
- * Responsible for deleting arrival rows no replay can need again (see
- * docs/content-pack/pruning.md). A spawn's rows are cut at spawnPruneBefore and a node's at nodePruneBefore, each
- * limited to `margin` before now and to the earliest arrival of any saved march that has no
- * result yet; an attack goes once both sides have saved past it. Each step (one target, or the
- * attacks) runs alone (see UnitOfWork.tryAlone), so no request is part-way through a read when
- * rows it loads go: one that loaded a march without a result, just before another saved it,
- * finishes first. Requests wait only for one short step, and a step that can't start within about
- * a second is skipped. Safe to run at any time and from several servers.
+ * Responsible for deleting rows no settle or read can need again, keys of old actions, and
+ * sessions past their time (see docs/content-pack/pruning.md). A spawn's rows on one world's map
+ * are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now
+ * and to the earliest arrival of any saved march there that has no result yet; an attack goes once
+ * both sides have saved past it. Each step (one target on one map, or the attacks) runs alone (see
+ * UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads go: one that
+ * loaded a march without a result, just before another saved it, finishes first. Requests wait
+ * only for one short step, and a step that can't start within about a second is skipped. Safe to
+ * run at any time and from several servers.
  */
 export class PruneService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly eventHistoryMs: number,
+        /** How long a refresh token works, and a session after its last refresh. */
+        private readonly sessionLifetimeMs: number
     ) {}
 
     /** Throws the reason of `signal` before the next step once that is aborted. */
-    async pruneArrivals(marginMs: number, signal?: AbortSignal): Promise<PruneCounts> {
+    async prune(marginMs: number, signal?: AbortSignal): Promise<PruneCounts> {
         const pass: PrunePass = {
-            horizon: new Date(this.clock.now().getTime() - marginMs),
+            horizon: addMilliseconds(this.clock.now(), -marginMs),
             skippedSteps: 0,
             signal,
         };
@@ -89,6 +129,19 @@ export class PruneService {
         const questProgress = await this.runStep(pass, ({ bases }) =>
             bases.pruneQuestProgress(horizon)
         );
+        const eventProgress = await this.pruneEventProgress(pass);
+        const eventRankings = await this.pruneEventRankings(pass);
+        await this.pruneReports(pass);
+        const actionKeys = await this.pruneActionKeys(pass);
+        const productReservations = await this.pruneProductReservations(pass);
+        const sessions = await this.pruneBatches(pass, ({ sessions: repository }, before) =>
+            repository.pruneExpired(before, SESSION_BATCH_SIZE)
+        );
+        const spentRefreshTokens = await this.pruneBatches(
+            pass,
+            ({ sessions: repository }, before) => repository.pruneSpent(before, SESSION_BATCH_SIZE)
+        );
+        const prizes = await this.prunePrizes(pass);
 
         return {
             settledBases,
@@ -101,19 +154,31 @@ export class PruneService {
             memberships,
             roleStints,
             questProgress,
+            eventProgress,
+            eventRankings,
+            actionKeys,
+            productReservations,
+            sessions,
+            spentRefreshTokens,
+            prizes,
             skippedSteps: pass.skippedSteps,
         };
     }
 
     /** Runs one step alone and returns how many rows it deleted: none when it gave way. */
     private async runStep(pass: PrunePass, step: Work<number>): Promise<number> {
+        return (await this.tryStep(pass, step)) ?? 0;
+    }
+
+    /** Runs one step alone and returns its result, or null when it gave way. */
+    private async tryStep<Result>(pass: PrunePass, step: Work<Result>): Promise<Result | null> {
         pass.signal?.throwIfAborted();
-        const removed = await this.unitOfWork.tryAlone(step);
-        if (removed === null) {
+        const result = await this.unitOfWork.tryAlone(step);
+        if (result === null) {
             pass.skippedSteps += 1;
         }
 
-        return removed ?? 0;
+        return result;
     }
 
     /**
@@ -147,34 +212,45 @@ export class PruneService {
         return settledCount;
     }
 
+    /**
+     * One step per spawn of the pack on each world's map that has rows: each world's are cut by
+     * that world's arrivals and marches alone.
+     */
     private async pruneSpawnArrivals(pass: PrunePass): Promise<number> {
+        pass.signal?.throwIfAborted();
+        const spawnIds = new Set(this.pack.map.spawns.map((spawn) => spawn.id));
+        const points = await this.unitOfWork.runLong(({ spawns }) => spawns.points());
         let removedCount = 0;
 
-        for (const spawn of this.pack.map.spawns) {
+        for (const point of points.filter(({ spawnId }) => spawnIds.has(spawnId))) {
             removedCount += await this.runStep(pass, async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "spawn", spawn.id, pass.horizon);
-                const arrivals = await repositories.spawns.arrivals(limit, [spawn.id]);
+                const limit = await this.pruneLimit(repositories, point, pass.horizon);
+                const arrivals = await repositories.spawns.arrivals(limit, [point]);
                 const rallies = await rallyReplaysFor(settleSourcesOf(repositories), arrivals);
-                const cut = spawnPruneBefore(this.pack, spawn.id, arrivals, limit, rallies);
+                const cut = spawnPruneBefore(this.pack, point, arrivals, limit, rallies);
 
-                return cut ? repositories.spawns.removeBefore(spawn.id, cut) : 0;
+                return cut ? repositories.spawns.removeBefore(point, cut) : 0;
             });
         }
 
         return removedCount;
     }
 
+    /** Like pruneSpawnArrivals: one step per node of the pack on each world's map with rows. */
     private async pruneNodeArrivals(pass: PrunePass): Promise<number> {
+        pass.signal?.throwIfAborted();
+        const nodeIds = new Set(this.pack.map.nodes.map((node) => node.id));
+        const points = await this.unitOfWork.runLong(({ nodes }) => nodes.points());
         let removedCount = 0;
 
-        for (const node of this.pack.map.nodes) {
+        for (const point of points.filter(({ nodeId }) => nodeIds.has(nodeId))) {
             removedCount += await this.runStep(pass, async (repositories) => {
-                const limit = await this.pruneLimit(repositories, "node", node.id, pass.horizon);
-                const arrivals = await repositories.nodes.arrivals(limit, [node.id]);
+                const limit = await this.pruneLimit(repositories, point, pass.horizon);
+                const arrivals = await repositories.nodes.arrivals(limit, [point]);
                 const allied = await alliesAt(settleSourcesOf(repositories), arrivals);
-                const cut = nodePruneBefore(this.pack, node.id, arrivals, limit, allied);
+                const cut = nodePruneBefore(this.pack, point, arrivals, limit, allied);
 
-                return cut ? repositories.nodes.removeBefore(node.id, cut) : 0;
+                return cut ? repositories.nodes.removeBefore(point, cut) : 0;
             });
         }
 
@@ -190,20 +266,220 @@ export class PruneService {
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
                 earliestUnsettledScout: await repositories.scouts.earliestUnsettled(),
+                frozenThrough: await this.frozenThrough(repositories),
             });
 
             return repositories.alliances.pruneMemberships(before);
         });
     }
 
-    /** No row from the earliest arrival of a target's saved marches without a result may go. */
+    /**
+     * Deletes the progress nothing needs any more (see EventRepository.finishedProgress), a batch
+     * at a time, until none is left or a batch gives way. What is finished stays finished, so
+     * only the delete runs alone: a request that loaded the base earlier could save it back.
+     */
+    private async pruneEventProgress(pass: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        while (true) {
+            pass.signal?.throwIfAborted();
+            const finished = await this.unitOfWork.runLong(({ events }) =>
+                events.finishedProgress(pass.horizon, EVENT_BATCH_SIZE)
+            );
+            if (finished.length === 0) {
+                return removedCount;
+            }
+            const removed = await this.tryStep(pass, ({ events }) =>
+                events.deleteProgress(finished)
+            );
+            removedCount += removed ?? 0;
+            if (removed === null || finished.length < EVENT_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Closes the leaderboards past the event history, then deletes their ranks (see
+     * EventRepository.deleteRanks). Only the closing runs alone: no read is then part-way through
+     * them, and none starts later, so the ranks go a batch at a time beside requests.
+     */
+    private async pruneEventRankings(pass: PrunePass): Promise<number> {
+        const now = this.clock.now();
+        pass.signal?.throwIfAborted();
+        // Its history ends no earlier than `eventHistoryMs` after a window does.
+        const results = await this.unitOfWork.runLong(({ events }) =>
+            events.resultsWithRankings(addMilliseconds(now, -this.eventHistoryMs))
+        );
+        const expiredIds = results
+            .filter(({ window }) => now >= historyEndsAt(this.pack, window, this.eventHistoryMs))
+            .map(({ window }) => window.id);
+        if (expiredIds.length > 0) {
+            await this.tryStep(pass, async ({ events }) => {
+                await events.closeRankings(expiredIds);
+                return true;
+            });
+        }
+
+        pass.signal?.throwIfAborted();
+        const closedIds = await this.unitOfWork.runLong(({ events }) => events.closedRankingIds());
+        let removedCount = 0;
+        for (const windowId of closedIds) {
+            let batchCount = 0;
+            do {
+                pass.signal?.throwIfAborted();
+                batchCount = await this.unitOfWork.runLong(({ events }) =>
+                    events.deleteRanks(windowId, EVENT_BATCH_SIZE)
+                );
+                removedCount += batchCount;
+            } while (batchCount === EVENT_BATCH_SIZE);
+        }
+
+        return removedCount;
+    }
+
+    /**
+     * Deletes the reports past the newest KEPT_REPORTS of each inbox. No replay reads a report, so
+     * this runs beside requests instead of alone.
+     */
+    private async pruneReports({ signal }: PrunePass): Promise<void> {
+        signal?.throwIfAborted();
+        await this.unitOfWork.runLong(({ reports }) => reports.pruneHidden());
+    }
+
+    /**
+     * Deletes the keys of actions too old to be repeated. The margin doesn't apply: no replay
+     * reads a key. Runs beside requests, a batch at a time.
+     */
+    private async pruneActionKeys({ signal }: PrunePass): Promise<number> {
+        const before = new Date(this.clock.now().getTime() - ACTION_KEY_LIFETIME_MS);
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ actionKeys }) =>
+                actionKeys.prune(before, ACTION_KEY_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < ACTION_KEY_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes expired reservations that no receipt can use any more: a receipt uses one reserved
+     * up to RESERVATION_MATCH_MS before it arrives, and the margin covers servers whose clocks
+     * differ. A reservation decides nothing a replay reads, so this runs beside requests, a batch
+     * at a time.
+     */
+    private async pruneProductReservations({ horizon, signal }: PrunePass): Promise<number> {
+        const cut = {
+            reservedBefore: reservationMatchSince(horizon),
+            expiredBefore: horizon,
+            limit: RESERVATION_BATCH_SIZE,
+        };
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ receipts }) =>
+                receipts.pruneReservations(cut)
+            );
+            removedCount += removed;
+            if (removed < RESERVATION_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes, a batch at a time, what has had a session lifetime and the margin since it was
+     * last refreshed or issued: a refresh with it would fail by then anyway, and an access token
+     * of it ran out long before. The margin covers servers whose clocks differ. No replay reads
+     * a session, so this runs beside requests, and passes over a session a refresh holds.
+     */
+    private async pruneBatches(
+        { horizon, signal }: PrunePass,
+        deleteBatch: (repositories: Repositories, before: Date) => Promise<number>
+    ): Promise<number> {
+        const before = addMilliseconds(horizon, -this.sessionLifetimeMs);
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong((repositories) =>
+                deleteBatch(repositories, before)
+            );
+            removedCount += removed;
+            if (removed < SESSION_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes the prizes claimed or expired before the horizon; one without an end waits until it
+     * is claimed. A claim only reads prizes it can still credit, so this runs beside requests, a
+     * batch at a time.
+     */
+    private async prunePrizes({ horizon, signal }: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ prizes }) =>
+                prizes.prune(horizon, PRIZE_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < PRIZE_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * The time by which every window has frozen, for the stints a freeze still asks about: the
+     * freeze cursor, or earlier for a window it has passed that has points and no result yet (say
+     * its template is missing), and for the windows it passed without a result because their
+     * template was missing (see EventRepository.passedWindows). Null before the first freeze.
+     */
+    private async frozenThrough({ events }: Repositories): Promise<Date | null> {
+        const cursor = await events.frozenThrough();
+        if (cursor === null) {
+            return null;
+        }
+        const unfrozen = await events.unfrozenWindows();
+        const windows = await events.windowsByIds(
+            unfrozen.flatMap(({ windowId, savedEndsAt }) =>
+                savedEndsAt === null && scheduleIdOf(windowId) === null ? [windowId] : []
+            )
+        );
+        const ends = [
+            ...unfrozen.flatMap(({ savedEndsAt }) => (savedEndsAt ? [savedEndsAt] : [])),
+            ...windows.map((window) => window.endsAt),
+        ];
+        const passedSince = await events.passedSince();
+
+        return new Date(
+            Math.min(
+                cursor.getTime(),
+                ...ends.map((end) => end.getTime() - 1),
+                ...(passedSince ? [passedSince.getTime()] : [])
+            )
+        );
+    }
+
+    /**
+     * No row from the earliest arrival of the saved marches without a result at that spawn or node
+     * of that world's map may go.
+     */
     private async pruneLimit(
         repositories: Repositories,
-        target: ArrivalTarget,
-        targetId: string,
+        point: SpawnPoint | NodePoint,
         horizon: Date
     ): Promise<Date> {
-        const pendingSince = (await repositories.bases.pendingSince(target)).get(targetId);
+        const pendingSince = await repositories.bases.pendingSince(point);
 
         return pendingSince && pendingSince < horizon ? pendingSince : horizon;
     }

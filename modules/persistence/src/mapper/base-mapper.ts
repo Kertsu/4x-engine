@@ -1,11 +1,10 @@
-import type { Base, IncomingAttack, March, Report } from "@4x-engine/core";
+import type { Base, IncomingAttack, March, QueuedJob } from "@4x-engine/core";
 
 import type * as schema from "../schema.js";
 
 export type BaseRow = typeof schema.bases.$inferSelect;
 export type JobRow = typeof schema.queueJobs.$inferSelect;
 export type MarchRow = typeof schema.marches.$inferSelect;
-export type ReportRow = typeof schema.reports.$inferSelect;
 export type AttackRow = typeof schema.baseAttacks.$inferSelect;
 
 /** Parts of a base stored in their own tables. */
@@ -13,6 +12,7 @@ export type BaseChildren =
     | "marches"
     | "reinforcements"
     | "reports"
+    | "analytics"
     | "buildQueue"
     | "trainingQueue"
     | "healQueue"
@@ -20,31 +20,31 @@ export type BaseChildren =
     | "incoming"
     | "events"
     | "questProgress"
-    | "memberships"
-    | "groups";
+    | "memberships";
 
 export type BaseQueues = Pick<Base, "buildQueue" | "trainingQueue" | "healQueue" | "researchQueue">;
 
 type QueueKind = JobRow["kind"];
 
-type Timed = { startedAt: Date; endsAt: Date };
-
 /** A job as a queue_jobs row stores it: its target id and its level or count. */
-type StoredJob = Timed & Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
+type StoredJob = QueuedJob &
+    Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
 
-const timesOf = (job: Timed): Timed => ({ startedAt: job.startedAt, endsAt: job.endsAt });
+/** The parts every job has, whichever queue it is in. */
+const commonOf = ({ id, startedAt, endsAt }: QueuedJob): QueuedJob => ({ id, startedAt, endsAt });
 
 export function toBaseRow(base: Base): BaseRow {
     return {
         id: base.id,
         accountId: base.accountId,
+        homeWorldId: base.homeWorldId,
+        mapWorldId: base.mapWorldId,
         name: base.profile.name,
         avatar: base.profile.avatar,
         frame: base.profile.frame,
         motto: base.profile.motto,
         unlocks: base.profile.unlocks,
         renamedAt: base.profile.renamedAt,
-        profileGroupId: base.groups.find((stint) => stint.leftAt === null)?.groupId ?? null,
         x: base.position.x,
         y: base.position.y,
         role: base.role,
@@ -63,7 +63,15 @@ export function toBaseRow(base: Base): BaseRow {
         research: base.research,
         items: base.items,
         purchases: base.purchases,
+        // jsonb has no dates, so the times of these counts are stored as ISO strings.
+        periodPurchases: Object.fromEntries(
+            Object.entries(base.periodPurchases).map(([offerId, { since, count, lastAt }]) => [
+                offerId,
+                { since: since.toISOString(), count, lastAt: lastAt.toISOString() },
+            ])
+        ),
         // jsonb has no dates, so perk times are stored as ISO strings.
+        dropCounts: base.dropCounts,
         perks: base.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: perk.startedAt.toISOString(),
@@ -76,6 +84,8 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
     return {
         id: row.id,
         accountId: row.accountId,
+        homeWorldId: row.homeWorldId,
+        mapWorldId: row.mapWorldId,
         profile: {
             name: row.name,
             avatar: row.avatar,
@@ -102,6 +112,13 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
         research: row.research,
         items: row.items,
         purchases: row.purchases,
+        periodPurchases: Object.fromEntries(
+            Object.entries(row.periodPurchases).map(([offerId, { since, count, lastAt }]) => [
+                offerId,
+                { since: new Date(since), count, lastAt: new Date(lastAt) },
+            ])
+        ),
+        dropCounts: row.dropCounts,
         perks: row.perks.map((perk) => ({
             itemId: perk.itemId,
             startedAt: new Date(perk.startedAt),
@@ -110,16 +127,19 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
     };
 }
 
-/** Every queue's jobs as queue_jobs rows, numbered by their place in their queue. */
-export function toJobRows(base: Base): Array<JobRow> {
-    const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> =>
-        jobs.map(({ buildHelp = null, ...job }, position) => ({
-            baseId: base.id,
-            kind,
-            position,
-            buildHelp,
-            ...job,
-        }));
+/**
+ * Every queue's jobs as queue_jobs rows. A job keeps its position in `saved` unless the jobs before
+ * it have reached that, so one that ends or joins the queue changes no other row.
+ */
+export function toJobRows(base: Base, saved: ReadonlyArray<JobRow>): Array<JobRow> {
+    const savedPositions = new Map(saved.map((row) => [row.id, row.position]));
+    const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> => {
+        let position = -1;
+        return jobs.map(({ id, buildHelp = null, ...job }) => {
+            position = Math.max(position + 1, savedPositions.get(id) ?? 0);
+            return { id, baseId: base.id, kind, position, buildHelp, ...job };
+        });
+    };
 
     return [
         ...rowsOf(
@@ -128,7 +148,7 @@ export function toJobRows(base: Base): Array<JobRow> {
                 target: job.buildingId,
                 amount: job.targetLevel,
                 buildHelp: job.help,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -136,7 +156,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.trainingQueue.map((job) => ({
                 target: job.unitId,
                 amount: job.count,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -144,7 +164,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.healQueue.map((job) => ({
                 target: job.unitId,
                 amount: job.count,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
         ...rowsOf(
@@ -152,7 +172,7 @@ export function toJobRows(base: Base): Array<JobRow> {
             base.researchQueue.map((job) => ({
                 target: job.researchId,
                 amount: job.targetLevel,
-                ...timesOf(job),
+                ...commonOf(job),
             }))
         ),
     ];
@@ -167,22 +187,22 @@ export function fromJobRows(rows: Array<JobRow>): BaseQueues {
             buildingId: row.target,
             targetLevel: row.amount,
             ...(row.buildHelp && { help: row.buildHelp }),
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         trainingQueue: rowsOf("training").map((row) => ({
             unitId: row.target,
             count: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         healQueue: rowsOf("heal").map((row) => ({
             unitId: row.target,
             count: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
         researchQueue: rowsOf("research").map((row) => ({
             researchId: row.target,
             targetLevel: row.amount,
-            ...timesOf(row),
+            ...commonOf(row),
         })),
     };
 }
@@ -190,6 +210,7 @@ export function fromJobRows(rows: Array<JobRow>): BaseQueues {
 export function fromMarchRow(row: MarchRow): March {
     return {
         id: row.id,
+        worldId: row.worldId,
         spawnId: row.spawnId,
         encounterId: row.encounterId,
         level: row.level,
@@ -233,17 +254,6 @@ export function toMarchRow(baseId: string, march: March): MarchRow {
         targetY: target.y,
         baseId,
     };
-}
-
-export function fromReportRow(row: ReportRow): Report {
-    return { id: row.id, type: row.type, at: row.at, payload: row.payload, read: row.read };
-}
-
-export function toReportRow(baseId: string, report: Report): ReportRow {
-    if (report.profileBaseIds) {
-        throw new Error(`Report ${report.id} has unresolved profiles`);
-    }
-    return { ...report, baseId };
 }
 
 export function fromAttackRow(row: AttackRow): IncomingAttack {

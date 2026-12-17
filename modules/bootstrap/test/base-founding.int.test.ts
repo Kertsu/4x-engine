@@ -1,15 +1,31 @@
 import * as nodeCrypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
-import { createServices, type BaseView, type MapView } from "@4x-engine/application";
-import { CommonErrors, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
-import { connect, PgUnitOfWork, runMigrations, schema } from "@4x-engine/persistence";
+import { buildApi } from "@4x-engine/api";
+import {
+    createServices,
+    DomainEventBus,
+    type BaseView,
+    type MapView,
+} from "@4x-engine/application";
+import { CommonErrors, foundBase, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
+import {
+    connect,
+    openFirstWorld,
+    PgUnitOfWork,
+    runMigrations,
+    schema,
+} from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { unbootedPack } from "./content-packs.js";
+import { TEST_AUTH, withActionKeys } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 vi.mock("node:crypto", async (importOriginal) => {
     const original = await importOriginal<typeof nodeCrypto>();
@@ -29,12 +45,15 @@ let container: StartedPostgreSqlContainer | undefined;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 let app: FastifyInstance;
+/** The same server, with a pack that bans names containing 69. */
+let banning69: FastifyInstance;
 let beforeInsert: (base: Base) => Promise<void>;
 
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     database = connect(container.getConnectionUri());
     await runMigrations(database.db);
+    await openFirstWorld(database.db, clock.now());
     transactions = new PgUnitOfWork(database.db);
     const unitOfWork: UnitOfWork = {
         run: (work) =>
@@ -46,12 +65,35 @@ beforeAll(async () => {
                 };
                 return work(repositories);
             }),
+        runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
         runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),
         tryAlone: (work) => transactions.tryAlone(work),
     };
-    app = buildApi(
-        createServices({ pack, clock, unitOfWork, authenticator: new DevAuthenticator("test") })
+    app = withActionKeys(
+        buildApi(
+            createServices({
+                pack,
+                packIdentity: unbootedPack,
+                clock,
+                random: cryptoRandom,
+                unitOfWork,
+                domainEvents: new DomainEventBus(() => {}),
+                auth: TEST_AUTH,
+            })
+        )
+    );
+    banning69 = withActionKeys(
+        buildApi(
+            createServices({
+                pack: { ...pack, profile: { ...pack.profile, bannedNamePatterns: [/69/iu] } },
+                packIdentity: unbootedPack,
+                clock,
+                unitOfWork,
+                domainEvents: new DomainEventBus(() => {}),
+                auth: TEST_AUTH,
+            })
+        )
     );
 }, 120_000);
 
@@ -64,22 +106,22 @@ beforeEach(async () => {
 
 afterAll(async () => {
     await app?.close();
+    await banning69?.close();
     await database?.close();
     await container?.stop();
 });
 
-async function signUp(name: string): Promise<PlayerHeaders> {
-    const response = await app.inject({ method: "POST", url: "/accounts", payload: { name } });
-    expect(response.statusCode).toBe(201);
-    return { authorization: `Bearer ${response.json<{ token: string }>().token}` };
+async function signUp(name: string, server = app): Promise<PlayerHeaders> {
+    return (await createAccount(server, name)).headers;
 }
 
-function found(headers: PlayerHeaders) {
-    return app.inject({ method: "POST", url: "/bases", headers });
+function found(headers: PlayerHeaders, server = app) {
+    return server.inject({ method: "POST", url: "/bases", headers });
 }
 
 async function basesOnMap(headers: PlayerHeaders) {
-    const response = await app.inject({ method: "GET", url: "/map", headers });
+    const worldId = await transactions.run(async ({ worlds }) => (await worlds.getNewest()).id);
+    const response = await app.inject({ method: "GET", url: `/map?worldId=${worldId}`, headers });
     expect(response.statusCode).toBe(200);
     return response.json<MapView>().bases;
 }
@@ -112,7 +154,7 @@ function claimBeforeInsert(base: Base, take: "block" | "name") {
         const position =
             take === "block"
                 ? base.position
-                : placeBase(pack, id, [...(await bases.positions()), base.position]);
+                : placeBase(pack, id, [...(await bases.positions(base.mapWorldId)), base.position]);
         await accounts.create({ id: accountId, name, createdAt: clock.now() });
         await bases.insert({
             ...base,
@@ -187,16 +229,71 @@ it("keeps the chosen name across lost blocks before and after a name collision",
     expect(attempts.map((base) => base.profile.name)).toEqual([
         "Player",
         "Player",
-        "Player#2",
-        "Player#2",
+        "Player 2",
+        "Player 2",
     ]);
     expect(await basesOnMap(player)).toContainEqual(
         expect.objectContaining({
             id,
             ...position,
-            profile: expect.objectContaining({ name: "Player#2" }),
+            profile: expect.objectContaining({ name: "Player 2" }),
         })
     );
+});
+
+it("gives two foundings with the same max-length label at once different names", async () => {
+    const first = await signUp("Sixteen chars ok");
+    const second = await signUp("SIXTEEN CHARS OK");
+    const attempts: Array<string> = [];
+    const ready = Promise.withResolvers<void>();
+    beforeInsert = async (base) => {
+        attempts.push(base.profile.name);
+        if (attempts.length === 2) {
+            ready.resolve();
+        }
+        await ready.promise;
+    };
+
+    const responses = await Promise.all([found(first), found(second)]);
+
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+    expect(attempts.slice(0, 2).toSorted()).toEqual(["SIXTEEN CHARS OK", "Sixteen chars ok"]);
+    const names = (await basesOnMap(first)).map(({ profile }) => profile.name);
+    expect(names.map((name) => name.toLowerCase()).toSorted()).toEqual([
+        "sixteen chars 2",
+        "sixteen chars ok",
+    ]);
+});
+
+it("skips a clash number whose names a rename would refuse, and tries each name once", async () => {
+    const taken = ["Player", ...Array.from({ length: 67 }, (_, index) => `Player ${index + 2}`)];
+    await transactions.run(async ({ accounts, bases, worlds }) => {
+        const homeWorldId = (await worlds.getNewest()).id;
+        const occupied = await bases.positions(homeWorldId);
+        for (const name of [...taken, "Player 70"]) {
+            const id = crypto.randomUUID();
+            const accountId = crypto.randomUUID();
+            await accounts.create({ id: accountId, name, createdAt: clock.now() });
+            const base = foundBase(
+                pack,
+                { id, accountId, homeWorldId, name },
+                clock.now(),
+                occupied
+            );
+            occupied.push(base.position);
+            await bases.insert(base);
+        }
+    });
+    const player = await signUp("Player", banning69);
+    const attempts: Array<string> = [];
+    beforeInsert = async (base) => {
+        attempts.push(base.profile.name);
+    };
+
+    const response = await found(player, banning69);
+
+    expect(response.statusCode).toBe(201);
+    expect(attempts).toEqual([...taken, "Player 70", "Player 71"]);
 });
 
 it("does not retry an unrelated CONFLICT", async () => {

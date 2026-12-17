@@ -18,6 +18,8 @@ import {
     startHeal,
     DomainError,
     startMarch,
+    startResearch,
+    startUpgrade,
     useItem,
     type Army,
     type Base,
@@ -53,7 +55,7 @@ const fought = (r: MarchResult | null | undefined) => {
     return r;
 };
 const base = (pack: ReturnType<typeof packWith>, id: string, y: number, units: Army): Base => ({
-    ...foundBase(pack, { id, accountId: id }, t0),
+    ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
     position: { x: 10, y },
     units,
 });
@@ -73,8 +75,12 @@ const code = (fn: () => unknown) => {
 describe("hospitals", () => {
     it("sums every building's capacity and caps the percent at 100", () => {
         const pack = packWith(7, 60);
-        expect(hospitalFor(pack, { hospital: 1 })).toEqual({ capacity: 7, woundedPercent: 60 });
-        expect(hospitalFor(pack, { hospital: 0 })).toEqual({ capacity: 0, woundedPercent: 0 });
+        const built = (level: number) => ({
+            ...base(pack, "h", 0, {}),
+            buildings: { hospital: [level] },
+        });
+        expect(hospitalFor(pack, built(1))).toEqual({ capacity: 7, woundedPercent: 60 });
+        expect(hospitalFor(pack, built(0))).toEqual({ capacity: 0, woundedPercent: 0 });
     });
 
     it("admits each owner's rally losses when they reach their own hospital", () => {
@@ -225,6 +231,152 @@ describe("hospitals", () => {
     });
 });
 
+const effect = (percent: number) => [{ type: "hospitalCapacity", percent }];
+
+/** The capacity of a base whose only building is a hospital for `total`, with `effects`. */
+const largeCapacity = (total: number, effects: Array<unknown> = []) => {
+    const bigPack = parseContentPack({
+        resources: load("resources.json"),
+        buildings: [
+            {
+                id: "hospital",
+                startingLevel: 1,
+                levels: [
+                    {
+                        buildSeconds: 0,
+                        hospital: { capacity: total, woundedPercent: 50 },
+                        effects,
+                    },
+                ],
+            },
+        ],
+    });
+    return hospitalFor(
+        bigPack,
+        foundBase(bigPack, { id: "h", accountId: "h", homeWorldId: "world" }, t0)
+    ).capacity;
+};
+
+describe("hospitalCapacity effects", () => {
+    const pack = parseContentPack({
+        resources: load("resources.json"),
+        buildings: [
+            ...load("buildings.json").filter((b: { id: string }) => b.id !== "hospital"),
+            {
+                id: "hospital",
+                startingLevel: 1,
+                levels: [{ buildSeconds: 0, hospital: { capacity: 7, woundedPercent: 100 } }],
+            },
+            {
+                id: "ward",
+                levels: [
+                    { buildSeconds: 10, effects: effect(25) },
+                    { buildSeconds: 10, effects: effect(-100) },
+                ],
+            },
+        ],
+        research: [
+            { id: "triage", levels: [{ researchSeconds: 10, effects: effect(50) }] },
+            { id: "slow-triage", levels: [{ researchSeconds: 5000, effects: effect(50) }] },
+        ],
+        roles: [
+            { id: "medic", effects: effect(10) },
+            { id: "quack", effects: effect(-60) },
+        ],
+        units: load("units.json"),
+        encounters: load("encounters.json"),
+        items: load("items.json"),
+        map: { ...load("map.json"), baseSize: 1 },
+    });
+    const army = { "unit-a": 6 };
+    const lost = resolveCombat(pack, army, { "unit-a": 5 }).attackerLosses["unit-a"];
+    const withChanges = (changes: Partial<Base>): Base => ({
+        ...base(pack, "c1", 4, army),
+        ...changes,
+    });
+    const capacity = (changes: Partial<Base>) => hospitalFor(pack, withChanges(changes)).capacity;
+    /** Sends `army` to spawn-2, back at 1000 s, and settles the base to `seconds`. */
+    const marchHome = (sender: Base, seconds = 1000) =>
+        settle(
+            pack,
+            startMarch(pack, sender, { id: "m1", spawnId: "spawn-2" }, army, t0),
+            at(seconds)
+        );
+
+    it("scales the summed capacity once and rounds it down", () => {
+        expect(capacity({})).toBe(7);
+        // Two hospitals hold 14; +25 % is 17.5. Rounding each copy first would give 16.
+        expect(capacity({ buildings: { hospital: [1, 1], ward: [1] } })).toBe(17);
+        // A building, a research and a role add up: 14 × 1.85 is 25.9.
+        expect(
+            capacity({
+                buildings: { hospital: [1, 1], ward: [1] },
+                research: { triage: 1 },
+                role: "medic",
+            })
+        ).toBe(25);
+        expect(capacity({ buildings: { hospital: [0], ward: [1] } })).toBe(0);
+    });
+
+    it("scales a large capacity exactly, with and without effects", () => {
+        // In floating point, capacity × 100 / 100 gives each of these one more or one less.
+        for (const total of [9_007_199_254_740_953, 360_289_791_195_533, 6_751_027_051_675_943]) {
+            expect(largeCapacity(total)).toBe(total);
+        }
+        // × 1.125 is 7 594 905 433 135 435.875.
+        expect(largeCapacity(6_751_027_051_675_943, effect(12.5))).toBe(7_594_905_433_135_435);
+    });
+
+    it("stays a finite number with the largest effects on the largest capacity", () => {
+        // A thousand effects of the largest percent: × (100 + 10^9) / 100.
+        const largest = Array.from({ length: 1000 }, () => effect(1_000_000)[0]);
+        const scaled = largeCapacity(Number.MAX_SAFE_INTEGER, largest);
+        expect(Number.isFinite(scaled)).toBe(true);
+        expect(scaled).toBe(Number((BigInt(Number.MAX_SAFE_INTEGER) * 1_000_000_100n) / 100n));
+    });
+
+    it("never goes below 0, however far below -100 % the sum goes", () => {
+        expect(capacity({ buildings: { hospital: [1], ward: [2] } })).toBe(0);
+        expect(capacity({ buildings: { hospital: [1], ward: [2] }, role: "quack" })).toBe(0);
+        expect(hospitalFor(pack, withChanges({ buildings: { hospital: [1], ward: [2] } }))).toEqual(
+            {
+                capacity: 0,
+                woundedPercent: 100,
+            }
+        );
+        // With no room, every loss dies.
+        expect(marchHome(withChanges({ buildings: { hospital: [1], ward: [2] } })).wounded).toEqual(
+            {}
+        );
+    });
+
+    it("keeps the wounded it holds when the capacity shrinks below them", () => {
+        const full = withChanges({
+            buildings: { hospital: [1], ward: [2] },
+            wounded: { "unit-c": 5 },
+        });
+        const home = marchHome(full);
+        expect(home.wounded).toEqual({ "unit-c": 5 });
+        expect(home.units["unit-a"]).toBe(6 - lost);
+    });
+
+    it("reads the capacity when the wounded arrive, after levels finished in the same settle", () => {
+        expect(lost).toBeGreaterThan(3);
+        // 9 wounded in a hospital for 7, say after a capacity effect was lost: no room.
+        const nearlyFull = withChanges({ wounded: { "unit-c": 9 } });
+        expect(marchHome(nearlyFull).wounded).toEqual({ "unit-c": 9 });
+
+        // Research and ward done at 10, long before the return at 1000: 7 × 1.75 is 12.25.
+        const researching = startResearch(pack, nearlyFull, { id: "r", researchId: "triage" }, t0);
+        const building = startUpgrade(pack, researching, { id: "b", buildingId: "ward" }, t0);
+        expect(marchHome(building).wounded).toEqual({ "unit-c": 9, "unit-a": 3 });
+
+        // A research that finishes after the return doesn't count for it.
+        const late = startResearch(pack, nearlyFull, { id: "r", researchId: "slow-triage" }, t0);
+        expect(marchHome(late, 6000).wounded).toEqual({ "unit-c": 9 });
+    });
+});
+
 describe("healing", () => {
     const pack = packWith(10, 100);
     const hurt = (wounded: Army): Base => ({ ...base(pack, "c1", 4, {}), wounded });
@@ -232,14 +384,14 @@ describe("healing", () => {
     it("costs half of trainCost and trainSeconds by default, and returns the units lazily", () => {
         const def = pack.units.find((u) => u.id === "unit-a")!;
         const c = hurt({ "unit-a": 3 });
-        const healing = startHeal(pack, c, "unit-a", 2, t0);
+        const healing = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 2 }, t0);
         expect(healing.wounded).toEqual({ "unit-a": 1 });
         for (const [rid, n] of Object.entries(def.trainCost)) {
             expect(healing.resources[rid]).toBe(c.resources[rid] - Math.ceil(n * 2 * 0.5));
         }
         const seconds = Math.ceil(def.trainSeconds * 2 * 0.5);
         expect(healing.healQueue).toEqual([
-            { unitId: "unit-a", count: 2, startedAt: t0, endsAt: at(seconds) },
+            { id: "job", unitId: "unit-a", count: 2, startedAt: t0, endsAt: at(seconds) },
         ]);
         expect(settle(pack, healing, at(seconds - 1)).units).toEqual({});
         const done = settle(pack, healing, at(seconds));
@@ -250,7 +402,7 @@ describe("healing", () => {
     it("keeps healing units in the hospital until they are done", () => {
         const small = packWith(3, 100);
         const army = { "unit-a": 6 };
-        const job = { unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
+        const job = { id: "job", unitId: "unit-a", count: 3, startedAt: t0, endsAt: at(5000) };
         const c = { ...base(small, "c1", 4, army), healQueue: [job] };
         const sent = startMarch(small, c, { id: "m1", spawnId: "spawn-2" }, army, t0);
         // The march's losses find the hospital full of healing units, so they all die.
@@ -259,11 +411,19 @@ describe("healing", () => {
 
     it("refuses a second job, too few wounded and bad input", () => {
         const c = hurt({ "unit-a": 2 });
-        expect(code(() => startHeal(pack, c, "unit-a", 3, t0))).toBe("INSUFFICIENT_WOUNDED");
-        expect(code(() => startHeal(pack, c, "nope", 1, t0))).toBe("UNKNOWN_UNIT");
-        expect(code(() => startHeal(pack, c, "unit-a", 0, t0))).toBe("INVALID_COUNT");
-        const busy = startHeal(pack, c, "unit-a", 1, t0);
-        expect(code(() => startHeal(pack, busy, "unit-a", 1, t0))).toBe("HEAL_BUSY");
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "unit-a", count: 3 }, t0))).toBe(
+            "INSUFFICIENT_WOUNDED"
+        );
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "nope", count: 1 }, t0))).toBe(
+            "UNKNOWN_UNIT"
+        );
+        expect(code(() => startHeal(pack, c, { id: "job", unitId: "unit-a", count: 0 }, t0))).toBe(
+            "INVALID_COUNT"
+        );
+        const busy = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 1 }, t0);
+        expect(
+            code(() => startHeal(pack, busy, { id: "job", unitId: "unit-a", count: 1 }, t0))
+        ).toBe("HEAL_BUSY");
     });
 
     it("uses the pack's percents", () => {
@@ -274,10 +434,14 @@ describe("healing", () => {
             base: { heal: { costPercent: 0, timePercent: 0 } },
         });
         const c = {
-            ...foundBase(free, { id: "c1", accountId: "a1" }, t0),
+            ...foundBase(free, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
             wounded: { "unit-a": 4 },
         };
-        const healed = settle(free, startHeal(free, c, "unit-a", 4, t0), t0);
+        const healed = settle(
+            free,
+            startHeal(free, c, { id: "job", unitId: "unit-a", count: 4 }, t0),
+            t0
+        );
         expect(healed.units).toEqual({ "unit-a": 4 });
         expect(healed.resources).toEqual(c.resources);
     });
@@ -288,15 +452,15 @@ describe("healing", () => {
             ...hurt({ "unit-a": 4 }),
             items: { "speedup-1m": 1, "speedup-heal-1m": 1, "speedup-build-1h": 1 },
         };
-        const healing = startHeal(pack, c, "unit-a", 4, t0);
+        const healing = startHeal(pack, c, { id: "job", unitId: "unit-a", count: 4 }, t0);
         expect(healing.healQueue[0].endsAt).toEqual(at(60));
-        const target = { queue: "heal" as const, index: 0 };
+        const target = { queue: "heal" as const, jobId: "job" };
         expect(code(() => useItem(pack, healing, "speedup-build-1h", t0, { target }))).toBe(
             "INVALID_TARGET"
         );
-        const half = useItem(pack, healing, "speedup-heal-1m", at(30), { target });
+        const half = useItem(pack, healing, "speedup-heal-1m", at(30), { target }).base;
         expect(half.units).toEqual({ "unit-a": 4 });
-        const any = useItem(pack, healing, "speedup-1m", t0, { target });
+        const any = useItem(pack, healing, "speedup-1m", t0, { target }).base;
         expect(any.units).toEqual({ "unit-a": 4 });
         expect(any.healQueue).toEqual([]);
     });

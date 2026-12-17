@@ -9,6 +9,7 @@ import {
     SECONDS_PER_HOUR,
     type Base,
     type ContentPack,
+    type DropOpening,
     type Formation,
     type IncomingAttack,
     type March,
@@ -32,11 +33,14 @@ const RATE_PRECISION = 1e6;
 
 export type ResourceView = { amount: number; cap: number | null; perHour: number };
 
-export type BuildJobView = TimesView & { buildingId: string; targetLevel: number };
+/** What every running job shows; a speed-up names the job by its id. */
+type JobView = TimesView & { id: string };
 
-export type UnitJobView = TimesView & { unitId: string; count: number };
+export type BuildJobView = JobView & { buildingId: string; targetLevel: number };
 
-export type ResearchJobView = TimesView & { researchId: string; targetLevel: number };
+export type UnitJobView = JobView & { unitId: string; count: number };
+
+export type ResearchJobView = JobView & { researchId: string; targetLevel: number };
 
 export type PerkView = TimesView & { itemId: string };
 
@@ -73,15 +77,20 @@ export type IncomingAttackView =
 /** The base as a client sees it, settled to `now`. */
 export type BaseView = {
     id: string;
+    /** The world the base belongs to, for good. */
+    homeWorldId: string;
+    /** The world whose map the base stands on: its home world unless it visits another. */
+    mapWorldId: string;
     asOf: string;
-    /** The base's anchor (top-left) tile; it covers `size` × `size` tiles from there. */
+    /** The base's anchor (top-left) tile on its map; it covers `size` × `size` tiles from it. */
     position: Tile;
     size: number;
     /** The role (account class) picked, or null. */
     role: string | null;
     resources: Record<string, ResourceView>;
     debt: Record<string, number>;
-    buildings: Record<string, number>;
+    /** Every instance's level by building id, in slot order; 0 means not built. */
+    buildings: Record<string, Array<number>>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
     buildQueue: Array<BuildJobView>;
     units: Record<string, number>;
@@ -113,15 +122,23 @@ export type BaseView = {
     garrison: Array<ReinforcementView>;
     /** The base's troops sent to allies, until they are home. */
     reinforcing: Array<OutboundReinforcementView>;
+    /** How many prizes wait for the player to claim them; see GET /bases/:id/prizes. */
+    unclaimedPrizes: number;
 };
 
-export function toBaseView(pack: ContentPack, base: Base): BaseView {
+/** The base after an item was used, and for a drop item what its rolls gave. */
+export type ItemUseView = BaseView & { opened?: DropOpening };
+
+/** The base as its player sees it, with the number of prizes it can claim now. */
+export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: number): BaseView {
     const asOf = base.resourcesAt;
     const { ratePerSecond, caps } = economy(pack, base.buildings, base.resources, base.debt);
     const grants = grantsFor(pack, base, perkGrants(pack, base, asOf));
 
     return {
         id: base.id,
+        homeWorldId: base.homeWorldId,
+        mapWorldId: base.mapWorldId,
         asOf: asOf.toISOString(),
         position: base.position,
         size: pack.map.baseSize,
@@ -137,25 +154,29 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         })),
         buildings: base.buildings,
         buildQueue: base.buildQueue.map((job) => ({
+            id: job.id,
             buildingId: job.buildingId,
             targetLevel: job.targetLevel,
             ...toTimesView(job),
         })),
         units: base.units,
         wounded: base.wounded,
-        hospitalCapacity: hospitalFor(pack, base.buildings).capacity,
+        hospitalCapacity: hospitalFor(pack, base).capacity,
         healQueue: base.healQueue.map((job) => ({
+            id: job.id,
             unitId: job.unitId,
             count: job.count,
             ...toTimesView(job),
         })),
         trainingQueue: base.trainingQueue.map((job) => ({
+            id: job.id,
             unitId: job.unitId,
             count: job.count,
             ...toTimesView(job),
         })),
         research: base.research,
         researchQueue: base.researchQueue.map((job) => ({
+            id: job.id,
             researchId: job.researchId,
             targetLevel: job.targetLevel,
             ...toTimesView(job),
@@ -180,6 +201,7 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
         marchSize: grants.marchSize,
         garrison: toGarrisonView(base, asOf),
         reinforcing: toReinforcingView(base, asOf),
+        unclaimedPrizes,
     };
 }
 

@@ -1,0 +1,87 @@
+import {
+    KEPT_REPORTS,
+    type FiledReport,
+    type Report,
+    type ReportRepository,
+} from "@4x-engine/core";
+import { and, count, desc, eq, gt, inArray, not, sql } from "drizzle-orm";
+
+import type { Executor } from "../config/database.js";
+import { fromReportRow, toReportRow } from "../mapper/report-mapper.js";
+import { reports } from "../schema.js";
+
+export class PgReportRepository implements ReportRepository {
+    constructor(private readonly db: Executor) {}
+
+    async inbox(baseId: string): Promise<Array<Report>> {
+        const rows = await this.db
+            .select()
+            .from(reports)
+            .where(eq(reports.baseId, baseId))
+            .orderBy(desc(reports.at), desc(reports.id))
+            .limit(KEPT_REPORTS);
+
+        return rows.map(fromReportRow);
+    }
+
+    async add(filed: ReadonlyArray<FiledReport>): Promise<void> {
+        if (filed.length === 0) {
+            return;
+        }
+
+        // An insert waits for another that is adding the same report. With the bases in one order,
+        // two that add the same reports to several bases can't wait for each other.
+        const rows = filed
+            .map(({ baseId, report }) => toReportRow(baseId, report))
+            .toSorted((left, right) => compareIds(left.baseId, right.baseId));
+        await this.db.insert(reports).values(rows).onConflictDoNothing();
+    }
+
+    async markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void> {
+        await this.db
+            .update(reports)
+            .set({ read: true })
+            .where(
+                and(
+                    eq(reports.baseId, baseId),
+                    not(reports.read),
+                    ids === "all" ? undefined : inArray(reports.id, [...ids])
+                )
+            );
+    }
+
+    /**
+     * Runs beside requests, so it passes over rows one of them has locked (it is marking them
+     * read) instead of waiting, and leaves them for the next pass.
+     */
+    async pruneHidden(): Promise<number> {
+        const crowded = this.db
+            .select({ baseId: reports.baseId })
+            .from(reports)
+            .groupBy(reports.baseId)
+            .having(gt(count(), KEPT_REPORTS))
+            .as("crowded");
+        const hidden = this.db
+            .select({ baseId: reports.baseId, id: reports.id })
+            .from(reports)
+            .where(eq(reports.baseId, crowded.baseId))
+            .orderBy(desc(reports.at), desc(reports.id))
+            .offset(KEPT_REPORTS)
+            .as("hidden");
+        const removable = this.db
+            .select({ baseId: reports.baseId, id: reports.id })
+            .from(crowded)
+            .innerJoinLateral(hidden, sql`true`)
+            .innerJoin(reports, and(eq(reports.baseId, hidden.baseId), eq(reports.id, hidden.id)))
+            .for("update", { of: reports, skipLocked: true });
+
+        const { rowCount } = await this.db
+            .delete(reports)
+            .where(sql`(${reports.baseId}, ${reports.id}) in ${removable}`);
+        return rowCount ?? 0;
+    }
+}
+
+function compareIds(left: string, right: string): number {
+    return left < right ? -1 : left > right ? 1 : 0;
+}

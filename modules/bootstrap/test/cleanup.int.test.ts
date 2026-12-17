@@ -1,5 +1,4 @@
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,8 +12,11 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, type AppConfig } from "../src/app.js";
+import type { AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack } from "./content-packs.js";
+import { createApp } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,
@@ -27,8 +29,8 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
-/** The fixture's three spawns and one node, and a step for each other table. */
-const STEPS = 3 + 1 + 7;
+/** One spawn on one map has rows, and a step for each other table. */
+const STEPS = 1 + 7;
 
 /** A session that waits for the work lock alone, as cleanup and refunds do. */
 const WAITS_ALONE = "wait_event = 'advisory' and query like '%pg_advisory_xact_lock(%'";
@@ -79,13 +81,12 @@ const signUp = (app: FastifyInstance) =>
 
 /** A player with a base. */
 async function player(app: FastifyInstance) {
-    const { accountId, token } = (await signUp(app)).json();
-    const headers = { authorization: `Bearer ${token}` };
+    const { accountId, headers } = await createAccount(app, "player");
     const { id } = (await app.inject({ method: "POST", url: "/bases", headers })).json();
 
     return {
         id: String(id),
-        accountId: String(accountId),
+        accountId,
         headers,
         read: () => app.inject({ method: "GET", url: `/bases/${id}`, headers }),
     };
@@ -179,9 +180,8 @@ it("lets one query take as long as the transaction may", async () => {
 
 /** A shop on the fake provider, with a buyer who has bought and voided each of `orders`. */
 async function startShop(orders: Array<string>) {
-    const packDir = await mkdtemp(join(tmpdir(), "refund-pack-"));
+    const packDir = await copyFixturePack();
     onTestFinished(() => rm(packDir, { recursive: true, force: true }));
-    await cp(contentPackDir, packDir, { recursive: true });
     await writeFile(
         join(packDir, "products.json"),
         JSON.stringify([{ id: "pack", reward: { resources: { alpha: 5 } } }])

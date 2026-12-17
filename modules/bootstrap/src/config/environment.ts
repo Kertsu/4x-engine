@@ -1,4 +1,4 @@
-import { MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
+import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { AppConfig } from "./app-config.js";
@@ -23,7 +23,22 @@ const MAX_LIMIT_SECONDS = 1_814_400;
 /** A century, far inside what a date can hold. */
 const MAX_MARGIN_HOURS = 876_000;
 
+/** As long as MAX_MARGIN_HOURS. */
+const MAX_HISTORY_DAYS = 36_500;
+
+/** How often a server looks for event rankings to freeze, unless configured. */
+const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
+
 const DEFAULT_AUTH_SECRET = "dev-secret";
+
+/** A day. A longer one lets a token taken from a device work for days. */
+const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
+
+/** Ten years. */
+const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
+
+/** Far more devices than a player has; every new session reads them all. */
+const MAX_SESSIONS_PER_ACCOUNT = 100;
 
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
@@ -72,6 +87,43 @@ function numberEnv(
     return value;
 }
 
+/**
+ * Whether a switch that only development may use is "true". Throws when it is on in production, and
+ * for anything but "true" and "false", so a typo stops the boot.
+ */
+function developmentSwitchEnv(name: string): boolean {
+    const text = process.env[name] || "false";
+    if (text !== "true" && text !== "false") {
+        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    }
+    if (text === "true" && process.env.NODE_ENV === "production") {
+        throw new Error(`${name} must not be "true" with NODE_ENV=production`);
+    }
+
+    return text === "true";
+}
+
+/** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
+function switchEnv(name: string, fallback: boolean): boolean {
+    const text = process.env[name];
+    if (!text) {
+        return fallback;
+    }
+    if (text !== "true" && text !== "false") {
+        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    }
+
+    return text === "true";
+}
+
+/** A comma-separated list, without spaces around entries and without empty ones. */
+function listEnv(name: string): Array<string> {
+    return (process.env[name] ?? "")
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== "");
+}
+
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
 function limitEnv(name: string, fallbackMs: number): number {
     const seconds = numberEnv(name, {
@@ -114,6 +166,14 @@ export function appConfigFromEnvironment(): AppConfig {
         max: MAX_MARGIN_HOURS,
         unit: "hours",
     });
+    const eventFreezePollSeconds =
+        numberEnv("EVENT_FREEZE_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
+        DEFAULT_EVENT_FREEZE_POLL_SECONDS;
+    const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
+        min: 1,
+        max: MAX_HISTORY_DAYS,
+        unit: "days",
+    });
 
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
@@ -124,7 +184,26 @@ export function appConfigFromEnvironment(): AppConfig {
         }),
         databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
+        allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
+        accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
+            min: 1,
+            max: MAX_ACCESS_TOKEN_TTL_SECONDS,
+            unit: "seconds",
+            integer: true,
+        }),
+        refreshTokenTtlDays: numberEnv("REFRESH_TOKEN_TTL_DAYS", {
+            min: 1,
+            max: MAX_REFRESH_TOKEN_TTL_DAYS,
+            unit: "days",
+            integer: true,
+        }),
+        maxSessionsPerAccount: numberEnv("MAX_SESSIONS_PER_ACCOUNT", {
+            min: 1,
+            max: MAX_SESSIONS_PER_ACCOUNT,
+            unit: "sessions",
+            integer: true,
+        }),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
@@ -136,6 +215,13 @@ export function appConfigFromEnvironment(): AppConfig {
         pruneIntervalMs:
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
+        eventHistoryMs: eventHistoryDays === undefined ? undefined : eventHistoryDays * MS_PER_DAY,
+        analytics: {
+            enabled: switchEnv("ANALYTICS_ENABLED", true),
+            disabledKinds: listEnv("ANALYTICS_DISABLED_KINDS"),
+        },
+        // 0 turns the loop off, for a server that must not freeze.
+        eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
     };
 }
 

@@ -1,5 +1,5 @@
 import { BaseErrors, QueueErrors } from "../base/base-errors.js";
-import type { Base } from "../base/base.js";
+import type { Base, ResearchJob } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
@@ -15,7 +15,12 @@ import { ResearchErrors } from "./research-errors.js";
  * `ALREADY_QUEUED`, `MAX_LEVEL_REACHED`, `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or
  * `INSUFFICIENT_ITEMS`.
  */
-export function startResearch(pack: ContentPack, base: Base, researchId: string, now: Date): Base {
+export function startResearch(
+    pack: ContentPack,
+    base: Base,
+    { id, researchId }: Pick<ResearchJob, "id" | "researchId">,
+    now: Date
+): Base {
     const settled = settle(pack, base, now);
     const research = getResearch(pack, researchId);
 
@@ -41,6 +46,7 @@ export function startResearch(pack: ContentPack, base: Base, researchId: string,
         researchQueue: [
             ...settled.researchQueue,
             {
+                id,
                 researchId,
                 targetLevel,
                 startedAt: now,

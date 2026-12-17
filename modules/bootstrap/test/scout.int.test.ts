@@ -1,19 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack } from "./content-packs.js";
+import { eventFreezer } from "./event-freezer.js";
 import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
-const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -25,14 +29,19 @@ let pack: ContentPack;
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
-    const directory = await mkdtemp(join(tmpdir(), "4x-scouts-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(fixture, directory, { recursive: true });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
             basePath,
             JSON.stringify({ ...settings, scoutSpeed: 3600, scoutCost: { beta: 20 } })
+        );
+        const resourcePath = join(directory, "resources.json");
+        const resources = JSON.parse(await readFile(resourcePath, "utf8"));
+        await writeFile(
+            resourcePath,
+            JSON.stringify([...resources, { id: "gamma", starting: 50, premium: true }])
         );
         const rolePath = join(directory, "roles.json");
         const roles = JSON.parse(await readFile(rolePath, "utf8"));
@@ -104,12 +113,7 @@ afterAll(async () => {
 });
 
 async function player(role?: string) {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app);
     const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
@@ -232,6 +236,12 @@ it.each(["target", "sender"])(
                     targetBaseId: target.id,
                     resources: { alpha: expect.any(Number), beta: 200 },
                     level: 3,
+                    buildings: {
+                        "alpha-producer": [1],
+                        storehouse: [0],
+                        processor: [0],
+                        hospital: [0],
+                    },
                 }),
             }),
         ]);
@@ -241,6 +251,28 @@ it.each(["target", "sender"])(
         expect(savedSender?.questProgress).toMatchObject([{ questId: "visits", points: { 0: 1 } }]);
     }
 );
+
+it("delivers a result saved when a building had one level and no array", async () => {
+    const sender = await player("scout");
+    const target = await player();
+    const scout = await seedScout(sender, target);
+    now = scout.arrivesAt;
+    expect((await read(target, "/reports")).json().reports).toHaveLength(1);
+    const { rowCount } = await database.db.execute(`
+        update scouts set result = jsonb_set(result, '{intel,buildings}', '{"storehouse": 1}')
+        where id = '${scout.id}' and result #> '{intel,buildings,storehouse}' = '[0]'
+    `);
+    expect(rowCount).toBe(1);
+
+    // The first read settles the sender and files the report, the second only reads it.
+    for (let reads = 0; reads < 2; reads++) {
+        const inbox = await read(sender, "/reports");
+        expect(inbox.statusCode).toBe(200);
+        expect(inbox.json().reports).toMatchObject([
+            { id: scout.id, payload: { level: 3, buildings: { storehouse: 1 } } },
+        ]);
+    }
+});
 
 it("waits for a target write before capturing its arrival state", async () => {
     const sender = await player("scout");
@@ -433,7 +465,9 @@ it("ranks an unsaved scout arrival and keeps the row until both sides save", asy
     expect((await send(sender, target.id)).statusCode).toBe(201);
     const [scout] = await outgoing(sender);
     expect(Date.parse(scout.returnsAt)).toBeLessThan(Date.parse(window.endsAt));
-    now = new Date(window.endsAt);
+    now = addMilliseconds(new Date(window.endsAt), DEFAULT_FREEZE_DELAY_MS);
+    const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
+    expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
         url: `/events/${window.id}/leaderboard`,
         headers: sender.headers,

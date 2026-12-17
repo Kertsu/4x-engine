@@ -13,17 +13,16 @@ import { snapshotReportProfiles } from "../report/report-profiles.js";
 export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
         base: (id) => repositories.bases.findById(id),
-        spawnArrivals: (upTo, spawnIds) => repositories.spawns.arrivals(upTo, spawnIds),
+        spawnArrivals: (upTo, points) => repositories.spawns.arrivals(upTo, points),
         rallies: (ids) => repositories.rallies.findByIds(ids),
-        nodeArrivals: (upTo, nodeIds) => repositories.nodes.arrivals(upTo, nodeIds),
+        nodeArrivals: (upTo, points) => repositories.nodes.arrivals(upTo, points),
         attackResult: (marchId) => repositories.attacks.result(marchId),
         transferArrivals: (id, after, upTo) => repositories.transfers.arrivals(id, after, upTo),
         scouts: repositories.scouts,
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
         eventSchedules: () => repositories.events.schedules(),
-        alliancePoints: (allianceIds, endedAfter, exceptBaseId) =>
-            repositories.events.alliancePoints(allianceIds, endedAfter, exceptBaseId),
-        eventResults: (windowIds) => repositories.events.results(windowIds),
+        savedWindows: (ids) => repositories.events.savedWindows(ids),
+        alliancePoints: (query) => repositories.events.alliancePoints(query),
     };
 }
 

@@ -1,19 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { recallReinforcement, settle, startReinforcement, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
+import { WAIT } from "./test-database.js";
 
-const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const troops = { "unit-a": 10 };
 const army = { "unit-a": 3 };
 const pruneMarginMs = 5_000;
@@ -28,9 +31,8 @@ let transactions: PgUnitOfWork;
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
-    const directory = await mkdtemp(join(tmpdir(), "4x-reinforcements-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(contentPackDir, directory, { recursive: true });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
@@ -63,12 +65,7 @@ afterAll(async () => {
 });
 
 async function player() {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app);
     const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
@@ -444,7 +441,10 @@ it("lets a member leave while another alliance's send is blocked", async () => {
                     status = response.statusCode;
                     return response;
                 });
-                await expect.poll(() => status, { timeout: 3000 }).toBe(200);
+                // Below the 10 seconds after which Postgres ends the idle transaction that holds the lock.
+                const limit = { ...WAIT, timeout: 8_000, message: "the leave got no answer" };
+                await expect.poll(() => status, limit).toBeDefined();
+                expect(status).toBe(200);
             }
         );
         expect(sent.statusCode).toBe(201);

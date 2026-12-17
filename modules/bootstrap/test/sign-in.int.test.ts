@@ -1,21 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { createPack, writePackInfo } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const files = {
     resources: [{ id: "food", defaultStorage: 100, starting: 30 }],
     buildings: [],
     items: [{ id: "food-crate", effect: { type: "resources", amounts: { food: 10 } } }],
-    vip: { dayResetHourUtc: 4, levels: [{ points: 0 }, { points: 5 }] },
+    time: { dayStartsAtHourUtc: 4 },
+    vip: { levels: [{ points: 0 }, { points: 5 }] },
     signIn: {
         days: [
             { reward: { resources: { food: 5 }, items: { "food-crate": 1 } }, vipPoints: 5 },
@@ -50,14 +54,9 @@ beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
     connection = connect(databaseUrl);
-    const directory = await mkdtemp(join(tmpdir(), "4x-sign-in-"));
+    const { signIn, ...filesWithoutSignIn } = files;
+    const directory = await createPack(filesWithoutSignIn);
     try {
-        const { signIn, ...filesWithoutSignIn } = files;
-        await Promise.all(
-            Object.entries(filesWithoutSignIn).map(([name, value]) =>
-                writeFile(join(directory, `${name}.json`), JSON.stringify(value))
-            )
-        );
         const config = {
             databaseUrl,
             authSecret: "test",
@@ -66,6 +65,7 @@ beforeAll(async () => {
         };
         withoutSignIn = await createApp(config);
         await writeFile(join(directory, "signIn.json"), JSON.stringify(signIn));
+        await writePackInfo(directory);
         api = await createApp(config);
     } finally {
         await rm(directory, { recursive: true, force: true });
@@ -84,13 +84,7 @@ afterAll(async () => {
 });
 
 async function signUp(app = api) {
-    const response = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    expect(response.statusCode).toBe(201);
-    return { authorization: `Bearer ${response.json().token}` };
+    return (await createAccount(app)).headers;
 }
 
 async function found(app = api) {

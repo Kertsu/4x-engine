@@ -1,4 +1,4 @@
-import { mapValues } from "es-toolkit";
+import { mapValues, omit } from "es-toolkit";
 
 import type { Base } from "../base/base.js";
 import type { Army } from "../combat/combat.js";
@@ -28,6 +28,10 @@ export type ScoutIntel = { resources: Amounts; hasGarrison: boolean } & (
       }
 );
 
+/**
+ * What a scout sees of `target` at `at`. Premium balances are left out at every level: they can
+ * never be plundered, so they would only show who spends real money.
+ */
 export function scoutIntel(
     pack: ContentPack,
     target: Base,
@@ -38,8 +42,9 @@ export function scoutIntel(
     const level = Math.max(0, Math.min(MAX_SCOUT_DETAIL, scoutDetail - antiScout));
     const own = garrison(pack, target, at);
     const allies = stationedGarrisons(target, at);
+    const premiumIds = pack.resources.flatMap(({ id, premium }) => (premium ? [id] : []));
     const commonIntel = {
-        resources: { ...target.resources },
+        resources: omit(target.resources, premiumIds),
         hasGarrison: !isEmpty(own) || allies.length > 0,
     };
 
@@ -69,7 +74,7 @@ export function scoutIntel(
         ...commonIntel,
         level: MAX_SCOUT_DETAIL,
         garrison: breakdown,
-        buildings: { ...target.buildings },
+        buildings: mapValues(target.buildings, (levels) => [...levels]),
         research: { ...target.research },
         marchesOut: marchSlotsUsed(target),
     };

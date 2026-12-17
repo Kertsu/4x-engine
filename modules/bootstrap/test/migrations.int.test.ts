@@ -7,7 +7,10 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
+import { createApp } from "./test-app.js";
+import { WAIT } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
@@ -84,7 +87,7 @@ it("brings up two apps that start at once on an empty database", async () => {
                     where datname = current_database() and wait_event_type = 'Lock'
                 `);
                 return rows[0].count;
-            })
+            }, WAIT)
             .toBe(2);
     } finally {
         await blocker.query("rollback");
@@ -107,8 +110,11 @@ it("brings up two apps that start at once on an empty database", async () => {
 
 it("refuses a database that skipped a migration until it is applied by hand", async () => {
     await (await startApp()).close();
-    const skipped = (await readJournal()).find(({ tag }) => tag.endsWith("_index_alliance_names"))!;
-    await database.db.execute("drop index alliances_name_key");
+    // A migration whose statement still fits the schema: later ones renamed the columns of some.
+    const skipped = (await readJournal()).find(({ tag }) =>
+        tag.endsWith("_add_membership_base_index")
+    )!;
+    await database.db.execute("drop index alliance_memberships_base_id_joined_at_idx");
     await database.db.execute(
         `delete from drizzle.__drizzle_migrations where created_at = ${skipped.when}`
     );

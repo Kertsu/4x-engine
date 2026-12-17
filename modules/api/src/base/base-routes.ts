@@ -4,6 +4,8 @@ import { z } from "zod";
 import { ArmySchema, BaseParams, IdSchema, MAX_COUNT_PER_REQUEST } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
+const FoundBaseRequest = z.object({ worldId: z.uuid().optional() }).optional();
+
 const StartBuildRequest = z.object({ buildingId: IdSchema });
 
 const StartResearchRequest = z.object({ researchId: IdSchema });
@@ -21,7 +23,7 @@ const UseItemRequest = z
         target: z
             .object({
                 queue: z.enum(["build", "training", "heal", "research"]),
-                index: z.number().int().nonnegative(),
+                jobId: IdSchema,
             })
             .optional(),
     })
@@ -42,8 +44,9 @@ export function registerBaseRoutes({ app, services, callers }: RouteContext) {
 
     app.post("/bases", async (request, reply) => {
         const accountId = await callers.accountIdOf(request);
+        const { worldId } = FoundBaseRequest.parse(request.body) ?? {};
 
-        return reply.status(StatusCodes.CREATED).send(await bases.foundBase(accountId));
+        return reply.status(StatusCodes.CREATED).send(await bases.foundBase(accountId, worldId));
     });
 
     app.get("/bases/:baseId", async (request) => {

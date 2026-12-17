@@ -1,6 +1,6 @@
 import { DomainError, ServerBusy, type ErrorKind } from "@4x-engine/core";
 import type { FastifyInstance } from "fastify";
-import { StatusCodes } from "http-status-codes";
+import { getReasonPhrase, StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 /** HTTP is an API concern, so the mapping lives here; core only says what kind of failure it is. */
@@ -19,9 +19,10 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
 const RETRY_AFTER_SECONDS = 2;
 
 /**
- * Answers a domain error with its code and the status of its kind (a 503 also says when to try
- * again, and SERVER_BUSY logs which limit was hit), a request that fails
- * validation with BAD_REQUEST, and anything else with INTERNAL after logging it.
+ * Answers a domain error with its code, its details and the status of its kind (a 503 also says
+ * when to try again, and SERVER_BUSY logs which limit was hit), a request that fails
+ * validation with BAD_REQUEST, a request Fastify itself can't take (a body that is too large or
+ * isn't JSON) with its status, and anything else with INTERNAL after logging it.
  */
 export function registerErrorHandler(app: FastifyInstance) {
     app.setErrorHandler((error, request, reply) => {
@@ -35,7 +36,7 @@ export function registerErrorHandler(app: FastifyInstance) {
 
             return reply
                 .status(STATUS_BY_KIND[error.kind])
-                .send({ error: error.code, message: error.message });
+                .send({ ...error.details, error: error.code, message: error.message });
         }
         if (error instanceof z.ZodError) {
             return reply
@@ -43,7 +44,38 @@ export function registerErrorHandler(app: FastifyInstance) {
                 .send({ error: "BAD_REQUEST", message: z.prettifyError(error) });
         }
 
+        if (isRequestError(error)) {
+            return reply
+                .status(error.statusCode)
+                .send({ error: codeOfStatus(error.statusCode), message: error.message });
+        }
+
         app.log.error(error);
         return reply.status(StatusCodes.INTERNAL_SERVER_ERROR).send({ error: "INTERNAL" });
     });
+}
+
+/** The 4xx statuses, as numbers to compare a status with. */
+const FIRST_CLIENT_ERROR: number = StatusCodes.BAD_REQUEST;
+const FIRST_SERVER_ERROR: number = StatusCodes.INTERNAL_SERVER_ERROR;
+
+/** An error Fastify raises for a request it refuses before any route runs. */
+function isRequestError(error: unknown): error is { statusCode: number; message: string } {
+    return (
+        error instanceof Error &&
+        "code" in error &&
+        typeof error.code === "string" &&
+        error.code.startsWith("FST_") &&
+        "statusCode" in error &&
+        typeof error.statusCode === "number" &&
+        error.statusCode >= FIRST_CLIENT_ERROR &&
+        error.statusCode < FIRST_SERVER_ERROR
+    );
+}
+
+/** The status's name as an error code: `BAD_REQUEST`, `REQUEST_ENTITY_TOO_LARGE`. */
+function codeOfStatus(status: number): string {
+    return getReasonPhrase(status)
+        .toUpperCase()
+        .replaceAll(/[^A-Z]+/g, "_");
 }

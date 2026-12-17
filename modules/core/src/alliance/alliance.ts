@@ -24,8 +24,8 @@ export type AllianceMember = {
 export type Alliance = {
     id: string;
     name: string;
-    /** The group its founder was in, or null: only bases in that group (or none) join it. */
-    groupId: string | null;
+    /** Its founder's home world, for good: only bases of that world join it. */
+    worldId: string;
     /** Shown with member names (see allianceTag); null when the alliance has none, e.g. one founded before the pack enabled tags. */
     tag: string | null;
     /** When a member last changed the name or tag, for the pack's change cooldown; null if never. */
@@ -138,7 +138,9 @@ export function requireCooldownOver(
  * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
  * was allied at retained node arrivals, rally launches, unsaved attacks and scout landings. A
  * cooldown only reads stints that ended within it (from `now` minus `allianceCooldownSeconds`).
- * The cut is the earliest of those and `horizon`.
+ * A freeze asks who was in a ranked alliance at a window's end, so no stint goes that ended after
+ * `frozenThrough` (null: before any freeze, so none goes). The cut is the earliest of those and
+ * `horizon`.
  */
 export function membershipPruneBefore(
     pack: ContentPack,
@@ -149,6 +151,7 @@ export function membershipPruneBefore(
         earliestPendingAttack: Date | null;
         earliestRallyLaunch: Date | null;
         earliestUnsettledScout: Date | null;
+        frozenThrough: Date | null;
     }
 ): Date {
     const cooldownStart = addSeconds(now, -(pack.base.allianceCooldownSeconds ?? 0));
@@ -158,6 +161,7 @@ export function membershipPruneBefore(
         limits.earliestPendingAttack,
         limits.earliestRallyLaunch,
         limits.earliestUnsettledScout,
+        limits.frozenThrough ?? new Date(0),
         cooldownStart,
     ];
 
@@ -165,7 +169,7 @@ export function membershipPruneBefore(
 }
 
 /**
- * The alliance name `name` asks for, trimmed. Names are unique per group, compared
+ * The alliance name `name` asks for, trimmed. Names are unique per world, compared
  * case-insensitively; the store enforces that.
  *
  * Throws `INVALID_NAME` for a blank name and `NAME_NOT_ALLOWED` for one the pack's
@@ -188,7 +192,7 @@ const TAG_CHARACTERS = /^[\p{L}\p{Nd}]+$/u;
 
 /**
  * The tag `tag` asks for, as given: the pack's `allianceTag` rules apply, case is kept, and
- * length counts code points. Tags are unique per group, compared case-insensitively; the store
+ * length counts code points. Tags are unique per world, compared case-insensitively; the store
  * enforces that. Without `allianceTag` in the pack, alliances have no tag (null).
  *
  * Throws `INVALID_TAG` for a missing tag when the pack has tags, a tag when it has none, other
@@ -221,21 +225,20 @@ export function allianceTag(pack: ContentPack, tag: string | undefined): string 
 }
 
 /**
- * A new alliance with its founder as the only member and leader, in the founder's group (null
- * when the founder is in none).
+ * A new alliance with its founder as the only member and leader, in the founder's home world.
  *
  * Throws what allianceName and allianceTag throw.
  */
 export function createAlliance(
     pack: ContentPack,
-    details: { id: string; name: string; groupId: string | null; tag?: string },
+    details: { id: string; name: string; worldId: string; tag?: string },
     founderBaseId: string,
     now: Date
 ): Alliance {
     return {
         id: details.id,
         name: allianceName(pack, details.name),
-        groupId: details.groupId,
+        worldId: details.worldId,
         tag: allianceTag(pack, details.tag),
         identityChangedAt: null,
         description: "",
@@ -486,13 +489,10 @@ export function setDescription(
     return { ...alliance, description };
 }
 
-/**
- * Throws `WRONG_GROUP` unless `groupId`, a base's current group, is the alliance's: grouped
- * bases join alliances of their own group, ungrouped ones ungrouped alliances.
- */
-export function requireSameGroup(alliance: Alliance, groupId: string | null): void {
-    if (alliance.groupId !== groupId) {
-        throw AllianceErrors.WRONG_GROUP("the alliance is in another group");
+/** Throws `WRONG_WORLD` unless `worldId`, a base's home world, is the alliance's. */
+export function requireSameWorld(alliance: Alliance, worldId: string): void {
+    if (alliance.worldId !== worldId) {
+        throw AllianceErrors.WRONG_WORLD("the alliance is in another world");
     }
 }
 

@@ -1,7 +1,13 @@
 import { z } from "zod";
 
+import {
+    FALLBACK_NAME_PREFIX,
+    findBannedFallbackName,
+    findBannedSuffixNumbers,
+    SHORTEST_FALLBACK_LENGTH,
+} from "../profile/base-profile.js";
 import { PERCENT } from "../shared/percent.js";
-import { DEFAULT_DAY_RESET_HOUR_UTC, HOURS_PER_DAY, SECONDS_PER_DAY } from "../shared/time.js";
+import { HOURS_PER_DAY, SECONDS_PER_DAY } from "../shared/time.js";
 
 /** Engine-owned ids are lowercase slugs. */
 export const id = z.string().regex(/^[a-z0-9_-]+$/, "ids are lowercase slugs");
@@ -9,6 +15,30 @@ export const amounts = z.record(id, z.number().nonnegative());
 /** Items spent with `cost`, `{ itemId: count }`. */
 const itemCost = z.record(id, z.number().int().positive()).default({});
 const buildHelpBonusSeconds = z.number().int().positive().optional();
+
+/**
+ * Checks an object with `key` against `withKey` and anything else against `withoutKey`. A union
+ * would report a problem deep inside either one only as "invalid input" at the whole value.
+ */
+function eitherByKey<WithKey extends z.ZodType, WithoutKey extends z.ZodType>(
+    key: string,
+    withKey: WithKey,
+    withoutKey: WithoutKey
+) {
+    return z.unknown().transform((value, ctx): z.infer<WithKey> | z.infer<WithoutKey> => {
+        const hasKey = typeof value === "object" && value !== null && key in value;
+        const result = (hasKey ? withKey : withoutKey).safeParse(value);
+
+        if (!result.success) {
+            for (const { path, message } of result.error.issues) {
+                ctx.addIssue({ code: "custom", path: [...path], message });
+            }
+            return z.NEVER;
+        }
+
+        return result.data;
+    });
+}
 
 const resourceFields = {
     id,
@@ -29,10 +59,6 @@ export const ResourceDefSchema = z.discriminatedUnion("premium", [
             .optional(),
     }),
 ]);
-
-const requires = z
-    .array(z.object({ buildingId: id, level: z.number().int().positive() }))
-    .default([]);
 
 /**
  * Capacities the engine understands, granted by the base settings and by building levels and
@@ -87,8 +113,25 @@ export const ProfileSchema = z
             message: "at least one default avatar is required",
         }),
         frames: z.array(cosmetic).default([]),
-        nameMinLength: z.number().int().positive().default(3),
-        nameMaxLength: z.number().int().positive().default(16),
+        // The limits must allow the shortest fallback name, `Base-` and one id character. The
+        // checks of the names below need that, so they only run when it holds.
+        nameMinLength: z
+            .number()
+            .int()
+            .positive()
+            .max(SHORTEST_FALLBACK_LENGTH, {
+                abort: true,
+                error: `must be at most ${SHORTEST_FALLBACK_LENGTH}, the length of "${FALLBACK_NAME_PREFIX}" and one id character`,
+            })
+            .default(3),
+        nameMaxLength: z
+            .number()
+            .int()
+            .min(SHORTEST_FALLBACK_LENGTH, {
+                abort: true,
+                error: `must be at least ${SHORTEST_FALLBACK_LENGTH}, the length of "${FALLBACK_NAME_PREFIX}" and one id character`,
+            })
+            .default(16),
         mottoMaxLength: z.number().int().positive().optional(),
         bannedNamePatterns: z.array(namePattern).default([]),
         renameCost: z
@@ -96,9 +139,19 @@ export const ProfileSchema = z
             .prefault({}),
         renameCooldownSeconds: z.number().int().nonnegative().default(0),
     })
-    .refine((profile) => profile.nameMinLength <= profile.nameMaxLength, {
-        path: ["nameMaxLength"],
-        message: "must be at least nameMinLength",
+    .refine((profile) => findBannedFallbackName(profile.bannedNamePatterns) === null, {
+        path: ["bannedNamePatterns"],
+        message: `must not match "${FALLBACK_NAME_PREFIX}0" to "${FALLBACK_NAME_PREFIX}f", the shortest fallback names`,
+    })
+    .superRefine((profile, ctx) => {
+        const banned = findBannedSuffixNumbers(profile);
+        if (banned) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["bannedNamePatterns"],
+                message: `must allow a clash name with a ${banned.kind} number (${banned.from} to ${banned.to}) for "${banned.name}"`,
+            });
+        }
     })
     .prefault({ avatars: [{ id: "default", default: true }] });
 
@@ -113,12 +166,63 @@ export const CombatModifierSchema = z.strictObject({
     when: z.enum(["always", "attacking", "defending", "rallying", "garrisoning"]).optional(),
 });
 
-const RequirementSchema = z.union([
-    z.strictObject({ buildingId: id, level: z.number().int().positive() }),
-    z.strictObject({ researchId: id, level: z.number().int().positive() }),
+/**
+ * The largest `percent` of one effect. With it, no sum of a pack's effects can become Infinity,
+ * and neither can a capacity scaled by them.
+ */
+export const MAX_EFFECT_PERCENT = 1_000_000;
+
+const effectPercent = z.number().max(MAX_EFFECT_PERCENT, {
+    error: `percent is at most ${MAX_EFFECT_PERCENT}`,
+});
+/** A change by a percent: at least -100, which leaves nothing. */
+const changePercent = effectPercent.min(-PERCENT);
+
+/**
+ * Effects beyond grants and modifiers, from roles, VIP levels, building levels and research
+ * levels. The set is fixed, like item effects: an unknown `type` fails validation.
+ */
+export const BaseEffectSchema = z.discriminatedUnion("type", [
+    /** Raises how much the base's marches carry home from a base they plunder. */
+    z.strictObject({ type: z.literal("load"), percent: changePercent }),
+    /**
+     * Speeds up how fast the base's marches gather at a node: at every node, or with `resource`
+     * only at nodes of that resource.
+     */
+    z.strictObject({
+        type: z.literal("gatherSpeed"),
+        percent: changePercent,
+        resource: id.optional(),
+    }),
+    z.strictObject({ type: z.literal("transferTax"), percent: effectPercent }),
+    z.strictObject({ type: z.literal("transferSpeed"), percent: changePercent }),
+    z.strictObject({ type: z.literal("scoutSpeed"), percent: changePercent }),
+    /** Scales the summed `hospital.capacity` of the base's buildings. */
+    z.strictObject({ type: z.literal("hospitalCapacity"), percent: changePercent }),
+    /** Scales the base's summed `transferLoad` grant; an uncapped load stays uncapped. */
+    z.strictObject({ type: z.literal("transferLoad"), percent: changePercent }),
 ]);
 
-const levelRequirements = z.array(RequirementSchema).default([]);
+const effects = z.array(BaseEffectSchema).default([]);
+
+export const LevelRequirementSchema = z.union(
+    [
+        z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+        z.strictObject({ researchId: id, level: z.number().int().positive() }),
+    ],
+    { error: "expected { buildingId, level } or { researchId, level }" }
+);
+
+const AnyOfRequirementSchema = z.strictObject({ anyOf: z.array(LevelRequirementSchema).min(2) });
+
+/** One entry of any list of requirements: a level, or alternatives of which one is enough. */
+export const RequirementSchema = eitherByKey(
+    "anyOf",
+    AnyOfRequirementSchema,
+    LevelRequirementSchema
+);
+
+const requires = z.array(RequirementSchema).default([]);
 
 /** levels[i] describes research level i + 1: what it costs and what it gives once finished. */
 export const ResearchLevelSchema = z.object({
@@ -126,11 +230,13 @@ export const ResearchLevelSchema = z.object({
     itemCost,
     researchSeconds: z.number().int().nonnegative(),
     storage: z.never({ error: "research cannot grant resource storage" }).optional(),
-    requires: levelRequirements,
+    requires,
     /** Capacities this level grants while it is the research's current level. */
     grants: GrantsSchema.default({}),
     /** Combat modifiers for the base's marches while this is the current level. */
     modifiers: z.array(CombatModifierSchema).default([]),
+    /** Effects that add to the base's while this is the current level. */
+    effects,
     buildHelpBonusSeconds,
 });
 
@@ -149,7 +255,7 @@ export const BuildingLevelSchema = z.object({
     productionPerHour: amounts.default({}),
     /** Inputs used while the building runs. If any input is empty the building stops entirely. */
     consumptionPerHour: amounts.default({}),
-    /** Settled building levels the base must have before this level can be started. */
+    /** Settled levels the base must have before this level can be started. */
     requires,
     storage: amounts.default({}),
     /** Amounts an attacking base can't take while this is the building's current level. */
@@ -159,7 +265,8 @@ export const BuildingLevelSchema = z.object({
     /**
      * While this is the building's current level, `woundedPercent` % of the base's combat losses
      * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
-     * up; the percent is capped at 100. No hospital means every loss is permanent.
+     * up; the percent is capped at 100. `hospitalCapacity` effects scale the summed capacity. No
+     * hospital means every loss is permanent.
      */
     hospital: z
         .object({
@@ -170,6 +277,8 @@ export const BuildingLevelSchema = z.object({
     /** Capacities this level grants while it is the building's current level. */
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
+    /** Effects that add to the base's while this is the building's current level. */
+    effects,
     buildHelpBonusSeconds,
 });
 
@@ -300,7 +409,7 @@ export const UnitDefSchema = z.object({
     trainSeconds: z.number().int().positive(),
     /** Building that must be at level 1 or higher to train this unit. */
     trainedIn: id,
-    /** Settled building levels the base must have before training can start. */
+    /** Settled levels the base must have before training can start. */
     requires,
     /** Opaque combat class id, used by the pack's `classDamage` table and by modifiers. */
     class: id.optional(),
@@ -343,6 +452,8 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
     /** Adds resources, up to the storage caps. */
     z.strictObject({ type: z.literal("resources"), amounts }),
     z.strictObject({ type: z.literal("vipPoints"), amount: z.number().int().positive() }),
+    /** Rolls once on the drop table `drop` for each item used. */
+    z.strictObject({ type: z.literal("drop"), drop: id }),
     /** Ends one running job in `queue` (or any queue) `seconds` sooner, but never before now. */
     z.strictObject({
         type: z.literal("speedup"),
@@ -374,20 +485,6 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
 export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
 
 /**
- * Role effects beyond grants and modifiers. The set is fixed, like item effects: an unknown
- * `type` fails validation.
- */
-export const RoleEffectSchema = z.discriminatedUnion("type", [
-    /** Raises how much the base's marches carry home from a base they plunder. */
-    z.strictObject({ type: z.literal("load"), percent: z.number().min(-PERCENT) }),
-    /** Speeds up how fast the base's marches gather at a node. */
-    z.strictObject({ type: z.literal("gatherSpeed"), percent: z.number().min(-PERCENT) }),
-    z.strictObject({ type: z.literal("transferTax"), percent: z.number() }),
-    z.strictObject({ type: z.literal("transferSpeed"), percent: z.number().min(-PERCENT) }),
-    z.strictObject({ type: z.literal("scoutSpeed"), percent: z.number().min(-PERCENT) }),
-]);
-
-/**
  * An account class: a base picks one. Its `grants` add to the base's like a building's, and
  * its `modifiers` apply to the base's units in every fight, filtered by `when`.
  */
@@ -395,7 +492,7 @@ export const RoleDefSchema = z.object({
     id,
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
-    effects: z.array(RoleEffectSchema).default([]),
+    effects,
 });
 
 /** A tier's or other one-off reward: resources and items, at least one of them. */
@@ -409,22 +506,56 @@ export const RewardSchema = z
         "a reward must grant resources or items"
     );
 
+/**
+ * One possible outcome of a roll on a drop table, picked for its `weight` out of the sum of the
+ * table's weights. Its reward may be empty, for a roll that gives nothing.
+ */
+export const DropEntrySchema = z.strictObject({
+    id,
+    weight: z.number().int().min(1),
+    reward: z.strictObject({
+        resources: z.record(id, z.number().int().positive()).default({}),
+        items: z.record(id, z.number().int().positive()).default({}),
+    }),
+});
+
+/**
+ * The most rolls a guarantee may wait for: a base's count of rolls without one of its entries is
+ * stored as a 32-bit integer.
+ */
+export const MAX_GUARANTEE_WITHIN = 2 ** 31 - 1;
+
+/**
+ * At least one of `entries` within `within` rolls in a row. Whose rolls count together: each
+ * item's on their own (`"separate"`), or all that roll on the table (`"shared"`).
+ */
+export const DropGuaranteeSchema = z.strictObject({
+    within: z.number().int().min(2).max(MAX_GUARANTEE_WITHIN),
+    entries: z.array(id).min(1, "a guarantee names at least one entry"),
+    count: z.enum(["separate", "shared"]).default("separate"),
+});
+
+/** A named list of rewards with their chances. `showOdds: false` keeps its chances from players. */
+export const DropTableSchema = z.strictObject({
+    id,
+    showOdds: z.boolean().default(true),
+    entries: z.array(DropEntrySchema).min(1, "a drop table needs at least one entry"),
+    guarantee: DropGuaranteeSchema.optional(),
+});
+
 const VipLevelSchema = z.strictObject({
     points: z.number().int().nonnegative(),
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
-    effects: z.array(RoleEffectSchema).default([]),
+    effects,
     dailyReward: RewardSchema.optional(),
 });
 
 export const VipPackSchema = z.strictObject({
     levels: z.array(VipLevelSchema).min(1),
     dayResetHourUtc: z
-        .number()
-        .int()
-        .nonnegative()
-        .lt(HOURS_PER_DAY)
-        .default(DEFAULT_DAY_RESET_HOUR_UTC),
+        .never({ error: "dayResetHourUtc moved to time.json; set dayStartsAtHourUtc there" })
+        .optional(),
     pointsPerPremiumSpent: z.record(id, z.number().int().nonnegative()).default({}),
 });
 
@@ -501,6 +632,11 @@ export const MapDefSchema = z.object({
     secondsPerTile: z.number().positive(),
     /** A base covers baseSize × baseSize tiles, on blocks aligned to multiples of it. */
     baseSize: z.number().int().positive().default(2),
+    /**
+     * The most tiles one map request may cover, counted after the rectangle is clamped to the map.
+     * Absent: no cap. A request for the whole map counts the whole map.
+     */
+    maxViewportArea: z.number().int().positive().optional(),
     spawns: z.array(SpawnDefSchema).default([]),
     nodes: z.array(NodeDefSchema).default([]),
 });
@@ -514,22 +650,67 @@ export const DEFAULT_MAP = {
     nodes: [],
 };
 
-/**
- * An offer in the store: `price` of `currency` (a resource or an item the base holds) buys
- * `reward`. `limit` caps how often one base may buy it; `availableFrom` and `availableUntil`
- * (ISO times, the end exclusive) bound when it can be bought.
- */
 export const PurchaseRequirementsSchema = z.strictObject({
-    levels: levelRequirements,
+    levels: requires,
     vipLevel: z.number().int().nonnegative().optional(),
 });
 
+/** The most code points a pack may allow in one chat message. */
+export const MAX_CHAT_LENGTH = 2000;
+/** The most messages a pack may keep in one chat channel. */
+export const MAX_CHAT_KEEP = 5000;
+/** Code points in one chat message when the pack doesn't say. */
+export const DEFAULT_CHAT_LENGTH = 500;
+/** Seconds a base waits between two posts in one channel when the pack doesn't say. */
+export const DEFAULT_CHAT_POST_INTERVAL_SECONDS = 5;
+
+/**
+ * The rules of one kind of chat channel: how long a message may be in code points, how many
+ * seconds a base waits between two posts in one channel, how many of the newest messages a
+ * channel keeps, and what a base needs to post (reading needs nothing).
+ */
+function chatKindSchema(defaultKeep: number) {
+    return z.strictObject({
+        maxLength: z.number().int().positive().max(MAX_CHAT_LENGTH).default(DEFAULT_CHAT_LENGTH),
+        postIntervalSeconds: z
+            .number()
+            .int()
+            .nonnegative()
+            .default(DEFAULT_CHAT_POST_INTERVAL_SECONDS),
+        keep: z.number().int().positive().max(MAX_CHAT_KEEP).default(defaultKeep),
+        requires: PurchaseRequirementsSchema.optional(),
+    });
+}
+
+/** The kept messages of a world channel when chat.json doesn't say. */
+export const DEFAULT_WORLD_CHAT_KEEP = 200;
+/** The kept messages of an alliance channel when chat.json doesn't say. */
+export const DEFAULT_ALLIANCE_CHAT_KEEP = 500;
+
+/**
+ * chat.json: each kind of channel a pack lists is open, the others aren't. Later kinds and
+ * settings (`direct`, `filter`, `match`, an alliance's `systemMessages`) join this object.
+ */
+export const ChatPackSchema = z.strictObject({
+    world: chatKindSchema(DEFAULT_WORLD_CHAT_KEEP).optional(),
+    alliance: chatKindSchema(DEFAULT_ALLIANCE_CHAT_KEEP).optional(),
+});
+
+/** The game period after which a purchase limit starts again; without one it holds for good. */
+export const LimitResetsSchema = z.enum(["daily", "weekly", "monthly"]);
+
+/**
+ * An offer in the store: `price` of `currency` (a resource or an item the base holds) buys
+ * `reward`. `limit` caps how often one base may buy it, per game period with `limitResets`;
+ * `availableFrom` and `availableUntil` (ISO times, the end exclusive) bound when it can be bought.
+ */
 export const StoreOfferSchema = z.strictObject({
     id,
     currency: id,
     price: z.number().int().positive(),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
+    limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
     availableFrom: z.iso
         .datetime({ offset: true })
@@ -541,11 +722,25 @@ export const StoreOfferSchema = z.strictObject({
         .optional(),
 });
 
+/**
+ * How long a receipt can still use a reservation, from when it was last made: 7 days. A
+ * reservation may not last longer, or a receipt paid while it holds its slot would be flagged.
+ */
+export const RESERVATION_MATCH_SECONDS = 7 * SECONDS_PER_DAY;
+
+/**
+ * A real-money product a store sells. `limit` and `requires` gate reservations, never receipts;
+ * the limit holds per game period with `limitResets`, which needs one. `reservationSeconds` is
+ * how long a reservation holds a slot (DEFAULT_RESERVATION_SECONDS), at most
+ * RESERVATION_MATCH_SECONDS.
+ */
 export const ProductSchema = z.strictObject({
     id: z.string().min(1),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
+    limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
+    reservationSeconds: z.number().int().positive().max(RESERVATION_MATCH_SECONDS).optional(),
 });
 
 const factValue = z.union([z.string(), z.number()]);
@@ -562,13 +757,13 @@ const FactFilterSchema = z.union([
 
 /**
  * What a rule's points are multiplied by in each scope: a base's own (`personal`), its
- * alliance's (`alliance`) and its group's (`group`). A missing scope keeps the template's, which
+ * alliance's (`alliance`) and its world's (`world`). A missing scope keeps the template's, which
  * defaults to 1.
  */
 export const EventScopesSchema = z.strictObject({
     personal: z.number().nonnegative().optional(),
     alliance: z.number().nonnegative().optional(),
-    group: z.number().nonnegative().optional(),
+    world: z.number().nonnegative().optional(),
 });
 
 /**
@@ -607,7 +802,7 @@ export const RankRewardSchema = z.strictObject({
 });
 
 /**
- * How a match between groups pays: one window per entry, whose winner gets that many victory
+ * How a match between worlds pays: one window per entry, whose winner gets that many victory
  * points (say `[1, 1, 1, 1, 1, 1, 3]` for a week with a heavier last day).
  */
 export const MatchFormatSchema = z.strictObject({
@@ -626,12 +821,12 @@ export const EventTemplateSchema = z.strictObject({
     /** How long after a window ends its tiers can still be claimed. */
     claimSeconds: z.number().int().nonnegative().default(0),
     /**
-     * How long after a window ends its leaderboard is finalised, giving bases time to settle
-     * the work that landed before the end.
+     * How long after a window ends its rankings freeze, giving bases time to settle the work that
+     * landed before the end, and refunds time to arrive.
      */
     settleSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a base needs, when a fact happens, for it to score. */
-    requires: levelRequirements,
+    requires,
     /** Each scope's coefficient for every rule that doesn't set its own. */
     scopes: EventScopesSchema.default({}),
     rules: z.array(EventRuleSchema).min(1),
@@ -639,8 +834,9 @@ export const EventTemplateSchema = z.strictObject({
     /** Reached by the alliance's points; each member claims its own copy. */
     allianceTiers: z.array(EventTierSchema).default([]),
     /**
-     * Paid once a window is finalised, by rank: `personal` to each ranked base, `alliance` to
-     * each member (at `endsAt`) of a ranked alliance. Ranges are listed best rank first.
+     * Won when a window's rankings freeze, by rank: `personal` by each ranked base, `alliance` by
+     * each member (at `endsAt`) of a ranked alliance, as one prize per base. Ranges are listed best
+     * rank first.
      */
     rankRewards: z
         .strictObject({
@@ -648,6 +844,8 @@ export const EventTemplateSchema = z.strictObject({
             alliance: z.array(RankRewardSchema).default([]),
         })
         .default({ personal: [], alliance: [] }),
+    /** How many days after the freeze its prizes can be claimed. Left out, they wait for good. */
+    prizeExpiresDays: z.number().int().positive().optional(),
 });
 
 export const WEEKDAYS = [
@@ -660,31 +858,37 @@ export const WEEKDAYS = [
     "saturday",
 ] as const;
 
-const DEFAULT_QUEST_RESET = { offsetSeconds: 0, weekStartsOn: "monday" } as const;
-
-const QuestResetSchema = z.strictObject({
-    offsetSeconds: z.number().int().nonnegative().lt(SECONDS_PER_DAY).default(0),
-    weekStartsOn: z.enum(WEEKDAYS).default("monday"),
-});
+/** When a new day and week start, for everything in the game that counts in days. */
+export const TimeSettingsSchema = z
+    .strictObject({
+        dayStartsAtHourUtc: z.number().int().nonnegative().lt(HOURS_PER_DAY).default(0),
+        weekStartsOn: z.enum(WEEKDAYS).default("monday"),
+    })
+    .prefault({});
 
 const stepReward = { reward: RewardSchema, activity: z.number().int().nonnegative().default(0) };
 
-const QuestStepSchema = z.union([
-    z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() }),
+const QuestStepSchema = eitherByKey(
+    "reach",
     z.strictObject({ ...stepReward, reach: z.array(RequirementSchema).min(1) }),
-]);
+    z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() })
+);
 
 const QuestDefSchema = z.strictObject({
     id,
     reset: z.enum(["daily", "weekly", "none"]),
-    requires: levelRequirements,
+    requires,
     after: id.optional(),
     steps: z.array(QuestStepSchema).min(1),
 });
 
 export const QuestPackSchema = z
     .strictObject({
-        reset: QuestResetSchema.default(DEFAULT_QUEST_RESET),
+        reset: z
+            .never({
+                error: "reset moved to time.json; set dayStartsAtHourUtc and weekStartsOn there",
+            })
+            .optional(),
         quests: z.array(QuestDefSchema),
     })
-    .default({ reset: DEFAULT_QUEST_RESET, quests: [] });
+    .default({ quests: [] });

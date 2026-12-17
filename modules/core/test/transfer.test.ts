@@ -9,11 +9,14 @@ import {
     parseContentPack,
     questStatuses,
     recordTransferSent,
+    scaledByEffect,
     settle,
     startTransfer,
     startUpgrade,
     type Amounts,
     type Base,
+    type ContentPack,
+    type GrantSource,
 } from "../src/index.js";
 
 const files = {
@@ -29,14 +32,66 @@ const files = {
 const pack = parseContentPack({ ...files, base: { grants: { transfers: 1 }, transferSpeed: 5 } });
 const now = new Date("2026-01-01T00:00:00Z");
 const sender = {
-    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now),
     position: { x: 0, y: 0 },
 };
 const receiver = {
-    ...foundBase(pack, { id: "receiver", accountId: "receiver" }, now),
+    ...foundBase(pack, { id: "receiver", accountId: "receiver", homeWorldId: "world" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "shipment", receiver, allied: true, transfers: [] };
+
+const loadEffect = (percent: number) => [{ type: "transferLoad", percent }];
+/** A dock (built) raises transferLoad 50 %, lanes research lowers it 10 %, role slow by 100 %. */
+const effectPack = (grants: Record<string, number>) =>
+    parseContentPack({
+        ...files,
+        buildings: [
+            ...files.buildings,
+            { id: "dock", levels: [{ buildSeconds: 0, effects: loadEffect(50) }] },
+        ],
+        research: [{ id: "lanes", levels: [{ researchSeconds: 0, effects: loadEffect(-10) }] }],
+        roles: [{ id: "slow", effects: loadEffect(-100) }],
+        base: { grants, transferSpeed: 5 },
+    });
+const withoutDock = { vault: [1], dock: [0] };
+const sendWith = (
+    effectsPack: ContentPack,
+    changes: Partial<Base>,
+    resources: Amounts,
+    extraGrants: Array<GrantSource> = []
+) =>
+    startTransfer(
+        effectsPack,
+        { ...sender, buildings: { vault: [1], dock: [1] }, ...changes },
+        { ...order, extraGrants },
+        resources,
+        now
+    );
+const tooLarge = expect.objectContaining({ code: "TRANSFER_TOO_LARGE" });
+/** A pack whose role `broker` changes transferLoad by `percent`; uncapped without `grant`. */
+const brokerPack = (percent: number, grant?: number) =>
+    parseContentPack({
+        ...files,
+        roles: [{ id: "broker", effects: [{ type: "transferLoad", percent }] }],
+        base: {
+            grants: { transfers: 1, ...(grant !== undefined && { transferLoad: grant }) },
+            transferSpeed: 5,
+        },
+    });
+/** Sends `resources` from a sender holding the largest safe amount of each. */
+const sendLarge = (largePack: ContentPack, role: string | null, resources: Amounts) =>
+    startTransfer(
+        largePack,
+        {
+            ...sender,
+            role,
+            resources: { wood: Number.MAX_SAFE_INTEGER, food: Number.MAX_SAFE_INTEGER },
+        },
+        order,
+        resources,
+        now
+    );
 
 describe("dispatch", () => {
     it("debits full amounts even from protected storage, rounds tax per resource and fixes arrivals at send", () => {
@@ -132,6 +187,64 @@ describe("dispatch", () => {
         expect(sent.transfer.delivered).toEqual({ wood: delivered });
     });
 
+    it.each([9_007_199_254_740_953, 360_289_791_195_533, 6_751_027_051_675_943])(
+        "caps a load at a large transferLoad of %d exactly, without effects",
+        (grant) => {
+            const granted = parseContentPack({
+                ...files,
+                base: { grants: { transfers: 1, transferLoad: grant }, transferSpeed: 5 },
+            });
+
+            expect(sendLarge(granted, null, { wood: grant }).transfer.sent).toEqual({
+                wood: grant,
+            });
+            expect(() => sendLarge(granted, null, { wood: grant + 1 })).toThrow(tooLarge);
+        }
+    );
+
+    it("scales a large transferLoad exactly by a decimal percent, and past the safe numbers", () => {
+        // × 1.125 is 7 594 905 433 135 435.875.
+        const decimal = brokerPack(12.5, 6_751_027_051_675_943);
+        const cap = 7_594_905_433_135_435;
+        expect(sendLarge(decimal, "broker", { wood: cap }).transfer.sent).toEqual({ wood: cap });
+        expect(() => sendLarge(decimal, "broker", { wood: cap + 1 })).toThrow(tooLarge);
+
+        // Twice the largest safe whole number: both resources at that number fit.
+        const doubled = brokerPack(100, Number.MAX_SAFE_INTEGER);
+        const most = { wood: Number.MAX_SAFE_INTEGER, food: Number.MAX_SAFE_INTEGER };
+        expect(sendLarge(doubled, "broker", most).transfer.sent).toEqual(most);
+
+        // The largest effects on the largest grant: a thousand of 1,000,000 %.
+        const largest = parseContentPack({
+            ...files,
+            roles: [
+                {
+                    id: "broker",
+                    effects: Array.from({ length: 1000 }, () => ({
+                        type: "transferLoad",
+                        percent: 1_000_000,
+                    })),
+                },
+            ],
+            base: {
+                grants: { transfers: 1, transferLoad: Number.MAX_SAFE_INTEGER },
+                transferSpeed: 5,
+            },
+        });
+        const largestCap = scaledByEffect(
+            largest,
+            { ...sender, role: "broker" },
+            "transferLoad",
+            Number.MAX_SAFE_INTEGER
+        );
+        expect(largestCap).toBe(Number((BigInt(Number.MAX_SAFE_INTEGER) * 1_000_000_100n) / 100n));
+        expect(sendLarge(largest, "broker", most).transfer.sent).toEqual(most);
+
+        // Uncapped stays uncapped, whatever the effects.
+        const uncapped = brokerPack(-100);
+        expect(sendLarge(uncapped, "broker", most).transfer.sent).toEqual(most);
+    });
+
     it("counts only outgoing shipments in flight, freeing a slot exactly at arrival", () => {
         const incoming = startTransfer(
             pack,
@@ -199,6 +312,35 @@ describe("dispatch", () => {
         ).toEqual({ wood: 1 });
     });
 
+    it("scales the summed transferLoad with the sender's effects, rounded down", () => {
+        const capped = effectPack({ transfers: 1, transferLoad: 7 });
+        // 7 × 1.5 is 10.5.
+        expect(sendWith(capped, {}, { wood: 10 }).transfer.sent).toEqual({ wood: 10 });
+        expect(() => sendWith(capped, {}, { wood: 11 })).toThrow(tooLarge);
+        expect(() => sendWith(capped, { buildings: withoutDock }, { wood: 8 })).toThrow(tooLarge);
+        // The grants are summed first: (7 + 3) × 1.4 is 14.
+        const extra = [{ transferLoad: 3 }];
+        const researched = { research: { lanes: 1 } };
+        expect(sendWith(capped, researched, { wood: 14 }, extra).transfer.sent).toEqual({
+            wood: 14,
+        });
+        expect(() => sendWith(capped, researched, { wood: 15 }, extra)).toThrow(tooLarge);
+        // -100 % and below leave no load at all.
+        const slow = { role: "slow", buildings: withoutDock };
+        expect(() => sendWith(capped, slow, { wood: 1 })).toThrow(tooLarge);
+        expect(() => sendWith(capped, { ...slow, ...researched }, { wood: 1 })).toThrow(tooLarge);
+    });
+
+    it("leaves an uncapped transferLoad uncapped and an explicit 0 at 0", () => {
+        const slow = { role: "slow", buildings: withoutDock };
+        const uncapped = effectPack({ transfers: 1 });
+        expect(sendWith(uncapped, slow, { wood: 100 }).transfer.sent).toEqual({ wood: 100 });
+        expect(sendWith(uncapped, {}, { wood: 100 }).transfer.sent).toEqual({ wood: 100 });
+
+        const closed = effectPack({ transfers: 1, transferLoad: 0 });
+        expect(() => sendWith(closed, {}, { wood: 1 })).toThrow(tooLarge);
+    });
+
     it("rejects self-transfers and dispatch outside the current alliance", () => {
         expect(() =>
             startTransfer(pack, sender, { ...order, receiver: sender }, { wood: 1 }, now)
@@ -246,7 +388,12 @@ describe("landing", () => {
                 { id: "storehouse", levels: [{ buildSeconds: 2, storage: { wood: 100 } }] },
             ],
         });
-        const building = startUpgrade(storage, receiver, "storehouse", now);
+        const building = startUpgrade(
+            storage,
+            receiver,
+            { id: "job", buildingId: "storehouse" },
+            now
+        );
         const sent = startTransfer(storage, sender, order, { wood: 10 }, now).transfer;
         const first = { ...sent, arrivesAt: addSeconds(now, 1) };
         const second = { ...sent, id: "second", arrivesAt: addSeconds(now, 2) };

@@ -1,7 +1,7 @@
 import { AllianceErrors } from "../alliance/alliance-errors.js";
 import { allianceAt } from "../alliance/alliance.js";
 import type { Base } from "../base/base.js";
-import { unmetRequirements, type Requirement } from "../base/requirements.js";
+import { unmetRequirements } from "../base/requirements.js";
 import {
     clawBackRewards,
     creditRewards,
@@ -9,7 +9,12 @@ import {
     type RewardClawback,
     type RewardCredit,
 } from "../base/reward.js";
-import type { ContentPack, EventTemplate, EventTier } from "../content/content-pack.js";
+import type {
+    ContentPack,
+    EventTemplate,
+    EventTier,
+    Requirement,
+} from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
@@ -23,16 +28,21 @@ export type EventWindow = {
     startsAt: Date;
     endsAt: Date;
     createdAt: Date;
+    /**
+     * Set once the window is finalised: claiming then ends at this moment, whatever the pack says
+     * later. Until then it follows the template (see claimEndsAt).
+     */
+    claimEndsAt?: Date;
 };
 
 /** Whose tiers: the base's own, or its copy of its alliance's. */
 export type TierScope = "personal" | "alliance";
 
 /**
- * Whose points: the base's own, its alliance's or its group's. An alliance's (or group's) points
+ * Whose points: the base's own, its alliance's or its world's. An alliance's (or world's) points
  * are the sum of what its bases' facts scored while they were in it.
  */
-export type EventScope = TierScope | "group";
+export type EventScope = TierScope | "world";
 
 type ScopedEventPoints = { id: string; points: number };
 
@@ -40,7 +50,7 @@ export type EventContribution = {
     windowId: string;
     personalPoints: number;
     alliance?: ScopedEventPoints;
-    group?: ScopedEventPoints;
+    world?: ScopedEventPoints;
 };
 
 export type EventClaim = {
@@ -69,17 +79,17 @@ export type EventProgress = {
     alliancePoints: Record<string, number>;
     /** When this base's facts last gave each alliance points, by alliance id. */
     allianceReachedAt: Record<string, Date>;
-    /** What this base's facts gave each group it was in when they landed, by group id. */
-    groupPoints: Record<string, number>;
-    /** When this base's facts last gave each group points, by group id. */
-    groupReachedAt: Record<string, Date>;
+    /** What this base's facts gave its home world, by world id. */
+    worldPoints: Record<string, number>;
+    /** When this base's facts last gave each world points, by world id. */
+    worldReachedAt: Record<string, Date>;
 };
 
 /**
  * What every other base has given one alliance in one window, as saved. Totals span bases
  * that may not be settled yet, so they are provisional until those settle. Once the window is
  * finalised, `final` is set and `points` is the alliance's frozen total instead, the base's own
- * points included (see withFrozenTotals).
+ * points included.
  */
 export type AlliancePoints = {
     window: EventWindow;
@@ -98,8 +108,8 @@ export function emptyProgress(window: EventWindow): EventProgress {
         delivered: false,
         alliancePoints: {},
         allianceReachedAt: {},
-        groupPoints: {},
-        groupReachedAt: {},
+        worldPoints: {},
+        worldReachedAt: {},
     };
 }
 
@@ -137,7 +147,7 @@ export function templateOf(pack: ContentPack, window: EventWindow): EventTemplat
 
 /** When the claim period ends and unclaimed tiers are delivered instead. */
 export function claimEndsAt(template: EventTemplate, window: EventWindow): Date {
-    return addSeconds(window.endsAt, template.claimSeconds);
+    return window.claimEndsAt ?? addSeconds(window.endsAt, template.claimSeconds);
 }
 
 /** The window's state at `now`; a window whose template is gone is closed. */
@@ -172,7 +182,7 @@ export function scoreFact(
 /**
  * Scores a fact into every window of the base that contains `occurredAt` and whose template's
  * `requires` the base meets as it is now: settle calls this at the fact's moment, with every
- * earlier completion applied. A fact of a base in an alliance (or group) also scores for it.
+ * earlier completion applied. A fact of a base in an alliance (or world) also scores for it.
  */
 export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
     const contributions: Array<EventContribution> = [];
@@ -187,20 +197,20 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
 
         const points = scoreFact(template, fact);
         const alliance = scoreScope(fact.allianceId, template, fact, "alliance");
-        const group = scoreScope(fact.groupId, template, fact, "group");
-        if (points === 0 && !alliance && !group) {
+        const world = scoreScope(fact.worldId, template, fact, "world");
+        if (points === 0 && !alliance && !world) {
             return progress;
         }
 
-        contributions.push({ windowId: window.id, personalPoints: points, alliance, group });
+        contributions.push({ windowId: window.id, personalPoints: points, alliance, world });
         const allianceGiven = give(
             { points: progress.alliancePoints, reachedAt: progress.allianceReachedAt },
             alliance,
             fact.occurredAt
         );
-        const groupGiven = give(
-            { points: progress.groupPoints, reachedAt: progress.groupReachedAt },
-            group,
+        const worldGiven = give(
+            { points: progress.worldPoints, reachedAt: progress.worldReachedAt },
+            world,
             fact.occurredAt
         );
 
@@ -210,8 +220,8 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
             reachedAt: points > 0 ? fact.occurredAt : progress.reachedAt,
             alliancePoints: allianceGiven.points,
             allianceReachedAt: allianceGiven.reachedAt,
-            groupPoints: groupGiven.points,
-            groupReachedAt: groupGiven.reachedAt,
+            worldPoints: worldGiven.points,
+            worldReachedAt: worldGiven.reachedAt,
         };
     });
 
@@ -228,7 +238,7 @@ export function retractEventPoints(base: Base, contributions: Array<EventContrib
                   ...progress,
                   points: Math.max(0, progress.points - contribution.personalPoints),
                   alliancePoints: subtractGiven(progress.alliancePoints, contribution.alliance),
-                  groupPoints: subtractGiven(progress.groupPoints, contribution.group),
+                  worldPoints: subtractGiven(progress.worldPoints, contribution.world),
               }
             : progress;
     });
@@ -293,7 +303,7 @@ function scoreScope(
     return points > 0 ? { id, points } : undefined;
 }
 
-/** Points given to alliances (or groups) by id, and when each last rose. */
+/** Points given to alliances (or worlds) by id, and when each last rose. */
 type Given = { points: Record<string, number>; reachedAt: Record<string, Date> };
 
 function give(given: Given, contribution: ScopedEventPoints | undefined, at: Date): Given {
@@ -309,8 +319,9 @@ function give(given: Given, contribution: ScopedEventPoints | undefined, at: Dat
 }
 
 /**
- * An alliance's points in `window`: its frozen total once the window is finalised, else what
- * `others` (every other base) gave it plus what the base's own facts gave it.
+ * An alliance's points in `window`: its frozen total once the window is finalised (0 for one its
+ * ranking leaves out), else what `others` (every other base) gave it plus what the base's own
+ * facts gave it.
  */
 export function alliancePointsIn(
     base: Base,
@@ -324,6 +335,9 @@ export function alliancePointsIn(
     const frozen = entries.find((entry) => entry.final);
     if (frozen) {
         return frozen.points;
+    }
+    if (window.claimEndsAt) {
+        return 0;
     }
 
     const theirs = entries.reduce((total, entry) => total + entry.points, 0);

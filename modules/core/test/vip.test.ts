@@ -24,7 +24,8 @@ const files = {
     vip: { levels: [{ points: 0 }, { points: 5 }, { points: 10 }] },
 };
 
-const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
+const found = (pack: ContentPack) =>
+    foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, start);
 
 it("uses stacked VIP items, retains points above max, and records one level-up and quest fact", () => {
     const pack = parseContentPack({
@@ -50,7 +51,7 @@ it("uses stacked VIP items, retains points above max, and records one level-up a
 
     const levelled = useItem(pack, { ...base, items: { "vip-token": 3 } }, "vip-token", start, {
         count: 2,
-    });
+    }).base;
     expect(levelled.vipPoints).toBe(12);
     expect(levelled.items).toEqual({ "vip-token": 1 });
     expect(levelled.reports).toMatchObject([
@@ -61,7 +62,7 @@ it("uses stacked VIP items, retains points above max, and records one level-up a
         reached: true,
     });
 
-    const maxed = useItem(pack, levelled, "vip-token", start);
+    const maxed = useItem(pack, levelled, "vip-token", start).base;
     expect(maxed.vipPoints).toBe(18);
     expect(maxed.reports).toEqual(levelled.reports);
     expect(questStatuses(pack, maxed, start)[0].steps[0].points).toBe(1);
@@ -107,7 +108,7 @@ it("replaces VIP bonuses at every level while keeping and stacking role bonuses"
     const starter = { ...found(pack), role: role.id, items: { "vip-token": 2 } };
     expect(grantsAt(pack, starter, start)).toMatchObject({ marches: 3, trainingQueues: 2 });
 
-    const first = useItem(pack, starter, "vip-token", start);
+    const first = useItem(pack, starter, "vip-token", start).base;
     expect(grantsAt(pack, first, start)).toMatchObject({ marches: 8, trainingQueues: 1 });
     expect(baseModifiers(pack, first, start)).toEqual([
         ...role.modifiers,
@@ -117,7 +118,7 @@ it("replaces VIP bonuses at every level while keeping and stacking role bonuses"
         34, 34, 34, 34, 34,
     ]);
 
-    const second = useItem(pack, first, "vip-token", start);
+    const second = useItem(pack, first, "vip-token", start).base;
     expect(grantsAt(pack, second, start)).toMatchObject({ marches: 6, trainingQueues: 1 });
     expect(baseModifiers(pack, second, start)).toEqual([
         ...role.modifiers,

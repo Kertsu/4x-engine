@@ -10,16 +10,12 @@ const withQuests = (quests: Array<unknown>) => () =>
     parseContentPack({ ...files, quests: { quests } });
 
 describe("quests in the pack", () => {
-    it("is optional and parses a pack-wide reset and activity scoring", () => {
-        expect(parseContentPack(files).quests).toEqual({
-            reset: { offsetSeconds: 0, weekStartsOn: "monday" },
-            quests: [],
-        });
+    it("is optional and parses activity scoring", () => {
+        expect(parseContentPack(files).quests).toEqual({ quests: [] });
 
         const parsed = parseContentPack({
             ...files,
             quests: {
-                reset: { offsetSeconds: 3600, weekStartsOn: "sunday" },
                 quests: [
                     {
                         id: "chest",
@@ -38,7 +34,6 @@ describe("quests in the pack", () => {
                 ],
             },
         });
-        expect(parsed.quests.reset).toEqual({ offsetSeconds: 3600, weekStartsOn: "sunday" });
         expect(parsed.quests.quests[0].steps[0]).toMatchObject({
             count: { where: {}, points: { per: "activity", each: 1 } },
             activity: 0,
@@ -98,13 +93,5 @@ describe("quests in the pack", () => {
         expect(
             withQuests([{ ...quest("next", "previous"), reset }, quest("previous")])
         ).not.toThrow();
-    });
-
-    it("rejects a reset offset outside the UTC day or an unknown weekday", () => {
-        for (const reset of [{ offsetSeconds: 86_400 }, { weekStartsOn: "tomorrow" }]) {
-            expect(() => parseContentPack({ ...files, quests: { reset, quests: [] } })).toThrow(
-                /reset/
-            );
-        }
     });
 });

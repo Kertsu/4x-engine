@@ -4,8 +4,10 @@ How a game's JSON pack is laid out and validated. Per-mechanic rules live in the
 
 ```
 content/<game>/
-  resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   base.json   profile.json   research.json   items.json   roles.json   events.json   matches.json   store.json
+  pack.json   resources.json   buildings.json   units.json   classDamage.json   encounters.json   map.json   base.json   profile.json   time.json   research.json   items.json   roles.json   events.json   matches.json   store.json   drops.json   chat.json
 ```
+
+`pack.json` says [which game and version](versioning.md#packjson) the pack is. It, `resources.json` and `buildings.json` are required. A file that is missing, isn't JSON or breaks a rule stops the boot with `INVALID_CONTENT_PACK`, which names the file or the place in the pack. Most lists can also be [a folder of files](versioning.md#a-folder-instead-of-one-file).
 
 ## Resources
 
@@ -50,18 +52,19 @@ Every resource gain, including positive net production, first repays any debt fo
     "hospital": { "capacity": 200, "woundedPercent": 40 },
     "grants": { "marches": 1 },
     "modifiers": [{ "stat": "hp", "percent": 10, "class": "class-b", "when": "defending" }],
+    "effects": [{ "type": "load", "percent": 10 }],
     "buildHelpBonusSeconds": 5,
     "requires": [{ "buildingId": "hall", "level": 3 }],
 }
 ```
 
-`protected` amounts can't be taken by a base that attacks this one (see [Attacking bases](attacking-bases.md)); like `storage`, each building's current level counts and they add up. `requires` lists settled building levels needed before this level can start. A level can't require its own building at that level or higher. A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
+`protected` amounts can't be taken by a base that attacks this one (see [Attacking bases](attacking-bases.md)); like `storage`, each building's current level counts and they add up. `requires` lists the [requirements](#requirements) that must be met before this level can start (`PREREQUISITE_NOT_MET`). A building with `consumptionPerHour` runs all or nothing: it stops (consuming and producing nothing) while any input is empty, and while every one of its outputs is at its cap, so a full store never wastes inputs. Production is computed in segments: rates hold until a resource empties or fills, then they're recomputed. A starved building restarts at the next settle once its input is above 0.
 
 `grants` holds capacities the engine understands: `marches` (how many marches may be out at once), `marchSize` (the most units in total one march may carry), `buildQueues`, `trainingQueues` and `researchQueues` (how many jobs each queue may run at once; `trainingQueues` counts per training building), and `shield` (while the base's total is above 0, other bases can't attack it; see [Attacking bases](attacking-bases.md)). A base's total is `base.json`'s `grants` plus the grants of its role, each building's current level and each research's current level, like `storage`. `base.json`'s `grants` defaults to `{ "marches": 1 }`, and each queue key in it defaults to 1 whether or not the file sets other keys. If no source sets `marchSize`, marches have no size cap; once any source sets it, the cap is the sum of the sources that do, so existing packs keep working. Unknown keys fail validation. `grantsFor(pack, base, extra)` sums every source, and `extra` takes any other source with the same keys that the caller finds active (a perk or an item, say), so a new source needs no engine change.
 
 `rallySize` sums the same way as `marchSize`, but caps all the troops in a [rally](rallies.md) and uses only the leader's grants at start.
 
-`transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax.
+`transfers` (default 0) caps outgoing [resource transfers](transfers.md) in flight. `transferLoad` sums like `marchSize` and caps the total resources in one shipment before tax; `transferLoad` [effects](roles.md) scale that sum.
 
 `scouts` caps outgoing [scouts](scouting.md) independently of marches. `scoutDetail` raises the intel level a base can see, and `antiScout` lowers the level its visitors see. All three sum across sources and default to 0.
 
@@ -69,4 +72,30 @@ Every resource gain, including positive net production, first repays any debt fo
 
 A building level's optional `modifiers` use the same [combat](combat.md) fields and class validation as [research](research.md). Only the current finished level counts; earlier levels don't stack. Modifiers are fixed at dispatch (at start for a rally leader, at join for each joiner) and read at landing for a defending base. The fight filters them by `when`.
 
-A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` works as it does for buildings. Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. Upkeep and housing aren't part of the pack.
+A building level's optional `effects` are the [effects](roles.md) roles and VIP have, from the same fixed set. Like `grants`, only the current finished level counts, and each built copy of a building counts at its own level.
+
+A unit trains in `trainedIn`, which must be at level 1 or higher, and `requires` lists the [requirements](#requirements) that must be met before training can start (`PREREQUISITE_NOT_MET`). Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn`; without it there is no limit. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). A building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. Upkeep and housing aren't part of the pack.
+
+## Requirements
+
+Every list of requirements in a pack has the same shape: `requires` of building levels, units, [research](research.md) levels, [events](events.md) and [quests](quests.md), a quest step's `reach`, and `requires.levels` of [store offers](store.md) and [products](receipts.md).
+
+```json
+[
+    { "buildingId": "hall", "level": 5 },
+    {
+        "anyOf": [
+            { "buildingId": "barracks", "level": 3 },
+            { "researchId": "research-a", "level": 1 }
+        ]
+    }
+]
+```
+
+- `{ buildingId, level }` and `{ researchId, level }` are met when the base has that building or research at `level` or higher. Only finished levels count, not ones being built or researched.
+- `{ "anyOf": [...] }` is met when at least one of its options is. It needs at least two options, each a building or research level; an `anyOf` can't contain another.
+- Every entry in the list must be met. The example needs the hall, and either the barracks or the research.
+
+Boot rejects unknown ids and unknown keys, also inside `anyOf`. A building or research level can't require itself or a higher level of the same building or research; an `anyOf` is rejected for this only when every option does. Boot doesn't look for circles through other entries (A needs B, and B needs A) or for levels above the maximum, so check that a requirement can be reached.
+
+Where the API lists `unmet` requirements, it returns the entries as the pack wrote them, so an unmet `anyOf` comes back whole.

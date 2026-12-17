@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     addMilliseconds,
     addSeconds,
@@ -14,12 +13,17 @@ import {
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack } from "./content-packs.js";
+import { eventFreezer } from "./event-freezer.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
-const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");
 let container: StartedPostgreSqlContainer | undefined;
@@ -31,9 +35,8 @@ let transactions: PgUnitOfWork;
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const databaseUrl = container.getConnectionUri();
-    const directory = await mkdtemp(join(tmpdir(), "4x-transfers-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(fixture, directory, { recursive: true });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
@@ -116,12 +119,7 @@ afterAll(async () => {
 });
 
 async function player(role?: string) {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app);
     const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
@@ -218,7 +216,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
     ]);
 });
 
-it("counts an unsaved sender's transfer when finalizing a ranked event", async () => {
+it("counts an unsaved sender's transfer when freezing an event's rankings", async () => {
     const sender = await player("carrier");
     const receiver = await player();
     const created = await app.inject({
@@ -231,8 +229,10 @@ it("counts an unsaved sender's transfer when finalizing a ranked event", async (
     const window = created.json<{ id: string; endsAt: string }>();
     const sent = await seedTransfer(sender, receiver);
     expect(sent.arrivesAt.getTime()).toBeLessThan(Date.parse(window.endsAt));
-    now = addSeconds(new Date(window.endsAt), 60);
+    now = addMilliseconds(new Date(window.endsAt), DEFAULT_FREEZE_DELAY_MS);
 
+    const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
+    expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
         url: `/events/${window.id}/leaderboard`,
         headers: sender.headers,

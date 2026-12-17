@@ -1,4 +1,10 @@
-import { MS_PER_SECOND, type Repositories, type UnitOfWork, type Work } from "@4x-engine/core";
+import {
+    MS_PER_SECOND,
+    RetryWork,
+    type Repositories,
+    type UnitOfWork,
+    type Work,
+} from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 
 import { WORK_LOCK } from "../config/advisory-locks.js";
@@ -6,26 +12,37 @@ import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "../config/database
 import type { Db, Executor } from "../config/database.js";
 import { limitReached } from "../error/postgres-errors.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
+import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
+import {
+    ANALYTICS_OFF,
+    PgAnalyticsRepository,
+    type AnalyticsSettings,
+} from "../repository/pg-analytics-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
+import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
+import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
 import { PgRallyRepository } from "../repository/pg-rally-repository.js";
 import { PgReceiptRepository } from "../repository/pg-receipt-repository.js";
 import { PgReinforcementRepository } from "../repository/pg-reinforcement-repository.js";
+import { PgReportRepository } from "../repository/pg-report-repository.js";
 import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
+import { PgSessionRepository } from "../repository/pg-session-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
+import { PgWorldRepository } from "../repository/pg-world-repository.js";
 import { inTransaction, setLockLimit } from "./pg-transaction.js";
-import { RetryBaseLocks } from "./retry-base-locks.js";
 
 type WorkOptions = {
-    lock: "shared" | "exclusive";
+    /** How it holds the work lock: "none" doesn't take it. */
+    lock: "shared" | "exclusive" | "none";
     /** Allows the longer transaction, and one query to take all of it. */
     long: boolean;
     /** How long to wait for the work lock, when that isn't the limit of every other lock. */
@@ -38,23 +55,29 @@ const CLEANUP_LOCK_MS = MS_PER_SECOND;
 /** The work lock wasn't free within `workLockMs`. */
 class WorkLockTaken extends Error {}
 
-const WORK_LOCK_FUNCTION = {
+const WORK_LOCK_FUNCTION: Record<"shared" | "exclusive", string> = {
     shared: "pg_advisory_xact_lock_shared",
     exclusive: "pg_advisory_xact_lock",
 };
 
 /**
  * Runs each unit of work in a Postgres transaction under `limits`, holding the work lock until it
- * ends.
+ * ends, but for `runWithoutWorkLock`. Its repositories write analytics by `analytics`, which is
+ * off unless given.
  */
 export class PgUnitOfWork implements UnitOfWork {
     constructor(
         private readonly db: Db,
-        private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS
+        private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS,
+        private readonly analytics: AnalyticsSettings = ANALYTICS_OFF
     ) {}
 
     run<T>(work: Work<T>): Promise<T> {
         return this.runLocked({ lock: "shared", long: false }, work);
+    }
+
+    runWithoutWorkLock<T>(work: Work<T>): Promise<T> {
+        return this.runLocked({ lock: "none", long: false }, work);
     }
 
     runLong<T>(work: Work<T>): Promise<T> {
@@ -92,6 +115,10 @@ export class PgUnitOfWork implements UnitOfWork {
         for (;;) {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
+                    if (lock === "none") {
+                        return work(repositoriesOf(executor, this.analytics));
+                    }
+
                     const lockWork = sql`select ${sql.raw(WORK_LOCK_FUNCTION[lock])}(${WORK_LOCK})`;
                     if (workLockMs === undefined) {
                         await executor.execute(lockWork);
@@ -104,10 +131,10 @@ export class PgUnitOfWork implements UnitOfWork {
                         await executor.execute(setLockLimit(this.limits.lockMs));
                     }
 
-                    return work(repositoriesOf(executor));
+                    return work(repositoriesOf(executor, this.analytics));
                 });
             } catch (error) {
-                if (!(error instanceof RetryBaseLocks)) {
+                if (!(error instanceof RetryWork)) {
                     throw error;
                 }
             }
@@ -115,10 +142,13 @@ export class PgUnitOfWork implements UnitOfWork {
     }
 }
 
-function repositoriesOf(executor: Executor): Repositories {
+function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Repositories {
+    const analytics = new PgAnalyticsRepository(executor, settings);
+
     return {
         accounts: new PgAccountRepository(executor),
-        bases: new PgBaseRepository(executor),
+        sessions: new PgSessionRepository(executor),
+        bases: new PgBaseRepository(executor, analytics),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
@@ -129,9 +159,15 @@ function repositoriesOf(executor: Executor): Repositories {
         alliances: new PgAllianceRepository(executor),
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
+        chat: new PgChatRepository(executor),
         events: new PgEventRepository(executor),
+        worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),
+        prizes: new PgPrizeRepository(executor),
         receipts: new PgReceiptRepository(executor),
+        reports: new PgReportRepository(executor),
+        actionKeys: new PgActionKeyRepository(executor),
+        analytics,
     };
 }

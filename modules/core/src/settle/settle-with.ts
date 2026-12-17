@@ -3,11 +3,21 @@ import { attackResultFor, type AttackResult } from "../attack/incoming-attack.js
 import type { Base } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { withFrozenTotals, type EventResult } from "../event/event-ranking.js";
-import type { EventSchedule } from "../event/event-schedule.js";
-import { maxClaimSeconds, type AlliancePoints } from "../event/event.js";
-import type { NodeArrival } from "../gather/node.js";
-import type { SpawnReplayArrival } from "../map/spawn.js";
+import type { AlliancePointsQuery } from "../event/event-repository.js";
+import {
+    missingScheduledWindows,
+    type EventSchedule,
+    type SavedWindows,
+} from "../event/event-schedule.js";
+import {
+    claimEndsAt,
+    maxClaimSeconds,
+    templateOf,
+    type AlliancePoints,
+    type EventWindow,
+} from "../event/event.js";
+import type { NodeArrival, NodePoint } from "../gather/node.js";
+import type { SpawnPoint, SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
 import {
@@ -27,12 +37,12 @@ import { settle } from "./settle.js";
 /** Where settleWith reads other bases' state. The application backs it with repositories. */
 export type SettleSources = {
     base(id: string): Promise<Base | null>;
-    /** Arrivals at the given spawns at or before `upTo`. */
-    spawnArrivals(upTo: Date, spawnIds: Array<string>): Promise<Array<SpawnReplayArrival>>;
+    /** Arrivals at the given spawns, each on its world's map, at or before `upTo`. */
+    spawnArrivals(upTo: Date, points: Array<SpawnPoint>): Promise<Array<SpawnReplayArrival>>;
     /** The rallies and their join rows for arrivals or still-outbound deployments. */
     rallies(ids: Array<string>): Promise<Array<Rally>>;
-    /** Arrivals at the given nodes at or before `upTo`. */
-    nodeArrivals(upTo: Date, nodeIds: Array<string>): Promise<Array<NodeArrival>>;
+    /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
+    nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
     /** Shipments involving the base with arrival in (`after`, `upTo`], without reading its counterpart. */
@@ -42,14 +52,10 @@ export type SettleSources = {
     memberships(baseIds: Array<string>): Promise<Array<Membership>>;
     /** Every recurring event schedule, so facts can score in their windows. */
     eventSchedules(): Promise<Array<EventSchedule>>;
-    /** Other bases' event points for `allianceIds` in windows ending after `endedAfter`. */
-    alliancePoints(
-        allianceIds: Array<string>,
-        endedAfter: Date,
-        exceptBaseId: string
-    ): Promise<Array<AlliancePoints>>;
-    /** The results of those of `windowIds` that are finalised. */
-    eventResults(windowIds: Array<string>): Promise<Array<EventResult>>;
+    /** The windows among `ids` whose times are fixed; see SavedWindows. */
+    savedWindows(ids: Array<string>): Promise<Array<EventWindow>>;
+    /** Alliances' event points, per window; see EventRepository.alliancePoints. */
+    alliancePoints(query: AlliancePointsQuery): Promise<Array<AlliancePoints>>;
 };
 
 /**
@@ -99,8 +105,10 @@ async function replay(
     scope: AttackScope,
     scoutReplay: ScoutReplay
 ): Promise<Base> {
-    const spawnIds = unresolvedTargets(base, (march) => march.spawnId);
-    const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
+    const spawns = unresolvedTargets(base, (march) =>
+        march.spawnId === null ? null : { worldId: march.worldId, spawnId: march.spawnId }
+    );
+    const spawnArrivals = spawns.length > 0 ? await sources.spawnArrivals(now, spawns) : [];
     const rallyIds = [
         ...unresolvedTargets(base, (march) => march.rally?.id ?? null),
         ...base.incoming.flatMap((attack) =>
@@ -152,7 +160,9 @@ async function replay(
     ]);
 
     const schedules = await sources.eventSchedules();
-    const alliancePoints = await alliancePointsFor(pack, sources, base);
+    // In this order: a window finalised between the two reads then still counts its frozen totals.
+    const savedWindows = await savedWindowsFor(pack, sources, base, schedules, now);
+    const alliancePoints = await alliancePointsFor(pack, sources, base, savedWindows);
     const transfers =
         base.resourcesAt < now
             ? await sources.transferArrivals(base.id, base.resourcesAt, now)
@@ -184,6 +194,7 @@ async function replay(
         nodeArrivals,
         allied,
         schedules,
+        savedWindows,
         alliancePoints,
     });
     return scoutResults.size > 0 ? { ...settled, scoutResults } : settled;
@@ -258,47 +269,55 @@ export function rallyMemberships(
     return bases.size > 0 ? sources.memberships([...bases]) : Promise.resolve([]);
 }
 
+/** The fixed times of every window the base has, or gains from `schedules` by `now`. */
+async function savedWindowsFor(
+    pack: ContentPack,
+    sources: Pick<SettleSources, "savedWindows">,
+    base: Base,
+    schedules: Array<EventSchedule>,
+    now: Date
+): Promise<SavedWindows> {
+    const ids = [
+        ...base.events.map((progress) => progress.window),
+        ...missingScheduledWindows(pack, base, schedules, now),
+    ].map((window) => window.id);
+    const saved = ids.length > 0 ? await sources.savedWindows(ids) : [];
+
+    return new Map(saved.map((window) => [window.id, window]));
+}
+
 /**
- * Other bases' points for every alliance the base was in since its last settle, in windows
- * whose claim period can end after it: those it may deliver alliance tiers for. A finalised
- * window's are its frozen totals.
+ * Points of every alliance the base was in since its last settle, in windows whose claim period
+ * can end after it: those it may deliver alliance tiers for. A window the base has still to be
+ * paid for counts from its own claim period's end, even when that was before the last settle (a
+ * new pack can end claiming earlier, or bring a template back).
  */
 function alliancePointsFor(
     pack: ContentPack,
-    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    base: Base
+    sources: Pick<SettleSources, "alliancePoints">,
+    base: Base,
+    savedWindows: SavedWindows
 ): Promise<Array<AlliancePoints>> {
+    const owedSince = base.events
+        .filter((progress) => !progress.delivered)
+        .flatMap(({ window }) => {
+            const template = templateOf(pack, window);
+            return template ? [claimEndsAt(template, savedWindows.get(window.id) ?? window)] : [];
+        });
+    const since = new Date(Math.min(...[base.resourcesAt, ...owedSince].map(Number)));
     const allianceIds = base.memberships
-        .filter((stint) => stint.leftAt === null || stint.leftAt > base.resourcesAt)
+        .filter((stint) => stint.leftAt === null || stint.leftAt > since)
         .map((stint) => stint.allianceId);
     if (allianceIds.length === 0) {
         return Promise.resolve([]);
     }
 
-    const endedAfter = addSeconds(base.resourcesAt, -maxClaimSeconds(pack));
-
-    return frozenAlliancePoints(sources, [...new Set(allianceIds)], endedAfter, base.id);
-}
-
-/**
- * Other bases' points for `allianceIds` in windows ending after `endedAfter` (see
- * SettleSources.alliancePoints), with the frozen totals of finalised windows (see
- * withFrozenTotals).
- */
-export async function frozenAlliancePoints(
-    sources: Pick<SettleSources, "alliancePoints" | "eventResults">,
-    allianceIds: Array<string>,
-    endedAfter: Date,
-    exceptBaseId: string
-): Promise<Array<AlliancePoints>> {
-    const others = await sources.alliancePoints(allianceIds, endedAfter, exceptBaseId);
-    if (others.length === 0) {
-        return others;
-    }
-
-    const windowIds = [...new Set(others.map((entry) => entry.window.id))];
-
-    return withFrozenTotals(others, await sources.eventResults(windowIds));
+    return sources.alliancePoints({
+        allianceIds: [...new Set(allianceIds)],
+        endedSince: addSeconds(since, -maxClaimSeconds(pack)),
+        claimableSince: since,
+        exceptBaseId: base.id,
+    });
 }
 
 /** Who is allied at each of `arrivals`: the history of every base that sent one. */
@@ -312,15 +331,20 @@ export function alliesAt(
     );
 }
 
-/** Every arrival up to `now` at the nodes where the base has marches without a result. */
+/**
+ * Every arrival up to `now` at the nodes where the base has marches without a result, each on the
+ * map its march walks on.
+ */
 export function nodeArrivalsFor(
     sources: Pick<SettleSources, "nodeArrivals">,
     base: Base,
     now: Date
 ): Promise<Array<NodeArrival>> {
-    const nodeIds = unresolvedTargets(base, (march) => march.nodeId);
+    const nodes = unresolvedTargets(base, (march) =>
+        march.nodeId === null ? null : { worldId: march.worldId, nodeId: march.nodeId }
+    );
 
-    return nodeIds.length > 0 ? sources.nodeArrivals(now, nodeIds) : Promise.resolve([]);
+    return nodes.length > 0 ? sources.nodeArrivals(now, nodes) : Promise.resolve([]);
 }
 
 /** Who is allied among `baseIds`, at any moment: their membership history. */
@@ -333,14 +357,23 @@ async function alliesOf(
     return alliedBy(uniqueIds.length > 1 ? await sources.memberships(uniqueIds) : []);
 }
 
-/** The distinct targets (spawn or node ids) of the base's marches without a result. */
-function unresolvedTargets(base: Base, targetOf: (march: March) => string | null): Array<string> {
-    const targetIds = base.marches.flatMap((march) => {
-        const targetId = targetOf(march);
-        return !march.result && targetId !== null ? [targetId] : [];
-    });
+/**
+ * The distinct targets (rally ids, or spawns and nodes on their maps) of the base's marches without
+ * a result.
+ */
+function unresolvedTargets<Target extends string | object>(
+    base: Base,
+    targetOf: (march: March) => Target | null
+): Array<Target> {
+    const targets = new Map<string, Target>();
+    for (const march of base.marches) {
+        const target = targetOf(march);
+        if (!march.result && target !== null) {
+            targets.set(JSON.stringify(target), target);
+        }
+    }
 
-    return [...new Set(targetIds)];
+    return [...targets.values()];
 }
 
 async function resolveAttack(

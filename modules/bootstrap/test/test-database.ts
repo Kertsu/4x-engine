@@ -35,7 +35,12 @@ export function connectForTest(url: string, options?: ConnectOptions): Connectio
 }
 
 /** Waits until `count` other sessions of this database match the condition on pg_stat_activity. */
-export async function expectSessions(database: Connection["db"], where: string, count: number) {
+export async function expectSessions(
+    database: Connection["db"],
+    where: string,
+    count: number,
+    limit = WAIT
+) {
     await expect
         .poll(async () => {
             const { rows } = await database.execute<{ count: number }>(`
@@ -43,7 +48,7 @@ export async function expectSessions(database: Connection["db"], where: string, 
                 where datname = current_database() and pid <> pg_backend_pid() and ${where}
             `);
             return rows[0].count;
-        }, WAIT)
+        }, limit)
         .toBe(count);
 }
 
@@ -128,6 +133,13 @@ export async function startProxy(databaseUrl: string) {
                 socket.pause();
             }
         },
+        /** Ends every connection. New ones get through again. */
+        cut() {
+            frozen = false;
+            for (const socket of sockets) {
+                socket.destroy();
+            }
+        },
         thaw() {
             frozen = false;
             for (const socket of sockets) {
@@ -138,10 +150,20 @@ export async function startProxy(databaseUrl: string) {
 }
 
 /** Leaves the first step, for spawn-1, one row to delete, and the later memberships step too. */
-export async function insertOldRows(database: Pick<Connection["db"], "insert">, baseId: string) {
+export async function insertOldRows(
+    database: Pick<Connection["db"], "insert" | "execute">,
+    baseId: string
+) {
     const [first, second] = [new Date("2020-01-01"), new Date("2020-01-02")];
+    const {
+        rows: [{ worldId }],
+    } = await database.execute<{ worldId: string }>(
+        `select map_world_id as "worldId" from bases where id = '${baseId}'`
+    );
     await database.insert(schema.spawnArrivals).values(
         [first, second].map((arrivesAt) => ({
+            // spawn-1 on the base's map.
+            worldId,
             spawnId: "spawn-1",
             marchId: crypto.randomUUID(),
             arrivesAt,

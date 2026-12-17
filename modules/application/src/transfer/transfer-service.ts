@@ -48,18 +48,18 @@ export class TransferService {
      * Throws `NOT_FOUND` for an unowned sender, `NOT_SAME_ALLIANCE` for a missing receiver,
      * and what `startTransfer` throws.
      */
-    async send(
+    send(
         accountId: string,
         baseId: string,
         toBaseId: string,
         resources: Amounts
     ): Promise<TransferView> {
-        const transfer = await this.commands.runReturning(
+        return this.commands.runReturning(
             accountId,
             baseId,
             async (sender, now, repositories) => {
-                const position = await repositories.bases.findPosition(toBaseId);
-                if (!position) {
+                const receiver = await repositories.bases.findLocation(toBaseId);
+                if (!receiver) {
                     throw TransferErrors.NOT_SAME_ALLIANCE();
                 }
                 const allianceId = await repositories.alliances.allianceOf(sender.id);
@@ -72,7 +72,7 @@ export class TransferService {
                     sender,
                     {
                         id: randomUUID(),
-                        receiver: { id: toBaseId, position },
+                        receiver: { id: toBaseId, ...receiver },
                         allied,
                         transfers: outgoing,
                     },
@@ -80,10 +80,9 @@ export class TransferService {
                     now
                 );
                 await repositories.transfers.insert(sent.transfer);
-                return { base: sent.base, result: sent.transfer };
+                return { base: sent.base, result: toTransferView(sent.transfer) };
             },
             { lockAlso: [toBaseId] }
         );
-        return toTransferView(transfer);
     }
 }

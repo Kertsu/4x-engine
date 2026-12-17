@@ -1,0 +1,1 @@
+CREATE INDEX "event_results_ends_at_idx" ON "event_results" USING btree ("ends_at");

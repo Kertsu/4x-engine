@@ -4,7 +4,7 @@ A reusable backend for mobile 4X / base-builder games. The engine knows how a 4X
 
 ## Principles
 
-- **Generic core, game content as data.** Engine code uses only generic nouns (player, base, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
+- **Generic core, game content as data.** Engine code uses only generic nouns (player, world, base, resource, building, timer, queue, unit, role, encounter, march, tile, event, reward). A species, biome or theme name in engine code is a bug.
 - **Packs are validated at startup.** Every pack file is checked against a Zod schema when the server boots. A broken pack stops the boot, and no player ever sees it.
 - **New behaviour is a named feature.** If the data can't express something, the engine gains a small generic feature (`heal`, `stun`, `aura`) that packs switch on. It never gains `if (unit === "knight")`.
 - **The server is authoritative.** Time, resources, combat and purchases are decided on the server. The client sends intents and displays results.
@@ -21,8 +21,12 @@ Each file covers one topic, so read only the one you need.
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
+| Accounts, sessions and their tokens                    | [docs/content-pack/accounts.md](docs/content-pack/accounts.md)                             |
+| Pack identity and versions                             | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
+| Game days, weeks and months                            | [docs/content-pack/time.md](docs/content-pack/time.md)                                     |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
+| Drop tables and their chances                          | [docs/content-pack/drops.md](docs/content-pack/drops.md)                                   |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |
@@ -37,9 +41,12 @@ Each file covers one topic, so read only the one you need.
 | Gathering                                              | [docs/content-pack/gathering.md](docs/content-pack/gathering.md)                           |
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
 | Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |
-| Groups and matches                                     | [docs/content-pack/groups.md](docs/content-pack/groups.md)                                 |
-| Pruning arrival rows                                   | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
+| Chat                                                   | [docs/content-pack/chat.md](docs/content-pack/chat.md)                                     |
+| Worlds and matches                                     | [docs/content-pack/worlds.md](docs/content-pack/worlds.md)                                 |
+| Pruning                                                | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
+| Prizes and claiming them                               | [docs/content-pack/prizes.md](docs/content-pack/prizes.md)                                 |
 | Quests                                                 | [docs/content-pack/quests.md](docs/content-pack/quests.md)                                 |
 | Store and purchases                                    | [docs/content-pack/store.md](docs/content-pack/store.md)                                   |
 | Real-money receipts                                    | [docs/content-pack/receipts.md](docs/content-pack/receipts.md)                             |
+| Analytics events                                       | [docs/content-pack/analytics.md](docs/content-pack/analytics.md)                           |

@@ -22,6 +22,12 @@ it("uses the defaults for what is unset or empty", () => {
         databaseLimits: DEFAULT_DATABASE_LIMITS,
         pruneIntervalMs: undefined,
         pruneMarginMs: undefined,
+        eventHistoryMs: undefined,
+        authSecret: "dev-secret",
+        accessTokenTtlSeconds: undefined,
+        refreshTokenTtlDays: undefined,
+        maxSessionsPerAccount: undefined,
+        eventFreezePollMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -37,6 +43,11 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("DATABASE_IDLE_TRANSACTION_TIMEOUT_SECONDS", "6");
     vi.stubEnv("PRUNE_INTERVAL_MINUTES", "7");
     vi.stubEnv("PRUNE_MARGIN_HOURS", "0");
+    vi.stubEnv("EVENT_HISTORY_DAYS", "1.5");
+    vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
+    vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
+    vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
+    vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -50,7 +61,18 @@ it("reads each limit in seconds", () => {
         },
         pruneIntervalMs: 420_000,
         pruneMarginMs: 0,
+        eventHistoryMs: 129_600_000,
+        accessTokenTtlSeconds: 60,
+        refreshTokenTtlDays: 30,
+        maxSessionsPerAccount: 3,
+        eventFreezePollMs: 500,
     });
+});
+
+it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
+    vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0");
+
+    expect(appConfigFromEnvironment().eventFreezePollMs).toBeUndefined();
 });
 
 it.each([
@@ -68,6 +90,26 @@ it.each([
     // Past what a timer can hold, Node would prune every millisecond.
     ["PRUNE_INTERVAL_MINUTES", "40000"],
     ["PRUNE_MARGIN_HOURS", "a day"],
+    // No history at all would close a leaderboard the moment it can be final.
+    ["EVENT_HISTORY_DAYS", "0"],
+    ["EVENT_HISTORY_DAYS", "40000"],
+    ["EVENT_HISTORY_DAYS", "a month"],
+    // A token that never works, or one that works for days after it was taken.
+    ["ACCESS_TOKEN_TTL_SECONDS", "0"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "90.5"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "86401"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "15m"],
+    ["REFRESH_TOKEN_TTL_DAYS", "0"],
+    ["REFRESH_TOKEN_TTL_DAYS", "1.5"],
+    ["REFRESH_TOKEN_TTL_DAYS", "3651"],
+    ["REFRESH_TOKEN_TTL_DAYS", "60d"],
+    // An account without a session can't sign in at all.
+    ["MAX_SESSIONS_PER_ACCOUNT", "0"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "1.5"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "101"],
+    ["MAX_SESSIONS_PER_ACCOUNT", "one"],
+    ["EVENT_FREEZE_POLL_SECONDS", "-1"],
+    ["EVENT_FREEZE_POLL_SECONDS", "often"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 
@@ -86,4 +128,54 @@ it("refuses a shutdown without a time limit", () => {
     vi.stubEnv("SHUTDOWN_TIMEOUT_SECONDS", "0");
 
     expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
+});
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["false", false],
+    ["true", true],
+])("reads PACK_ALLOW_DOWNGRADE=%s", (value, allowPackDowngrade) => {
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade });
+});
+
+it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value) => {
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `PACK_ALLOW_DOWNGRADE must be "true" or "false"; got "${value}"`
+    );
+});
+
+it("refuses a pack downgrade in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
+    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade: false });
+
+    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+    );
+});
+
+it("writes every analytics kind unless told otherwise", () => {
+    expect(appConfigFromEnvironment().analytics).toEqual({ enabled: true, disabledKinds: [] });
+});
+
+it("reads the analytics switch and the kinds it leaves out, without spaces or empty entries", () => {
+    vi.stubEnv("ANALYTICS_ENABLED", "false");
+    vi.stubEnv("ANALYTICS_DISABLED_KINDS", " building.upgraded,, unit.trained ,");
+
+    expect(appConfigFromEnvironment().analytics).toEqual({
+        enabled: false,
+        disabledKinds: ["building.upgraded", "unit.trained"],
+    });
+});
+
+it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => {
+    vi.stubEnv("ANALYTICS_ENABLED", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
 });

@@ -1,16 +1,40 @@
-import type {
-    Authenticator,
-    Clock,
-    ContentPack,
-    ReceiptProvider,
-    UnitOfWork,
+import {
+    MAX_CLOCK_DIFFERENCE_MS,
+    MS_PER_SECOND,
+    type Clock,
+    type ContentPack,
+    type PackIdentity,
+    type RandomSource,
+    type ReceiptProvider,
+    type UnitOfWork,
 } from "@4x-engine/core";
+
+import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { AuthSettings } from "../session/auth-settings.js";
 
 /** What every service is built from; bootstrap supplies the implementations. */
 export type ServiceDependencies = {
     pack: ContentPack;
+    /** The version of `pack`, the active one when this server booted. For what records it. */
+    packIdentity: PackIdentity;
     clock: Clock;
+    /** Where every roll of luck comes from: a cryptographically secure source in production. */
+    random: RandomSource;
     unitOfWork: UnitOfWork;
-    authenticator: Authenticator;
+    /** Delivers the domain events of every player's action. Listeners are registered on it. */
+    domainEvents: DomainEventBus;
+    /** How sessions and their tokens work. */
+    auth: AuthSettings;
+    /** How long leaderboards can be read after their window is due to freeze; default 30 days. */
+    eventHistoryMs?: number;
+    /**
+     * How long past `endsAt + settleSeconds` an event's rankings wait before they freeze: as long
+     * as a request may still score in the window somewhere. The ordinary transaction limit and
+     * MAX_CLOCK_DIFFERENCE_MS; default DEFAULT_FREEZE_DELAY_MS.
+     */
+    freezeDelayMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
 };
+
+/** The freeze delay with the default transaction limit of 30 seconds. */
+export const DEFAULT_FREEZE_DELAY_MS = 30 * MS_PER_SECOND + MAX_CLOCK_DIFFERENCE_MS;

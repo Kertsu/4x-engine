@@ -1,24 +1,27 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { rm } from "node:fs/promises";
 
 import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { createApp } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
+import { createPack, fixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
-const fixture = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const vipOne = {
     points: 5,
     grants: { marches: 2 },
     modifiers: [{ stat: "atk", percent: 10 }],
-    effects: [{ type: "load", percent: 25 }],
+    effects: [
+        { type: "load", percent: 25 },
+        { type: "hospitalCapacity", percent: 55 },
+    ],
     dailyReward: { resources: { food: 5 }, items: { "vip-token": 1 } },
 };
 const productId = "vip.perks";
@@ -29,10 +32,17 @@ const files = {
         { id: "food", defaultStorage: 100, starting: 30 },
         { id: "gems", premium: true, starting: 30 },
     ],
-    buildings: [{ id: "hall", levels: [{ buildSeconds: 60 }] }],
+    buildings: [
+        { id: "hall", levels: [{ buildSeconds: 60 }] },
+        {
+            id: "ward",
+            startingLevel: 1,
+            levels: [{ buildSeconds: 0, hospital: { capacity: 10, woundedPercent: 50 } }],
+        },
+    ],
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: 8 } }],
+    time: { dayStartsAtHourUtc: 4 },
     vip: {
-        dayResetHourUtc: 4,
         levels: [{ points: 0, dailyReward: { resources: { food: 2 } } }, vipOne, { points: 25 }],
         pointsPerPremiumSpent: { gems: 2 },
     },
@@ -90,18 +100,13 @@ beforeAll(async () => {
     const databaseUrl = container.getConnectionUri();
     const config = { databaseUrl, authSecret: "test", clock: { now: () => now } };
     connection = connect(databaseUrl);
-    const directory = await mkdtemp(join(tmpdir(), "4x-vip-"));
+    const directory = await createPack(files);
     try {
-        await Promise.all(
-            Object.entries(files).map(([name, value]) =>
-                writeFile(join(directory, `${name}.json`), JSON.stringify(value))
-            )
-        );
         api = await createApp(
             { ...config, contentPackDir: directory, receiptsFake: true, maintenanceToken },
             fakeReceipts
         );
-        withoutVip = await createApp({ ...config, contentPackDir: fixture });
+        withoutVip = await createApp({ ...config, contentPackDir: fixturePack });
     } finally {
         await rm(directory, { recursive: true, force: true });
     }
@@ -115,13 +120,7 @@ afterAll(async () => {
 });
 
 async function signUp(app: FastifyInstance) {
-    const response = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    expect(response.statusCode).toBe(201);
-    return { authorization: `Bearer ${response.json().token}` };
+    return (await createAccount(app)).headers;
 }
 
 async function found(app = api) {
@@ -200,6 +199,19 @@ it("serializes item use and premium spend, retaining both awards and only one tr
     expect(statuses.find(({ questId }) => questId === "reach-vip")).toMatchObject({
         steps: [{ points: 1, reached: true }],
     });
+});
+
+it("shows the hospital's capacity with the VIP level's hospitalCapacity effect", async () => {
+    const { root, headers } = await found();
+    expect((await api.inject({ url: root, headers })).json().hospitalCapacity).toBe(10);
+    const purchase = api.inject({ method: "POST", url: `${root}/store/starter/purchase`, headers });
+    expect((await purchase).statusCode).toBe(200);
+
+    // 10 × 1.55 is 15.5, rounded down.
+    const used = await api.inject({ method: "POST", url: `${root}/items/vip-token/use`, headers });
+    expect(used.statusCode).toBe(200);
+    expect(used.json().hospitalCapacity).toBe(15);
+    expect((await api.inject({ url: root, headers })).json().hospitalCapacity).toBe(15);
 });
 
 it("claims only the current level once per game day, without catch-up", async () => {

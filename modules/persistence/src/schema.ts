@@ -1,32 +1,43 @@
 import type {
     AllianceRewardClaims,
+    AnalyticsAttributes,
     AttackResult,
     Amounts,
+    Base,
     BuildHelp,
+    ChatAuthor,
     CombatModifier,
+    DropCount,
     ProfileUnlocks,
+    Reward,
     EventContribution,
     EventClaim,
+    EventScope,
     MarchResult,
+    PackVersion,
+    PrizeDetails,
+    PrizeKind,
     QuestContribution,
     QuestProgress,
     RallyDeployment,
     RallyTarget,
-    RankedStanding,
     Receipt,
     ReinforcementDefence,
     ScheduleSlot,
     ScoutResult,
+    SessionRevokeReason,
     TierScope,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
 import {
     bigint,
+    bigserial,
     boolean,
     check,
     doublePrecision,
     index,
     integer,
+    json,
     unique,
     uniqueIndex,
     jsonb,
@@ -44,7 +55,104 @@ export const accounts = pgTable("accounts", {
     refundCount: integer("refund_count").notNull().default(0),
 });
 
+/**
+ * The signed-in devices of each account (see docs/content-pack/accounts.md). Only a hash of the
+ * current refresh token is kept, so no row holds a token that works.
+ */
+export const sessions = pgTable(
+    "sessions",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        lastRefreshedAt: timestamp("last_refreshed_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+        /** SHA-256 of the secret of the current refresh token, in hex. */
+        refreshTokenHash: text("refresh_token_hash").notNull(),
+        revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+        revokeReason: text("revoke_reason").$type<SessionRevokeReason>(),
+        deviceLabel: text("device_label"),
+    },
+    (table) => [
+        index("sessions_account_id_idx").on(table.accountId),
+        index("sessions_last_refreshed_at_idx").on(table.lastRefreshedAt),
+        check(
+            "sessions_revoked_with_reason",
+            sql`(${table.revokedAt} is null) = (${table.revokeReason} is null)`
+        ),
+    ]
+);
+
+/**
+ * The refresh tokens a session has replaced, so that one sent again is told apart from a token
+ * that was never issued. Each is kept until it would have expired by itself.
+ */
+export const spentRefreshTokens = pgTable(
+    "spent_refresh_tokens",
+    {
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        /** SHA-256 of its secret, in hex. */
+        tokenHash: text("token_hash").notNull(),
+        /** When it was issued: it would have expired a refresh token lifetime later. */
+        issuedAt: timestamp("issued_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.sessionId, table.tokenHash] }),
+        index("spent_refresh_tokens_issued_at_idx").on(table.issuedAt),
+    ]
+);
+
+/**
+ * The actions players asked for in the last day, so that one sent twice runs once. Each row is
+ * saved in the transaction that makes the change. `result` is what a repeat answers: `json`, not
+ * `jsonb`, because it is only ever given back, as it was. It is null when there is nothing to keep,
+ * as for a base, which a repeat reads again.
+ *
+ * `account_id` has no foreign key: the key is saved before anything looks at the account.
+ */
+export const actionKeys = pgTable(
+    "action_keys",
+    {
+        accountId: uuid("account_id").notNull(),
+        key: uuid("key").notNull(),
+        requestHash: text("request_hash").notNull(),
+        result: json("result").$type<unknown>(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.accountId, t.key] }),
+        index("action_keys_created_at_idx").on(t.createdAt),
+    ]
+);
+
+/**
+ * Game worlds. A new database gets World 1 when the first server boots (see openFirstWorld), and
+ * an operator opens the next ones. None is ever deleted.
+ */
+export const WORLD_NUMBER_KEY = "worlds_number_key";
+
+export const worlds = pgTable(
+    "worlds",
+    {
+        id: uuid("id").primaryKey(),
+        /** 1 for the first world, then one more for each next one; two can't take the same. */
+        number: integer("number").notNull(),
+        name: text("name").notNull(),
+        openedAt: timestamp("opened_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [unique(WORLD_NUMBER_KEY).on(t.number)]
+);
+
 export const BASE_NAME_INDEX = "bases_profile_name_key";
+
+/** One base per account in each world. */
+export const BASE_ACCOUNT_WORLD_KEY = "bases_account_world_key";
 
 export const bases = pgTable(
     "bases",
@@ -52,7 +160,6 @@ export const bases = pgTable(
         id: uuid("id").primaryKey(),
         accountId: uuid("account_id")
             .notNull()
-            .unique()
             .references(() => accounts.id),
         name: text("name").notNull(),
         avatar: text("avatar"),
@@ -63,17 +170,33 @@ export const bases = pgTable(
             .notNull()
             .default({ avatars: [], frames: [] }),
         renamedAt: timestamp("renamed_at", { withTimezone: true, mode: "date" }),
-        /** Current group projected from the open stint for the profile name index. */
-        profileGroupId: text("profile_group_id"),
+        /** The base's world for good; names are unique per world. */
+        homeWorldId: uuid("home_world_id")
+            .notNull()
+            .references(() => worlds.id),
+        /** The world whose map the base stands on; its tile is unique on that map. */
+        mapWorldId: uuid("map_world_id")
+            .notNull()
+            .references(() => worlds.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
-        buildings: jsonb("buildings").$type<Record<string, number>>().notNull(),
+        buildings: jsonb("buildings").$type<Base["buildings"]>().notNull(),
         units: jsonb("units").$type<Record<string, number>>().notNull().default({}),
         wounded: jsonb("wounded").$type<Record<string, number>>().notNull().default({}),
         research: jsonb("research").$type<Record<string, number>>().notNull().default({}),
         items: jsonb("items").$type<Record<string, number>>().notNull().default({}),
         purchases: jsonb("purchases").$type<Record<string, number>>().notNull().default({}),
+        /** Purchases per offer in its game period; times are ISO strings, as in perks. */
+        periodPurchases: jsonb("period_purchases")
+            .$type<Record<string, { since: string; count: number; lastAt: string }>>()
+            .notNull()
+            .default({}),
+        /**
+         * Rolls in a row without a guaranteed entry, per drop table and roller, as in
+         * `Base.dropCounts`. Only counts above 0 are kept, so a base that never missed has `[]`.
+         */
+        dropCounts: jsonb("drop_counts").$type<Array<DropCount>>().notNull().default([]),
         /** Perks in use; times are ISO strings, as jsonb has no dates. */
         perks: jsonb("perks")
             .$type<Array<{ itemId: string; startedAt: string; endsAt: string }>>()
@@ -92,11 +215,12 @@ export const bases = pgTable(
         y: integer("y").notNull(),
         version: integer("version").notNull(),
     },
-    // One base per tile; two bases founded at once on the same tile: one fails, retries.
+    // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [
-        unique("bases_position_key").on(t.x, t.y),
+        unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
+        unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(
-            sql`coalesce(${t.profileGroupId}, '')`,
+            t.homeWorldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
     ]
@@ -129,6 +253,10 @@ export const receipts = pgTable(
             .notNull()
             .references(() => bases.id),
         grantedAt: timestamp("granted_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** The moment the grant counts for toward the product's limit. */
+        countedAt: timestamp("counted_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** No reservation matched the grant: for abuse review. */
+        unreserved: boolean("unreserved").notNull().default(false),
         amounts: jsonb("amounts").$type<Receipt["amounts"]>().notNull(),
         debtPaid: jsonb("debt_paid").$type<Receipt["debtPaid"]>().notNull().default({}),
         voidedAt: timestamp("voided_at", { withTimezone: true, mode: "date" }),
@@ -144,7 +272,38 @@ export const receipts = pgTable(
     },
     (table) => [
         primaryKey({ columns: [table.provider, table.transactionId] }),
-        index("receipts_base_product_status_idx").on(table.baseId, table.productId, table.status),
+        // Counts a product's grants of a period, and finds its last, without reading the others.
+        index("receipts_base_product_status_counted_idx").on(
+            table.baseId,
+            table.productId,
+            table.status,
+            table.countedAt
+        ),
+    ]
+);
+
+/**
+ * A base's hold on a slot of a product, one per base, product and period of the product's limit,
+ * told apart by when it was first made. Deleted when a receipt uses it, or by maintenance once no
+ * receipt can match it.
+ */
+export const productReservations = pgTable(
+    "product_reservations",
+    {
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        productId: text("product_id").notNull(),
+        firstReservedAt: timestamp("first_reserved_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+        reservedAt: timestamp("reserved_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.baseId, table.productId, table.firstReservedAt] }),
+        index("product_reservations_reserved_at_idx").on(table.reservedAt),
     ]
 );
 
@@ -164,8 +323,8 @@ export const receiptVoidCursors = pgTable("receipt_void_cursors", {
 });
 
 /**
- * Marches out now plus the last few returned ones; written as a set with their base. A march
- * has either the spawn columns or `target_base_id`.
+ * Marches out now plus the last few returned ones; saved with their base, one by one by id. A
+ * march has either the spawn columns or `target_base_id`.
  */
 export const marches = pgTable(
     "marches",
@@ -174,6 +333,8 @@ export const marches = pgTable(
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
+        /** The world whose map the march walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id"),
         encounterId: text("encounter_id"),
         level: integer("level"),
@@ -183,11 +344,12 @@ export const marches = pgTable(
         targetY: integer("target_y").notNull(),
         army: jsonb("army").$type<Record<string, number>>().notNull(),
         modifiers: jsonb("modifiers").$type<Array<CombatModifier>>().notNull().default([]),
-        /** A node march's snapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
+        /** See GatherSnapshot; `recalledAt` is an ISO string, as jsonb has no dates. */
         gather: jsonb("gather").$type<{
             loadPercent: number;
             speedPercent: number;
             recalledAt: string | null;
+            reportedAttackIds?: Array<string>;
         }>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
@@ -212,6 +374,8 @@ export const rallies = pgTable(
     "rallies",
     {
         id: uuid("id").primaryKey(),
+        /** The world whose map the rally walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
         target: jsonb("target").$type<RallyTarget>().notNull(),
         leaderBaseId: uuid("leader_base_id").notNull(),
@@ -245,13 +409,16 @@ export const rallyJoins = pgTable(
 );
 
 /**
- * Every march sent to a spawn, shared by all bases. A spawn's state is replayed from these in
- * arrival order, so rows are written once when a march is sent and never updated. A row is
- * deleted on ordinary recall or by pruning. Rally arrivals reference their shared deployment.
+ * Every march sent to a spawn, shared by all bases on its map. A spawn's state on one world's map
+ * is replayed from its rows in arrival order, so rows are written once when a march is sent and
+ * never updated. A row is deleted on ordinary recall or by pruning. Rally arrivals reference their
+ * shared deployment.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
     {
+        /** The world whose map the spawn is on: each world's spawn has a timeline of its own. */
+        worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id").notNull(),
         marchId: uuid("march_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -263,7 +430,7 @@ export const spawnArrivals = pgTable(
     },
     (t) => [
         primaryKey({ columns: [t.marchId] }),
-        index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
+        index("spawn_arrivals_point_arrives_at_idx").on(t.worldId, t.spawnId, t.arrivesAt),
         check(
             "spawn_arrivals_deployment",
             sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null) or (${t.rallyId} is not null and ${t.marchId} = ${t.rallyId} and ${t.army} is null and ${t.modifiers} is null)`
@@ -272,15 +439,17 @@ export const spawnArrivals = pgTable(
 );
 
 /**
- * Every march sent to a resource node, shared by all bases, replayed like spawn arrivals.
- * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
- * gathers; deleted when the march is recalled before arriving, or by pruning once no replay
+ * Every march sent to a resource node, shared by all bases on its map, replayed like spawn
+ * arrivals. Written once when a march is sent; `recalled_at` is set once if it is recalled while
+ * it gathers; deleted when the march is recalled before arriving, or by pruning once no replay
  * needs it.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",
     {
         marchId: uuid("march_id").primaryKey(),
+        /** The world whose map the node is on: each world's node has a timeline of its own. */
+        worldId: uuid("world_id").notNull(),
         nodeId: text("node_id").notNull(),
         baseId: uuid("base_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -290,7 +459,7 @@ export const nodeArrivals = pgTable(
         speedPercent: doublePrecision("speed_percent").notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
     },
-    (t) => [index("node_arrivals_node_id_arrives_at_idx").on(t.nodeId, t.arrivesAt)]
+    (t) => [index("node_arrivals_point_arrives_at_idx").on(t.worldId, t.nodeId, t.arrivesAt)]
 );
 
 /**
@@ -406,29 +575,48 @@ export const scouts = pgTable(
     ]
 );
 
-/** Each base's inbox, at most KEPT_REPORTS rows; written as a set with their base. */
+/**
+ * Each base's inbox: rows are added and marked read, never rewritten. An inbox shows the newest
+ * KEPT_REPORTS by `at`, then `id`.
+ *
+ * `base_id` has no foreign key on purpose. Checking one locks the base's row, so adding a report
+ * for a base another transaction holds would wait for it, outside the order `bases.lockByIds`
+ * keeps, and could deadlock.
+ */
 export const reports = pgTable(
     "reports",
     {
-        baseId: uuid("base_id")
-            .notNull()
-            .references(() => bases.id),
+        baseId: uuid("base_id").notNull(),
         id: text("id").notNull(),
+        /**
+         * Counts up as reports are inserted, for "what's new since". Postgres hands it out at the
+         * insert, not at the commit, and reports can be added without their base's lock, so a lower
+         * number can become visible after a higher one. A reader that remembers only the highest
+         * number it has seen misses that report; it has to look a little further back. Numbers can
+         * have gaps.
+         */
+        sequence: bigint("sequence", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
         type: text("type").notNull(),
         at: timestamp("at", { withTimezone: true, mode: "date" }).notNull(),
         payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
         read: boolean("read").notNull(),
     },
-    (t) => [primaryKey({ columns: [t.baseId, t.id] })]
+    (t) => [
+        primaryKey({ columns: [t.baseId, t.id] }),
+        index("reports_inbox_idx").on(t.baseId, t.at, t.id),
+    ]
 );
 
 /**
- * Running build, training and research jobs; written as a set with their base. `kind` is the
- * queue, `target` the building, unit or research id, and `amount` its target level or unit count.
+ * Running build, training, heal and research jobs; saved with their base, one by one by id. `kind`
+ * is the queue, `target` the building, unit or research id, and `amount` its target level or unit
+ * count. `position` orders a queue's jobs and can have gaps: a job keeps it when one before it
+ * goes.
  */
 export const queueJobs = pgTable(
     "queue_jobs",
     {
+        id: uuid("id").primaryKey().defaultRandom(),
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
@@ -440,7 +628,7 @@ export const queueJobs = pgTable(
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
-    (t) => [primaryKey({ columns: [t.baseId, t.kind, t.position] })]
+    (t) => [index("queue_jobs_base_id_idx").on(t.baseId)]
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";
@@ -452,8 +640,10 @@ export const alliances = pgTable(
     {
         id: uuid("id").primaryKey(),
         name: text("name").notNull(),
-        /** The founder's group at founding; null for an ungrouped alliance. */
-        groupId: text("group_id"),
+        /** The founder's home world; names and tags are unique per world. */
+        worldId: uuid("world_id")
+            .notNull()
+            .references(() => worlds.id),
         /** Null when the alliance has no tag, e.g. one founded before the pack enabled tags. */
         tag: text("tag"),
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
@@ -461,14 +651,13 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
-    // Ungrouped alliances share one namespace, as ungrouped base names do.
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
-            sql`coalesce(${t.groupId}, '')`,
+            t.worldId,
             sql`lower(trim(${t.name}) collate pg_c_utf8)`
         ),
         uniqueIndex(ALLIANCE_TAG_INDEX)
-            .on(sql`coalesce(${t.groupId}, '')`, sql`lower(${t.tag} collate pg_c_utf8)`)
+            .on(t.worldId, sql`lower(${t.tag} collate pg_c_utf8)`)
             .where(sql`${t.tag} is not null`),
     ]
 );
@@ -503,6 +692,56 @@ export const allianceAnnouncements = pgTable(
     (table) => [
         index("alliance_announcements_feed_idx").on(table.allianceId, table.postedAt, table.id),
     ]
+);
+
+/**
+ * A chat channel, made by its first post: `world:<worldId>` or `alliance:<allianceId>`. Its row is
+ * the lock every post of the channel takes, and `last_seq` the seq of its newest message.
+ */
+export const chatChannels = pgTable("chat_channels", {
+    key: text("key").primaryKey(),
+    kind: text("kind").notNull(),
+    lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
+    lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
+ * The messages a channel keeps, by seq. `author` is the author as they were when they posted.
+ * `removed_at` is for messages an operator removes.
+ */
+export const chatMessages = pgTable(
+    "chat_messages",
+    {
+        channelKey: text("channel_key")
+            .notNull()
+            .references(() => chatChannels.key, { onDelete: "cascade" }),
+        seq: bigint("seq", { mode: "number" }).notNull(),
+        id: uuid("id").notNull().unique(),
+        kind: text("kind").notNull(),
+        authorBaseId: uuid("author_base_id")
+            .notNull()
+            .references(() => bases.id),
+        author: jsonb("author").$type<ChatAuthor>().notNull(),
+        text: text("text").notNull(),
+        postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
+        removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+);
+
+/** When each base last posted in each channel: the wait between posts outlives trimmed messages. */
+export const chatPosters = pgTable(
+    "chat_posters",
+    {
+        channelKey: text("channel_key")
+            .notNull()
+            .references(() => chatChannels.key, { onDelete: "cascade" }),
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.channelKey, table.baseId] })]
 );
 
 /** A base's one pending request to join an alliance (see JoinRequest). */
@@ -573,29 +812,8 @@ export const allianceMemberships = pgTable(
         uniqueIndex("alliance_memberships_current_key")
             .on(t.baseId)
             .where(sql`${t.leftAt} is null`),
+        index("alliance_memberships_base_id_joined_at_idx").on(t.baseId, t.joinedAt),
         index("alliance_memberships_alliance_id_idx").on(t.allianceId),
-    ]
-);
-
-/**
- * Every stint of a base in a group, with `leftAt` null while it lasts; a base is in at most
- * one group at a time. Stints are kept, so a settle replaying the past finds the group then.
- */
-export const baseGroups = pgTable(
-    "base_groups",
-    {
-        baseId: uuid("base_id")
-            .notNull()
-            .references(() => bases.id),
-        groupId: text("group_id").notNull(),
-        joinedAt: timestamp("joined_at", { withTimezone: true, mode: "date" }).notNull(),
-        leftAt: timestamp("left_at", { withTimezone: true, mode: "date" }),
-    },
-    (t) => [
-        primaryKey({ columns: [t.baseId, t.joinedAt] }),
-        uniqueIndex("base_groups_current_key")
-            .on(t.baseId)
-            .where(sql`${t.leftAt} is null`),
     ]
 );
 
@@ -675,6 +893,11 @@ export const eventProgress = pgTable(
         index("event_progress_undelivered_idx")
             .on(t.baseId)
             .where(sql`${t.delivered} = false`),
+        // Finds a window's rows, and the latest end among them.
+        index("event_progress_window_idx").on(t.windowId, t.windowEndsAt),
+        index("event_progress_delivered_idx")
+            .on(t.windowId)
+            .where(sql`${t.delivered}`),
     ]
 );
 
@@ -730,7 +953,8 @@ export const questProgress = pgTable(
 /**
  * What a base's facts gave an alliance in a window, counted at settle. An alliance's points are
  * the sum over bases. The base's `event_progress` row for the window always exists alongside,
- * and holds a scheduled window's template and times.
+ * and holds a scheduled window's template and times. `windowEndsAt` is the window's end, so a
+ * settle finds an alliance's recent windows by index.
  */
 export const eventAlliancePoints = pgTable(
     "event_alliance_points",
@@ -740,50 +964,52 @@ export const eventAlliancePoints = pgTable(
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
+        windowEndsAt: timestamp("window_ends_at", { withTimezone: true, mode: "date" }).notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
         primaryKey({ columns: [t.baseId, t.windowId, t.allianceId] }),
-        index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowId),
+        index("event_alliance_points_alliance_idx").on(t.allianceId, t.windowEndsAt),
+        index("event_alliance_points_window_idx").on(t.windowId, t.allianceId),
     ]
 );
 
 /**
- * What a base's facts gave a group in a window, counted at settle, like
- * `event_alliance_points`. A group's points are the sum over bases.
+ * What a base's facts gave a world in a window, counted at settle, like
+ * `event_alliance_points`. A world's points are the sum over bases.
  */
-export const eventGroupPoints = pgTable(
-    "event_group_points",
+export const eventWorldPoints = pgTable(
+    "event_world_points",
     {
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
         windowId: text("window_id").notNull(),
-        groupId: text("group_id").notNull(),
+        worldId: text("world_id").notNull(),
         points: bigint("points", { mode: "number" }).notNull(),
         reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
     },
     (t) => [
-        primaryKey({ columns: [t.baseId, t.windowId, t.groupId] }),
-        index("event_group_points_window_idx").on(t.windowId, t.groupId),
+        primaryKey({ columns: [t.baseId, t.windowId, t.worldId] }),
+        index("event_world_points_window_idx").on(t.windowId, t.worldId),
     ]
 );
 
 /**
- * Matches between groups, created by operators. `windowIds` are in the format's order: the window
+ * Matches between worlds, created by operators. `windowIds` are in the format's order: the window
  * at index i pays the format's `victoryPoints[i]`. Standings are worked out when read.
  */
 export const matches = pgTable("matches", {
     id: uuid("id").primaryKey(),
     formatId: text("format_id").notNull(),
-    groupIds: jsonb("group_ids").$type<Array<string>>().notNull(),
+    worldIds: jsonb("world_ids").$type<Array<string>>().notNull(),
     windowIds: jsonb("window_ids").$type<Array<string>>().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
 });
 
 /**
- * League seasons: group ids per tier (best first), promote and demote counts, the matches they
+ * League seasons: world ids per tier (best first), promote and demote counts, the matches they
  * count and their phases (times as ISO strings). `closedAt` and `nextTiers` are set once, on close.
  */
 export const seasons = pgTable("seasons", {
@@ -801,13 +1027,199 @@ export const seasons = pgTable("seasons", {
 });
 
 /**
- * A window's frozen leaderboards, saved once when it is finalised: the primary key lets exactly
- * one finalisation save it, and that one pays the rank rewards in the same transaction.
+ * A window whose rankings are frozen: the primary key lets exactly one freeze save it, and that one
+ * saves the rankings and the winners' prizes in the same transaction. The row is never deleted, so
+ * a window is never frozen again after cleanup took its progress.
+ *
+ * It keeps the window as it was then, also one from `event_windows`, and when claiming ends.
  */
-export const eventResults = pgTable("event_results", {
-    windowId: text("window_id").primaryKey(),
-    finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
-    personal: jsonb("personal").$type<Array<RankedStanding>>().notNull(),
-    alliance: jsonb("alliance").$type<Array<RankedStanding>>().notNull(),
-    group: jsonb("group").$type<Array<RankedStanding>>().notNull().default([]),
-});
+export const eventResults = pgTable(
+    "event_results",
+    {
+        windowId: text("window_id").primaryKey(),
+        templateId: text("template_id").notNull(),
+        startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
+        endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
+        finalizedAt: timestamp("finalized_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * `kept`: the leaderboards can be read. `deleting`: they can't, and cleanup takes their
+         * ranks in batches. `deleted`: it is done.
+         */
+        rankings: text("rankings")
+            .$type<"kept" | "deleting" | "deleted">()
+            .notNull()
+            .default("kept"),
+    },
+    (t) => [
+        index("event_results_rankings_idx")
+            .on(t.rankings, t.endsAt)
+            .where(sql`${t.rankings} <> 'deleted'`),
+        // Finds the results of windows that ended recently, those a settle can still see live.
+        index("event_results_ends_at_idx").on(t.endsAt),
+    ]
+);
+
+/**
+ * A finalised window's frozen rankings: one row per base, alliance or world with points. Alliance
+ * rows are never deleted, as they pay members who return later; `claimEndsAt` (the window's) lets
+ * a settle find by index those it can still pay.
+ */
+export const eventRankings = pgTable(
+    "event_rankings",
+    {
+        windowId: text("window_id").notNull(),
+        scope: text("scope").$type<EventScope>().notNull(),
+        rank: integer("rank").notNull(),
+        /** A base, alliance or world id. */
+        id: text("id").notNull(),
+        points: bigint("points", { mode: "number" }).notNull(),
+        reachedAt: timestamp("reached_at", { withTimezone: true, mode: "date" }),
+        claimEndsAt: timestamp("claim_ends_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.windowId, t.scope, t.rank] }),
+        uniqueIndex("event_rankings_id_key").on(t.windowId, t.scope, t.id),
+        index("event_rankings_alliance_idx")
+            .on(t.id, t.claimEndsAt)
+            .where(sql`${t.scope} = 'alliance'`),
+    ]
+);
+
+/**
+ * How far event rankings are frozen: every window that ends by `frozen_through` has a result. One
+ * row, added by the first freeze; the freeze loop looks for due windows only after it.
+ */
+export const eventFreezeCursor = pgTable(
+    "event_freeze_cursor",
+    {
+        id: integer("id").primaryKey(),
+        frozenThrough: timestamp("frozen_through", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [check("event_freeze_cursor_one_row", sql`${t.id} = 1`)]
+);
+
+/**
+ * Windows the freeze cursor passed without a result because the pack of the server that moved it
+ * lacked their template: those of the one-off window or schedule `source_id` (by `kind`) that end
+ * after `since` and by `through` haven't been looked at. A schedule's windows can't even be listed
+ * without their template, as their length comes from it. Written with the cursor that passes them;
+ * gone once a freeze, or finding nothing left to freeze, has looked at all of them. Cleanup keeps
+ * alliance stints from the earliest `since` on.
+ */
+export const eventPassedWindows = pgTable(
+    "event_passed_windows",
+    {
+        kind: text("kind").$type<"window" | "schedule">().notNull(),
+        sourceId: text("source_id").notNull(),
+        since: timestamp("since", { withTimezone: true, mode: "date" }).notNull(),
+        through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.kind, t.sourceId] }),
+        check("event_passed_windows_kind", sql`${t.kind} in ('window', 'schedule')`),
+        check("event_passed_windows_span", sql`${t.since} < ${t.through}`),
+    ]
+);
+
+/**
+ * Bases that failed to settle before a window's rankings could freeze, since when, so that every
+ * server counts the same time, also after a restart. Gone when the window freezes.
+ */
+export const eventSettleFailures = pgTable(
+    "event_settle_failures",
+    {
+        windowId: text("window_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        failedSince: timestamp("failed_since", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.windowId, t.baseId] })]
+);
+
+/**
+ * Prizes waiting for their base to collect them (see core's Prize), one per base, kind and
+ * source. `base_id` has no foreign key: adding a prize must not wait for the base's lock, and bases
+ * are never deleted.
+ */
+export const prizes = pgTable(
+    "prizes",
+    {
+        id: uuid("id").primaryKey(),
+        baseId: uuid("base_id").notNull(),
+        kind: text("kind").$type<PrizeKind>().notNull(),
+        sourceId: text("source_id").notNull(),
+        details: jsonb("details").$type<PrizeDetails>().notNull(),
+        reward: jsonb("reward").$type<Reward>().notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
+        claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [
+        uniqueIndex("prizes_source_key").on(t.baseId, t.kind, t.sourceId),
+        // A base's prizes to collect, newest first.
+        index("prizes_unclaimed_idx")
+            .on(t.baseId, t.createdAt.desc(), t.id.desc())
+            .where(sql`${t.claimedAt} is null`),
+        index("prizes_claimed_at_idx")
+            .on(t.claimedAt)
+            .where(sql`${t.claimedAt} is not null`),
+        index("prizes_expires_at_idx")
+            .on(t.expiresAt)
+            .where(sql`${t.expiresAt} is not null`),
+    ]
+);
+
+/**
+ * Every content pack this database has run. `firstBootedAt` orders them: no two are the same, and
+ * a pack that first ran later always has a later one.
+ */
+export const packVersions = pgTable(
+    "pack_versions",
+    {
+        hash: text("hash").primaryKey(),
+        packId: text("pack_id").notNull(),
+        version: text("version").notNull(),
+        fileHashes: jsonb("file_hashes").$type<PackVersion["fileHashes"]>().notNull(),
+        idManifest: jsonb("id_manifest").$type<PackVersion["idManifest"]>().notNull(),
+        firstBootedAt: timestamp("first_booted_at", { withTimezone: true, mode: "date" }).notNull(),
+        active: boolean("active").notNull(),
+    },
+    (t) => [
+        uniqueIndex("pack_versions_active_key")
+            .on(t.active)
+            .where(sql`${t.active}`),
+    ]
+);
+
+/**
+ * The analytics stream: one row per fact a saved base recorded, and per lifecycle event, written in
+ * the transaction of the change (see docs/content-pack/analytics.md). Rows are only ever added.
+ *
+ * No foreign keys: a row must never lock or wait for an account, base or alliance row, and it
+ * outlives them. `seq` rises in the order rows are inserted, not the order they commit.
+ */
+export const analyticsEvents = pgTable(
+    "analytics_events",
+    {
+        id: uuid("id").primaryKey(),
+        seq: bigserial("seq", { mode: "bigint" }).notNull(),
+        kind: text("kind").notNull(),
+        occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).notNull(),
+        recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" })
+            .notNull()
+            .defaultNow(),
+        accountId: uuid("account_id").notNull(),
+        baseId: uuid("base_id"),
+        worldId: uuid("world_id"),
+        allianceId: uuid("alliance_id"),
+        packVersion: text("pack_version").notNull(),
+        playSessionId: uuid("play_session_id"),
+        attributes: jsonb("attributes").$type<AnalyticsAttributes>().notNull(),
+    },
+    (t) => [
+        index("analytics_events_kind_occurred_at_idx").on(t.kind, t.occurredAt),
+        index("analytics_events_account_id_occurred_at_idx").on(t.accountId, t.occurredAt),
+        uniqueIndex("analytics_events_seq_key").on(t.seq),
+    ]
+);

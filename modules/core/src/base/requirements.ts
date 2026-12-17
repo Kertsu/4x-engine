@@ -1,13 +1,20 @@
+import type { LevelRequirement, Requirement } from "../content/content-pack.js";
 import { BaseErrors } from "./base-errors.js";
 import type { Base } from "./base.js";
 
-export type Requirement =
-    | { buildingId: string; level: number }
-    | { researchId: string; level: number };
+/** The building or research whose level `requirement` asks for. */
+export function targetOf(requirement: LevelRequirement): {
+    kind: "building" | "research";
+    id: string;
+} {
+    return "buildingId" in requirement
+        ? { kind: "building", id: requirement.buildingId }
+        : { kind: "research", id: requirement.researchId };
+}
 
 /**
- * Throws `PREREQUISITE_NOT_MET` unless every settled building or research level in `requirements`
- * is reached.
+ * Throws `PREREQUISITE_NOT_MET` unless the base meets every entry in `requirements` with its
+ * settled building and research levels. Any one instance of a building can meet an entry.
  */
 export function requireLevels(
     base: Pick<Base, "buildings" | "research">,
@@ -15,20 +22,35 @@ export function requireLevels(
 ) {
     const [unmet] = unmetRequirements(base, requirements);
     if (unmet) {
-        const [kind, id] =
-            "buildingId" in unmet ? ["building", unmet.buildingId] : ["research", unmet.researchId];
-        throw BaseErrors.PREREQUISITE_NOT_MET(`requires ${kind} ${id} level ${unmet.level}`);
+        throw BaseErrors.PREREQUISITE_NOT_MET(`requires ${describe(unmet)}`);
     }
 }
 
-/** The requirements in `requirements` whose building or research level isn't reached yet. */
+/** The entries in `requirements` the base doesn't meet yet; an unmet `anyOf` is kept whole. */
 export function unmetRequirements(
     base: Pick<Base, "buildings" | "research">,
     requirements: Array<Requirement>
 ): Array<Requirement> {
-    return requirements.filter((requirement) =>
-        "buildingId" in requirement
-            ? (base.buildings[requirement.buildingId] ?? 0) < requirement.level
-            : (base.research[requirement.researchId] ?? 0) < requirement.level
-    );
+    return requirements.filter((requirement) => !isMet(base, requirement));
+}
+
+function isMet(base: Pick<Base, "buildings" | "research">, requirement: Requirement): boolean {
+    if ("anyOf" in requirement) {
+        return requirement.anyOf.some((option) => isMet(base, option));
+    }
+
+    const { kind, id } = targetOf(requirement);
+    const levels = kind === "building" ? (base.buildings[id] ?? []) : [base.research[id] ?? 0];
+
+    return levels.some((level) => level >= requirement.level);
+}
+
+function describe(requirement: Requirement): string {
+    if ("anyOf" in requirement) {
+        return requirement.anyOf.map(describe).join(" or ");
+    }
+
+    const { kind, id } = targetOf(requirement);
+
+    return `${kind} ${id} level ${requirement.level}`;
 }

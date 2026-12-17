@@ -12,14 +12,16 @@ import {
 const files = {
     resources: [{ id: "food", defaultStorage: 100, starting: 50 }],
     buildings: [],
-    vip: { levels: [{ points: 0 }, { points: 5 }], dayResetHourUtc: 4 },
+    time: { dayStartsAtHourUtc: 4 },
+    vip: { levels: [{ points: 0 }, { points: 5 }] },
 };
 
 const days = [{ reward: { resources: { food: 5 } } }, { reward: { resources: { food: 10 } } }];
 const start = new Date("2026-01-01T04:00:00Z");
-const found = (pack: ContentPack) => foundBase(pack, { id: "base", accountId: "account" }, start);
+const found = (pack: ContentPack) =>
+    foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, start);
 
-it("continues at the shared reset hour, not at midnight UTC", () => {
+it("continues at the hour of time.json, not at midnight UTC", () => {
     const pack = parseContentPack({ ...files, signIn: { days } });
     const first = claimSignIn(pack, found(pack), start);
     expect(first).toMatchObject({ streak: 1, resources: { food: 5 } });
@@ -68,9 +70,9 @@ it.each([
     ["repeatLast", [5, 10, 10, 10]],
     ["cycle", [5, 10, 5, 10]],
 ])(
-    "%s selects rewards without capping the streak, using midnight without VIP",
+    "%s selects rewards without capping the streak, using midnight without time.json",
     (afterLast, rewards) => {
-        const pack = parseContentPack({ ...files, vip: undefined, signIn: { days, afterLast } });
+        const pack = parseContentPack({ ...files, time: undefined, signIn: { days, afterLast } });
         let base = found(pack);
         rewards.forEach((food, index) => {
             const now = index === 0 ? start : new Date(Date.UTC(2026, 0, index + 1));

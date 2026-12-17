@@ -1,16 +1,24 @@
 import type { z } from "zod";
 
-import type { Requirement } from "../base/requirements.js";
+import { targetOf } from "../base/requirements.js";
+import { chancePercent, MAX_DROP_ROLLS, totalWeight } from "../drop/drop.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
+import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
 import type {
     AllianceReward,
+    BaseEffect,
+    ChatPack,
+    DropEntry,
+    DropTable,
     EventTemplate,
     FactRule,
     GrantSource,
+    LevelRequirement,
     MatchFormat,
     Product,
     PurchaseRequirements,
     QuestPack,
+    Requirement,
     ResourceDef,
     SignInPack,
     StoreOffer,
@@ -42,12 +50,14 @@ export type UncheckedPack = {
     roles: Array<z.infer<typeof RoleDefSchema>>;
     vip?: VipPack;
     signIn?: SignInPack;
+    chat?: ChatPack;
     map: z.infer<typeof MapDefSchema>;
     events: Array<EventTemplate>;
     quests: QuestPack;
     matches: Array<MatchFormat>;
     store: Array<StoreOffer>;
     products: Array<Product>;
+    drops: Array<DropTable>;
     base: z.infer<typeof BaseSettingsSchema>;
     profile: z.infer<typeof ProfileSchema>;
 };
@@ -115,6 +125,98 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     validateMatchFormats(pack, report);
     validateStore(pack, known, report);
     validateProducts(pack, known, report);
+    validateChat(pack, known, report);
+    validateDropItems(pack, validateDrops(pack, known, report), report);
+}
+
+/**
+ * Table ids are unique, and entry ids within their table; rewards name known ids; a guarantee names
+ * entries of its table; the weights of a table add up to no more than a random source can roll; and
+ * no chance that players see rounds to 0.
+ */
+function validateDrops(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+    const tableIds = new Set<string>();
+
+    pack.drops.forEach((table, tableIndex) => {
+        const path = ["drops", tableIndex];
+        trackId(tableIds, table.id, "drop table", path, report);
+
+        const entryIds = new Set<string>();
+        table.entries.forEach((entry, entryIndex) => {
+            const entryPath = [...path, "entries", entryIndex];
+            trackId(entryIds, entry.id, `entry of "${table.id}"`, entryPath, report);
+            validateReward(entry.reward, known, [...entryPath, "reward"], report);
+            requireSafeAmounts(entry.reward, [...entryPath, "reward"], report);
+        });
+        validateGuarantee(table, entryIds, path, report);
+
+        // The schema has reported a weight that isn't a whole number from 1 already.
+        if (!table.entries.every(({ weight }) => Number.isSafeInteger(weight) && weight >= 1)) {
+            return;
+        }
+        const total = totalWeight(table);
+        if (total > MAX_RANDOM_LIMIT) {
+            report([...path, "entries"], `the weights add up to more than ${MAX_RANDOM_LIMIT}`);
+            return;
+        }
+        if (table.showOdds) {
+            table.entries.forEach((entry, entryIndex) => {
+                if (chancePercent(entry.weight, total) === 0) {
+                    report(
+                        [...path, "entries", entryIndex, "weight"],
+                        `a chance of ${entry.weight} in ${total} shows as 0%; raise its weight`
+                    );
+                }
+            });
+        }
+    });
+
+    return tableIds;
+}
+
+/** A guarantee names entries of its own table, each once. */
+function validateGuarantee(
+    table: DropTable,
+    entryIds: Set<string>,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const named = new Set<string>();
+    table.guarantee?.entries.forEach((entryId, index) => {
+        const entryPath = [...path, "guarantee", "entries", index];
+        if (!entryIds.has(entryId)) {
+            report(entryPath, `"${table.id}" has no entry "${entryId}"`);
+        }
+        if (named.has(entryId)) {
+            report(entryPath, `"${entryId}" is named twice`);
+        }
+        named.add(entryId);
+    });
+}
+
+/** A drop item rolls on a table the pack has. */
+function validateDropItems(pack: UncheckedPack, tableIds: Set<string>, report: ReportIssue) {
+    pack.items.forEach(({ effect }, itemIndex) => {
+        if (effect.type === "drop" && !tableIds.has(effect.drop)) {
+            report(["items", itemIndex, "effect", "drop"], `unknown drop table "${effect.drop}"`);
+        }
+    });
+}
+
+/** The most of one id an entry may give, so that `MAX_DROP_ROLLS` rolls stay a safe integer. */
+const MAX_DROP_AMOUNT = Math.floor(Number.MAX_SAFE_INTEGER / MAX_DROP_ROLLS);
+
+function requireSafeAmounts(reward: DropEntry["reward"], path: IssuePath, report: ReportIssue) {
+    for (const kind of ["resources", "items"] as const) {
+        for (const [id, amount] of Object.entries(reward[kind])) {
+            if (amount > MAX_DROP_AMOUNT) {
+                report(
+                    [...path, kind, id],
+                    `at most ${MAX_DROP_AMOUNT}, so that ${MAX_DROP_ROLLS} rolls stay a whole number`
+                );
+            }
+        }
+    }
 }
 
 function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, report: ReportIssue) {
@@ -158,8 +260,8 @@ function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
 }
 
 /**
- * Offer ids are unique; each currency is a resource or an item, rewards name known ids, and an
- * availability that is set ends after it starts.
+ * Offer ids are unique; each currency is a resource or an item, rewards name known ids, a limit
+ * that resets is set, and an availability that is set ends after it starts.
  */
 function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const offerIds = new Set<string>();
@@ -175,6 +277,9 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
                 ? "is both a resource and an item"
                 : "is no resource or item";
             report([...path, "currency"], `"${offer.currency}" ${problem}`);
+        }
+        if (offer.limitResets && offer.limit === undefined) {
+            report([...path, "limitResets"], "limitResets needs a limit");
         }
         if (
             offer.availableFrom &&
@@ -194,12 +299,16 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     });
 }
 
+/** Product ids are unique, a limit that resets is set, and rewards and prerequisites are known. */
 function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const productIds = new Set<string>();
 
     pack.products.forEach((product, productIndex) => {
         const path = ["products", productIndex];
         trackId(productIds, product.id, "product", path, report);
+        if (product.limitResets && product.limit === undefined) {
+            report([...path, "limitResets"], "limitResets needs a limit");
+        }
         validateReward(product.reward, known, [...path, "reward"], report);
         validatePurchaseRequirements(
             product.requires,
@@ -209,6 +318,19 @@ function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIs
             report
         );
     });
+}
+
+/** What a base needs to post in each kind of chat names known ids and configured VIP levels. */
+function validateChat({ chat, vip }: UncheckedPack, known: KnownIds, report: ReportIssue) {
+    for (const [kind, settings] of Object.entries(chat ?? {})) {
+        validatePurchaseRequirements(
+            settings?.requires,
+            vip,
+            known,
+            ["chat", kind, "requires"],
+            report
+        );
+    }
 }
 
 /** Match format ids are unique. */
@@ -300,21 +422,57 @@ function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, repo
     }
 }
 
+/**
+ * Every id in `requirements` exists, also inside `anyOf`. For the requirements of a building or
+ * research level, `ownLevel` is that level: an entry that only it or a higher one can meet is
+ * rejected, since the level could never start.
+ */
 function validateRequirements(
     requirements: Array<Requirement>,
     known: KnownIds,
     path: IssuePath,
-    report: ReportIssue
+    report: ReportIssue,
+    ownLevel?: LevelRequirement
 ) {
     requirements.forEach((requirement, index) => {
-        const [kind, ids, requiredId] =
-            "buildingId" in requirement
-                ? ["building", known.buildings, requirement.buildingId]
-                : ["research", known.research, requirement.researchId];
-        if (!ids.has(requiredId)) {
-            report([...path, index], `unknown ${kind} "${requiredId}"`);
+        const entryPath = [...path, index];
+
+        if ("anyOf" in requirement) {
+            requirement.anyOf.forEach((option, optionIndex) =>
+                requireKnownLevel(option, known, [...entryPath, "anyOf", optionIndex], report)
+            );
+        } else {
+            requireKnownLevel(requirement, known, entryPath, report);
+        }
+
+        const options = "anyOf" in requirement ? requirement.anyOf : [requirement];
+        if (ownLevel && options.every((option) => needsLevel(option, ownLevel))) {
+            const { kind } = targetOf(ownLevel);
+            report(entryPath, `a level cannot require its own ${kind} at that level or higher`);
         }
     });
+}
+
+function requireKnownLevel(
+    requirement: LevelRequirement,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const { kind, id } = targetOf(requirement);
+    const ids = kind === "building" ? known.buildings : known.research;
+
+    if (!ids.has(id)) {
+        report(path, `unknown ${kind} "${id}"`);
+    }
+}
+
+/** Whether `requirement` asks for the same building or research as `level`, as high or higher. */
+function needsLevel(requirement: LevelRequirement, level: LevelRequirement): boolean {
+    const required = targetOf(requirement);
+    const own = targetOf(level);
+
+    return required.kind === own.kind && required.id === own.id && requirement.level >= level.level;
 }
 
 function validatePurchaseRequirements(
@@ -462,6 +620,22 @@ function requireKnownResources(
     }
 }
 
+/** Effects of any source: one limited to a resource names a known one. */
+function validateEffects(
+    effects: ReadonlyArray<BaseEffect>,
+    known: KnownIds,
+    path: IssuePath,
+    report: ReportIssue
+) {
+    effects.forEach((effect, index) => {
+        if ("resource" in effect && effect.resource !== undefined) {
+            if (!known.resources.has(effect.resource)) {
+                report([...path, index, "resource"], `unknown resource "${effect.resource}"`);
+            }
+        }
+    });
+}
+
 function requireKnownClasses(
     modifiers: Array<z.infer<typeof CombatModifierSchema>>,
     known: KnownIds,
@@ -522,6 +696,8 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
             }
             const modifiersPath = ["buildings", buildingIndex, "levels", levelIndex, "modifiers"];
             requireKnownClasses(level.modifiers, known, modifiersPath, report);
+            const effectsPath = ["buildings", buildingIndex, "levels", levelIndex, "effects"];
+            validateEffects(level.effects, known, effectsPath, report);
         });
     });
 
@@ -531,25 +707,13 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
 function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     pack.buildings.forEach((building, buildingIndex) => {
         building.levels.forEach((level, levelIndex) => {
-            level.requires.forEach((requirement, requirementIndex) => {
-                const path = [
-                    "buildings",
-                    buildingIndex,
-                    "levels",
-                    levelIndex,
-                    "requires",
-                    requirementIndex,
-                ];
-
-                if (!known.buildings.has(requirement.buildingId)) {
-                    report(path, `unknown building "${requirement.buildingId}"`);
-                } else if (
-                    requirement.buildingId === building.id &&
-                    requirement.level >= levelIndex + 1
-                ) {
-                    report(path, "a level cannot require its own building at that level or higher");
-                }
-            });
+            validateRequirements(
+                level.requires,
+                known,
+                ["buildings", buildingIndex, "levels", levelIndex, "requires"],
+                report,
+                { buildingId: building.id, level: levelIndex + 1 }
+            );
         });
     });
 }
@@ -569,14 +733,7 @@ function validateUnits(pack: UncheckedPack, known: KnownIds, report: ReportIssue
             reportUnit(["trainedIn"], `unknown building "${unit.trainedIn}"`);
         }
 
-        unit.requires.forEach((requirement, requirementIndex) => {
-            if (!known.buildings.has(requirement.buildingId)) {
-                reportUnit(
-                    ["requires", requirementIndex],
-                    `unknown building "${requirement.buildingId}"`
-                );
-            }
-        });
+        validateRequirements(unit.requires, known, ["units", unitIndex, "requires"], report);
     });
 
     return unitIds;
@@ -601,9 +758,6 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
     const seenResearchIds = new Set<string>();
 
     pack.research.forEach((research, researchIndex) => {
-        const reportResearch: ReportIssue = (path, message) =>
-            report(["research", researchIndex, ...path], message);
-
         trackId(seenResearchIds, research.id, "research", ["research", researchIndex], report);
 
         research.levels.forEach((level, levelIndex) => {
@@ -614,28 +768,18 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
                 report
             );
 
-            level.requires.forEach((requirement, requirementIndex) => {
-                const path = ["levels", levelIndex, "requires", requirementIndex];
-
-                if ("buildingId" in requirement) {
-                    if (!known.buildings.has(requirement.buildingId)) {
-                        reportResearch(path, `unknown building "${requirement.buildingId}"`);
-                    }
-                } else if (!known.research.has(requirement.researchId)) {
-                    reportResearch(path, `unknown research "${requirement.researchId}"`);
-                } else if (
-                    requirement.researchId === research.id &&
-                    requirement.level >= levelIndex + 1
-                ) {
-                    reportResearch(
-                        path,
-                        "a level cannot require its own research at that level or higher"
-                    );
-                }
-            });
+            validateRequirements(
+                level.requires,
+                known,
+                ["research", researchIndex, "levels", levelIndex, "requires"],
+                report,
+                { researchId: research.id, level: levelIndex + 1 }
+            );
 
             const modifiersPath = ["research", researchIndex, "levels", levelIndex, "modifiers"];
             requireKnownClasses(level.modifiers, known, modifiersPath, report);
+            const effectsPath = ["research", researchIndex, "levels", levelIndex, "effects"];
+            validateEffects(level.effects, known, effectsPath, report);
         });
     });
 }
@@ -686,6 +830,7 @@ function validateRoles(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     pack.roles.forEach((role, roleIndex) => {
         trackId(roleIds, role.id, "role", ["roles", roleIndex], report);
         requireKnownClasses(role.modifiers, known, ["roles", roleIndex, "modifiers"], report);
+        validateEffects(role.effects, known, ["roles", roleIndex, "effects"], report);
     });
 }
 
@@ -699,6 +844,7 @@ function validateVip(vip: VipPack, known: KnownIds, report: ReportIssue) {
             report([...path, "points"], "VIP point thresholds must increase strictly");
         }
         requireKnownClasses(level.modifiers, known, [...path, "modifiers"], report);
+        validateEffects(level.effects, known, [...path, "effects"], report);
         validateReward(level.dailyReward, known, [...path, "dailyReward"], report);
     });
 

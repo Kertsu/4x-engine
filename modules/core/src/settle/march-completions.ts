@@ -16,7 +16,8 @@ import { addMilliseconds } from "../shared/time.js";
 import type { Completion } from "./completion.js";
 
 /**
- * The outcome on arrival, from replaying every arrival at the spawn (see replaySpawn). Pure, so
+ * The outcome on arrival, from replaying every arrival at the spawn on the march's map (see
+ * replaySpawn). Pure, so
  * resolving it once and storing it equals resolving it on read. A win records a `spawn.defeated`
  * fact at the arrival, with the level the march set out against.
  */
@@ -30,7 +31,7 @@ export function marchArrives(
     const march = getMarch(base, marchId);
     const result = replaySpawn(
         pack,
-        march.spawnId!,
+        { worldId: march.worldId, spawnId: march.spawnId! },
         spawnArrivals,
         march.arrivesAt,
         rallies
@@ -193,14 +194,9 @@ function encounterLevelOf(pack: ContentPack, march: March): EncounterLevel | und
 
 /**
  * Files the holder's `march.attacked` report for a fight it defended on a node, dated the fight.
- * Its id is the attacker's march id. A gathering march is replayed on every settle, so a report
- * already filed is kept as it is (with its read flag).
+ * Its id is the attacker's march id.
  */
 function marchAttacked(base: Base, march: March, defence: NodeDefence): Base {
-    if (base.reports.some((report) => report.id === defence.attackerMarchId)) {
-        return base;
-    }
-
     const reports = fileReport(base.reports, {
         id: defence.attackerMarchId,
         type: "march.attacked",
@@ -218,10 +214,28 @@ function marchAttacked(base: Base, march: March, defence: NodeDefence): Base {
     return { ...base, reports };
 }
 
+/** The march as it is when nothing is new, so that its row isn't written again. */
+function withReportedAttacks(march: March, defences: Array<NodeDefence>): March {
+    if (defences.length === 0) {
+        return march;
+    }
+
+    const reportedAttackIds = [
+        ...(march.gather!.reportedAttackIds ?? []),
+        ...defences.map((defence) => defence.attackerMarchId),
+    ];
+
+    return { ...march, gather: { ...march.gather!, reportedAttackIds } };
+}
+
 /**
  * A node march that has arrived: replays its node to `now` (see replayNode). If it has left, its
  * result is final and its return is due one leg later; if it is still there, its returnsAt is
  * updated to the current estimate.
+ *
+ * A gathering march is replayed from its arrival on every settle, so it keeps which fights it has
+ * reported. The time of the fight can't tell: an attacker doesn't lock the holder's base, so the
+ * holder may have settled past a fight before the attacker's arrival row was committed.
  */
 export function nodeCompletions(
     pack: ContentPack,
@@ -236,26 +250,37 @@ export function nodeCompletions(
     const ownArrivals = base.marches
         .filter((candidate) => candidate.nodeId !== null && !candidate.result)
         .map((candidate) => nodeArrivalOf(base.id, candidate));
-    const state = replayNode(pack, march.nodeId!, [...ownArrivals, ...otherArrivals], now, allied);
+    const state = replayNode(
+        pack,
+        { worldId: march.worldId, nodeId: march.nodeId! },
+        [...ownArrivals, ...otherArrivals],
+        now,
+        allied
+    );
     const legMs = march.arrivesAt.getTime() - march.startedAt.getTime();
 
-    const attacked: Array<Completion> = state.defences
-        .filter((defence) => defence.marchId === march.id)
-        .map((defence) => ({
-            at: defence.at,
-            apply: (current) => marchAttacked(current, march, defence),
-        }));
+    const reportedAttackIds = march.gather!.reportedAttackIds ?? [];
+    const unreported = state.defences.filter(
+        (defence) =>
+            defence.marchId === march.id && !reportedAttackIds.includes(defence.attackerMarchId)
+    );
+    const attacked: Array<Completion> = unreported.map((defence) => ({
+        at: defence.at,
+        apply: (current) => marchAttacked(current, march, defence),
+    }));
 
     const visit = state.visits.get(march.id);
     if (!visit) {
         const departsAt = state.occupant?.marchId === march.id ? state.occupant.departsAt : now;
         const returnsAt = addMilliseconds(departsAt, legMs);
+        // Once it has left, its result keeps it from being replayed, so nothing needs noting then.
+        const gathering = withReportedAttacks(march, unreported);
 
         return [
             ...attacked,
             {
                 at: march.arrivesAt,
-                apply: (current) => replaceMarch(current, { ...march, returnsAt }),
+                apply: (current) => replaceMarch(current, { ...gathering, returnsAt }),
             },
         ];
     }

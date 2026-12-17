@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { joinRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
-import { createApp, loadContentPack } from "../src/app.js";
+import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
+import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const waitSeconds = 300;
 let timestamp = Date.parse("2026-01-01T00:00:00Z");
@@ -27,11 +30,8 @@ let transactions: PgUnitOfWork;
 
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const directory = await mkdtemp(join(tmpdir(), "4x-rallies-"));
+    const directory = await copyFixturePack();
     try {
-        await cp(fileURLToPath(new URL("../../../content/fixture", import.meta.url)), directory, {
-            recursive: true,
-        });
         const basePath = join(directory, "base.json");
         const settings = JSON.parse(await readFile(basePath, "utf8"));
         await writeFile(
@@ -88,10 +88,7 @@ afterAll(async () => {
 });
 
 async function player() {
-    const account = (
-        await app.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } })
-    ).json();
-    const headers = { authorization: `Bearer ${account.token}` };
+    const { headers } = await createAccount(app);
     const base = (await app.inject({ method: "POST", url: "/bases", headers })).json<{
         id: string;
     }>();
@@ -145,10 +142,18 @@ const identity = async (owner: Player) => {
     const { name, avatar, allianceTag } = response.json();
     return { name, avatar, allianceTag };
 };
-const mapSpawn = async (owner: Player, spawnId: string) =>
-    (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))
+const mapSpawn = async (owner: Player, spawnId: string) => {
+    const { mapWorldId } = (await app.inject({ url: owner.url, headers: owner.headers })).json();
+    return (
+        await app.inject({
+            method: "GET",
+            url: `/map?worldId=${mapWorldId}`,
+            headers: owner.headers,
+        })
+    )
         .json()
         .spawns.find(({ id }: { id: string }) => id === spawnId);
+};
 const prune = () =>
     app.inject({
         method: "POST",
@@ -180,8 +185,9 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
         return started.rally;
     });
     await transactions.run(async ({ bases, rallies, spawns }) => {
-        expect(await spawns.arrivals(rally.arrivesAt, [spawnId])).toEqual([
-            { spawnId, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
+        const point = { worldId: rally.worldId, spawnId };
+        expect(await spawns.arrivals(rally.arrivesAt, [point])).toEqual([
+            { ...point, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
         ]);
         const [stored] = await rallies.findByIds([rallyId]);
         const joinerBase = (await bases.findByIdForUpdate(joiner.id))!;
@@ -209,7 +215,9 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     ]);
     await transactions.run(async ({ rallies, spawns }) => {
         expect(await rallies.findByIds([rallyId])).toEqual([]);
-        expect(await spawns.arrivals(clock.now(), [spawnId])).toHaveLength(1);
+        expect(
+            await spawns.arrivals(clock.now(), [{ worldId: rally.worldId, spawnId }])
+        ).toHaveLength(1);
     });
 });
 
@@ -511,11 +519,11 @@ it("replays a joiner's building modifiers from join, not launch", async () => {
     advance(1);
     const joined = await requestRally(joiner, `/${rallyId}/join`, { army });
     expect(joined.statusCode).toBe(201);
-    expect(joined.json().buildings.armory).toBe(1);
+    expect(joined.json().buildings.armory).toEqual([1]);
 
     expect((await upgrade()).statusCode).toBe(201);
     timestamp = Date.parse(launchAt) - 1000;
-    expect((await getBase(joiner)).buildings.armory).toBe(2);
+    expect((await getBase(joiner)).buildings.armory).toEqual([2]);
 
     timestamp = Date.parse(arrivesAt);
     expect((await getBase(joiner)).marches[0].result).toMatchObject({

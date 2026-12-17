@@ -1,6 +1,6 @@
 import { mapValues } from "es-toolkit";
 
-import type { Base } from "../base/base.js";
+import type { Base, TrainingJob } from "../base/base.js";
 import { deductResources } from "../base/inventory.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
@@ -20,8 +20,7 @@ import { HealErrors } from "./hospital-errors.js";
 export function startHeal(
     pack: ContentPack,
     base: Base,
-    unitId: string,
-    count: number,
+    { id, unitId, count }: Pick<TrainingJob, "id" | "unitId" | "count">,
     now: Date
 ): Base {
     const settled = settle(pack, base, now);
@@ -53,6 +52,6 @@ export function startHeal(
         ...settled,
         resources: deductResources(settled.resources, cost),
         wounded,
-        healQueue: [{ unitId, count, startedAt: now, endsAt: addSeconds(now, seconds) }],
+        healQueue: [{ id, unitId, count, startedAt: now, endsAt: addSeconds(now, seconds) }],
     };
 }

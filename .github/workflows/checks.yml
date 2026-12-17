@@ -3,7 +3,7 @@ name: Checks
 on:
     pull_request:
     push:
-        branches: [main]
+        branches: [main, next]
 
 permissions:
     contents: read
@@ -58,8 +58,41 @@ jobs:
             - name: Check migrations
               env:
                   # A pull request is checked as GitHub's merge commit, whose first parent is the
-                  # exact main it was merged with. The event's base.sha can be older.
+                  # exact base it was merged with. The event's base.sha can be older.
                   MIGRATION_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
               run: pnpm check:migrations "$MIGRATION_BASE"
+
+            # Docker Hub limits downloads per address, and GitHub's runners share theirs. Google's
+            # mirror of Docker Hub has no such limit, so it comes first; Docker Hub is the fallback.
+            # Testcontainers then finds the images locally and downloads nothing.
+            - name: Get the images the tests start
+              shell: bash
+              env:
+                  MIRROR: mirror.gcr.io
+                  ATTEMPTS: "3"
+                  PAUSE_SECONDS: "15"
+              run: |
+                  # The Ryuk version is the one the installed testcontainers asks for.
+                  ryuk=$(grep -ohE 'testcontainers/ryuk:[0-9.]+' \
+                    node_modules/.pnpm/testcontainers@*/node_modules/testcontainers/build/reaper/reaper.js | sort -u || true)
+                  if [[ $(wc -w <<< "$ryuk") != 1 ]]; then
+                    echo "::error::Expected one Ryuk image in testcontainers, found: '$ryuk'"
+                    exit 1
+                  fi
+                  for image in postgres:17-alpine "$ryuk"; do
+                    path=$image
+                    [[ $image == */* ]] || path=library/$image
+                    for attempt in $(seq "$ATTEMPTS"); do
+                      if docker pull -q "$MIRROR/$path" && docker tag "$MIRROR/$path" "$image"; then
+                        continue 2
+                      fi
+                      if docker pull -q "$image"; then
+                        continue 2
+                      fi
+                      [[ $attempt == "$ATTEMPTS" ]] || sleep "$PAUSE_SECONDS"
+                    done
+                    echo "::error::Could not download $image from $MIRROR or Docker Hub. No test ran: this is a download failure, not a failing test."
+                    exit 1
+                  done
 
             - run: pnpm test

@@ -1,17 +1,28 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { expect, onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
-import { WAIT } from "./test-database.js";
+/** A server needs over a second of CPU time to start, which a busy machine spreads out. */
+export const START_LIMIT = { timeout: 60_000, interval: 20 };
 
 const entryPoint = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
-/** The built server in a process of its own, killed when the test ends if it still runs. */
+/**
+ * The built server in a process of its own, killed when the test ends if it still runs. Its event
+ * freeze loop is off unless `environment` sets EVENT_FREEZE_POLL_SECONDS, so that it opens no
+ * transaction a test doesn't expect.
+ */
 export function spawnServer(databaseUrl: string, environment: Record<string, string> = {}) {
     const child = spawn(process.execPath, [entryPoint], {
-        env: { DATABASE_URL: databaseUrl, CONTENT_PACK: contentPackDir, PORT: "0", ...environment },
+        env: {
+            DATABASE_URL: databaseUrl,
+            CONTENT_PACK: contentPackDir,
+            PORT: "0",
+            EVENT_FREEZE_POLL_SECONDS: "0",
+            ...environment,
+        },
         stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -20,6 +31,8 @@ export function spawnServer(databaseUrl: string, environment: Record<string, str
     const exited = new Promise<number | string | null>((resolve) =>
         child.once("close", (code, signal) => resolve(code ?? signal))
     );
+    let ended = false;
+    void exited.then(() => (ended = true));
     onTestFinished(async () => {
         child.kill("SIGKILL");
         await exited;
@@ -31,12 +44,20 @@ export function spawnServer(databaseUrl: string, environment: Record<string, str
         exited,
         output: () => output,
         isRunning: () => child.exitCode === null && child.signalCode === null,
-        /** Waits until it listens. Returns its URL. */
+        /** Waits up to a minute until it listens: give the test longer. Returns its URL. */
         async listening(): Promise<string> {
             const address = /Server listening at http:\/\/127\.0\.0\.1:(\d+)/;
-            await expect.poll(() => output, WAIT).toMatch(address);
+            // Running out of time is reported below, with what the server printed.
+            await vi.waitUntil(() => ended || address.test(output), START_LIMIT).catch(() => {});
+            const port = address.exec(output)?.[1];
+            if (ended || !port) {
+                const state = ended ? "has ended" : "is still running";
+                throw new Error(
+                    `The server doesn't listen. It ${state} and printed: ${output || "nothing"}`
+                );
+            }
 
-            return `http://127.0.0.1:${address.exec(output)![1]}`;
+            return `http://127.0.0.1:${port}`;
         },
     };
 }

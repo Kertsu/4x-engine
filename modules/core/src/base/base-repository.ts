@@ -1,9 +1,10 @@
+import type { NodePoint } from "../gather/node.js";
+import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
+import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
+import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
-
-/** Which arrival rows a march without a result still holds back from pruning. */
-export type ArrivalTarget = "spawn" | "node";
 
 export type BasePosition = Tile & { id: string };
 export type ProfileMoment = { baseId: string; at: Date };
@@ -19,9 +20,9 @@ export type BaseSaveOptions = {
 
 export type BaseRepository = {
     /**
-     * Throws `BASE_LIMIT_REACHED` if the account already has a base, `BaseBlockTaken` if
+     * Throws `BASE_LIMIT_REACHED` if the account has a base in that world, `BaseBlockTaken` if
      * another base took the block first, or `NAME_TAKEN` if the profile name is in use in the
-     * group. A retry must start a fresh transaction.
+     * world. A retry must start a fresh transaction.
      */
     insert(base: Base): Promise<void>;
     /**
@@ -30,7 +31,11 @@ export type BaseRepository = {
      */
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
-    findIdentity(id: string): Promise<Pick<Base, "id" | "accountId"> | null>;
+    findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
+    /** The account's bases with their home worlds, lowest world number first. */
+    listByAccount(
+        accountId: string
+    ): Promise<Array<{ base: Pick<Base, "id" | "profile">; world: World }>>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */
@@ -39,30 +44,40 @@ export type BaseRepository = {
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
-    /** The base's group now (null: in none), without loading its state. */
-    currentGroupOf(id: string): Promise<string | null>;
-    /** The base's tile without loading its private state. */
-    findPosition(id: string): Promise<Tile | null>;
+    /** The base's map and tile without loading its private state. */
+    findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Locks the row for share until the transaction ends, for work that reads the base and must
+     * not see it change: a save waits for it, other share locks don't. Such work never locks the
+     * base for update as well.
+     */
+    shareLockById(id: string): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
-    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in the destination group. */
+    /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
-    /** Every base's id and tile. */
-    positions(): Promise<Array<BasePosition>>;
+    /** The id and tile of every base on the map of `mapWorldId`. */
+    positions(mapWorldId: string): Promise<Array<BasePosition>>;
     /**
-     * Map anchors, profile state and the tag of each base's alliance now (null in none or in
-     * one without a tag), without loading gameplay state.
+     * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
+     * and the tag of each one's alliance now (null in none or in one without a tag), without
+     * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
+     * on the map's tile index.
      */
-    mapBases(): Promise<
-        Array<BasePosition & Pick<Base, "profile"> & { allianceTag: string | null }>
+    mapBases(
+        mapWorldId: string,
+        anchors?: AnchorRange
+    ): Promise<
+        Array<BasePosition & Pick<Base, "homeWorldId" | "profile"> & { allianceTag: string | null }>
     >;
     /**
-     * For each spawn (or node) that saved marches without a result target, the earliest of their
-     * arrivals: no arrival row from then on may be pruned, as those marches still replay them.
+     * The earliest arrival of the saved marches without a result that target this spawn or node on
+     * its world's map, or null for none: no arrival row there from then on may be pruned, as those
+     * marches still replay them.
      */
-    pendingSince(target: ArrivalTarget): Promise<Map<string, Date>>;
+    pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null>;
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a

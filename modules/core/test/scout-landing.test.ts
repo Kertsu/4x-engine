@@ -53,11 +53,11 @@ const pack = parseContentPack({
 });
 const now = new Date(0);
 const sender: Base = {
-    ...foundBase(pack, { id: "sender", accountId: "sender" }, now),
+    ...foundBase(pack, { id: "sender", accountId: "sender", homeWorldId: "world" }, now),
     position: { x: 0, y: 0 },
 };
 const target: Base = {
-    ...foundBase(pack, { id: "target", accountId: "target" }, now),
+    ...foundBase(pack, { id: "target", accountId: "target", homeWorldId: "world" }, now),
     position: { x: 3, y: 4 },
 };
 const order = { id: "scout", target, scouts: [], allied: false };
@@ -108,8 +108,12 @@ function targetAtArrival(): Base {
         pack,
         {
             ...target,
-            buildQueue: [{ buildingId: "mill", targetLevel: 2, startedAt: now, endsAt: at }],
-            researchQueue: [{ researchId: "screen", targetLevel: 1, startedAt: now, endsAt: at }],
+            buildQueue: [
+                { id: "job", buildingId: "mill", targetLevel: 2, startedAt: now, endsAt: at },
+            ],
+            researchQueue: [
+                { id: "job", researchId: "screen", targetLevel: 1, startedAt: now, endsAt: at },
+            ],
             units: { guard: 12, reserve: 20 },
             formations: [{ defends: true, army: { guard: 7 } }],
             marches: [march, { ...march, id: "home", returned: true }],
@@ -136,7 +140,7 @@ function targetAtArrival(): Base {
     );
 }
 
-const basicIntel = { resources: { wood: 37.5, gems: 3 }, hasGarrison: true };
+const basicIntel = { resources: { wood: 37.5 }, hasGarrison: true };
 const exactGarrison = { own: { guard: 7 }, allies: { ally: { guard: 3, rider: 1 } } };
 
 it.each([
@@ -156,7 +160,7 @@ it.each([
             ...basicIntel,
             level: 3,
             garrison: exactGarrison,
-            buildings: { mill: 2 },
+            buildings: { mill: [2] },
             research: { screen: 1 },
             marchesOut: 2,
         },
@@ -172,13 +176,22 @@ it.each([
 
         expect(landed?.result).toEqual({ outcome: "scouted", intel });
         settledTarget.resources.wood = 0;
-        settledTarget.buildings.mill = 1;
+        settledTarget.buildings.mill[0] = 1;
         settledTarget.research.screen = 0;
         settledTarget.units.guard = 0;
         settledTarget.reinforcements[0].army.guard = 0;
         expect(landed?.result).toEqual({ outcome: "scouted", intel });
     }
 );
+
+it.each([0, 3])("shows protected but never premium resources at level %s", (level) => {
+    const holding = settle(pack, { ...target, resources: { wood: 20, gems: 500 } }, at);
+    const landed = landScout(pack, holding, scout, { allied: neutral, senderScoutDetail: level });
+
+    expect(landed?.base.resources).toEqual({ wood: 37.5, gems: 500 });
+    expect(landed?.result).toMatchObject({ outcome: "scouted", intel: { level } });
+    expect(landed?.result).toHaveProperty("intel.resources", { wood: 37.5 });
+});
 
 it("counts only defending units and stationed allies toward garrison presence", () => {
     const targetWithReserves = settle(pack, { ...target, units: { guard: 5 } }, at);
@@ -204,7 +217,9 @@ function senderAtArrival(): Base {
         pack,
         {
             ...dispatched,
-            researchQueue: [{ researchId: "survey", targetLevel: 1, startedAt: now, endsAt: at }],
+            researchQueue: [
+                { id: "job", researchId: "survey", targetLevel: 1, startedAt: now, endsAt: at },
+            ],
             events: [progress],
         },
         at

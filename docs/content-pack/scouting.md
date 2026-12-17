@@ -2,13 +2,13 @@
 
 Packs opt into unitless scouting with a positive `scouts` [grant](README.md#buildings-and-units). `scouts`, `scoutDetail`, and `antiScout` are nonnegative integers that sum across base settings, roles, current building and research levels, active perks, and extra grants. All three default to 0.
 
-In `base.json`, set `scoutSpeed` to a positive number of tiles per hour if any source grants `scouts`. The sender's [role effects](roles.md) can change that speed. `scoutCost` lists known regular resource amounts and defaults to `{}` (free).
+In `base.json`, set `scoutSpeed` to a positive number of tiles per hour if any source grants `scouts`. The sender's [effects](roles.md) can change that speed. `scoutCost` lists known regular resource amounts and defaults to `{}` (free).
 
 ## Dispatch and recall
 
 Scouts use their own slots, not march slots. No slots granted means `SCOUTING_NOT_ALLOWED` (403); a full allotment means `SCOUT_LIMIT_REACHED` (409). Dispatch pays the entire cost (`INSUFFICIENT_RESOURCES`, 409) and ends the sender's shield perks, but keeps shields from other sources.
 
-A missing target or the sender itself is `UNKNOWN_BASE` (400). An alliance-mate is `ALLIED_TARGET` (409), and a shielded target is `TARGET_SHIELDED` (409). The trip is centre to centre in a straight line. Each leg takes distance divided by the dispatch speed, rounded up to whole seconds, at least one second. The slot stays occupied until `returnsAt`, not just until arrival.
+A missing target or the sender itself is `UNKNOWN_BASE` (400), and a target on another [world's map](worlds.md#maps) is `DIFFERENT_MAP` (409), before any other check. An alliance-mate is `ALLIED_TARGET` (409), and a shielded target is `TARGET_SHIELDED` (409). The trip is centre to centre in a straight line. Each leg takes distance divided by the dispatch speed, rounded up to whole seconds, at least one second. The slot stays occupied until `returnsAt`, not just until arrival.
 
 Before `arrivesAt`, a scout can turn around and take exactly as long to return as it has walked. Recall does not refund the cost. A scout that is already returning or back cannot be recalled (`SCOUT_NOT_RECALLABLE`, 409).
 
@@ -20,7 +20,7 @@ The detail level is the sender's `scoutDetail` at arrival minus the target's `an
 
 | Level | Intel                                                                                                                     |
 | ----- | ------------------------------------------------------------------------------------------------------------------------- |
-| 0     | Exact stored resource balances (including premium and protected resources) and whether a garrison exists.                 |
+| 0     | Exact stored regular resources (including protected); premium balances are never shown. Also whether a garrison exists.   |
 | 1     | Also the combined garrison count per unit type: `floor(count × 0.75)` through `ceil(count × 1.25)`.                       |
 | 2     | Replaces ranges with exact counts, split between the target and each reinforcing sender base id.                          |
 | 3     | Also building and research levels and the number of march slots occupied (including outbound reinforcements, not scouts). |
@@ -28,6 +28,8 @@ The detail level is the sender's `scoutDetail` at arrival minus the target's `an
 The garrison is the same force that would defend an attack: units in defending formations and surviving stationed reinforcements. Travelling or recalled reinforcements and other units at home are not part of it.
 
 The sender gets a `scout.report` with intel and effective `level`, or `scout.blocked` with a reason. The target gets `base.scouted` with the sender's base id in either case, never the intel. All reports are dated `arrivesAt`, not `returnsAt`. Only a successful scout records the `base.scouted` fact for the sender's events and quests.
+
+At level 3, `buildings` is `{ buildingId: [level, …] }` with the level of every instance, as in the [base view](../getting-started.md#api), and `research` is `{ researchId: level }`. A report shows what was saved at landing, so `buildings` in an older one can still be `{ buildingId: level }`.
 
 ## Settlement
 

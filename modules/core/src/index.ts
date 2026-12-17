@@ -5,8 +5,10 @@ export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
 export * from "./shared/percent.js";
 export * from "./shared/time.js";
+export * from "./shared/weighted-pick.js";
 
 export {
+    BaseEffectSchema,
     BuildingDefSchema,
     BuildingLevelSchema,
     BaseSettingsSchema,
@@ -23,18 +25,30 @@ export {
     ResearchLevelSchema,
     ResourceDefSchema,
     RoleDefSchema,
-    RoleEffectSchema,
     SpawnDefSchema,
     UnitDefSchema,
 } from "./content/content-schemas.js";
 export * from "./content/content-pack.js";
+export * from "./content/pack-errors.js";
+export * from "./content/pack-history.js";
+export * from "./content/pack-info.js";
+export * from "./content/pack-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
+export * from "./port/random-source.js";
 export * from "./port/unit-of-work.js";
+
+export * from "./action/action-errors.js";
+export * from "./action/action-key-repository.js";
+export * from "./action/player-action.js";
 
 export * from "./account/account.js";
 export * from "./account/account-repository.js";
+
+export * from "./session/session.js";
+export * from "./session/session-errors.js";
+export * from "./session/session-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";
@@ -46,10 +60,18 @@ export * from "./base/inventory.js";
 export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
 export * from "./base/reward.js";
+export * from "./game-time/game-time.js";
+export * from "./game-time/period-count.js";
+export * from "./drop/drop.js";
+export * from "./drop/drop-commands.js";
+export * from "./drop/drop-count.js";
+export * from "./drop/drop-errors.js";
 export * from "./profile/base-profile.js";
 export * from "./profile/profile-commands.js";
 export * from "./profile/profile-errors.js";
 
+export * from "./analytics/analytics.js";
+export * from "./analytics/analytics-repository.js";
 export { FACT_KINDS, type Fact, type FactAttributeType, type FactKind } from "./fact/fact.js";
 export { recordFact } from "./fact/record-fact.js";
 export {
@@ -84,6 +106,9 @@ export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";
 export * from "./event/event-repository.js";
+export * from "./prize/prize.js";
+export * from "./prize/prize-errors.js";
+export * from "./prize/prize-repository.js";
 
 export {
     questStatuses,
@@ -94,12 +119,13 @@ export {
 export * from "./quest/quest-commands.js";
 export * from "./quest/quest-errors.js";
 
-export * from "./group/group.js";
-export * from "./group/group-errors.js";
-export * from "./group/match.js";
-export * from "./group/match-repository.js";
-export * from "./group/season.js";
-export * from "./group/season-repository.js";
+export * from "./world/world.js";
+export * from "./world/world-errors.js";
+export * from "./world/world-repository.js";
+export * from "./world/match.js";
+export * from "./world/match-repository.js";
+export * from "./world/season.js";
+export * from "./world/season-repository.js";
 
 export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";
@@ -136,6 +162,8 @@ export * from "./store/store.js";
 export * from "./store/store-errors.js";
 export * from "./store/store-commands.js";
 
+export * from "./receipt/product-limit.js";
+export * from "./receipt/product-reservation.js";
 export * from "./receipt/receipt.js";
 export * from "./receipt/receipt-commands.js";
 export * from "./receipt/receipt-errors.js";
@@ -150,10 +178,13 @@ export * from "./garrison/garrison.js";
 export * from "./garrison/garrison-errors.js";
 export * from "./garrison/garrison-commands.js";
 
+export * from "./map/map-errors.js";
 export * from "./map/placement.js";
+export * from "./map/same-map.js";
 export * from "./map/spawn.js";
 export * from "./map/spawn-repository.js";
 export * from "./map/tile.js";
+export * from "./map/viewport.js";
 
 export * from "./march/march.js";
 export * from "./march/march-result.js";
@@ -189,7 +220,7 @@ export * from "./attack/incoming-attack.js";
 export * from "./attack/attack-repository.js";
 
 export * from "./report/report.js";
-export * from "./report/report-commands.js";
+export * from "./report/report-repository.js";
 
 export * from "./alliance/alliance.js";
 export * from "./alliance/alliance-commands.js";
@@ -202,3 +233,8 @@ export * from "./alliance-announcement/alliance-announcement-repository.js";
 export * from "./alliance-build-help/alliance-build-help.js";
 export * from "./alliance-build-help/alliance-build-help-errors.js";
 export * from "./alliance-build-help/alliance-build-help-repository.js";
+
+export * from "./chat/chat-channel.js";
+export * from "./chat/chat-errors.js";
+export * from "./chat/chat-message.js";
+export * from "./chat/chat-repository.js";

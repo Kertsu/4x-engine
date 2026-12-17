@@ -15,8 +15,7 @@ import {
     marchPhase,
     placeBase,
     recallMarch,
-    KEPT_REPORTS,
-    markReportsRead,
+    fileReport,
     arrivalOf,
     replaySpawn,
     travelSeconds,
@@ -55,7 +54,7 @@ const at = (s: number) => new Date(t0.getTime() + s * 1000);
 // 6 tiles from spawn-1 at (10, 10): 60 s each way at the fixture's 10 s per tile.
 const home0 = { x: 10, y: 4 };
 const withUnits = (units: Record<string, number>, position = home0): Base => ({
-    ...foundBase(pack, { id: "c1", accountId: "a1" }, t0),
+    ...foundBase(pack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
     position,
     units,
 });
@@ -154,15 +153,15 @@ describe("marches", () => {
         });
         const army = { "unit-a": 2 };
         const base = {
-            ...foundBase(combatPack, { id: "c1", accountId: "a1" }, t0),
+            ...foundBase(combatPack, { id: "c1", accountId: "a1", homeWorldId: "world" }, t0),
             position: home0,
             units: army,
         };
-        const upgrading = startUpgrade(combatPack, base, "armory", t0);
+        const upgrading = startUpgrade(combatPack, base, { id: "job", buildingId: "armory" }, t0);
 
         const sentBefore = marchWith(combatPack, upgrading, army);
         const landed = settle(combatPack, sentBefore, at(60));
-        expect(landed.buildings.armory).toBe(2);
+        expect(landed.buildings.armory).toEqual([2]);
         expect(foughtResult(landed.marches[0].result).winner).toBe("attacker");
 
         const sentAfter = startMarch(
@@ -229,7 +228,7 @@ describe("marches", () => {
         expect(code(() => march(one, 1, { "unit-a": 1 }, t0))).toBe("MARCH_LIMIT_REACHED");
 
         // alpha-producer level 3 grants 2 more: 1 default + 2.
-        const big = { ...c, buildings: { ...c.buildings, "alpha-producer": 3 } };
+        const big = { ...c, buildings: { ...c.buildings, "alpha-producer": [3] } };
         expect(grantsFor(pack, big).marches).toBe(3);
         const a = march(big, 1, { "unit-a": 4 }, t0);
         const b = march(a, 1, { "unit-a": 3 }, at(30));
@@ -326,7 +325,7 @@ describe("marches", () => {
             const withoutStorehouse = withUnits({ "unit-a": 6 });
             const c = {
                 ...withoutStorehouse,
-                buildings: { ...withoutStorehouse.buildings, storehouse: 1 },
+                buildings: { ...withoutStorehouse.buildings, storehouse: [1] },
             };
             expect(grantsFor(pack, c).marchSize).toBe(3);
             expect(grantsFor(capped, c).marchSize).toBe(5);
@@ -406,12 +405,18 @@ describe("the map", () => {
     it("depletes a spawn on a win and brings it back after respawnSeconds", () => {
         const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
         const arrivals = sent.marches.map((m) => ({ ...m, spawnId: m.spawnId, marchId: m.id }));
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(59)).up).toBe(true);
-        const gone = replaySpawn(pack, "spawn-1", arrivals, at(60));
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(59)).up
+        ).toBe(true);
+        const gone = replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(60));
         expect(gone.up).toBe(false);
         expect(gone.respawnsAt).toEqual(at(360));
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(359)).up).toBe(false);
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(360))).toMatchObject({
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(359)).up
+        ).toBe(false);
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(360))
+        ).toMatchObject({
             up: true,
             respawnsAt: null,
         });
@@ -420,12 +425,15 @@ describe("the map", () => {
     it("does not deplete on a loss", () => {
         const sent = march(withUnits({ "unit-a": 1 }), 3, { "unit-a": 1 }, t0);
         const arrivals = sent.marches.map((m) => ({ ...m, marchId: m.id }));
-        expect(replaySpawn(pack, "spawn-3", arrivals, at(600)).up).toBe(true);
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-3" }, arrivals, at(600)).up
+        ).toBe(true);
     });
 
     it("sends a march that finds its spawn gone home without a fight", () => {
         // Another base's march, closer by, depletes spawn-1 at 50 s.
         const rival = {
+            worldId: "world",
             spawnId: "spawn-1",
             marchId: "r",
             arrivesAt: at(50),
@@ -646,6 +654,7 @@ describe("reports", () => {
         expect(recalled.reports[0]).toMatchObject({ type: "march.recalled", at: at(20) });
 
         const rival = {
+            worldId: "world",
             spawnId: "spawn-1",
             marchId: "r",
             arrivesAt: at(50),
@@ -658,17 +667,14 @@ describe("reports", () => {
         });
     });
 
-    it("keeps only the newest reports and marks them read", () => {
-        let c = withUnits({ "unit-a": 1000 });
-        for (let i = 0; i < KEPT_REPORTS + 2; i++) {
-            c = settle(pack, march(c, 1, { "unit-a": 5 }, at(i * 400)), at(i * 400 + 120));
-        }
-        expect(c.reports).toHaveLength(KEPT_REPORTS);
-        expect(c.reports[0].at).toEqual(at(2 * 400 + 120));
-        expect(c.reports.at(-1)!.at).toEqual(at((KEPT_REPORTS + 1) * 400 + 120));
-
-        const one = markReportsRead(c, [c.reports[0].id, "nope"]);
-        expect(one.reports.filter((r) => r.read).map((r) => r.id)).toEqual([c.reports[0].id]);
-        expect(markReportsRead(c, "all").reports.every((r) => r.read)).toBe(true);
+    it("keeps the first report of an id, as it was", () => {
+        const first = { id: "r", type: "first", at: t0, payload: {} };
+        const filed = fileReport([], first).map((report) => ({ ...report, read: true }));
+        const again = fileReport(filed, { ...first, type: "again", at: at(1) });
+        expect(again).toEqual([{ ...first, read: true }]);
+        expect(fileReport(again, { ...first, id: "s" }).map((report) => report.id)).toEqual([
+            "r",
+            "s",
+        ]);
     });
 });

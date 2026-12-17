@@ -1,8 +1,12 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
-import { getMarch, replaceMarch, type Base } from "../base/base.js";
+import { getMarch, replaceMarch, type Base, type BuildJob } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { withScheduledWindows, type EventSchedule } from "../event/event-schedule.js";
+import {
+    withScheduledWindows,
+    type EventSchedule,
+    type SavedWindows,
+} from "../event/event-schedule.js";
 import {
     claimEndsAt,
     deliverEvent,
@@ -61,6 +65,8 @@ export type SettleInputs = {
     allied?: Allied;
     /** Recurring event schedules; their windows that can take facts up to `now` are added. */
     schedules?: Array<EventSchedule>;
+    /** The fixed times of the base's windows and of those `schedules` add. */
+    savedWindows?: SavedWindows;
     /** Other bases' points in the alliances this base was in; see withAllianceWindows. */
     alliancePoints?: Array<AlliancePoints>;
 };
@@ -88,19 +94,23 @@ export type SettleInputs = {
  * that was settled with them never undoes their progress.
  *
  * `schedules` are the recurring event schedules: the base gains their windows that end after
- * its last settle and start by `now`, so facts landing in them score.
+ * its last settle and start by `now`, so facts landing in them score. A window in `savedWindows`
+ * has its times from there.
  *
  * `alliancePoints` are other bases' points for the alliances this base was in since its last
  * settle: alliance tiers are delivered by them (with the base's own) at the claim period's end.
  */
 export function settle(pack: ContentPack, base: Base, now: Date, inputs: SettleInputs = {}): Base {
-    const alliancePoints = inputs.alliancePoints ?? [];
+    const { schedules = [], savedWindows = new Map(), alliancePoints = [] } = inputs;
     let settled = withAllianceWindows(
         pack,
         withScheduledWindows(
             pack,
-            withResolvedDefences(base, inputs.reinforcementDefences ?? new Map()),
-            inputs.schedules ?? [],
+            withSavedWindows(
+                withResolvedDefences(base, inputs.reinforcementDefences ?? new Map()),
+                savedWindows
+            ),
+            { schedules, savedWindows },
             now
         ),
         alliancePoints
@@ -196,7 +206,7 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
                 recorded(
                     {
                         ...current,
-                        buildings: { ...current.buildings, [build.buildingId]: build.targetLevel },
+                        buildings: withUpgrade(current.buildings, build),
                         buildQueue: current.buildQueue.filter((job) => job !== build),
                     },
                     build.endsAt,
@@ -263,6 +273,17 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     }
 
     return due;
+}
+
+/** `buildings` with slot 0, the only one that builds upgrade, at the level `build` reached. */
+function withUpgrade(
+    buildings: Base["buildings"],
+    { buildingId, targetLevel }: BuildJob
+): Base["buildings"] {
+    return {
+        ...buildings,
+        [buildingId]: (buildings[buildingId] ?? []).toSpliced(0, 1, targetLevel),
+    };
 }
 
 /** Marches that arrive, leave their node or come home by `now`. */
@@ -441,6 +462,21 @@ function eventDeliveries(
               ]
             : [];
     });
+}
+
+/** Gives the base's windows the times that were saved for them. */
+function withSavedWindows(base: Base, savedWindows: SavedWindows): Base {
+    if (!base.events.some(({ window }) => savedWindows.has(window.id))) {
+        return base;
+    }
+
+    return {
+        ...base,
+        events: base.events.map((progress) => ({
+            ...progress,
+            window: savedWindows.get(progress.window.id) ?? progress.window,
+        })),
+    };
 }
 
 /**

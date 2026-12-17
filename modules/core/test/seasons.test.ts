@@ -19,11 +19,11 @@ const request = {
     ],
 };
 
-/** Match windows that started at the given offsets, won by these groups for these points. */
+/** Match windows that started at the given offsets, won by these worlds for these points. */
 const match = (wins: Array<[number, string, number]>) =>
-    wins.map(([start, winnerGroupId, victoryPoints]) => ({
+    wins.map(([start, winnerWorldId, victoryPoints]) => ({
         startsAt: at(start),
-        winnerGroupId,
+        winnerWorldId,
         victoryPoints,
     }));
 
@@ -32,7 +32,7 @@ describe("seasons", () => {
         const invalid = (changes: object) => () =>
             createSeason("s", { ...request, ...changes }, t0);
         expect(invalid({ tiers: [] })).toThrow("at least one tier");
-        expect(invalid({ tiers: [["a"], ["a"]] })).toThrow('group "a" is in two tiers');
+        expect(invalid({ tiers: [["a"], ["a"]] })).toThrow('world "a" is in two tiers');
         expect(invalid({ promote: -1 })).toThrow("promote");
         expect(invalid({ demote: 4 })).toThrow("demote");
         expect(
@@ -54,11 +54,11 @@ describe("seasons", () => {
             ])
         );
         expect(standings.tiers[0]).toEqual([
-            { groupId: "b", victoryPoints: 2 },
-            { groupId: "a", victoryPoints: 0 },
-            { groupId: "c", victoryPoints: 0 },
+            { worldId: "b", victoryPoints: 2 },
+            { worldId: "a", victoryPoints: 0 },
+            { worldId: "c", victoryPoints: 0 },
         ]);
-        expect(standings.tiers[1][0]).toEqual({ groupId: "e", victoryPoints: 3 });
+        expect(standings.tiers[1][0]).toEqual({ worldId: "e", victoryPoints: 3 });
     });
 
     it("promotes the top and demotes the bottom of each tier when closed, once", () => {

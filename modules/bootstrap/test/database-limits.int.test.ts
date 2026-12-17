@@ -11,8 +11,10 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, type AppConfig } from "../src/app.js";
+import type { AppConfig } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { spawnServer } from "./server-process.js";
+import { createApp } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,
@@ -241,13 +243,17 @@ describe("long work", () => {
         await new PgUnitOfWork(connectForTest(databaseUrl), limits).runLong(sleep);
     });
 
-    it("includes a leaderboard read that finalises its window", async () => {
+    it("includes freezing an event's rankings", async () => {
         let now = Date.parse("2026-01-01T00:00:00Z");
         const app = await startApp(
             { transactionMs: 2000 },
-            { adminToken: "admin", clock: { now: () => new Date(now) } }
+            {
+                adminToken: "admin",
+                maintenanceToken: "maintenance",
+                clock: { now: () => new Date(now) },
+            }
         );
-        const { token } = (await signUp(app, "reader")).json();
+        const { headers } = await createAccount(app, "reader");
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
@@ -263,10 +269,16 @@ describe("long work", () => {
         `);
         now += 2 * 60 * 60 * 1000;
 
+        const pass = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        expect(pass.json()).toMatchObject({ frozenWindows: 1 });
         const board = await app.inject({
             method: "GET",
             url: `/events/${window.json().id}/leaderboard`,
-            headers: { authorization: `Bearer ${token}` },
+            headers,
         });
 
         expect(board.json()).toMatchObject({ final: true });
@@ -377,7 +389,7 @@ describe("a lost connection", () => {
 
         expect((await create("third")).status).toBe(201);
         expect(server.isRunning()).toBe(true);
-    });
+    }, 120_000);
 });
 
 describe("a database that stops answering", () => {
@@ -468,9 +480,23 @@ it("doesn't turn other errors into SERVER_BUSY", async () => {
     await expect(refused).rejects.toMatchObject({ code: "28P01" });
 });
 
+it("fails work that caught a failed query, whose commit then saves nothing", async () => {
+    await database.execute("create table saved (name text)");
+    const transactions = new PgUnitOfWork(database);
+
+    const swallowed = transactions.run(async (repositories) => {
+        await running("insert into saved values ('lost')")(repositories);
+        await running("select 1 / 0")(repositories).catch(() => []);
+        return "saved";
+    });
+
+    await expect(swallowed).rejects.toThrow("its commit rolled it back");
+    expect((await database.execute("select name from saved")).rows).toEqual([]);
+});
+
 it("leaves the founding retry loops at once", async () => {
     const app = await startApp({ queryMs: 1000 });
-    const { token } = (await signUp(app, "founder")).json();
+    const { headers } = await createAccount(app, "founder");
     // A sequence keeps counting when the transaction is rolled back.
     await database.execute(`
         create sequence attempts;
@@ -479,11 +505,7 @@ it("leaves the founding retry loops at once", async () => {
         create trigger slow before insert on bases for each row execute function stall();
     `);
 
-    const founded = await app.inject({
-        method: "POST",
-        url: "/bases",
-        headers: { authorization: `Bearer ${token}` },
-    });
+    const founded = await app.inject({ method: "POST", url: "/bases", headers });
 
     expectBusy(founded);
     const { rows } = await database.execute("select last_value::int as count from attempts");

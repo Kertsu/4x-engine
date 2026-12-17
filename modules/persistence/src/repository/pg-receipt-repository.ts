@@ -1,9 +1,21 @@
-import type { Receipt, ReceiptKey, ReceiptRefund, ReceiptRepository } from "@4x-engine/core";
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import type {
+    ProductReservation,
+    Receipt,
+    ReceiptKey,
+    ReceiptRefund,
+    ReceiptRepository,
+    ReservationChange,
+} from "@4x-engine/core";
+import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { fromReceiptRow, toReceiptRow } from "../mapper/receipt-mapper.js";
-import { receipts, receiptVoidCursors, unmatchedReceiptVoids } from "../schema.js";
+import {
+    productReservations,
+    receipts,
+    receiptVoidCursors,
+    unmatchedReceiptVoids,
+} from "../schema.js";
 
 function matchingReceipt(key: ReceiptKey, table: typeof receipts | typeof unmatchedReceiptVoids) {
     return and(eq(table.provider, key.provider), eq(table.transactionId, key.transactionId));
@@ -18,26 +30,58 @@ export class PgReceiptRepository implements ReceiptRepository {
         return row ? fromReceiptRow(row) : null;
     }
 
-    async countGrantedByProduct(
+    async countGranted(
         baseId: string,
-        productIds: Array<string>
+        products: ReadonlyArray<{ productId: string; since: Date | null }>
     ): Promise<ReadonlyMap<string, number>> {
+        if (products.length === 0) {
+            return new Map();
+        }
+
+        // One index range per product, its grants since the start of its period or all, read from
+        // the index alone. An `or` for a missing start would read every grant of the product.
+        const productIds = sql.param(products.map(({ productId }) => productId));
+        const since = sql.param(products.map((product) => product.since?.toISOString() ?? null));
+        const { rows } = await this.db.execute<{ product_id: string; granted: number }>(sql`
+            select wanted.product_id, (
+                select count(*)::int from ${receipts}
+                where ${receipts.baseId} = ${baseId}
+                    and ${receipts.productId} = wanted.product_id
+                    and ${receipts.status} = 'granted'
+                    and ${receipts.countedAt} >= coalesce(wanted.since, '-infinity')
+            ) as granted
+            from unnest(${productIds}::text[], ${since}::timestamptz[]) as wanted(product_id, since)
+        `);
+        return new Map(rows.map((row) => [row.product_id, row.granted]));
+    }
+
+    async lastCountedAt(
+        baseId: string,
+        productIds: ReadonlyArray<string>
+    ): Promise<ReadonlyMap<string, Date>> {
         if (productIds.length === 0) {
             return new Map();
         }
 
-        const grants = await this.db
-            .select({ productId: receipts.productId, granted: count() })
-            .from(receipts)
-            .where(
-                and(
-                    eq(receipts.baseId, baseId),
-                    inArray(receipts.productId, productIds),
-                    eq(receipts.status, "granted")
-                )
+        // The last index entry of each product's grants, not all of them.
+        const { rows } = await this.db.execute<{ product_id: string; counted_at: string | null }>(
+            sql`
+                select wanted.product_id, (
+                    select ${receipts.countedAt} from ${receipts}
+                    where ${receipts.baseId} = ${baseId}
+                        and ${receipts.productId} = wanted.product_id
+                        and ${receipts.status} = 'granted'
+                    order by ${receipts.countedAt} desc
+                    limit 1
+                ) as counted_at
+                from unnest(${sql.param([...productIds])}::text[]) as wanted(product_id)
+            `
+        );
+        return new Map(
+            rows.flatMap(({ product_id: productId, counted_at: countedAt }) =>
+                countedAt === null ? [] : [[productId, new Date(countedAt)] as const]
             )
-            .groupBy(receipts.productId);
-        return new Map(grants.map(({ productId, granted }) => [productId, granted]));
+        );
     }
 
     async insertIfNew(receipt: Receipt): Promise<boolean> {
@@ -93,5 +137,101 @@ export class PgReceiptRepository implements ReceiptRepository {
                 target: receiptVoidCursors.provider,
                 set: { through: sql`greatest(${receiptVoidCursors.through}, excluded.through)` },
             });
+    }
+
+    async reservationsOf(baseId: string): Promise<Array<ProductReservation>> {
+        return this.db
+            .select()
+            .from(productReservations)
+            .where(eq(productReservations.baseId, baseId))
+            .orderBy(asc(productReservations.firstReservedAt));
+    }
+
+    async lockReservations(baseId: string, productId: string): Promise<Array<ProductReservation>> {
+        return this.db
+            .select()
+            .from(productReservations)
+            .where(
+                and(
+                    eq(productReservations.baseId, baseId),
+                    eq(productReservations.productId, productId)
+                )
+            )
+            .orderBy(asc(productReservations.firstReservedAt))
+            .for("update");
+    }
+
+    async saveReservation({ reservation, replaces }: ReservationChange): Promise<void> {
+        if (!replaces) {
+            await this.db.insert(productReservations).values(reservation);
+            return;
+        }
+
+        await this.db
+            .update(productReservations)
+            .set(reservation)
+            .where(
+                and(
+                    eq(productReservations.baseId, replaces.baseId),
+                    eq(productReservations.productId, replaces.productId),
+                    eq(productReservations.firstReservedAt, replaces.firstReservedAt)
+                )
+            );
+    }
+
+    async consumeReservation(
+        baseId: string,
+        productId: string,
+        since: Date
+    ): Promise<ProductReservation | null> {
+        const oldest = this.db
+            .select({ ctid: sql`ctid` })
+            .from(productReservations)
+            .where(
+                and(
+                    eq(productReservations.baseId, baseId),
+                    eq(productReservations.productId, productId),
+                    gte(productReservations.reservedAt, since)
+                )
+            )
+            .orderBy(asc(productReservations.firstReservedAt))
+            .limit(1)
+            .for("update");
+
+        const [consumed] = await this.db
+            .delete(productReservations)
+            .where(sql`ctid = any(array(${oldest}))`)
+            .returning();
+        return consumed ?? null;
+    }
+
+    /** Passes over reservations that a reserve or a receipt holds instead of waiting for them. */
+    async pruneReservations({
+        reservedBefore,
+        expiredBefore,
+        limit,
+    }: {
+        reservedBefore: Date;
+        expiredBefore: Date;
+        limit: number;
+    }): Promise<number> {
+        const old = this.db
+            .select({ ctid: sql`ctid` })
+            .from(productReservations)
+            .where(
+                and(
+                    lt(productReservations.reservedAt, reservedBefore),
+                    lt(productReservations.expiresAt, expiredBefore)
+                )
+            )
+            .orderBy(asc(productReservations.reservedAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        // As an array the query runs once. After `in` it could run again, and pass the limit.
+        const { rowCount } = await this.db
+            .delete(productReservations)
+            .where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
     }
 }

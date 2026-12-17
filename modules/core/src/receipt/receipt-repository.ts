@@ -1,15 +1,24 @@
 import type { Amounts } from "../shared/amounts.js";
+import type { ProductReservation, ReservationChange } from "./product-reservation.js";
 import type { Receipt, ReceiptKey } from "./receipt.js";
 
 export type ReceiptRefund = { voidedAt: Date; unrecoveredItems: Amounts };
 
 export type ReceiptRepository = {
     find(key: ReceiptKey): Promise<Receipt | null>;
-    /** Counts non-voided grants across providers for the base and requested products. */
-    countGrantedByProduct(
+    /**
+     * Counts the base's grants that aren't voided, across providers, for each product whose
+     * `countedAt` is at or after its `since`, or all of them for a null `since`.
+     */
+    countGranted(
         baseId: string,
-        productIds: Array<string>
+        products: ReadonlyArray<{ productId: string; since: Date | null }>
     ): Promise<ReadonlyMap<string, number>>;
+    /** The latest `countedAt` of the base's grants that aren't voided, by product; none without. */
+    lastCountedAt(
+        baseId: string,
+        productIds: ReadonlyArray<string>
+    ): Promise<ReadonlyMap<string, Date>>;
     /** False if the provider transaction already exists; the original receipt is unchanged. */
     insertIfNew(receipt: Receipt): Promise<boolean>;
     /** True only for the first transition from granted to voided. */
@@ -19,4 +28,35 @@ export type ReceiptRepository = {
     voidCursor(provider: string): Promise<Date | null>;
     /** Records coverage through `through` without moving the cursor backwards. */
     advanceVoidCursor(provider: string, through: Date): Promise<void>;
+    /**
+     * The base's reservations, active or expired, that maintenance hasn't deleted yet, by when
+     * they were first made.
+     */
+    reservationsOf(baseId: string): Promise<Array<ProductReservation>>;
+    /**
+     * The base's reservations of the product, locked until the transaction ends, so maintenance
+     * passes over them. One that maintenance deletes meanwhile is waited for and left out.
+     */
+    lockReservations(baseId: string, productId: string): Promise<Array<ProductReservation>>;
+    /** Saves a reservation that lockReservations led to. Call it under the base's lock. */
+    saveReservation(change: ReservationChange): Promise<void>;
+    /**
+     * Deletes and returns the base's oldest reservation of the product, by when it was first
+     * made, of those reserved at or after `since`, expired or not; null without one. So each
+     * reservation serves one receipt.
+     */
+    consumeReservation(
+        baseId: string,
+        productId: string,
+        since: Date
+    ): Promise<ProductReservation | null>;
+    /**
+     * Deletes up to `limit` reservations reserved before `reservedBefore` that expired before
+     * `expiredBefore`, passing over any that another transaction holds. Returns how many went.
+     */
+    pruneReservations(cut: {
+        reservedBefore: Date;
+        expiredBefore: Date;
+        limit: number;
+    }): Promise<number>;
 };

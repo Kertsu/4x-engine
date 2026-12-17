@@ -3,8 +3,10 @@ import type { Membership } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import type { DropCount } from "../drop/drop-count.js";
 import type { EventProgress } from "../event/event.js";
-import type { GroupStint } from "../group/group.js";
+import type { Fact } from "../fact/fact.js";
+import type { PeriodCount } from "../game-time/period-count.js";
 import { placeBase } from "../map/placement.js";
 import type { Tile } from "../map/tile.js";
 import type { March } from "../march/march.js";
@@ -22,19 +24,25 @@ export type TimedJob = {
     endsAt: Date;
 };
 
-export type BuildJob = TimedJob & {
+/**
+ * A job in one of the base's queues. Its id is its own for good: the save and a speed-up know the
+ * job by it, so a rule that changes a job keeps it.
+ */
+export type QueuedJob = TimedJob & { id: string };
+
+export type BuildJob = QueuedJob & {
     buildingId: string;
     targetLevel: number;
     help?: BuildHelp;
 };
 
 /** Trains `count` units at once; they all arrive at endsAt. */
-export type TrainingJob = TimedJob & {
+export type TrainingJob = QueuedJob & {
     unitId: string;
     count: number;
 };
 
-export type ResearchJob = TimedJob & {
+export type ResearchJob = QueuedJob & {
     researchId: string;
     targetLevel: number;
 };
@@ -52,8 +60,15 @@ export type Formation = { army: Army; defends: boolean };
 export type Base = {
     id: string;
     accountId: string;
+    /** The world the base belongs to, for good: its alliance, name and points are of that world. */
+    homeWorldId: string;
+    /**
+     * The world whose map the base stands on: where its position is, and the spawns, nodes and
+     * bases its troops can reach. Its home world until it visits another world's map in a war.
+     */
+    mapWorldId: string;
     profile: BaseProfile;
-    /** The base's anchor (top-left) tile, fixed when it is founded. See placeBase. */
+    /** The base's anchor (top-left) tile on its map, fixed when it is founded. See placeBase. */
     position: Tile;
     /** The role (account class) the base picked, or null until it picks one. */
     role: string | null;
@@ -63,7 +78,11 @@ export type Base = {
     resources: Amounts;
     debt: Amounts;
     resourcesAt: Date;
-    buildings: Record<string, number>;
+    /**
+     * The level of each instance of a building by building id, in slot order: 0 means not built.
+     * A building the pack gained since the base was saved has no entry.
+     */
+    buildings: Record<string, Array<number>>;
     /** Running jobs, at most the `buildQueues` grant (more only if a grant was lost since). */
     buildQueue: Array<BuildJob>;
     units: Record<string, number>;
@@ -79,15 +98,29 @@ export type Base = {
     items: Record<string, number>;
     /** Perks in use. Expired ones are ignored on read and dropped by the next settle. */
     perks: Array<Perk>;
-    /** How many times the base has bought each store offer: `{ offerId: count }`. */
+    /** How many times the base has bought each store offer, ever: `{ offerId: count }`. */
     purchases: Record<string, number>;
+    /** Each offer's purchases in the game period it was last bought in (see offerPurchases). */
+    periodPurchases: Record<string, PeriodCount>;
+    /** Its rolls in a row without a guaranteed entry, per drop table and roller; none at 0. */
+    dropCounts: Array<DropCount>;
     /** Saved line-ups by slot; slots past the end are empty and don't defend. */
     formations: Array<Formation>;
     /** Marches out now, plus the last few returned ones as battle reports. Oldest first. */
     marches: Array<March>;
     reinforcements: Array<Reinforcement>;
-    /** The inbox, oldest first, at most KEPT_REPORTS. */
+    /**
+     * Reports filed since the base was loaded, in filing order; the save adds them to the inbox.
+     * Always loaded empty: only ReportRepository reads the inbox, so no rule may look here for
+     * whether something happened before.
+     */
     reports: Array<Report>;
+    /**
+     * Facts recorded since the base was loaded, in recording order; the save writes them to
+     * analytics. Always loaded empty, like `reports`: a settle that isn't saved loses them, and the
+     * settle that is saved records them again.
+     */
+    analytics: Array<Fact>;
     /** Newly resolved intel to commit atomically with this base's settlement checkpoint. */
     scoutResults?: ReadonlyMap<string, ScoutResult>;
     /** Attacks on this base not yet landed when it was loaded, plus any a settle has landed. */
@@ -101,24 +134,30 @@ export type Base = {
     questProgress: Array<QuestProgress>;
     /** The base's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Array<Membership>;
-    /** The base's group stints, so a fact records the group it was in at that moment. */
-    groups: Array<GroupStint>;
     version: number;
 };
 
 /**
- * A new base for the account, with the pack's starting resources and building levels, placed
- * on a tile no base in `occupied` holds (see placeBase).
+ * A new base for the account in its home world, on that world's map, with the pack's starting
+ * resources and building levels, placed on a tile no base in `occupied` holds (see placeBase):
+ * pass the positions of the bases on that map only.
  */
 export function foundBase(
     pack: ContentPack,
-    { id, accountId, name = defaultBaseName(id) }: { id: string; accountId: string; name?: string },
+    {
+        id,
+        accountId,
+        homeWorldId,
+        name = defaultBaseName(pack.profile, id),
+    }: { id: string; accountId: string; homeWorldId: string; name?: string },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {
     return {
         id,
         accountId,
+        homeWorldId,
+        mapWorldId: homeWorldId,
         profile: newBaseProfile(name),
         position: placeBase(pack, id, occupied),
         role: null,
@@ -131,7 +170,7 @@ export function foundBase(
         debt: {},
         resourcesAt: now,
         buildings: Object.fromEntries(
-            pack.buildings.map((building) => [building.id, building.startingLevel])
+            pack.buildings.map((building) => [building.id, [building.startingLevel]])
         ),
         buildQueue: [],
         units: {},
@@ -143,15 +182,17 @@ export function foundBase(
         items: {},
         perks: [],
         purchases: {},
+        periodPurchases: {},
+        dropCounts: [],
         formations: [],
         marches: [],
         reinforcements: [],
         reports: [],
+        analytics: [],
         incoming: [],
         events: [],
         questProgress: [],
         memberships: [],
-        groups: [],
         version: 0,
     };
 }

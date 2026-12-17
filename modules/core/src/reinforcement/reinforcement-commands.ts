@@ -3,6 +3,7 @@ import { grantsAt } from "../base/grants.js";
 import { baseModifiers } from "../base/modifiers.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSeconds } from "../map/tile.js";
 import { reserveMarchUnits } from "../march/march-commands.js";
 import { MarchErrors } from "../march/march.js";
@@ -12,8 +13,9 @@ import { ReinforcementErrors } from "./reinforcement-errors.js";
 import { isGarrisoning, type RecalledReinforcement, type Reinforcement } from "./reinforcement.js";
 
 /**
- * Sends from a settled base to a settled host. Throws `UNKNOWN_BASE` for self,
- * `NOT_ALLIED`, `ALREADY_REINFORCING`, `GARRISON_FULL`, or what reserveMarchUnits throws.
+ * Sends from a settled base to a settled host. Throws `UNKNOWN_BASE` for self, `DIFFERENT_MAP`
+ * for a host on another world's map, `NOT_ALLIED`, `ALREADY_REINFORCING`, `GARRISON_FULL`, or
+ * what reserveMarchUnits throws.
  */
 export function startReinforcement(
     pack: ContentPack,
@@ -25,6 +27,7 @@ export function startReinforcement(
     if (sender.id === host.id) {
         throw MarchErrors.UNKNOWN_BASE("a base can't reinforce itself");
     }
+    requireSameMap(sender, host);
     if (!allied) {
         throw ReinforcementErrors.NOT_ALLIED();
     }

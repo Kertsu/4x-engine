@@ -38,6 +38,10 @@ const pack = parseContentPack({
             ],
         },
         {
+            id: "ward",
+            levels: [{ buildSeconds: 60, effects: [{ type: "hospitalCapacity", percent: -100 }] }],
+        },
+        {
             id: "garrison-hall",
             levels: [
                 {
@@ -77,7 +81,11 @@ const src: SettleSources = {
 
 // 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
 function base(id: string, y: number, units: Army = {}): Base {
-    const c = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y }, units };
+    const c = {
+        ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
+        position: { x: 0, y },
+        units,
+    };
     world.set(id, c);
     return c;
 }
@@ -166,7 +174,14 @@ function rallyOnBase(leaderCount = 1, joinerCount = 1, defenders = 0) {
 describe("base rally settlement", () => {
     it("applies a building's garrisoning bonus when the host defends a rally", async () => {
         rallyOnBase(1, 1, 2);
-        save(startUpgrade(pack, await read("target", 60), "garrison-hall", at(60)));
+        save(
+            startUpgrade(
+                pack,
+                await read("target", 60),
+                { id: "job", buildingId: "garrison-hall" },
+                at(60)
+            )
+        );
 
         const landing = (await read("target", 120)).incoming[0];
         expect(fought(landing.result)).toMatchObject({
@@ -207,9 +222,9 @@ describe("base rally settlement", () => {
     it("returns distinct losses and admits wounds only at the base that owns them", async () => {
         rallyOnBase(4, 2, 5);
         const leader = get("leader");
-        save({ ...leader, buildings: { ...leader.buildings, hospital: 1 } });
+        save({ ...leader, buildings: { ...leader.buildings, hospital: [1] } });
         const defender = get("target");
-        save({ ...defender, buildings: { ...defender.buildings, hospital: 1 } });
+        save({ ...defender, buildings: { ...defender.buildings, hospital: [1] } });
 
         expect((await read("leader", 179)).wounded).toEqual({});
         const leaderHome = await read("leader", 180);
@@ -222,6 +237,20 @@ describe("base rally settlement", () => {
         expect(joinerHome.wounded).toEqual({});
         expect(joinerHome.marches[0].result).toMatchObject({ attackerLosses: { "unit-a": 1 } });
         expect((await read("target", 120)).wounded).toEqual({ "unit-a": 2 });
+    });
+
+    it("sizes each owner's hospital when its troops get home, with levels finished meanwhile", async () => {
+        rallyOnBase(4, 2, 5);
+        const leader = get("leader");
+        save({ ...leader, buildings: { ...leader.buildings, hospital: [1] } });
+        // The ward finishes at 120, while the rally is out, and leaves no room by the return.
+        save(
+            startUpgrade(pack, await read("leader", 60), { id: "job", buildingId: "ward" }, at(60))
+        );
+
+        const leaderHome = await read("leader", 180);
+        expect(leaderHome.marches[0].result).toMatchObject({ attackerLosses: { "unit-a": 2 } });
+        expect(leaderHome.wounded).toEqual({});
     });
 
     it.each(["alliance", "shield"])("rechecks the defender's %s at landing", async (protection) => {
@@ -338,7 +367,7 @@ describe("attacking a base", () => {
         // A storehouse protects 200 alpha.
         world.set("b", {
             ...base("b", 6),
-            buildings: { ...get("b").buildings, storehouse: 1 },
+            buildings: { ...get("b").buildings, storehouse: [1] },
             resources: { alpha: 300, beta: 50 },
         });
         await attack("a", "b", { "unit-a": 20 }, 0);
@@ -432,7 +461,14 @@ describe("attacking a base", () => {
             save(setFormation(pack, defender, 0, { army, defends: true }, t0));
 
             await attack("attacker", "defender", army, 0);
-            save(startUpgrade(pack, await read("defender", startAt), buildingId, at(startAt)));
+            save(
+                startUpgrade(
+                    pack,
+                    await read("defender", startAt),
+                    { id: "job", buildingId },
+                    at(startAt)
+                )
+            );
 
             const landing = (await read("defender", 60)).incoming[0];
             expect(fought(landing.result).winner).toBe(winner);
@@ -496,6 +532,7 @@ const shield = async (id: string, s: number) =>
     world.set(
         id,
         useItem(pack, { ...(await read(id, s)), items: { "shield-1h": 1 } }, "shield-1h", at(s))
+            .base
     );
 
 const stint = (baseId: string, from: number, to: number | null = null): Membership => ({

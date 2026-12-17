@@ -4,7 +4,6 @@ Optional `quests.json` defines per-base quests. Without it there are no quests.
 
 ```json
 {
-    "reset": { "offsetSeconds": 0, "weekStartsOn": "monday" },
     "quests": [
         {
             "id": "hunts",
@@ -26,16 +25,16 @@ Optional `quests.json` defines per-base quests. Without it there are no quests.
 }
 ```
 
-- The pack-wide `reset` defaults to the example. `offsetSeconds` is an integer from 0 to 86,399 after UTC midnight. `weekStartsOn` is a lowercase weekday name. Each quest chooses `daily`, `weekly`, or `none` (permanent).
-- A quest can specify `requires` (building and research levels) and `after` (the id of a quest with `reset: "none"`). Daily and weekly quests can unlock after a permanent quest. Quest ids are unique and chains cannot cycle.
-- Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of building or research level requirements instead.
+- Each quest's `reset` is `daily`, `weekly`, or `none` (permanent). When a day and a week start is set for the whole game in [`time.json`](time.md).
+- A quest can specify `requires` (a list of [requirements](README.md#requirements)) and `after` (the id of a quest with `reset: "none"`). Daily and weekly quests can unlock after a permanent quest. Quest ids are unique and chains cannot cycle.
+- Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of [requirements](README.md#requirements) instead; it has no points, only the entries still `unmet`.
 - Each step grants a `reward` with resources and/or items. `activity` is a nonnegative integer and defaults to 0.
 
 A count step can use `resource.transferred` to score the sender when a [transfer](transfers.md) lands, optionally filtering by `resourceId` or counting by the post-tax `amount`.
 
 ## Progress and claims
 
-Steps have zero-based indexes and independent goals. Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. A reach goal checks the base's current building and research levels when read or claimed, including levels reached before the quest unlocked.
+Steps have zero-based indexes and independent goals. Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. Once the base has been settled into a later period, by a server whose clock is ahead, facts, claims and reads use that later period instead, also on a server that is behind ([servers whose clocks differ](time.md#servers-whose-clocks-differ)). A reach goal checks the base's current building and research levels when read or claimed, including levels reached before the quest unlocked.
 
 An unlocked quest's reached steps can be claimed once each, in any order. An `after` gate opens permanently once all steps of the immediate predecessor have been manually claimed. The final claim's fact can score in the newly unlocked quest.
 

@@ -6,7 +6,6 @@ import {
     CommonErrors,
     foundBase,
     foundingProfileName,
-    profileNameCandidate,
     setFormation,
     startHeal,
     startResearch,
@@ -16,16 +15,27 @@ import {
     type Clock,
     type ContentPack,
     type Formation,
+    type RandomSource,
     type UnitOfWork,
     type UseItemOptions,
+    WorldErrors,
 } from "@4x-engine/core";
 
-import { withAvailableProfileName } from "../profile/profile-name-retry.js";
+import type { PlayerActions } from "../action/player-actions.js";
+import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
+import { toProfileView, type ProfileView } from "../profile/profile-view.js";
 import type { BaseCommandRunner } from "./base-commands.js";
-import { requireOwnedBase, settleBase } from "./base-settlement.js";
-import { toBaseView, type BaseView } from "./base-view.js";
+import { toBaseView, type BaseView, type ItemUseView } from "./base-view.js";
+import { readBase } from "./read-base.js";
 
 const MAX_FOUNDING_BLOCK_ATTEMPTS = 10;
+
+/** One of an account's bases, with its world and public profile. */
+export type AccountBaseView = {
+    baseId: string;
+    world: { id: string; number: number; name: string };
+    profile: ProfileView;
+};
 
 /**
  * Responsible for a player's base: founding it, reading it, and the commands that change it at
@@ -38,24 +48,31 @@ export class BaseService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
+        private readonly random: RandomSource,
         private readonly unitOfWork: UnitOfWork,
+        private readonly actions: PlayerActions,
         private readonly commands: BaseCommandRunner
     ) {}
 
     /**
-     * Founds the account's base on a free tile.
+     * Founds a base of the account in `worldId`, or the newest world, on a free tile of that
+     * world's map, named after the account's label when a player rename would accept it, else the
+     * fallback name; a taken name gets the next suffix.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
-     * Throws `CONFLICT` after ten lost blocks, `MAP_FULL` when no block is free,
-     * `BASE_LIMIT_REACHED` when the account already has a base, or `NOT_FOUND` for a missing account.
+     * A repeat gets the base that the first request founded, as it is now.
+     * Throws `CONFLICT` after ten lost blocks or when no name a rename accepts is left,
+     * `MAP_FULL` when no block is free, `BASE_LIMIT_REACHED` when the account already has a
+     * base in that world, `UNKNOWN_WORLD` for an unknown world, or `NOT_FOUND` for a missing
+     * account.
      */
-    foundBase(accountId: string): Promise<BaseView> {
+    foundBase(accountId: string, worldId?: string): Promise<BaseView> {
         const id = randomUUID();
         let lostBlocks = 0;
-        return withAvailableProfileName(async (nameAttempt) => {
+        return withAvailableProfileName(this.pack.profile, id, this.random, async (pickName) => {
             for (;;) {
                 try {
-                    return await this.foundBaseOnce(accountId, id, nameAttempt);
+                    return await this.foundBaseOnce(accountId, worldId, id, pickName);
                 } catch (error) {
                     if (!(error instanceof BaseBlockTaken)) {
                         throw error;
@@ -69,42 +86,83 @@ export class BaseService {
         });
     }
 
-    private foundBaseOnce(accountId: string, id: string, nameAttempt: number): Promise<BaseView> {
-        return this.unitOfWork.run(async (repositories) => {
-            const account = await repositories.accounts.findById(accountId);
-            if (!account) {
-                throw CommonErrors.NOT_FOUND("account not found");
+    private foundBaseOnce(
+        accountId: string,
+        worldId: string | undefined,
+        id: string,
+        pickName: PickProfileName
+    ): Promise<BaseView> {
+        return this.actions.run(
+            async (repositories) => {
+                const account = await repositories.accounts.findById(accountId);
+                if (!account) {
+                    throw CommonErrors.NOT_FOUND("account not found");
+                }
+                const world = worldId
+                    ? await repositories.worlds.findById(worldId)
+                    : await repositories.worlds.getNewest();
+                if (!world) {
+                    throw WorldErrors.UNKNOWN_WORLD("world not found");
+                }
+                const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
+                const base = foundBase(
+                    this.pack,
+                    { id, accountId, homeWorldId: world.id, name },
+                    this.clock.now(),
+                    await repositories.bases.positions(world.id)
+                );
+
+                await repositories.bases.insert(base);
+                await repositories.analytics.append([
+                    {
+                        kind: "base.founded",
+                        occurredAt: base.resourcesAt,
+                        accountId,
+                        baseId: id,
+                        worldId: world.id,
+                        allianceId: null,
+                        attributes: {},
+                    },
+                ]);
+
+                // A new base has won nothing yet.
+                return { answer: toBaseView(this.pack, base, 0), saved: { baseId: id } };
+            },
+            (repositories, { baseId }) =>
+                readBase(this.pack, this.clock, repositories, { accountId, baseId })
+        );
+    }
+
+    /**
+     * The account's bases, one per world at most, lowest world number first, so a client can
+     * switch between them.
+     */
+    listBases(accountId: string): Promise<Array<AccountBaseView>> {
+        return this.unitOfWork.run(async ({ bases, alliances }) => {
+            const views: Array<AccountBaseView> = [];
+            for (const { base, world } of await bases.listByAccount(accountId)) {
+                views.push({
+                    baseId: base.id,
+                    world: { id: world.id, number: world.number, name: world.name },
+                    profile: toProfileView(this.pack, base, await alliances.currentTag(base.id)),
+                });
             }
-            const name = profileNameCandidate(
-                foundingProfileName(this.pack, id, account.name),
-                nameAttempt
-            );
-            const base = foundBase(
-                this.pack,
-                { id, accountId, name },
-                this.clock.now(),
-                await repositories.bases.positions()
-            );
 
-            await repositories.bases.insert(base);
-
-            return toBaseView(this.pack, base);
+            return views;
         });
     }
 
     /** Read-only: state is derived on read and not written back. */
     getBase(accountId: string, baseId: string): Promise<BaseView> {
-        return this.unitOfWork.run(async (repositories) => {
-            const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
-            const settled = await settleBase(this.pack, repositories, base, this.clock.now());
-
-            return toBaseView(this.pack, settled);
-        });
+        return this.unitOfWork.run((repositories) =>
+            readBase(this.pack, this.clock, repositories, { accountId, baseId })
+        );
     }
 
     startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, buildingId, now)
+            startUpgrade(this.pack, base, { id, buildingId }, now)
         );
     }
 
@@ -114,32 +172,41 @@ export class BaseService {
         unitId: string,
         count: number
     ): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startTraining(this.pack, base, unitId, count, now)
+            startTraining(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startHeal(accountId: string, baseId: string, unitId: string, count: number): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startHeal(this.pack, base, unitId, count, now)
+            startHeal(this.pack, base, { id, unitId, count }, now)
         );
     }
 
     startResearch(accountId: string, baseId: string, researchId: string): Promise<BaseView> {
+        const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startResearch(this.pack, base, researchId, now)
+            startResearch(this.pack, base, { id, researchId }, now)
         );
     }
 
+    /**
+     * Uses an item. For a drop item the answer adds what its rolls gave, which is saved, so a
+     * repeat shows the same and rolls nothing.
+     */
     useItem(
         accountId: string,
         baseId: string,
         itemId: string,
-        options: UseItemOptions
-    ): Promise<BaseView> {
-        return this.commands.run(accountId, baseId, (base, now) =>
-            useItem(this.pack, base, itemId, now, options)
-        );
+        options: Omit<UseItemOptions, "random">
+    ): Promise<ItemUseView> {
+        return this.commands.runBesideView(accountId, baseId, async (settled, now) => {
+            const use = { ...options, random: this.random };
+            const { base, opened } = useItem(this.pack, settled, itemId, now, use);
+            return { base, result: opened ? { opened } : {} };
+        });
     }
 
     chooseRole(accountId: string, baseId: string, roleId: string): Promise<BaseView> {

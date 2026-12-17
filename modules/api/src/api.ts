@@ -1,21 +1,25 @@
-import type { Services } from "@4x-engine/application";
+import { safeEquals, type Services } from "@4x-engine/application";
 import { CommonErrors } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
+import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
+import { registerChatRoutes } from "./chat/chat-routes.js";
+import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
-import { registerGroupAdminRoutes, registerGroupRoutes } from "./group/group-routes.js";
+import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
 } from "./maintenance/maintenance-routes.js";
 import { registerMapRoutes } from "./map/map-routes.js";
 import { registerMarchRoutes } from "./march/march-routes.js";
+import { registerPrizeRoutes } from "./prize/prize-routes.js";
 import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
@@ -24,12 +28,13 @@ import { registerReinforcementRoutes } from "./reinforcement/reinforcement-route
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
-import { safeEquals } from "./security/dev-authenticator.js";
+import { registerSessionRoutes } from "./session/session-routes.js";
 import type { RouteContext } from "./shared/route-context.js";
 import { registerSignInRoutes } from "./sign-in/sign-in-routes.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
 import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 import { registerVipRoutes } from "./vip/vip-routes.js";
+import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-routes.js";
 
 export type ApiOptions = {
     logger?: boolean;
@@ -41,7 +46,7 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, groups, matches, seasons) for callers that send it
+     * Enables the `/admin` routes (event windows and schedules, worlds, matches, seasons) for callers that send it
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
@@ -52,11 +57,14 @@ export type ApiOptions = {
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
     const app = Fastify({ logger: options.logger ?? false });
-    const context: RouteContext = { app, services, callers: new CallerResolver(services.accounts) };
+    const callers = new CallerResolver(services.authenticator);
+    const context: RouteContext = { app, services, callers };
 
     registerErrorHandler(app);
+    requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);
+    registerSessionRoutes(context);
     registerBaseRoutes(context);
     registerProfileRoutes(context);
     registerMarchRoutes(context);
@@ -68,11 +76,15 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBuildHelpRoutes(context);
+    registerChatRoutes(context);
+    registerGameTimeRoutes(context);
     registerMapRoutes(context);
     registerEventRoutes(context);
+    registerPrizeRoutes(context);
     registerQuestRoutes(context);
-    registerGroupRoutes(context);
+    registerWorldRoutes(context);
     registerStoreRoutes(context);
+    registerDropRoutes(context);
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
@@ -85,7 +97,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
             }
         };
         registerEventAdminRoutes(context, requireAdmin);
-        registerGroupAdminRoutes(context, requireAdmin);
+        registerWorldAdminRoutes(context, requireAdmin);
     }
 
     if (options.maintenanceToken) {

@@ -1,20 +1,21 @@
 import { mapValues } from "es-toolkit";
 
 import type { Base } from "../base/base.js";
-import { baseEffectPercent, baseTravelSpeed } from "../base/effects.js";
+import { baseEffectPercent, baseTravelSpeed, scaledByEffect } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import { deductResources } from "../base/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
+import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
-import { PERCENT } from "../shared/percent.js";
+import { floorPercentOf, PERCENT } from "../shared/percent.js";
 import { addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
 import { TransferErrors } from "./transfer-errors.js";
 import { isTransferInFlight, type Transfer } from "./transfer.js";
 
 type TransferOrder = {
     id: string;
-    receiver: Pick<Base, "id" | "position">;
+    receiver: Pick<Base, "id" | "mapWorldId" | "position">;
     allied: boolean;
     transfers: ReadonlyArray<Transfer>;
     extraGrants?: Array<GrantSource>;
@@ -23,11 +24,13 @@ type TransferOrder = {
 /**
  * Dispatches from a sender settled to `now`. The caller supplies current alliance membership
  * (`allied`) and all outgoing shipments. The receiver's state is not read or changed.
- * Throws `CANNOT_TRANSFER_TO_SELF`, `TRANSFERS_NOT_ALLOWED` at zero slots, `NOT_SAME_ALLIANCE`,
+ * Throws `CANNOT_TRANSFER_TO_SELF`, `DIFFERENT_MAP` for a receiver on another world's map,
+ * `TRANSFERS_NOT_ALLOWED` at zero slots, `NOT_SAME_ALLIANCE`,
  * `TOO_MANY_TRANSFERS` at the slot limit, `INVALID_TRANSFER_RESOURCES` for an empty or invalid
  * load, `RESOURCE_NOT_TRANSFERABLE` for an unknown or premium resource, `TRANSFER_TOO_LARGE`
- * above the load cap, `INSUFFICIENT_RESOURCES` if the sender cannot pay, or `INVALID_CONTENT_PACK`
- * if runtime grants enable transfers without a default speed.
+ * above the load cap (the `transferLoad` grant scaled by the sender's `transferLoad` effects),
+ * `INSUFFICIENT_RESOURCES` if the sender cannot pay, or `INVALID_CONTENT_PACK` if runtime grants
+ * enable transfers without a default speed.
  */
 export function startTransfer(
     pack: ContentPack,
@@ -39,6 +42,7 @@ export function startTransfer(
     if (sender.id === receiver.id) {
         throw TransferErrors.CANNOT_TRANSFER_TO_SELF();
     }
+    requireSameMap(sender, receiver);
     const grants = grantsAt(pack, sender, now, extraGrants);
     if (grants.transfers === 0) {
         throw TransferErrors.TRANSFERS_NOT_ALLOWED();
@@ -54,7 +58,12 @@ export function startTransfer(
     }
 
     requireTransferableResources(pack, sent);
-    if (grants.transferLoad !== null && total(sent) > grants.transferLoad) {
+    // No source setting `transferLoad` leaves it uncapped, which no effect changes.
+    const loadCap =
+        grants.transferLoad === null
+            ? null
+            : scaledByEffect(pack, sender, "transferLoad", grants.transferLoad);
+    if (loadCap !== null && total(sent) > loadCap) {
         throw TransferErrors.TRANSFER_TOO_LARGE();
     }
 
@@ -90,14 +99,9 @@ export function startTransfer(
     };
 }
 
-/** Integer division floors the tax without rounding large cargo amounts first. */
+/** The tax is floored exactly, without rounding large cargo amounts first (see floorPercentOf). */
 function cargoAfterTax(sent: Amounts, taxPercent: number): Amounts {
-    const [decimal, exponent = "0"] = taxPercent.toString().split("e");
-    const [whole, fraction = ""] = decimal.split(".");
-    const numerator = BigInt(whole + fraction);
-    const denominator = BigInt(PERCENT) * 10n ** BigInt(fraction.length - Number(exponent));
-
-    return mapValues(sent, (amount) => amount - Number((BigInt(amount) * numerator) / denominator));
+    return mapValues(sent, (amount) => amount - floorPercentOf(amount, taxPercent));
 }
 
 function requireTransferableResources(pack: ContentPack, sent: Amounts): void {

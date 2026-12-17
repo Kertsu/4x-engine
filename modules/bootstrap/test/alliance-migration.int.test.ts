@@ -2,13 +2,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { connect, PgUnitOfWork } from "@4x-engine/persistence";
+import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { expect, it, onTestFinished } from "vitest";
 
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
 
-it("puts each existing alliance in its leader's current group", async () => {
+it("puts each existing alliance in its leader's current world", async () => {
     const container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const { db, close } = connect(container.getConnectionUri());
     onTestFinished(async () => {
@@ -35,16 +35,12 @@ it("puts each existing alliance in its leader's current group", async () => {
             ('00000000-0000-0000-0000-00000000000a', 'Red', '00000000-0000-0000-0000-000000000001', now()),
             ('00000000-0000-0000-0000-00000000000b', 'Loose', '00000000-0000-0000-0000-000000000002', now());
     `);
-    for (const file of history.slice(migration)) {
+    // Up to the one that gives every base a home world, which wants an empty database.
+    const worlds = history.findIndex((name) => name.endsWith("_add_worlds.sql"));
+    for (const file of history.slice(migration, worlds)) {
         await db.execute(await readFile(join(migrations, file), "utf8"));
     }
 
-    const migrated = await new PgUnitOfWork(db).run(({ alliances }) =>
-        Promise.all(
-            ["a", "b"].map((suffix) =>
-                alliances.findById(`00000000-0000-0000-0000-00000000000${suffix}`)
-            )
-        )
-    );
-    expect(migrated.map((alliance) => alliance?.groupId)).toEqual(["red", null]);
+    const { rows } = await db.execute("select world_id from alliances order by id");
+    expect(rows.map((alliance) => alliance.world_id)).toEqual(["red", null]);
 }, 120_000);

@@ -1,15 +1,15 @@
+import { safeEquals } from "@4x-engine/application";
 import { CommonErrors, MS_PER_HOUR } from "@4x-engine/core";
 
-import { safeEquals } from "../security/dev-authenticator.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-/** Arrival rows are kept this long past the point they are unneeded, unless configured. */
+/** Rows are kept this long past the point they are unneeded, unless configured. */
 export const DEFAULT_PRUNE_MARGIN_MS = 24 * MS_PER_HOUR;
 
 export type MaintenanceOptions = {
     /** The bearer token the maintenance routes require. */
     maintenanceToken: string;
-    /** How long past the point they are unneeded arrival rows are kept. */
+    /** How long past the point they are unneeded rows are kept. */
     pruneMarginMs: number;
     /** Aborted when the server stops, which ends a pass between two steps. */
     stopping?: AbortSignal;

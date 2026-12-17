@@ -1,6 +1,6 @@
 import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
-import { gameDayAt } from "../shared/time.js";
+import { doneInPeriodOrLater } from "../game-time/game-time.js";
 
 export function vipStatus(pack: ContentPack, base: Pick<Base, "vipPoints">) {
     const levels = pack.vip?.levels;
@@ -8,6 +8,7 @@ export function vipStatus(pack: ContentPack, base: Pick<Base, "vipPoints">) {
     return { level, current: levels?.[level], next: levels?.[level + 1] };
 }
 
+/** Whether the daily reward was claimed this game day, or on a later one (see doneInPeriodOrLater). */
 export function hasClaimedVipDaily(
     pack: ContentPack,
     base: Pick<Base, "vipDailyClaimedAt">,
@@ -16,6 +17,5 @@ export function hasClaimedVipDaily(
     if (!pack.vip || !base.vipDailyClaimedAt) {
         return false;
     }
-    const resetHour = pack.vip.dayResetHourUtc;
-    return gameDayAt(base.vipDailyClaimedAt, resetHour) === gameDayAt(now, resetHour);
+    return doneInPeriodOrLater("daily", pack.time, base.vipDailyClaimedAt, now);
 }

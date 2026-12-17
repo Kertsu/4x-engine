@@ -2,14 +2,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { assignGroup } from "@4x-engine/core";
-import { connect, PgUnitOfWork } from "@4x-engine/persistence";
+import { connect } from "@4x-engine/persistence";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { expect, it, onTestFinished } from "vitest";
 
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
 
-it("backfills group-scoped names without taking existing suffixes, then enforces uniqueness", async () => {
+it("backfills world-scoped names without taking existing suffixes, then enforces uniqueness", async () => {
     const container = await new PostgreSqlContainer("postgres:17-alpine").start();
     const { db, close } = connect(container.getConnectionUri());
     onTestFinished(async () => {
@@ -36,36 +35,17 @@ it("backfills group-scoped names without taking existing suffixes, then enforces
             ('00000000-0000-0000-0000-000000000001', 'old', now() - interval '1 day', now()),
             ('00000000-0000-0000-0000-000000000004', 'other', date_trunc('milliseconds', now()), null);
     `);
-    for (const file of history.slice(migration)) {
+    // Up to the one that gives every base a home world, which wants an empty database.
+    const worlds = history.findIndex((name) => name.endsWith("_add_worlds.sql"));
+    for (const file of history.slice(migration, worlds)) {
         await db.execute(await readFile(join(migrations, file), "utf8"));
     }
 
-    const ids = [1, 2, 3, 4].map((index) => `00000000-0000-0000-0000-00000000000${index}`);
-    const transactions = new PgUnitOfWork(db);
-    const profiles = await transactions.run(async ({ bases }) => {
-        const names = [];
-        for (const id of ids) {
-            names.push((await bases.findById(id))?.profile.name);
-        }
-        return names;
-    });
-    expect(profiles).toEqual(["Élan", "élan#3", "Élan#2", "Élan"]);
+    const { rows } = await db.execute("select name from bases order by id");
+    expect(rows.map((base) => base.name)).toEqual(["Élan", "élan#3", "Élan#2", "Élan"]);
     await expect(
-        transactions.run(async ({ bases }) => {
-            const base = (await bases.findByIdForUpdate(ids[1]))!;
-            await bases.update({ ...base, profile: { ...base.profile, name: " éLAN " } });
-        })
-    ).rejects.toMatchObject({ code: "NAME_TAKEN" });
-
-    const instant = new Date("2030-01-01T00:00:00Z");
-    const move = (id: string, groupId: string) =>
-        transactions.run(async ({ bases }) => {
-            const base = (await bases.findByIdForUpdate(id))!;
-            await bases.update(assignGroup(base, groupId, instant));
-        });
-    await move(ids[3], "first");
-    await move(ids[3], "second");
-    const moved = await transactions.run(({ bases }) => bases.findById(ids[3]));
-    expect(moved?.groups.find((stint) => stint.leftAt === null)?.groupId).toBe("second");
-    await expect(move(ids[0], "second")).rejects.toMatchObject({ code: "NAME_TAKEN" });
+        db.execute(
+            "update bases set name = ' éLAN ' where id = '00000000-0000-0000-0000-000000000002'"
+        )
+    ).rejects.toMatchObject({ cause: { constraint: "bases_profile_name_key" } });
 }, 120_000);

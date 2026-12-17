@@ -1,4 +1,4 @@
-import type { Base } from "../base/base.js";
+import type { Base, TrainingJob } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
@@ -19,8 +19,7 @@ import { getUnit, requireValidCount } from "./unit.js";
 export function startTraining(
     pack: ContentPack,
     base: Base,
-    unitId: string,
-    count: number,
+    { id, unitId, count }: Pick<TrainingJob, "id" | "unitId" | "count">,
     now: Date
 ): Base {
     const settled = settle(pack, base, now);
@@ -37,7 +36,13 @@ export function startTraining(
         items: deductItems(settled.items, unit.itemCost, count),
         trainingQueue: [
             ...settled.trainingQueue,
-            { unitId, count, startedAt: now, endsAt: addSeconds(now, count * unit.trainSeconds) },
+            {
+                id,
+                unitId,
+                count,
+                startedAt: now,
+                endsAt: addSeconds(now, count * unit.trainSeconds),
+            },
         ],
     };
 }
@@ -55,7 +60,7 @@ function requireFreeTrainingQueue(pack: ContentPack, base: Base, unit: UnitDef, 
 }
 
 function requireTrainingBuilding(pack: ContentPack, base: Base, unit: UnitDef, count: number) {
-    const buildingLevel = base.buildings[unit.trainedIn] ?? 0;
+    const buildingLevel = Math.max(0, ...(base.buildings[unit.trainedIn] ?? []));
     if (buildingLevel < 1) {
         throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${unit.trainedIn}`);
     }

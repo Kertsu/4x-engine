@@ -4,12 +4,17 @@ import {
     claimEventTier,
     claimQuestStep,
     clawBackReceipt,
+    DEFAULT_RESERVATION_SECONDS,
     emptyProgress,
     foundBase,
     getProduct,
+    getReservableProduct,
     grantReceipt,
     parseContentPack,
+    productsOf,
     recordReceiptVoid,
+    requireReservable,
+    reservationMatchSince,
     retractReceipt,
     scoreFact,
     type Base,
@@ -60,6 +65,97 @@ describe("receipt products", () => {
     });
 });
 
+describe("product reservations", () => {
+    const now = new Date("2026-01-02T00:00:00Z");
+    const limited = { ...product, id: "limited", limit: 2, reservationSeconds: 60 };
+    const gated = {
+        ...product,
+        id: "gated",
+        requires: { levels: [{ researchId: "r", level: 1 }] },
+    };
+    const pack = parseContentPack({
+        ...files,
+        research: [{ id: "r", levels: [{ researchSeconds: 1 }] }],
+        products: [product, limited, gated],
+    });
+    const base = foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
+    const reservation = (productId: string, expiresAt: Date) => ({
+        baseId: base.id,
+        productId,
+        firstReservedAt: now,
+        reservedAt: now,
+        expiresAt,
+    });
+
+    it("validates an optional reservation lifetime of up to 7 days that defaults to 15 minutes", () => {
+        expect(DEFAULT_RESERVATION_SECONDS).toBe(900);
+        expect(parseProducts([{ ...product, reservationSeconds: 1 }]).products).toEqual([
+            { ...product, reservationSeconds: 1 },
+        ]);
+        // Up to the 7 days in which a receipt can still use a reservation.
+        expect(parseProducts([{ ...product, reservationSeconds: 604_800 }]).products).toEqual([
+            { ...product, reservationSeconds: 604_800 },
+        ]);
+        for (const reservationSeconds of [0, -5, 1.5, "60", 604_801]) {
+            expect(() => parseProducts([{ ...product, reservationSeconds }])).toThrow(
+                /reservationSeconds/
+            );
+        }
+    });
+
+    it("counts the base's active reservation toward the limit, and shows until when it holds", () => {
+        const later = new Date(now.getTime() + 60_000);
+        const entries = (granted: number, expiresAt: Date) =>
+            productsOf(
+                pack,
+                base,
+                new Map([["limited", granted]]),
+                [reservation("limited", expiresAt)],
+                new Map(),
+                now
+            );
+
+        expect(entries(1, later)[1]).toMatchObject({
+            id: "limited",
+            reservationSeconds: 60,
+            soldOut: true,
+            reservedUntil: later,
+        });
+        expect(entries(0, later)[1]).toMatchObject({ soldOut: false, reservedUntil: later });
+        // An expired reservation holds nothing, even at the moment it ends.
+        expect(entries(1, now)[1]).toMatchObject({ soldOut: false, reservedUntil: null });
+        expect(entries(2, now)[1]).toMatchObject({ soldOut: true, reservedUntil: null });
+        expect(productsOf(pack, base, new Map(), [], new Map(), now)).toMatchObject([
+            { id: product.id, reservationSeconds: 900, soldOut: false, reservedUntil: null },
+            { id: "limited", soldOut: false },
+            { id: "gated", locked: true, soldOut: false },
+        ]);
+    });
+
+    it("refuses a reservation for unknown or locked products, and once grants fill the limit", () => {
+        expect(() => getReservableProduct(pack, "missing")).toThrow(
+            expect.objectContaining({ code: "NOT_FOUND" })
+        );
+        const gatedProduct = getReservableProduct(pack, "gated");
+        expect(() => requireReservable(pack, base, gatedProduct, 0)).toThrow(
+            expect.objectContaining({ code: "OFFER_LOCKED" })
+        );
+        expect(() =>
+            requireReservable(pack, { ...base, research: { r: 1 } }, gatedProduct, 50)
+        ).not.toThrow();
+
+        const limitedProduct = getReservableProduct(pack, "limited");
+        expect(() => requireReservable(pack, base, limitedProduct, 1)).not.toThrow();
+        expect(() => requireReservable(pack, base, limitedProduct, 2)).toThrow(
+            expect.objectContaining({ code: "PURCHASE_LIMIT_REACHED" })
+        );
+    });
+
+    it("lets a receipt use a reservation made up to 7 days before it arrives", () => {
+        expect(reservationMatchSince(now)).toEqual(new Date("2025-12-26T00:00:00Z"));
+    });
+});
+
 const receiptRule = {
     on: "receipt.granted",
     where: { provider: "fake", productId: product.id, "amounts.alpha": { max: 25 } },
@@ -74,7 +170,7 @@ describe("receipt scoring", () => {
             kind: "receipt.granted",
             occurredAt: new Date("2026-01-02T00:00:00Z"),
             allianceId: null,
-            groupId: null,
+            worldId: "world",
             attributes: {
                 provider: "fake",
                 productId: product.id,
@@ -108,7 +204,7 @@ describe("granting a verified product", () => {
         const now = new Date("2026-01-02T00:00:00Z");
         const pack = parseContentPack({ ...files, products: [product] });
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             debt: { alpha: 10, premium: 600 },
         };
 
@@ -138,7 +234,7 @@ describe("granting a verified product", () => {
         const pack = parseContentPack({
             ...files,
             products: [product],
-            events: [{ ...event, scopes: { alliance: 2, group: 0.5 } }],
+            events: [{ ...event, scopes: { alliance: 2, world: 0.5 } }],
             quests: {
                 quests: [
                     { id: "daily", reset: "daily", steps: [count(receiptRule.points), count(1)] },
@@ -168,13 +264,13 @@ describe("granting a verified product", () => {
             points: { 0: 7 },
         };
         const settled = {
-            ...foundBase(pack, { id: "base", accountId: "account" }, now),
+            ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
             resources: { alpha: 80, premium: 10 },
             items: { crate: 1 },
             memberships: [
                 { baseId: "base", allianceId: "alliance", joinedAt: startsAt, leftAt: null },
             ],
-            groups: [{ groupId: "group", joinedAt: startsAt, leftAt: null }],
+            homeWorldId: "world",
             events: [
                 { ...emptyProgress(window), points: 9, alliancePoints: { alliance: 4, old: 7 } },
                 emptyProgress({ ...window, id: "overlap" }),
@@ -196,7 +292,7 @@ describe("granting a verified product", () => {
         expect(base.events[0]).toMatchObject({
             points: 19,
             alliancePoints: { alliance: 24, old: 7 },
-            groupPoints: { group: 5 },
+            worldPoints: { world: 5 },
         });
         expect(base.questProgress).toEqual([
             previousQuest,
@@ -205,7 +301,7 @@ describe("granting a verified product", () => {
         const scores = {
             personalPoints: 10,
             alliance: { id: "alliance", points: 20 },
-            group: { id: "group", points: 5 },
+            world: { id: "world", points: 5 },
         };
         expect(grant).toEqual({
             amounts: { alpha: 20, premium: 500 },
@@ -224,7 +320,7 @@ it("recovers the saved grant including debt paid, without a pack or negative bal
     const now = new Date("2026-01-02T00:00:00Z");
     const pack = parseContentPack(files);
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, now),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),
         resources: { alpha: 30, premium: 0 },
         debt: { premium: 20 },
         items: { crate: 1 },
@@ -260,10 +356,10 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
                         on: "receipt.voided",
                         where: { productId: product.id },
                         points: 7,
-                        scopes: { alliance: 0, group: 0 },
+                        scopes: { alliance: 0, world: 0 },
                     },
                 ],
-                scopes: { alliance: 2, group: 3 },
+                scopes: { alliance: 2, world: 3 },
                 tiers: [
                     { points: 5, reward: { resources: { premium: 10 } } },
                     { points: 10, reward: { resources: { premium: 40 } } },
@@ -293,10 +389,10 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         endsAt: new Date("2026-01-02T00:05:00Z"),
     };
     const settled = {
-        ...foundBase(pack, { id: "base", accountId: "account" }, grantedAt),
+        ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, grantedAt),
         events: [emptyProgress(window), emptyProgress({ ...window, id: "frozen", endsAt: at })],
         memberships: [{ baseId: "base", allianceId: "old", joinedAt, leftAt: null }],
-        groups: [{ groupId: "old-group", joinedAt, leftAt: null }],
+        homeWorldId: "old-world",
     };
     const buy = (base: Base) =>
         grantReceipt(pack, base, getProduct(pack, product.id), "fake", grantedAt);
@@ -317,7 +413,7 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
     expect(base.events[0]).toMatchObject({
         points: 5,
         alliancePoints: { old: 10 },
-        groupPoints: { "old-group": 15 },
+        worldPoints: { "old-world": 15 },
         claims: [{ tier: 0 }],
     });
     expect(base.events[1]).toEqual(paid.events[1]);

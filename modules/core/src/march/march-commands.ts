@@ -10,6 +10,7 @@ import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { GatherErrors, type NodeArrival } from "../gather/node.js";
 import { endShieldPerks } from "../item/perk.js";
+import { requireSameMap } from "../map/same-map.js";
 import { levelOf } from "../map/spawn.js";
 import { baseCentre, travelSeconds, type Tile } from "../map/tile.js";
 import { RallyErrors } from "../rally/rally-errors.js";
@@ -80,8 +81,9 @@ export function spawnDestination(pack: ContentPack, march: { id: string; spawnId
  * Travel is measured centre to centre. The caller records `attackOf` on the target. Attacking ends
  * the sender's own shield perks.
  *
- * Throws `UNKNOWN_BASE` for the base itself, `ALLIED_TARGET` when the caller says the two are
- * allied now, `TARGET_SHIELDED` while the target has a shield, and what launch throws.
+ * Throws `UNKNOWN_BASE` for the base itself, `DIFFERENT_MAP` for a target on another world's
+ * map, `ALLIED_TARGET` when the caller says the two are allied now, `TARGET_SHIELDED` while the
+ * target has a shield, and what launch throws.
  */
 export function startAttack(
     pack: ContentPack,
@@ -102,7 +104,10 @@ export function startAttack(
     );
 }
 
-/** Describes a base attack. Throws `UNKNOWN_BASE`, `ALLIED_TARGET` or `TARGET_SHIELDED`. */
+/**
+ * Describes a base attack. Throws `UNKNOWN_BASE`, `DIFFERENT_MAP`, `ALLIED_TARGET` or
+ * `TARGET_SHIELDED`, in that order.
+ */
 export function attackDestination(
     pack: ContentPack,
     base: Base,
@@ -112,6 +117,7 @@ export function attackDestination(
     const { target } = march;
 
     requireOtherBase(base.id, target.id);
+    requireSameMap(base, target);
     if (march.allied) {
         throw MarchErrors.ALLIED_TARGET("a base can't attack an ally");
     }
@@ -154,8 +160,9 @@ export function attackOf(pack: ContentPack, attacker: Base, march: March): SoloB
 }
 
 /**
- * Sends units from a settled base to gather at a resource node, like startMarch. The march
- * carries the role's `load` and `gatherSpeed` percents with it. The caller records
+ * Sends units from a base to gather at a resource node, like startMarch. The march carries the
+ * base's `load` percent and its `gatherSpeed` percent for the node's resource at `now` with it
+ * (see baseEffectPercent), so levels that finish later don't change them. The caller records
  * `nodeArrivalOf` for it.
  *
  * Throws `UNKNOWN_NODE` for a node the map doesn't have, and what launch throws.
@@ -172,6 +179,7 @@ export function startGather(
         throw GatherErrors.UNKNOWN_NODE(`unknown node "${march.nodeId}"`);
     }
 
+    const settled = settle(pack, base, now);
     const destination: MarchDestination = {
         id: march.id,
         spawnId: null,
@@ -180,14 +188,14 @@ export function startGather(
         targetBaseId: null,
         nodeId: node.id,
         gather: {
-            loadPercent: baseEffectPercent(pack, base, "load"),
-            speedPercent: baseEffectPercent(pack, base, "gatherSpeed"),
+            loadPercent: baseEffectPercent(pack, settled, "load"),
+            speedPercent: baseEffectPercent(pack, settled, "gatherSpeed", node.resource),
             recalledAt: null,
         },
         target: { x: node.x, y: node.y },
     };
 
-    return launch(pack, base, destination, army, now);
+    return launch(pack, settled, destination, army, now);
 }
 
 /**
@@ -216,7 +224,8 @@ function launch(
 }
 
 /**
- * Reserves the troops and slot on an already settled base and snapshots its modifiers.
+ * Reserves the troops and slot on an already settled base and snapshots its modifiers. The march
+ * walks on the base's map.
  * Throws `INVALID_COUNT`, `MARCH_LIMIT_REACHED`, `MARCH_SIZE_EXCEEDED`,
  * `INSUFFICIENT_UNITS`, or what requireValidArmy throws.
  */
@@ -231,6 +240,7 @@ export function dispatchMarch(
 
     const march: March = {
         ...destination,
+        worldId: base.mapWorldId,
         ...times,
         army: { ...army },
         modifiers: baseModifiers(pack, base, times.startedAt),

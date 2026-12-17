@@ -16,7 +16,11 @@ const sources = {
 
 it("leaves transfers off and uncapped by default", () => {
     const pack = parseContentPack(files);
-    const base = foundBase(pack, { id: "sender", accountId: "sender" }, new Date(0));
+    const base = foundBase(
+        pack,
+        { id: "sender", accountId: "sender", homeWorldId: "world" },
+        new Date(0)
+    );
 
     expect(grantsFor(pack, base)).toMatchObject({ transfers: 0, transferLoad: null });
     expect(pack.base.transferTaxPercent).toBe(0);
@@ -42,13 +46,17 @@ it("sums transfer grants across active sources, preserving an explicit zero cap"
         ...sources.research,
         base: { grants: { transferLoad: 0 }, transferSpeed: 1 },
     });
-    const base = foundBase(pack, { id: "sender", accountId: "sender" }, new Date(0));
+    const base = foundBase(
+        pack,
+        { id: "sender", accountId: "sender", homeWorldId: "world" },
+        new Date(0)
+    );
 
     expect(grantsFor(pack, base)).toMatchObject({ transfers: 0, transferLoad: 0 });
     expect(
         grantsFor(
             pack,
-            { ...base, role: "carrier", buildings: { depot: 2 }, research: { shipping: 1 } },
+            { ...base, role: "carrier", buildings: { depot: [2] }, research: { shipping: 1 } },
             [grants]
         )
     ).toMatchObject({ transfers: 4, transferLoad: 40 });

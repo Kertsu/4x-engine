@@ -25,6 +25,14 @@ const pack = parseContentPack({
     units: load("units.json"),
     encounters: load("encounters.json"),
     items: load("items.json"),
+    research: [
+        {
+            id: "triage",
+            levels: [
+                { researchSeconds: 60, effects: [{ type: "hospitalCapacity", percent: -95 }] },
+            ],
+        },
+    ],
     map: load("map.json"),
     base: { grants: { marches: 2 } },
 });
@@ -47,16 +55,19 @@ const sources: SettleSources = {
     memberships: async () => [],
     eventSchedules: async () => [],
     alliancePoints: async () => [],
-    eventResults: async () => [],
+    savedWindows: async () => [],
 };
 
 // 2 × 2 bases 6 tiles apart, centre to centre: 60 s each way.
 function base(id: string, y: number, units: Army = {}): Base {
-    const founded = { ...foundBase(pack, { id, accountId: id }, t0), position: { x: 0, y } };
+    const founded = {
+        ...foundBase(pack, { id, accountId: id, homeWorldId: "world" }, t0),
+        position: { x: 0, y },
+    };
     const created = {
         ...founded,
         units,
-        buildings: { ...founded.buildings, hospital: 1 },
+        buildings: { ...founded.buildings, hospital: [1] },
         formations: [{ army: units, defends: true }],
     };
     world.set(id, created);
@@ -215,6 +226,21 @@ it("ends a wiped-out deployment at the landing and walks it home empty", async (
     const home = await read("ally", 130);
     expect(home.units).toEqual({ "unit-a": 0 });
     expect(home.wounded).toEqual({ "unit-a": 1 });
+});
+
+it("admits a returning deployment's wounded up to the sender's scaled hospital", async () => {
+    base("host", 0);
+    const ally = base("ally", 6, { "unit-a": 3 });
+    world.set("ally", { ...ally, research: { triage: 1 } });
+    base("raider", -6, { "unit-a": 50 });
+    await reinforce("ally", "host", { "unit-a": 3 }, 0);
+    await attack("raider", "host", { "unit-a": 50 }, 10);
+    save(await read("host", 70));
+
+    // 10 × 5 % is 0.5, rounded down: the one unit that would be wounded dies.
+    const home = await read("ally", 130);
+    expect(home.units).toEqual({ "unit-a": 0 });
+    expect(home.wounded).toEqual({});
 });
 
 it("leaves out deployments still travelling or recalled before the landing", async () => {

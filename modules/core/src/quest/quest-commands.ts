@@ -3,7 +3,13 @@ import { creditRewards, type RewardCredit } from "../base/reward.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { QuestErrors } from "./quest-errors.js";
-import { progressOf, questStatus, withQuestProgress, type QuestStatus } from "./quest.js";
+import {
+    progressOf,
+    questStatus,
+    questTime,
+    withQuestProgress,
+    type QuestStatus,
+} from "./quest.js";
 
 export type QuestCredit = RewardCredit & { quest: QuestStatus };
 
@@ -24,7 +30,9 @@ export function claimQuestStep(
         throw QuestErrors.UNKNOWN_QUEST(`unknown quest "${questId}"`);
     }
 
-    const status = questStatus(pack.quests, base, quest, now);
+    // On a server that is behind, the claim counts in the period the base was settled in.
+    const at = questTime(base, now);
+    const status = questStatus(pack, base, quest, at);
     const step = status.steps[stepIndex];
     if (!step) {
         throw QuestErrors.UNKNOWN_STEP(`unknown step ${stepIndex} for quest "${questId}"`);
@@ -39,7 +47,7 @@ export function claimQuestStep(
         throw QuestErrors.STEP_NOT_REACHED();
     }
 
-    const progress = progressOf(pack.quests, base, quest, now);
+    const progress = progressOf(pack, base, quest, at);
     const claimedSteps = [...progress.claimedSteps, stepIndex];
     const { base: paid, ...credit } = creditRewards(pack, base, [step.reward]);
     const claimed = withQuestProgress(paid, {
@@ -58,5 +66,5 @@ export function claimQuestStep(
         attributes: { questId, step: stepIndex, activity: step.activity },
     });
 
-    return { ...credit, base: scored, quest: questStatus(pack.quests, scored, quest, now) };
+    return { ...credit, base: scored, quest: questStatus(pack, scored, quest, at) };
 }

@@ -11,12 +11,22 @@ import { MS_PER_HOUR, MS_PER_SECOND } from "../shared/time.js";
 export const GatherErrors = defineErrors({ UNKNOWN_NODE: "invalid" });
 
 /**
+ * A node on one world's map. Every world has the same nodes (`map.json` is shared), so a node id
+ * alone names one in each of them, and each world's has a state of its own.
+ */
+export type NodePoint = { worldId: string; nodeId: string };
+
+/** Whether `arrival` is at `point`: the same node on the same world's map. */
+export function isAtNode(arrival: NodePoint, point: NodePoint): boolean {
+    return arrival.worldId === point.worldId && arrival.nodeId === point.nodeId;
+}
+
+/**
  * A march due at a resource node. Written when the march is sent and never changed, except that
  * a recall while the march is on the node sets `recalledAt` to the moment of the recall, which is
  * never in the past of any reader.
  */
-export type NodeArrival = {
-    nodeId: string;
+export type NodeArrival = NodePoint & {
     marchId: string;
     /** The sender. Marches of one base never fight each other (see `sameBase`). */
     baseId: string;
@@ -108,8 +118,8 @@ type Occupant = {
 
 /**
  * Replays the arrivals at a node up to `now`, in arrival order (ties by march id), like
- * replaySpawn. The first march to arrive takes the node and gathers
- * `rate × (1 + speedPercent / 100)` per second until it carries its capacity
+ * replaySpawn: only those on the node's own world's map. The first march to arrive takes the node
+ * and gathers `rate × (1 + speedPercent / 100)` per second until it carries its capacity
  * (carryCapacity of its survivors) or the pool runs dry, then leaves. A recall makes it leave
  * earlier with what it has. A later arrival that isn't `allied` fights the occupant's survivors:
  * if it wins it takes the node and the loser leaves with what it had gathered, up to what its
@@ -121,13 +131,13 @@ type Occupant = {
  */
 export function replayNode(
     pack: ContentPack,
-    nodeId: string,
+    point: NodePoint,
     arrivals: Array<NodeArrival>,
     now: Date,
     allied: Allied = sameBase
 ): NodeState {
-    const node = pack.map.nodes.find((candidate) => candidate.id === nodeId);
-    const due = dueArrivals(arrivals, (arrival) => arrival.nodeId === nodeId, now);
+    const node = pack.map.nodes.find((candidate) => candidate.id === point.nodeId);
+    const due = dueArrivals(arrivals, (arrival) => isAtNode(arrival, point), now);
 
     if (!node) {
         return replayMissingNode(due);
@@ -335,16 +345,17 @@ class NodeReplay {
 }
 
 /**
- * Where a node's arrival rows can be cut, like spawnPruneBefore: the latest arrival time up to
- * `limit` at which the node was full and nobody held it, so a replay that starts there starts the
- * same way. Pass the earliest arrival of a march without a stored result as `limit` (or less).
+ * Where a node's arrival rows can be cut on one world's map, like spawnPruneBefore: the latest
+ * arrival time up to `limit` at which the node was full and nobody held it, so a replay that
+ * starts there starts the same way. Pass the earliest arrival of a march without a stored result
+ * as `limit` (or less).
  */
 export function nodePruneBefore(
     pack: ContentPack,
-    nodeId: string,
+    point: NodePoint,
     arrivals: Array<NodeArrival>,
     limit: Date,
     allied: Allied = sameBase
 ): Date | null {
-    return replayNode(pack, nodeId, arrivals, limit, allied).restartAt;
+    return replayNode(pack, point, arrivals, limit, allied).restartAt;
 }

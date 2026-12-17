@@ -1,22 +1,30 @@
 import type { AccountRepository } from "../account/account-repository.js";
+import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
+import type { AnalyticsRepository } from "../analytics/analytics-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
 import type { BaseRepository } from "../base/base-repository.js";
+import type { ChatRepository } from "../chat/chat-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
-import type { MatchRepository } from "../group/match-repository.js";
-import type { SeasonRepository } from "../group/season-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
+import type { ReportRepository } from "../report/report-repository.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
+import type { SessionRepository } from "../session/session-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
+import type { MatchRepository } from "../world/match-repository.js";
+import type { SeasonRepository } from "../world/season-repository.js";
+import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
+    sessions: SessionRepository;
     bases: BaseRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;
@@ -28,13 +36,25 @@ export type Repositories = {
     alliances: AllianceRepository;
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
+    chat: ChatRepository;
     events: EventRepository;
+    worlds: WorldRepository;
     matches: MatchRepository;
     seasons: SeasonRepository;
+    prizes: PrizeRepository;
     receipts: ReceiptRepository;
+    reports: ReportRepository;
+    actionKeys: ActionKeyRepository;
+    analytics: AnalyticsRepository;
 };
 
 export type Work<T> = (repositories: Repositories) => Promise<T>;
+
+/**
+ * Thrown by work that has to start over, such as when it finds, once it has its locks, that it
+ * needs others. The unit of work saves nothing, gives the locks back and runs the work again.
+ */
+export class RetryWork extends Error {}
 
 /**
  * Runs a use case's reads and writes in one database transaction: all of its writes commit
@@ -43,13 +63,21 @@ export type Work<T> = (repositories: Repositories) => Promise<T>;
  * Every method holds one database connection until it ends, so never start one inside another.
  * Each throws `SERVER_BUSY` when the work hits a time limit or the database can't be reached;
  * nothing was saved then. A connection lost while committing is thrown as it is, because the
- * commit may have gone through. Nothing here tries again after either.
+ * commit may have gone through. Nothing here tries again after either. Only RetryWork, thrown by
+ * the work itself, runs it again in a fresh transaction. Work that catches the error of a failed
+ * query and returns all the same fails too: the database rolls such a commit back.
  */
 export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;
     /**
+     * Like run, but without the work lock, so it neither waits for `runAlone` and `tryAlone` nor
+     * holds them up. Only for short work that nothing done alone changes or reads: the check of
+     * the session on every request.
+     */
+    runWithoutWorkLock<T>(work: Work<T>): Promise<T>;
+    /**
      * Like run, with the longer transaction limit, which one query may use up. For maintenance and
-     * for finalising an event, whoever starts them.
+     * for freezing an event's rankings, whoever starts them.
      */
     runLong<T>(work: Work<T>): Promise<T>;
     /**
