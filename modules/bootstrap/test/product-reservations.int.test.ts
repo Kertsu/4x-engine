@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import type { AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
@@ -102,13 +103,7 @@ async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstanc
 type Player = Awaited<ReturnType<typeof player>>;
 
 async function player(app: FastifyInstance) {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "buyer" },
-    });
-    expect(account.statusCode).toBe(201);
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app, "buyer");
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     expect(founded.statusCode).toBe(201);
 

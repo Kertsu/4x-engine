@@ -21,6 +21,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { withActionKeys } from "./test-app.js";
 
@@ -110,9 +111,7 @@ afterAll(async () => {
 });
 
 async function signUp(name: string, server = app): Promise<PlayerHeaders> {
-    const response = await server.inject({ method: "POST", url: "/accounts", payload: { name } });
-    expect(response.statusCode).toBe(201);
-    return { authorization: `Bearer ${response.json<{ token: string }>().token}` };
+    return (await createAccount(server, name)).headers;
 }
 
 function found(headers: PlayerHeaders, server = app) {

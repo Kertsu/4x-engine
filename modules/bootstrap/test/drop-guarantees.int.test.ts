@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack, type AppConfig } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
 import { fixedRandom } from "./fixed-random.js";
 import { createApp, withActionKeys } from "./test-app.js";
@@ -85,8 +86,7 @@ async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstanc
 
 /** A player with a base that holds 100 of each drop item and a crate. */
 async function player(app: FastifyInstance) {
-    const signedUp = await app.inject({ method: "POST", url: "/accounts", payload: { name: "p" } });
-    const headers = { authorization: `Bearer ${signedUp.json().token}` };
+    const { headers } = await createAccount(app, "p");
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     const id = String(founded.json().id);
     await new PgUnitOfWork(database).run(async ({ bases }) => {

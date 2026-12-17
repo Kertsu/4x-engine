@@ -15,6 +15,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { withActionKeys } from "./test-app.js";
 
@@ -103,12 +104,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(api = app) {
-    const account = await api.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: `player-${crypto.randomUUID().slice(0, 8)}` },
-    });
-    const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    const { headers } = await createAccount(api, `player-${crypto.randomUUID().slice(0, 8)}`);
     const base = await api.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();

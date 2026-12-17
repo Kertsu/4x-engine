@@ -12,6 +12,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { spawnServer } from "./server-process.js";
 import { createApp } from "./test-app.js";
 import {
@@ -248,7 +249,7 @@ describe("long work", () => {
             { transactionMs: 2000 },
             { adminToken: "admin", clock: { now: () => new Date(now) } }
         );
-        const { token } = (await signUp(app, "reader")).json();
+        const { headers } = await createAccount(app, "reader");
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
@@ -267,7 +268,7 @@ describe("long work", () => {
         const board = await app.inject({
             method: "GET",
             url: `/events/${window.json().id}/leaderboard`,
-            headers: { authorization: `Bearer ${token}` },
+            headers,
         });
 
         expect(board.json()).toMatchObject({ final: true });
@@ -485,7 +486,7 @@ it("fails work that caught a failed query, whose commit then saves nothing", asy
 
 it("leaves the founding retry loops at once", async () => {
     const app = await startApp({ queryMs: 1000 });
-    const { token } = (await signUp(app, "founder")).json();
+    const { headers } = await createAccount(app, "founder");
     // A sequence keeps counting when the transaction is rolled back.
     await database.execute(`
         create sequence attempts;
@@ -494,11 +495,7 @@ it("leaves the founding retry loops at once", async () => {
         create trigger slow before insert on bases for each row execute function stall();
     `);
 
-    const founded = await app.inject({
-        method: "POST",
-        url: "/bases",
-        headers: { authorization: `Bearer ${token}` },
-    });
+    const founded = await app.inject({ method: "POST", url: "/bases", headers });
 
     expectBusy(founded);
     const { rows } = await database.execute("select last_value::int as count from attempts");

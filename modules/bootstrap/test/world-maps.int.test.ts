@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
@@ -105,9 +106,7 @@ async function openWorld(app: FastifyInstance): Promise<string> {
 }
 
 async function signUp(app: FastifyInstance) {
-    const account = await app.inject({ method: "POST", url: "/accounts", payload: { name: "p" } });
-    expect(account.statusCode).toBe(201);
-    return { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    return (await createAccount(app, "p")).headers;
 }
 
 function found(app: FastifyInstance, headers: object, worldId: string) {
