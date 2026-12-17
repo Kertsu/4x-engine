@@ -47,6 +47,12 @@ export type BaseRepository = {
     findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Locks the row for share until the transaction ends, for work that reads the base and must
+     * not see it change: a save waits for it, other share locks don't. Such work never locks the
+     * base for update as well.
+     */
+    shareLockById(id: string): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
     /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */

@@ -227,3 +227,8 @@ export * from "./alliance-announcement/alliance-announcement-repository.js";
 export * from "./alliance-build-help/alliance-build-help.js";
 export * from "./alliance-build-help/alliance-build-help-errors.js";
 export * from "./alliance-build-help/alliance-build-help-repository.js";
+
+export * from "./chat/chat-channel.js";
+export * from "./chat/chat-errors.js";
+export * from "./chat/chat-message.js";
+export * from "./chat/chat-repository.js";
