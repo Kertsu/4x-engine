@@ -113,6 +113,17 @@ export class BaseService {
                 );
 
                 await repositories.bases.insert(base);
+                await repositories.analytics.append([
+                    {
+                        kind: "base.founded",
+                        occurredAt: base.resourcesAt,
+                        accountId,
+                        baseId: id,
+                        worldId: world.id,
+                        allianceId: null,
+                        attributes: {},
+                    },
+                ]);
 
                 return { answer: toBaseView(this.pack, base), saved: { baseId: id } };
             },

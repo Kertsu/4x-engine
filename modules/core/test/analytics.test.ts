@@ -40,7 +40,7 @@ const trainedFact = (count: number) => ({
 });
 
 describe("the catalogue", () => {
-    it("has every fact kind with its exported attributes", () => {
+    it("has every fact kind with its exported attributes, and the lifecycle kinds", () => {
         const exportsByKind: Record<string, Record<string, string>> = FACT_EXPORTS;
         for (const [kind, attributes] of Object.entries(FACT_KINDS)) {
             const exports = exportsByKind[kind];
@@ -53,8 +53,10 @@ describe("the catalogue", () => {
                 )
             );
         }
-        expect(Object.keys(ANALYTICS_KINDS).toSorted()).toEqual(Object.keys(FACT_KINDS).toSorted());
-        expect([isAnalyticsKind("unit.trained"), isAnalyticsKind("toString")]).toEqual([
+        expect(Object.keys(ANALYTICS_KINDS).toSorted()).toEqual(
+            [...Object.keys(FACT_KINDS), "account.created", "base.founded"].toSorted()
+        );
+        expect([isAnalyticsKind("base.founded"), isAnalyticsKind("toString")]).toEqual([
             true,
             false,
         ]);

@@ -199,6 +199,34 @@ async function upgradeFinished(owner: Player) {
     advance(120);
 }
 
+it("writes the lifecycle of an account and a base, with the pack's version", async () => {
+    const owner = await player();
+
+    const [created, founded] = await rows(owner.accountId);
+    expect(created).toMatchObject({
+        kind: "account.created",
+        account_id: owner.accountId,
+        base_id: null,
+        world_id: null,
+        alliance_id: null,
+        pack_version: PACK_VERSION,
+        play_session_id: null,
+        attributes: {},
+    });
+    expect(created.occurred_at).toEqual(now);
+    expect(founded).toMatchObject({
+        kind: "base.founded",
+        account_id: owner.accountId,
+        base_id: owner.id,
+        alliance_id: null,
+        pack_version: PACK_VERSION,
+        attributes: {},
+    });
+    expect(founded.world_id).toBe(await homeWorldOf(owner.id));
+    expect(founded.occurred_at).toEqual(now);
+    expect(BigInt(founded.seq)).toBeGreaterThan(BigInt(created.seq));
+});
+
 it("writes a fact once: reads don't, the saving request does, and its repeat doesn't", async () => {
     const owner = await player();
     await upgradeFinished(owner);
