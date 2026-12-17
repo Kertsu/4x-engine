@@ -52,6 +52,26 @@ const MAX_BAN_NOTE_LENGTH = 2000;
 
 const AccountParams = z.object({ accountId: z.uuid() });
 
+/** The most refunds a query names: an account never gets near it. */
+const MAX_REFUND_COUNT = 2_147_483_647;
+
+/** A whole number of refunds, written plainly. */
+const RefundCount = z
+    .string()
+    .regex(/^[0-9]{1,10}$/, "a count is a whole number")
+    .transform(Number)
+    .pipe(z.number().max(MAX_REFUND_COUNT));
+
+const ListByRefundsRequest = z.object({
+    minRefunds: RefundCount.pipe(z.number().min(1)).default(1),
+    /** The `next` of the page before: `<refundCount>/<account id>`. */
+    after: z
+        .string()
+        .transform((cursor) => cursor.split("/"))
+        .pipe(z.tuple([RefundCount, z.uuid()]))
+        .optional(),
+});
+
 const BanAccountRequest = z.object({
     until: z.iso
         .datetime({ offset: true })
@@ -84,6 +104,18 @@ export function registerAccountAdminRoutes(
             note: note ?? null,
         });
         return reply.status(created ? StatusCodes.CREATED : StatusCodes.OK).send(ban);
+    });
+
+    app.get("/admin/accounts", async (request) => {
+        requireAdmin(request.headers.authorization);
+        adminActorOf(request);
+        const { minRefunds, after } = ListByRefundsRequest.parse(request.query);
+
+        const { accounts, next } = await services.accountAdmin.listByRefunds(
+            minRefunds,
+            after ? { refundCount: after[0], id: after[1] } : null
+        );
+        return { accounts, next: next && `${next.refundCount}/${next.id}` };
     });
 
     app.get("/admin/accounts/:accountId", async (request) => {

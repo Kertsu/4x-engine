@@ -8,6 +8,7 @@ import {
     liftedAt,
     type AccountBan,
     type Clock,
+    type RefundCursor,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -19,6 +20,15 @@ import { toAccountBanView, type AccountBanView } from "./account-ban-view.js";
 
 /** How many of an account's sessions its lookup shows, newest first. */
 export const LOOKUP_SESSIONS = 100;
+
+/** How many accounts a page of the refund list has. */
+export const REFUND_PAGE_SIZE = 50;
+
+/** One page of accounts by their refunds, and where the next starts (null: none). */
+export type RefundPage = {
+    accounts: Array<{ id: string; createdAt: string; refundCount: number }>;
+    next: RefundCursor | null;
+};
 
 /** What an operator bans an account with. */
 export type BanRequest = Pick<AccountBan, "until" | "reasonCode" | "note">;
@@ -144,6 +154,33 @@ export class AccountAdminService {
             identities: toIdentityViews(found.identities),
             sessions: found.sessions.map(toAdminSessionView),
             bans: found.bans.map(toAccountBanView),
+        };
+    }
+
+    /**
+     * The accounts with at least `minRefunds` (1 or more) refunds, most first, REFUND_PAGE_SIZE a
+     * page, from after `after`, the `next` of the page before. Of equal counts, the highest id
+     * comes first, so pages go on across equal counts. Counts only grow, so an account that gets
+     * a refund while an operator pages on never comes twice; one that gets one ahead of the
+     * page may be missed until the list is read again.
+     */
+    async listByRefunds(minRefunds: number, after: RefundCursor | null): Promise<RefundPage> {
+        const found = await this.unitOfWork.run(({ accounts }) =>
+            accounts.listByRefunds({ minRefunds, after, limit: REFUND_PAGE_SIZE + 1 })
+        );
+
+        const page = found.slice(0, REFUND_PAGE_SIZE);
+        const last = page.at(-1);
+        return {
+            accounts: page.map(({ id, createdAt, refundCount }) => ({
+                id,
+                createdAt: createdAt.toISOString(),
+                refundCount,
+            })),
+            next:
+                found.length > REFUND_PAGE_SIZE && last
+                    ? { refundCount: last.refundCount, id: last.id }
+                    : null,
         };
     }
 }

@@ -245,7 +245,9 @@ Every admin route about an account takes its id. A player finds theirs in the cl
 | `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`. |
 | `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                       |
 
-Nothing in it signs anybody in. An identity shows only its provider, not its subject: a guest's subject is a hash of the device's secret, and a Google or Apple subject names the person at that company, which an operator needs neither to help the player nor to ban them. Sessions show no token and no hash.
+**Serial refunders.** Used items aren't taken back after a refund, so a player could buy, use and refund again and again. Each refund counts on the account, and `GET /admin/accounts?minRefunds=<n>`, with the same headers, lists the accounts with at least `n` refunds (default 1, at least 1), most first: `{ accounts: [{ id, createdAt, refundCount }], next }`, 50 a page. Pass `next` as `?after=<next>` for the following page; it is null on the last. Accounts with equal counts come by id, so paging goes on across them. A count that grows while you page moves its account up: one you have read never comes again, and one you haven't may be missed until you read the list again. Look such an account up, and ban it when it keeps doing so.
+
+Nothing in the lookup signs anybody in. An identity shows only its provider, not its subject: a guest's subject is a hash of the device's secret, and a Google or Apple subject names the person at that company, which an operator needs neither to help the player nor to ban them. Sessions show no token and no hash.
 
 ### Banning and lifting
 

@@ -48,11 +48,20 @@ import {
     uuid,
 } from "drizzle-orm/pg-core";
 
-export const accounts = pgTable("accounts", {
-    id: uuid("id").primaryKey(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-    refundCount: integer("refund_count").notNull().default(0),
-});
+export const accounts = pgTable(
+    "accounts",
+    {
+        id: uuid("id").primaryKey(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        refundCount: integer("refund_count").notNull().default(0),
+    },
+    (table) => [
+        // Only the few refunded accounts, for operators who look for serial refunders.
+        index("accounts_refund_count_idx")
+            .on(table.refundCount, table.id)
+            .where(sql`${table.refundCount} > 0`),
+    ]
+);
 
 /**
  * Every ban an operator gave an account, kept as its history (see

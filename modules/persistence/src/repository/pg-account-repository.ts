@@ -1,5 +1,5 @@
-import type { Account, AccountRepository } from "@4x-engine/core";
-import { eq, sql } from "drizzle-orm";
+import type { Account, AccountRepository, RefundListing } from "@4x-engine/core";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -33,6 +33,31 @@ export class PgAccountRepository implements AccountRepository {
             .for("no key update");
 
         return rows.length === 1;
+    }
+
+    async listByRefunds({
+        minRefunds,
+        after,
+        limit,
+    }: RefundListing): Promise<ReadonlyArray<Account>> {
+        const { refundCount, id } = schema.accounts;
+
+        // `refund_count > 0` as it is written lets Postgres use the index of refunded accounts
+        // with any `minRefunds`.
+        return this.db
+            .select()
+            .from(schema.accounts)
+            .where(
+                and(
+                    sql`${refundCount} > 0`,
+                    gte(refundCount, minRefunds),
+                    after
+                        ? sql`(${refundCount}, ${id}) < (${after.refundCount}, ${after.id})`
+                        : undefined
+                )
+            )
+            .orderBy(desc(refundCount), desc(id))
+            .limit(limit);
     }
 
     async recordRefund(id: string): Promise<void> {

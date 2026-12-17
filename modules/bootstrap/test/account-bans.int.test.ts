@@ -2,14 +2,15 @@ import { randomBytes } from "node:crypto";
 import { connect as connectSocket } from "node:net";
 import { fileURLToPath } from "node:url";
 
-import { DomainEventBus, type SessionsRevoked } from "@4x-engine/application";
-import { schema, type Connection } from "@4x-engine/persistence";
+import { createServices, DomainEventBus, type SessionsRevoked } from "@4x-engine/application";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { AppConfig } from "../src/app.js";
+import { cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
+import { unbootedPack } from "./content-packs.js";
 import { spawnServer } from "./server-process.js";
-import { createApp, createAppAsSent } from "./test-app.js";
+import { createApp, createAppAsSent, TEST_AUTH } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -138,6 +139,75 @@ const link = (app: FastifyInstance, headers: object, subject: string) =>
 
 const lookUp = (app: FastifyInstance, accountId: string, headers: object = ADMIN) =>
     app.inject({ url: `/admin/accounts/${accountId}`, headers });
+
+type PlanNode = {
+    "Node Type": string;
+    "Relation Name"?: string;
+    "Index Name"?: string;
+    Plans?: Array<PlanNode>;
+};
+
+function nodesOf(plan: PlanNode): Array<PlanNode> {
+    return [plan, ...(plan.Plans ?? []).flatMap(nodesOf)];
+}
+
+/** Every later connection to the test's database gets the plan of each query as a notice. */
+async function sendPlansAsNotices() {
+    const name = new URL(databaseUrl).pathname.slice(1);
+    await database.execute(`
+        alter database ${name} set session_preload_libraries = 'auto_explain';
+        alter database ${name} set auto_explain.log_min_duration = 0;
+        alter database ${name} set auto_explain.log_level = 'notice';
+        alter database ${name} set auto_explain.log_format = 'json';
+    `);
+}
+
+/** A unit of work on a pool of its own, and the plans of the queries it runs. */
+function recordPlans() {
+    const recording = connectForTest(databaseUrl);
+    const plans: Array<PlanNode> = [];
+    recording.$client.on("connect", (client) =>
+        client.on("notice", ({ message = "" }) => {
+            if (message.startsWith("duration: ")) {
+                plans.push(JSON.parse(message.slice(message.indexOf("{"))).Plan);
+            }
+        })
+    );
+
+    return { plans, unitOfWork: new PgUnitOfWork(recording) };
+}
+
+const listByRefunds = (app: FastifyInstance, query: string) =>
+    app.inject({ url: `/admin/accounts${query}`, headers: ADMIN });
+
+/** Accounts with these refund counts, created directly; returns their ids by count. */
+async function insertAccounts(counts: Array<number>): Promise<Map<string, number>> {
+    const { rows } = await database.execute<{ id: string; refundCount: number }>(`
+        insert into accounts (id, created_at, refund_count)
+        select gen_random_uuid(), '${START.toISOString()}', count
+        from unnest(array[${counts.join(",")}]::int[]) as count
+        returning id, refund_count as "refundCount"
+    `);
+    return new Map(rows.map(({ id, refundCount }) => [id, refundCount]));
+}
+
+/** Every page from the first, `between` running after each. */
+async function readAll(app: FastifyInstance, query: string, between = async () => {}) {
+    const pages: Array<Array<{ id: string; refundCount: number }>> = [];
+    let after: string | null = null;
+    do {
+        const answer = await listByRefunds(
+            app,
+            `${query}${after ? `&after=${encodeURIComponent(after)}` : ""}`
+        );
+        expect(answer.statusCode).toBe(200);
+        const page = answer.json<{ accounts: Array<{ id: string; refundCount: number }> }>();
+        pages.push(page.accounts);
+        after = answer.json().next;
+        await between();
+    } while (after);
+    return pages;
+}
 
 async function banRows(accountId: string) {
     const rows = await database.select().from(schema.accountBans);
@@ -694,6 +764,113 @@ describe("looking an account up", () => {
 
         expect(noToken.statusCode).toBe(401);
         expect(noActor.json()).toMatchObject({ error: "ADMIN_ACTOR_REQUIRED" });
+    });
+});
+
+describe("the refund list", () => {
+    it("pages most refunds first, 50 a page, across equal counts", async () => {
+        const app = await startApp();
+        const accounts = await insertAccounts([
+            ...Array<number>(5).fill(5),
+            ...Array<number>(100).fill(3),
+            ...Array<number>(25).fill(1),
+            ...Array<number>(10).fill(0),
+        ]);
+
+        const pages = await readAll(app, "?minRefunds=1");
+        const fromThree = await readAll(app, "?minRefunds=3");
+
+        expect(pages.map((page) => page.length)).toEqual([50, 50, 30]);
+        const listed = pages.flat();
+        expect(new Set(listed.map(({ id }) => id)).size).toBe(130);
+        expect(listed.map(({ refundCount }) => refundCount)).toEqual(
+            listed.map(({ refundCount }) => refundCount).toSorted((a, b) => b - a)
+        );
+        for (const { id, refundCount } of listed) {
+            expect(accounts.get(id)).toBe(refundCount);
+        }
+        expect(fromThree.flat()).toHaveLength(105);
+        expect(fromThree.flat()).toEqual(listed.slice(0, 105));
+    });
+
+    it("lists no account twice while counts grow, and every one whose count stays", async () => {
+        const app = await startApp();
+        const accounts = await insertAccounts(Array<number>(120).fill(2));
+        const changed = new Set<string>();
+
+        // After each page, one account just read and one not read yet get a refund more.
+        const pages = await readAll(app, "?minRefunds=1", async () => {
+            const { rows } = await database.execute<{ id: string }>(`
+                update accounts set refund_count = refund_count + 1
+                where id in (
+                    (select id from accounts where refund_count = 2 order by id desc limit 1),
+                    (select id from accounts where refund_count = 2 order by id limit 1))
+                returning id
+            `);
+            for (const { id } of rows) {
+                changed.add(id);
+            }
+        });
+
+        const listed = pages.flat().map(({ id }) => id);
+        expect(new Set(listed).size).toBe(listed.length);
+        const unchanged = [...accounts.keys()].filter((id) => !changed.has(id));
+        expect(listed).toEqual(expect.arrayContaining(unchanged));
+    });
+
+    it("refuses a count or a cursor that isn't one", async () => {
+        const app = await startApp();
+
+        for (const query of [
+            "?minRefunds=0",
+            "?minRefunds=-1",
+            "?minRefunds=1.5",
+            "?after=3",
+            "?after=x/" + crypto.randomUUID(),
+            "?after=3/nope",
+        ]) {
+            const answer = await listByRefunds(app, query);
+            expect(answer.statusCode, query).toBe(400);
+        }
+        expect((await listByRefunds(app, "")).json()).toEqual({ accounts: [], next: null });
+    });
+
+    it("reads only the refunded accounts' index, with many accounts", async () => {
+        await startApp();
+        await database.execute(`
+            insert into accounts (id, created_at, refund_count)
+            select gen_random_uuid(), now(), case when i % 100 = 0 then i % 7 + 1 else 0 end
+            from generate_series(1, 20000) i;
+            analyze accounts;
+        `);
+        await sendPlansAsNotices();
+        const { plans, unitOfWork } = recordPlans();
+        const services = createServices({
+            pack: loadContentPack(contentPackDir),
+            packIdentity: unbootedPack,
+            clock: { now: () => now },
+            random: cryptoRandom,
+            unitOfWork,
+            domainEvents: new DomainEventBus(() => {}),
+            auth: TEST_AUTH,
+        });
+
+        const first = await services.accountAdmin.listByRefunds(2, null);
+        await services.accountAdmin.listByRefunds(2, first.next);
+
+        expect(first.next).not.toBeNull();
+        const nodes = plans
+            .flatMap(nodesOf)
+            .filter(
+                (node) => node["Relation Name"] !== undefined || node["Index Name"] !== undefined
+            );
+        const reads = nodes.filter(({ "Relation Name": table }) => table === "accounts");
+        expect(reads).toHaveLength(2);
+        for (const node of reads) {
+            expect(node["Node Type"]).toBe("Index Scan");
+            expect(node["Index Name"]).toBe("accounts_refund_count_idx");
+        }
+        expect(plans.flatMap(nodesOf).map((node) => node["Node Type"])).not.toContain("Sort");
     });
 });
 
