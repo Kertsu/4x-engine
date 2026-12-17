@@ -54,7 +54,7 @@ On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, fini
 
 `ANALYTICS_ENABLED` (default `true`) and `ANALYTICS_DISABLED_KINDS` (a comma-separated list of kinds, default none) say what the server writes to [analytics](content-pack/analytics.md#settings). An unknown kind, or `ANALYTICS_ENABLED` other than `true` or `false`, stops the boot.
 
-`RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
+`RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default (`0`), and any other value stops the boot. With it, anybody gets paid products for free, so the server refuses to boot with it and `NODE_ENV=production`.
 
 Set both variables to enable [Google Play receipts and refunds](content-pack/receipts.md#google-play):
 

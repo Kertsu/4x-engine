@@ -16,6 +16,7 @@ beforeEach(() => {
     vi.stubEnv("AUTH_SECRET", SECRET);
     vi.stubEnv("DEV_AUTH", undefined);
     vi.stubEnv("IDENTITY_FAKE", undefined);
+    vi.stubEnv("RECEIPTS_FAKE", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -244,6 +245,39 @@ it("refuses IDENTITY_FAKE in production, and anything but true and false", () =>
         'IDENTITY_FAKE must be "true" or "false"; got "1"'
     );
 });
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["0", false],
+    ["1", true],
+])("reads RECEIPTS_FAKE=%s", (value, receiptsFake) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake });
+});
+
+it.each(["true", "false", "yes", " 1"])("refuses RECEIPTS_FAKE=%s by name", (value) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `RECEIPTS_FAKE must be "1" or "0"; got "${value}"`
+    );
+});
+
+it.each(["production", "Production", " production\n"])(
+    "refuses fake receipts with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("RECEIPTS_FAKE", "0");
+        expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake: false });
+
+        vi.stubEnv("RECEIPTS_FAKE", "1");
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'RECEIPTS_FAKE must not be "1" with NODE_ENV=production'
+        );
+    }
+);
 
 describe("without DEV_AUTH, AUTH_SECRET", () => {
     it.each([

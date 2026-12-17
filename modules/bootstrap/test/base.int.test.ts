@@ -4098,7 +4098,6 @@ describe("receipts", () => {
             productId,
             accountId: other.accountId,
         };
-        expect(appConfig("true").receiptsFake).toBe(false);
         const disabled = await createApp(
             appConfig(undefined, { serviceAccountKeyPath: "unused.json" })
         );

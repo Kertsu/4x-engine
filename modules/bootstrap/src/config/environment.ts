@@ -104,19 +104,19 @@ function isProduction(): boolean {
 }
 
 /**
- * Whether a switch that only development may use is "true". Throws when it is on in production, and
- * for anything but "true" and "false", so a typo stops the boot.
+ * Whether a switch that only development may use is `on`; off when unset or empty. Throws when it
+ * is on in production, and for anything but `on` and `off`, so a typo stops the boot.
  */
-function developmentSwitchEnv(name: string): boolean {
-    const text = process.env[name] || "false";
-    if (text !== "true" && text !== "false") {
-        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+function developmentSwitchEnv(name: string, on = "true", off = "false"): boolean {
+    const text = process.env[name] || off;
+    if (text !== on && text !== off) {
+        throw new Error(`${name} must be "${on}" or "${off}"; got "${text}"`);
     }
-    if (text === "true" && isProduction()) {
-        throw new Error(`${name} must not be "true" with NODE_ENV=production`);
+    if (text === on && isProduction()) {
+        throw new Error(`${name} must not be "${on}" with NODE_ENV=production`);
     }
 
-    return text === "true";
+    return text === on;
 }
 
 /**
@@ -252,7 +252,7 @@ export function appConfigFromEnvironment(): AppConfig {
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
-        receiptsFake: process.env.RECEIPTS_FAKE === "1",
+        receiptsFake: developmentSwitchEnv("RECEIPTS_FAKE", "1", "0"),
         googlePlay:
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }
