@@ -109,6 +109,29 @@ export const spentRefreshTokens = pgTable(
 );
 
 /**
+ * Single-use tickets into the live socket, for browsers (see docs/live-updates.md). Only a hash of
+ * each is kept. Redeeming one deletes it, and maintenance deletes those that expired unused.
+ */
+export const liveTickets = pgTable(
+    "live_tickets",
+    {
+        /** SHA-256 of the ticket, in hex. */
+        hash: text("hash").primaryKey(),
+        accountId: uuid("account_id").notNull(),
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** When the access token it was issued for expires. */
+        accessExpiresAt: timestamp("access_expires_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+    },
+    (table) => [index("live_tickets_expires_at_idx").on(table.expiresAt)]
+);
+
+/**
  * The actions players asked for in the last day, so that one sent twice runs once. Each row is
  * saved in the transaction that makes the change. `result` is what a repeat answers: `json`, not
  * `jsonb`, because it is only ever given back, as it was. It is null when there is nothing to keep,

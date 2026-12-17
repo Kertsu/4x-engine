@@ -11,6 +11,7 @@ import {
     connect,
     DEFAULT_DATABASE_LIMITS,
     openFirstWorld,
+    PgLiveRelay,
     PgUnitOfWork,
     runMigrations,
     type AnalyticsSettings,
@@ -23,6 +24,10 @@ import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
 import { freezeLog } from "./event/freeze-log.js";
+import {
+    DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
+    DEFAULT_LIVE_PING_INTERVAL_MS,
+} from "./live/live-defaults.js";
 import { cryptoRandom } from "./random/crypto-random.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
@@ -30,7 +35,7 @@ import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
 export { cryptoRandom } from "./random/crypto-random.js";
-export type { AppConfig } from "./config/app-config.js";
+export type { AppConfig, LiveConfig } from "./config/app-config.js";
 export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
 /**
@@ -57,8 +62,9 @@ function analyticsSettings(
  * Composition root: validates the pack, migrates the database, opens its first world if it has
  * none, makes the pack its active one and wires every layer.
  *
- * Closing the app finishes the requests in progress, then stops the background work, then lets the
- * after-commit work of domain events finish, then closes the connection pool. Throws
+ * Closing the app closes the live sockets and finishes the requests in progress, then stops the
+ * background work, then lets the after-commit work of domain events finish, then closes the live
+ * relay's connection and the connection pool. Throws
  * `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a broken
  * pack, those of `activatePack` for one that this database refuses, and an error for an unknown
  * kind in `ANALYTICS_DISABLED_KINDS`.
@@ -139,6 +145,16 @@ export async function createApp(
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
+    // Its own connection, outside the pool: a listening connection is never given back.
+    const relay =
+        config.live &&
+        new PgLiveRelay(config.databaseUrl, {
+            timeoutMs: limits.queryMs,
+            retryMs: config.live.relayRetryMs,
+            onProblem: (problem, error) => app?.log.warn({ err: error }, problem),
+        });
+    await relay?.start();
+
     const stopping = new AbortController();
     app = buildApi(services, {
         logger: config.logger,
@@ -146,6 +162,14 @@ export async function createApp(
         pruneMarginMs,
         adminToken: config.adminToken,
         stopping: stopping.signal,
+        live: relay
+            ? {
+                  relay,
+                  connectionsPerSession:
+                      config.live?.connectionsPerSession ?? DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
+                  pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
+              }
+            : undefined,
     });
 
     const loops: Array<() => Promise<void>> = [];
@@ -178,12 +202,15 @@ export async function createApp(
     }
     drainConnections(app);
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
-    // runs onClose. One onClose hook, because several would run last to first.
+    // runs onClose. One onClose hook, because several would run last to first. The live sockets
+    // close in a preClose hook of their own (see live-routes.ts): the server waits for them too.
     app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
     app.addHook("onClose", async () => {
         await Promise.all(loops.map((stop) => stop()));
-        // It needs no connection, but may want the time the shutdown gives.
+        // It needs no connection from the pool, but may want the time the shutdown gives. Live
+        // messages go out on the relay's connection, so that closes after it.
         await domainEvents.idle();
+        await relay?.close();
         await close();
     });
 

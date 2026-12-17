@@ -13,6 +13,7 @@ import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
+import { registerLiveRoutes, type LiveOptions } from "./live/live-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -53,6 +54,8 @@ export type ApiOptions = {
     adminToken?: string;
     /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
     stopping?: AbortSignal;
+    /** Enables the live socket and its tickets. Without it neither route exists. */
+    live?: LiveOptions;
 };
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
@@ -89,6 +92,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
+    if (options.live) {
+        registerLiveRoutes(context, options.live);
+    }
 
     const { adminToken } = options;
     if (adminToken) {

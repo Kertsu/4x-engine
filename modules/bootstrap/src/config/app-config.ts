@@ -51,6 +51,20 @@ export type AppConfig = {
     eventHistoryMs?: number;
     /** What goes to `analytics_events`; by default every kind. */
     analytics?: AnalyticsConfig;
+    /**
+     * Enables the live socket. Without it there is no `/live` route and no relay connection. The
+     * environment sets it unless `LIVE_ENABLED=false`.
+     */
+    live?: LiveConfig;
+};
+
+export type LiveConfig = {
+    /** Live sockets one session may hold on one server; default 2. */
+    connectionsPerSession?: number;
+    /** How often every socket is pinged; default 30 seconds. */
+    pingIntervalMs?: number;
+    /** How long the relay first waits to connect again when its connection is lost; default 0.5 s. */
+    relayRetryMs?: number;
 };
 
 export type AnalyticsConfig = {
