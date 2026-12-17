@@ -50,6 +50,10 @@ export * from "./account/account-repository.js";
 export * from "./session/session.js";
 export * from "./session/session-errors.js";
 export * from "./session/session-repository.js";
+export * from "./identity/identity.js";
+export * from "./identity/identity-errors.js";
+export * from "./identity/identity-provider.js";
+export * from "./identity/identity-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";

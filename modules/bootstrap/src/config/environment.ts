@@ -229,6 +229,7 @@ export function appConfigFromEnvironment(): AppConfig {
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         devAuth,
+        identityFake: developmentSwitchEnv("IDENTITY_FAKE"),
         authSecret: authSecretEnv(devAuth),
         accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
             min: 1,

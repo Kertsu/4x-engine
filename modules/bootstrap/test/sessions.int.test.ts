@@ -134,7 +134,12 @@ describe("a new account", () => {
         const answer = await app.inject({ method: "GET", url: "/accounts/me", headers });
 
         expect(answer.statusCode).toBe(200);
-        expect(answer.json()).toEqual({ id: accountId, createdAt: START.toISOString() });
+        // An account of POST /accounts has no identity: it signs in with no credential.
+        expect(answer.json()).toEqual({
+            id: accountId,
+            createdAt: START.toISOString(),
+            identities: [],
+        });
         expect((await app.inject({ method: "GET", url: "/accounts/me" })).statusCode).toBe(401);
     });
 
