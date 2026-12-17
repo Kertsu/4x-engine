@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { AccountErrors, CommonErrors, type Clock, type UnitOfWork } from "@4x-engine/core";
 
+import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
 import type { AccountView } from "./account-view.js";
 
@@ -13,6 +14,7 @@ export class AccountService {
     constructor(
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
+        private readonly domainEvents: DomainEventBus,
         private readonly sessions: SessionService,
         /** Whether `createAccount` works (DEV_AUTH). */
         private readonly devAuth: boolean
@@ -26,7 +28,7 @@ export class AccountService {
         this.requireDevAuth();
         const account = { id: randomUUID(), createdAt: this.clock.now() };
 
-        return this.unitOfWork.run(async (repositories) => {
+        return this.domainEvents.run(this.unitOfWork, async (repositories, domainEvents) => {
             await repositories.accounts.create(account);
             await repositories.analytics.append([
                 {
@@ -39,7 +41,11 @@ export class AccountService {
                     attributes: {},
                 },
             ]);
-            const tokens = await this.sessions.startIn(repositories, account.id, session);
+            const tokens = await this.sessions.startIn(
+                { ...repositories, domainEvents },
+                account.id,
+                session
+            );
 
             return { accountId: account.id, ...tokens };
         });
