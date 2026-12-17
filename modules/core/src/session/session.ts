@@ -26,6 +26,13 @@ export type Session = {
     deviceLabel: string | null;
 };
 
+/**
+ * How long a refresh token may be sent again after its first use, as when the answer to that
+ * refresh was lost: as long as no later token was used, a retry gets a new pair instead of ending
+ * the session. Counted from the first use; a retry never extends it.
+ */
+export const REFRESH_RETRY_SECONDS = 30;
+
 /** When the session expires unless it is refreshed before. */
 export function sessionExpiresAt(session: Session, refreshTokenTtlDays: number): Date {
     return addMilliseconds(session.lastRefreshedAt, refreshTokenTtlDays * MS_PER_DAY);

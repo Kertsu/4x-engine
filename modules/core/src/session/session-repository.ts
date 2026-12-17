@@ -8,8 +8,18 @@ export type SessionRevocation = {
     reason: SessionRevokeReason;
 };
 
-/** A session as a refresh sees it: with the hash of its current refresh token. */
-export type RefreshableSession = { session: Session; refreshTokenHash: string };
+/** A refresh token that may be sent again, and when it was first used. */
+export type RetryToken = { hash: string; usedAt: Date };
+
+/**
+ * A session as a refresh sees it: with the hash of its current refresh token, and the token whose
+ * use issued it, if any.
+ */
+export type RefreshableSession = {
+    session: Session;
+    refreshTokenHash: string;
+    retryToken: RetryToken | null;
+};
 
 /** A new refresh token in place of the one a session had, which is kept as spent. */
 export type RefreshTokenRotation = {
@@ -18,6 +28,8 @@ export type RefreshTokenRotation = {
     refreshedAt: Date;
     /** The token it replaces, and when that one was issued. */
     spent: { hash: string; issuedAt: Date };
+    /** The token whose use issued the new one: the one it replaces, or on a retry the same. */
+    retryToken: RetryToken;
 };
 
 export type SessionRepository = {
