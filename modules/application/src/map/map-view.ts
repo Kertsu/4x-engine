@@ -38,7 +38,8 @@ export type NodeView = {
 };
 
 /**
- * One world's map as a client sees it: the grid and every spawn, up or depleted, as of `asOf`.
+ * One world's map as a client sees it, as of `asOf`: the grid, and the bases, spawns (up or
+ * depleted) and nodes of the whole map or of the rectangle asked for.
  */
 export type MapView = {
     worldId: string;
@@ -46,8 +47,22 @@ export type MapView = {
     width: number;
     height: number;
     baseSize: number;
-    /** Every base on this map, by its anchor (top-left) tile, so players can pick one to attack. */
+    /**
+     * Every base on this map with a tile in the rectangle, by its anchor (top-left) tile, so
+     * players can pick one to attack.
+     */
     bases: Array<BaseMarker>;
     spawns: Array<SpawnView>;
     nodes: Array<NodeView>;
+};
+
+/** What every world's map has in common, from the pack: what a client needs to plan rectangles. */
+export type MapInfoView = {
+    worldId: string;
+    width: number;
+    height: number;
+    baseSize: number;
+    secondsPerTile: number;
+    /** The most tiles one `GET /map` may show; absent when the pack sets no cap. */
+    maxViewportArea?: number;
 };

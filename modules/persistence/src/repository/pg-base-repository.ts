@@ -4,6 +4,7 @@ import {
     CommonErrors,
     ProfileErrors,
     RetryWork,
+    type AnchorRange,
     type Base,
     type BasePosition,
     type BaseRepository,
@@ -19,6 +20,7 @@ import {
 import {
     and,
     asc,
+    between,
     eq,
     exists,
     gt,
@@ -410,7 +412,7 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    mapBases(mapWorldId: string): ReturnType<BaseRepository["mapBases"]> {
+    mapBases(mapWorldId: string, anchors?: AnchorRange): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
         return this.db
             .select({
@@ -427,7 +429,13 @@ export class PgBaseRepository implements BaseRepository {
                 and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
             )
             .leftJoin(alliances, eq(alliances.id, memberships.allianceId))
-            .where(eq(bases.mapWorldId, mapWorldId));
+            .where(
+                and(
+                    eq(bases.mapWorldId, mapWorldId),
+                    anchors && between(bases.x, anchors.minX, anchors.maxX),
+                    anchors && between(bases.y, anchors.minY, anchors.maxY)
+                )
+            );
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {

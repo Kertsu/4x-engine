@@ -1,6 +1,7 @@
 import type { NodePoint } from "../gather/node.js";
 import type { SpawnPoint } from "../map/spawn.js";
 import type { Tile } from "../map/tile.js";
+import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
@@ -62,10 +63,12 @@ export type BaseRepository = {
     /**
      * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
      * and the tag of each one's alliance now (null in none or in one without a tag), without
-     * loading gameplay state.
+     * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
+     * on the map's tile index.
      */
     mapBases(
-        mapWorldId: string
+        mapWorldId: string,
+        anchors?: AnchorRange
     ): Promise<
         Array<BasePosition & Pick<Base, "homeWorldId" | "profile"> & { allianceTag: string | null }>
     >;

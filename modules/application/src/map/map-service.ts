@@ -1,22 +1,31 @@
 import {
     alliesAt,
+    anchorsOverlapping,
+    clampViewport,
+    isInViewport,
     levelOf,
     rallyReplaysFor,
     replayNode,
     replaySpawn,
+    requireValidViewport,
+    requireViewportArea,
+    wholeMap,
     WorldErrors,
     type Clock,
     type ContentPack,
+    type Repositories,
     type UnitOfWork,
+    type Viewport,
 } from "@4x-engine/core";
 
 import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
-import type { MapView, NodeView, SpawnView } from "./map-view.js";
+import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
  * Responsible for each world's map. Read-only: each spawn's and node's state on that map is
- * replayed on read from that map's arrivals alone.
+ * replayed on read from that map's arrivals alone, and only from the arrivals at the spawns and
+ * nodes asked for: nothing at another spawn or node changes one's state.
  */
 export class MapService {
     constructor(
@@ -26,21 +35,68 @@ export class MapService {
     ) {}
 
     /**
-     * The map of `worldId` as any signed-in player sees it, whether it has a base there or not.
+     * The static facts of the map of `worldId`, the same for every world: its size, its bases'
+     * size, travel time per tile and the pack's cap on one request, if it sets one.
+     *
      * Throws `UNKNOWN_WORLD` for a world that doesn't exist.
      */
-    getMap(worldId: string): Promise<MapView> {
+    getInfo(worldId: string): Promise<MapInfoView> {
         return this.unitOfWork.run(async (repositories) => {
-            if (!(await repositories.worlds.findById(worldId))) {
-                throw WorldErrors.UNKNOWN_WORLD("world not found");
-            }
+            await requireWorld(repositories, worldId);
+            const { width, height, baseSize, secondsPerTile, maxViewportArea } = this.pack.map;
+
+            return {
+                worldId,
+                width,
+                height,
+                baseSize,
+                secondsPerTile,
+                maxViewportArea,
+            };
+        });
+    }
+
+    /**
+     * The map of `worldId` as any signed-in player sees it, whether it has a base there or not:
+     * all of it, or with `viewport` only the bases, spawns and nodes inside that rectangle once it
+     * is clamped to the map. A base is inside when any tile of its footprint is.
+     *
+     * Throws `INVALID_VIEWPORT` for a viewport that isn't whole numbers from 0 (`x`, `y`) and from 1
+     * (`width`, `height`), `VIEWPORT_TOO_LARGE` when the clamped rectangle, or the whole map
+     * without one, covers more tiles than the pack's `maxViewportArea`, and `UNKNOWN_WORLD` for a
+     * world that doesn't exist.
+     */
+    getMap(worldId: string, viewport?: Viewport): Promise<MapView> {
+        if (viewport) {
+            requireValidViewport(viewport);
+        }
+        const area = viewport ? clampViewport(this.pack.map, viewport) : wholeMap(this.pack.map);
+        requireViewportArea(this.pack.map, area);
+
+        return this.unitOfWork.run(async (repositories) => {
+            await requireWorld(repositories, worldId);
             const now = this.clock.now();
-            const spawnArrivals = await repositories.spawns.worldArrivals(worldId, now);
-            const nodeArrivals = await repositories.nodes.worldArrivals(worldId, now);
+            const { width, height, baseSize } = this.pack.map;
+            const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
+            const nodes = this.pack.map.nodes.filter((node) => isInViewport(node, area));
+            const spawnArrivals = viewport
+                ? await repositories.spawns.arrivals(
+                      now,
+                      spawns.map((spawn) => ({ worldId, spawnId: spawn.id }))
+                  )
+                : await repositories.spawns.worldArrivals(worldId, now);
+            const nodeArrivals = viewport
+                ? await repositories.nodes.arrivals(
+                      now,
+                      nodes.map((node) => ({ worldId, nodeId: node.id }))
+                  )
+                : await repositories.nodes.worldArrivals(worldId, now);
             const sources = settleSourcesOf(repositories);
             const allied = await alliesAt(sources, nodeArrivals);
             const rallies = await rallyReplaysFor(sources, spawnArrivals);
-            const { width, height, baseSize, spawns, nodes } = this.pack.map;
+            const anchors = viewport ? anchorsOverlapping(this.pack.map, area) : undefined;
+            const bases =
+                anchors === null ? [] : await repositories.bases.mapBases(worldId, anchors);
 
             const spawnViews = spawns.map((spawn): SpawnView => {
                 const point = { worldId, spawnId: spawn.id };
@@ -79,18 +135,23 @@ export class MapService {
                 width,
                 height,
                 baseSize,
-                bases: (await repositories.bases.mapBases(worldId)).map(
-                    ({ id, homeWorldId, x, y, profile, allianceTag }) => ({
-                        id,
-                        homeWorldId,
-                        x,
-                        y,
-                        profile: toProfileView(this.pack, { id, profile }, allianceTag),
-                    })
-                ),
+                bases: bases.map(({ id, homeWorldId, x, y, profile, allianceTag }) => ({
+                    id,
+                    homeWorldId,
+                    x,
+                    y,
+                    profile: toProfileView(this.pack, { id, profile }, allianceTag),
+                })),
                 spawns: spawnViews,
                 nodes: nodeViews,
             };
         });
+    }
+}
+
+/** Throws `UNKNOWN_WORLD` when there is no world `worldId`. */
+async function requireWorld(repositories: Repositories, worldId: string): Promise<void> {
+    if (!(await repositories.worlds.findById(worldId))) {
+        throw WorldErrors.UNKNOWN_WORLD("world not found");
     }
 }
