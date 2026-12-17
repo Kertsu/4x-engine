@@ -1,3 +1,4 @@
+import type { AccountBanRepository } from "../account/account-ban-repository.js";
 import type { AccountRepository } from "../account/account-repository.js";
 import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
@@ -25,6 +26,7 @@ import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
+    accountBans: AccountBanRepository;
     sessions: SessionRepository;
     identities: IdentityRepository;
     bases: BaseRepository;

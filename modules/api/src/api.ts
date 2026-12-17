@@ -1,8 +1,8 @@
-import { safeEquals, type Services } from "@4x-engine/application";
-import { CommonErrors, type Clock } from "@4x-engine/core";
+import type { Services } from "@4x-engine/application";
+import type { Clock } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
-import { registerAccountRoutes } from "./account/account-routes.js";
+import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
@@ -32,6 +32,7 @@ import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
 import { registerReinforcementRoutes } from "./reinforcement/reinforcement-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
+import { adminGuard } from "./security/admin-access.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { registerSessionRoutes } from "./session/session-routes.js";
 import type { RouteContext } from "./shared/route-context.js";
@@ -64,8 +65,8 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, worlds, matches, seasons) for callers that send it
-     * as a bearer token. Without it they don't exist.
+     * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons)
+     * for callers that send it as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
     /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
@@ -133,11 +134,8 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
 
     const { adminToken } = options;
     if (adminToken) {
-        const requireAdmin = (authorization: string | undefined) => {
-            if (!safeEquals(`Bearer ${adminToken}`, authorization ?? "")) {
-                throw CommonErrors.UNAUTHORIZED();
-            }
-        };
+        const requireAdmin = adminGuard(adminToken);
+        registerAccountAdminRoutes(context, requireAdmin);
         registerEventAdminRoutes(context, requireAdmin);
         registerWorldAdminRoutes(context, requireAdmin);
     }

@@ -625,6 +625,8 @@ const ROUTES_WITHOUT_KEY = [
     "POST /auth/sign-out-everywhere",
     "POST /auth/sign-in",
     "POST /bases/:baseId/receipts",
+    "POST /admin/accounts/:accountId/ban",
+    "DELETE /admin/accounts/:accountId/ban",
     "POST /admin/event-windows",
     "DELETE /admin/event-windows/:windowId",
     "POST /admin/event-schedules",

@@ -2,6 +2,7 @@ import {
     IdentityErrors,
     IdentityInUse,
     RetryWork,
+    SessionRevoked,
     type Clock,
     type ContentPack,
     type IdentityProvider,
@@ -50,8 +51,9 @@ export class IdentityService {
      * reads the identity first, without a lock, and refuses an unknown one with `RATE_LIMITED`
      * before it locks or writes anything.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), and
-     * `RATE_LIMITED`, and changes nothing then.
+     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), then
+     * `RATE_LIMITED`, and `ACCOUNT_BANNED` for a banned account (from `startIn`), whose place it
+     * gives back; it changes nothing then.
      */
     async signIn(
         provider: string,
@@ -134,14 +136,15 @@ export class IdentityService {
      *
      * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), `IDENTITY_IN_USE`
      * with the other account's public summary when the identity belongs to another account, and
-     * `PROVIDER_ALREADY_LINKED` when the account has another identity of the provider.
+     * `PROVIDER_ALREADY_LINKED` when the account has another identity of the provider, and
+     * `SESSION_REVOKED` (`ban`) when the account is banned.
      */
     async link(accountId: string, provider: string, credential: unknown): Promise<IdentitiesView> {
         const identity = await this.verify(provider, credential);
 
         return this.actions.run(
             async (repositories) => {
-                await repositories.accounts.lockForIdentities(accountId);
+                await this.lockUnbanned(repositories, accountId);
                 await this.requireLinkable(repositories, identity, accountId);
                 const linked = await repositories.identities.listByAccount(accountId);
                 const mine = linked.find((entry) => entry.provider === identity.provider);
@@ -176,12 +179,13 @@ export class IdentityService {
      * account without identities can't sign in again once its sessions end.
      *
      * Throws `IDENTITY_NOT_LINKED` when the account has none of the provider, and `LAST_IDENTITY`
-     * when it is the account's last one, unless `confirmed`.
+     * when it is the account's last one, unless `confirmed`, and `SESSION_REVOKED` (`ban`) when
+     * the account is banned.
      */
     unlink(accountId: string, provider: string, confirmed: boolean): Promise<IdentitiesView> {
         return this.actions.run(
             async (repositories) => {
-                await repositories.accounts.lockForIdentities(accountId);
+                await this.lockUnbanned(repositories, accountId);
                 const linked = await repositories.identities.listByAccount(accountId);
                 if (!linked.some((entry) => entry.provider === provider)) {
                     throw IdentityErrors.IDENTITY_NOT_LINKED(
@@ -247,6 +251,18 @@ export class IdentityService {
         );
         if (owner !== accountId) {
             throw new RetryWork();
+        }
+    }
+
+    /**
+     * Locks the caller's account for work on its identities. Throws `SESSION_REVOKED` with `ban`
+     * when it is banned: a ban that commits while the caller's request waits for the lock has
+     * revoked the session it came with, and that is what each request of it gets from then on.
+     */
+    private async lockUnbanned(repositories: Repositories, accountId: string): Promise<void> {
+        await repositories.accounts.lockForIdentities(accountId);
+        if (await repositories.accountBans.findActive(accountId, this.clock.now())) {
+            throw new SessionRevoked("ban");
         }
     }
 

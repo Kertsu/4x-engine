@@ -29,6 +29,7 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 | 201                             | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.           |
 | 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider. |
 | 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.       |
+| 403 `ACCOUNT_BANNED`            | The identity's account is [banned](#bans), with `until` (null: for good) and `reasonCode`. Nothing changes.                                                                                      | Tells the player, and doesn't try again before `until`. |
 | 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.                                                                                                         | Has a bug.                                              |
 | 413                             | The body is larger than 16 KiB.                                                                                                                                                                  | Has a bug.                                              |
 | 503 `SERVER_BUSY`               | Nothing was changed.                                                                                                                                                                             | Sends the same request again after `Retry-After`.       |
@@ -39,7 +40,7 @@ Neither an answer, a log line nor an analytics row ever repeats a credential, an
 
 **A lost answer.** This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), since its answer is tokens, which are never saved. A client whose answer was lost sends the same request again: the identity now belongs to the account the first one created or signed in to, so the second signs in to that account, with a new session, which ends the first one's as signed in elsewhere. Nobody holds the first one's tokens, so nobody notices. The second answer is 200 even if the first created the account. Two sign-ins at once with an identity no account has, also on two servers, create one account: the second waits for the first's identity, and then signs in to its account. Both get tokens; the second session ends the first, as with any two devices.
 
-What a stranger learns from this route: whether a credential is valid, and nothing about an account they don't hold the credential of. A guest's subject can't be guessed (see below), so answering 201 or 200 tells only the holder whether the account is new.
+What a stranger learns from this route: whether a credential is valid, and nothing about an account they don't hold the credential of. The refusals come in this order, and the first answers: the address's [limit of requests](#limits-per-address), an unknown provider, a credential the provider refuses, then a ban. So only the holder of a credential learns that its account is banned. A guest's subject can't be guessed (see below), so answering 201 or 200 tells only the holder whether the account is new.
 
 **Limited per address.** A script can't fill the database with empty accounts from one address: each address may create `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` accounts an hour, and send `AUTH_REQUESTS_PER_MINUTE_PER_IP` requests a minute to this route and the others under `/auth/` (see [limits per address](#limits-per-address)). Nothing else is open: a guest's secret can't be guessed, however often one tries.
 
@@ -75,7 +76,7 @@ Two links of one identity to two accounts at once, also on two servers, link it 
 
 `DELETE /auth/identities/:provider` removes the caller's identity of that provider. It takes an access token and an `Idempotency-Key`, and returns the identities left, as linking does. Without the account's identity of that provider it returns 404 `IDENTITY_NOT_LINKED`. The account's last identity returns 409 `LAST_IDENTITY` unless the request says `?confirm=true`: without an identity, nobody can sign in to the account once its sessions end. The client warns the player, and sends `confirm=true` only when they choose to go on. The sessions of the account go on either way. The identity can then sign in again, to a new account of its own.
 
-Linking, unlinking and signing in to an account take turns: each locks the account's row first. So two unlinks at once can't both see an identity left and remove the last two, and a sign-in that read an identity being unlinked reads it again once the unlink is done.
+Linking, unlinking and signing in to an account take turns: each locks the account's row first, and so does a [ban](#bans). So two unlinks at once can't both see an identity left and remove the last two, and a sign-in that read an identity being unlinked reads it again once the unlink is done.
 
 ### Identity providers
 
@@ -142,6 +143,7 @@ A token is checked in this order, and the first failure answers: its shape, its 
 | 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                                   | Signs in again.                                                            |
 | 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly.             | Signs in again.                                                            |
 | 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent and isn't a retry.      | Signs in again.                                                            |
+| 403 `ACCOUNT_BANNED`        | The token is one the session had, current, retried or spent, and its account is [banned](#bans): `{ until, reasonCode }`.           | Tells the player, as for a sign-in.                                        |
 | 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                                      | Has a bug.                                                                 |
 | 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                             | Sends the same token again after `Retry-After`.                            |
 | 429 `RATE_LIMITED`          | The address sent too many requests to the routes under `/auth/` this minute ([limits](#limits-per-address)). The token isn't spent. | Sends the same token again after `Retry-After`.                            |
@@ -190,7 +192,7 @@ New sessions of one account take turns: each locks the account's row first, so t
 | `signed-in-elsewhere` | the account signed in on another device, with a [limit](#one-device-at-a-time) of 1.     |
 | `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
 | `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
-| `ban`                 | the account was banned. Nothing bans yet.                                                |
+| `ban`                 | an operator [banned](#bans) the account.                                                 |
 | `deletion`            | the account is to be deleted. Nothing deletes yet.                                       |
 
 After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
@@ -209,6 +211,50 @@ Every way a session ends goes through one method, `SessionService.revokeSessions
 - **Once.** Listeners get it when the work has finished, before the commit, and their writes commit with it. A unit of work that runs again starts with no event, so each listener gets it once, from the try that commits. A consumer that acts outside the database, such as closing live sockets, asks for after-commit work, which runs once after the commit and never after a rollback, a time limit, a listener that throws, or a connection lost during the commit.
 
 Its listeners run while the transaction holds the rows of the sessions it ended, and the account's row when it locked it. They lock no base or alliance: sessions come after both in the lock order.
+
+## Bans
+
+An operator can keep an account out of the game: a **ban** ends all its sessions at once, and until it ends the account can't sign in or refresh. Its bases stay as they are, on their maps, in their alliances, in every world: other players see nothing of the ban, and the bases can be attacked, scouted and helped as any base of a player who doesn't play. Nothing bans an account by itself.
+
+### What the player sees
+
+| When                                                           | Answer                                             |
+| -------------------------------------------------------------- | -------------------------------------------------- |
+| A request with an access token of the account, from the ban on | 401 `SESSION_REVOKED` with `reason: "ban"`         |
+| A [sign-in](#signing-in) with one of its identities            | 403 `ACCOUNT_BANNED` `{ until, reasonCode }`       |
+| A [refresh](#refreshing) with one of its sessions' tokens      | 403 `ACCOUNT_BANNED` `{ until, reasonCode }`       |
+| The same once the ban has ended                                | The sign-in works; old sessions stay ended (`ban`) |
+
+`until` is when the ban ends, as an ISO time, or null for a ban for good. `reasonCode` is a code such as `cheating`, which the client shows a text of its own for, in the player's language. That is all a player learns: never the operator's note or name. A client that gets `SESSION_REVOKED` with `ban` may sign in again once, to learn `until` and the reason, and then shows them and stops: it signs in again only when the player asks, after `until`.
+
+Why an access token gets `SESSION_REVOKED` and not `ACCOUNT_BANNED`: each request reads only its session, by its id, and the ban has ended that session. Reading the account's bans on every request would cost a second read, and tell the player nothing that the next sign-in doesn't.
+
+### Banning and lifting
+
+Bans are [admin routes](../getting-started.md#api): they exist when the server has `ADMIN_TOKEN`, and take `Authorization: Bearer <ADMIN_TOKEN>` and `X-Admin-Actor: <your name>`. Send the header once; twice is refused. The name is kept with the ban as who gave it; a lift doesn't keep it yet.
+
+```sh
+curl -X POST https://game.example/admin/accounts/<account id>/ban \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Admin-Actor: Alice" \
+  -H "Content-Type: application/json" \
+  -d '{ "until": "2026-02-01T00:00:00Z", "reasonCode": "cheating", "note": "ticket 4711: spoofed GPS" }'
+```
+
+- **`until`** is when it ends by itself; leave it out for a ban for good. It must be after now (400 `BAN_ENDS_IN_PAST`). Nothing has to run for a ban to end: from `until` on, the account signs in again.
+- **`reasonCode`** is what the player is told: up to 64 lowercase letters and digits, joined by `-`, `_` or `.`. Agree on a short list with whoever writes the client's texts.
+- **`note`** is for other operators: what happened, a ticket. The player never sees it.
+
+The answer is the ban (201). Its sessions end in the same transaction, which publishes [`account.sessions-revoked`](#other-features-hear-of-it) with the reason `ban` once, for the features that act on ended sessions.
+
+**A ban while one is active.** One that says the same, `until`, `reasonCode` and `note`, changes nothing and answers the active ban (200): so a call sent twice, because its answer was lost, bans once. One that says something else replaces the active ban: that one gets `liftedAt` at the moment the new one starts. So to make a ban longer, shorter or permanent, ban again.
+
+**Lifting.** `DELETE /admin/accounts/<account id>/ban` with the same two headers lifts the active ban (204): the account can sign in again at once. Its sessions stay ended, so the player signs in again. Without an active ban it changes nothing, so sending it twice is safe, and a ban that ran out keeps the time it ended.
+
+**At the same time.** A ban locks the account's row, then ends its sessions, and a sign-in locks the same row before it starts a session, also on two servers. So a sign-in either comes first, and the ban ends its new session with the others, or waits and is refused. A refresh that renewed its session just before the ban commits gets tokens that the ban has ended by the time they reach the client. After the commit nobody gets a token that works. A ban starts at its commit on every server, also on one whose clock is behind; only when it ends goes by each server's clock.
+
+### What is kept
+
+Every ban is a row of `account_bans` for good: `from`, `until`, `reasonCode`, `note`, `actor` (the operator's name) and `liftedAt`. The account is banned while a row is active: not lifted, and `until` null or still ahead.
 
 ## Tokens
 

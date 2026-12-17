@@ -55,6 +55,36 @@ export const accounts = pgTable("accounts", {
 });
 
 /**
+ * Every ban an operator gave an account, kept as its history (see
+ * docs/content-pack/accounts.md#bans). The account is banned while one is active: not lifted,
+ * and `until` is null or still ahead. Nothing ends one but the time passing or an operator.
+ */
+export const accountBans = pgTable(
+    "account_bans",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        from: timestamp("from", { withTimezone: true, mode: "date" }).notNull(),
+        until: timestamp("until", { withTimezone: true, mode: "date" }),
+        reasonCode: text("reason_code").notNull(),
+        /** For operators only: never sent to the player. */
+        note: text("note"),
+        /** The operator's name, from `X-Admin-Actor`. */
+        actor: text("actor").notNull(),
+        liftedAt: timestamp("lifted_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        index("account_bans_account_id_idx").on(table.accountId),
+        check(
+            "account_bans_until_after_from",
+            sql`${table.until} is null or ${table.until} > ${table.from}`
+        ),
+    ]
+);
+
+/**
  * The signed-in devices of each account (see docs/content-pack/accounts.md). Only a hash of the
  * current refresh token is kept, so no row holds a token that works.
  */

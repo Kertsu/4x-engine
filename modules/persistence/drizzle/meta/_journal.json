@@ -561,6 +561,13 @@
       "when": 1797526611266,
       "tag": "20261217165650_add_account_identities",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1797539394026,
+      "tag": "20261217202953_add_account_bans",
+      "breakpoints": true
     }
   ]
 }
