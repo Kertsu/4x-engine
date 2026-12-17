@@ -17,6 +17,8 @@ export type AppConfig = {
     authSecret: string;
     /** How long an access token works; default 900 seconds. */
     accessTokenTtlSeconds?: number;
+    /** How long a session lasts after its last refresh; default 60 days. */
+    refreshTokenTtlDays?: number;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;

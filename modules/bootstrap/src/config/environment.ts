@@ -28,8 +28,11 @@ const MAX_HISTORY_DAYS = 36_500;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
-/** A day: an access token can't be revoked on a connection that doesn't ask again. */
+/** A day. A longer one lets a token taken from a device work for days. */
 const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
+
+/** Ten years. */
+const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
@@ -157,6 +160,12 @@ export function appConfigFromEnvironment(): AppConfig {
             min: 1,
             max: MAX_ACCESS_TOKEN_TTL_SECONDS,
             unit: "seconds",
+            integer: true,
+        }),
+        refreshTokenTtlDays: numberEnv("REFRESH_TOKEN_TTL_DAYS", {
+            min: 1,
+            max: MAX_REFRESH_TOKEN_TTL_DAYS,
+            unit: "days",
             integer: true,
         }),
         logger: true,

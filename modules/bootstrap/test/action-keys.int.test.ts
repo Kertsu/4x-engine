@@ -623,6 +623,7 @@ describe("the header", () => {
 const ROUTES_WITHOUT_KEY = [
     "POST /accounts",
     "POST /auth/logout",
+    "POST /auth/refresh",
     "POST /auth/sign-out-everywhere",
     "POST /bases/:baseId/receipts",
     "POST /admin/event-windows",

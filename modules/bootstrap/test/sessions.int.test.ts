@@ -402,6 +402,321 @@ describe("signing out everywhere", () => {
     });
 });
 
+const refresh = (app: FastifyInstance, refreshToken: unknown) =>
+    app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken } });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const daysAfterStart = (days: number) => new Date(START.getTime() + days * DAY_MS);
+
+/** The row of the session that this access token belongs to. */
+async function sessionOf(accessToken: string) {
+    const rows = await database.select().from(schema.sessions);
+    return rows.find(({ id }) => id === payloadOf(accessToken).sessionId)!;
+}
+
+/**
+ * Holds the lock of the session's row while `start` sends requests, until `waiting` of them wait
+ * for it, then lets go. Returns their answers.
+ */
+async function behindSessionLock<Answer>(
+    accessToken: string,
+    waiting: number,
+    start: () => Promise<Array<Promise<Answer>>>
+): Promise<Array<Answer>> {
+    const { sessionId } = payloadOf(accessToken);
+    const answers = await database.transaction(async (transaction) => {
+        await transaction.execute(`select id from sessions where id = '${sessionId}' for update`);
+        const started = await start();
+        await expectSessions(database, "wait_event_type = 'Lock'", waiting);
+        return started;
+    });
+
+    return Promise.all(answers);
+}
+
+/** A secret as long as a refresh token's, that nobody issued. */
+const anySecret = () =>
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+describe("refreshing", () => {
+    it("gives new tokens that work, and spends the old refresh token", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        now = daysAfterStart(1);
+
+        const answer = await refresh(app, player.refreshToken);
+
+        expect(answer.statusCode).toBe(200);
+        const renewed = answer.json();
+        expect(Object.keys(renewed).toSorted()).toEqual(["accessToken", "refreshToken"]);
+        expect(renewed.refreshToken).not.toBe(player.refreshToken);
+        expect(payloadOf(renewed.accessToken)).toMatchObject({
+            accountId: player.accountId,
+            sessionId: payloadOf(player.accessToken).sessionId,
+            exp: now.getTime() / 1000 + ACCESS_TOKEN_TTL_SECONDS,
+        });
+        expect((await listBases(app, renewed.accessToken)).statusCode).toBe(200);
+        expect(await sessionOf(renewed.accessToken)).toMatchObject({
+            createdAt: START,
+            lastRefreshedAt: now,
+            revokedAt: null,
+        });
+        expect((await refresh(app, renewed.refreshToken)).statusCode).toBe(200);
+    });
+
+    it("again with a spent token, as when its answer was lost, ends the session", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const lost = (await refresh(app, player.refreshToken)).json();
+
+        const again = await refresh(app, player.refreshToken);
+
+        expect(again.statusCode).toBe(401);
+        expect(again.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "refresh-reuse" });
+        for (const answer of [
+            await listBases(app, lost.accessToken),
+            await listBases(app, player.accessToken),
+            await refresh(app, lost.refreshToken),
+            await refresh(app, player.refreshToken),
+        ]) {
+            expect(answer.json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "refresh-reuse",
+            });
+        }
+    });
+
+    describe("never ends a session for a token that wasn't issued", () => {
+        let app: FastifyInstance;
+        let player: TestAccount;
+
+        beforeEach(async () => {
+            app = await startApp();
+            player = await createAccount(app);
+            // So that the session has spent a token, which a guess could be mistaken for.
+            player = { ...player, ...(await refresh(app, player.refreshToken)).json() };
+        });
+
+        const sessionIdOf = () => player.refreshToken.split(".")[0];
+
+        it.each<[string, () => unknown, number, string]>([
+            [
+                "of an unknown session",
+                () => `${crypto.randomUUID()}.${anySecret()}`,
+                401,
+                "INVALID_REFRESH_TOKEN",
+            ],
+            [
+                "of the session, with another secret",
+                () => `${sessionIdOf()}.${anySecret()}`,
+                401,
+                "INVALID_REFRESH_TOKEN",
+            ],
+            [
+                "of the session, with the hash the database keeps",
+                () => "stored hash",
+                401,
+                "INVALID_REFRESH_TOKEN",
+            ],
+            [
+                "of the session, cut short",
+                () => player.refreshToken.slice(0, -1),
+                401,
+                "INVALID_REFRESH_TOKEN",
+            ],
+            [
+                "of the session, one character longer",
+                () => `${player.refreshToken}A`,
+                401,
+                "INVALID_REFRESH_TOKEN",
+            ],
+            ["as an access token", () => player.accessToken, 401, "INVALID_REFRESH_TOKEN"],
+            [
+                "of 10,000 characters",
+                () => `${sessionIdOf()}.${"A".repeat(10_000)}`,
+                400,
+                "BAD_REQUEST",
+            ],
+            ["that isn't text", () => 42, 400, "BAD_REQUEST"],
+            ["that is empty", () => "", 401, "INVALID_REFRESH_TOKEN"],
+        ])("%s", async (_name, guess, status, error) => {
+            let token = guess();
+            if (token === "stored hash") {
+                const { refreshTokenHash } = await sessionOf(player.accessToken);
+                token = `${sessionIdOf()}.${Buffer.from(refreshTokenHash, "hex").toString("base64url")}`;
+            }
+
+            const answer = await refresh(app, token);
+
+            expect(answer.statusCode).toBe(status);
+            expect(answer.json()).toMatchObject({ error });
+            if (typeof token === "string" && token.length > 0) {
+                expect(answer.body).not.toContain(token.split(".").at(-1));
+            }
+            expect((await sessionOf(player.accessToken)).revokedAt).toBeNull();
+            expect((await refresh(app, player.refreshToken)).statusCode).toBe(200);
+        });
+    });
+
+    it("leaves the session alone for a spent token that would have expired by now", async () => {
+        const app = await startApp();
+        const first = await createAccount(app);
+        now = daysAfterStart(1);
+        const second = (await refresh(app, first.refreshToken)).json();
+        now = daysAfterStart(50);
+        const third = (await refresh(app, second.refreshToken)).json();
+        now = daysAfterStart(60);
+
+        const answer = await refresh(app, first.refreshToken);
+
+        expect(answer.json()).toMatchObject({ error: "INVALID_REFRESH_TOKEN" });
+        expect((await refresh(app, third.refreshToken)).statusCode).toBe(200);
+    });
+
+    it("lets a session that isn't refreshed for 60 days expire, at that moment", async () => {
+        const app = await startApp();
+        const [before, at, after] = [
+            await createAccount(app),
+            await createAccount(app),
+            await createAccount(app),
+        ];
+
+        now = new Date(daysAfterStart(60).getTime() - 1);
+        expect((await refresh(app, before.refreshToken)).statusCode).toBe(200);
+        now = daysAfterStart(60);
+        expect((await refresh(app, at.refreshToken)).json()).toMatchObject({
+            error: "SESSION_EXPIRED",
+        });
+        now = daysAfterStart(61);
+        expect((await refresh(app, after.refreshToken)).json()).toMatchObject({
+            error: "SESSION_EXPIRED",
+        });
+        expect((await sessionOf(after.accessToken)).revokedAt).toBeNull();
+    });
+
+    it("gives the session 60 more days with each refresh", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        now = daysAfterStart(59);
+        const renewed = (await refresh(app, player.refreshToken)).json();
+
+        now = new Date(daysAfterStart(119).getTime() - 1);
+        const again = await refresh(app, renewed.refreshToken);
+        expect(again.statusCode).toBe(200);
+
+        now = daysAfterStart(179);
+        expect((await refresh(app, again.json().refreshToken)).json()).toMatchObject({
+            error: "SESSION_EXPIRED",
+        });
+    });
+
+    it("doesn't move the session's time back on a server whose clock is behind", async () => {
+        const ahead = await startApp();
+        const behind = await startApp({ clock: { now: () => new Date(now.getTime() - 60_000) } });
+        const player = await createAccount(ahead);
+        now = daysAfterStart(1);
+        const renewed = (await refresh(ahead, player.refreshToken)).json();
+
+        const answer = await refresh(behind, renewed.refreshToken);
+
+        expect(answer.statusCode).toBe(200);
+        expect((await sessionOf(player.accessToken)).lastRefreshedAt).toEqual(now);
+        now = new Date(daysAfterStart(61).getTime() - 1);
+        expect((await refresh(ahead, answer.json().refreshToken)).statusCode).toBe(200);
+    });
+
+    it("never ends another session of the account", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const otherDevice = await startSession(player.accountId);
+
+        expect((await refresh(app, player.refreshToken)).statusCode).toBe(200);
+
+        expect((await listBases(app, otherDevice.accessToken)).statusCode).toBe(200);
+        expect((await refresh(app, otherDevice.refreshToken)).statusCode).toBe(200);
+    });
+
+    it("can't bring a revoked session back", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        await post(app, "/auth/logout", player.headers);
+
+        const answer = await refresh(app, player.refreshToken);
+
+        expect(answer.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "logout" });
+        expect(await reasonsOf(player.accessToken)).toEqual(["logout"]);
+    });
+
+    describe("at the same time as", () => {
+        it("another refresh with the same token: one wins, then the session ends", async () => {
+            const [one, other] = [await startApp(), await startApp()];
+            const player = await createAccount(one);
+
+            const answers = await behindSessionLock(player.accessToken, 2, async () => [
+                refresh(one, player.refreshToken),
+                refresh(other, player.refreshToken),
+            ]);
+
+            const statuses = answers.map(({ statusCode }) => statusCode).toSorted((a, b) => a - b);
+            expect(statuses).toEqual([200, 401]);
+            const winner = answers.find(({ statusCode }) => statusCode === 200)!.json();
+            const loser = answers.find(({ statusCode }) => statusCode === 401)!.json();
+            expect(loser).toMatchObject({ error: "SESSION_REVOKED", reason: "refresh-reuse" });
+            expect((await listBases(one, winner.accessToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+            });
+            expect((await refresh(other, winner.refreshToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+            });
+        });
+
+        it("a logout that comes after it: the session ends", async () => {
+            const app = await startApp();
+            const player = await createAccount(app);
+
+            const [refreshed, loggedOut] = await behindSessionLock(
+                player.accessToken,
+                2,
+                async () => {
+                    const refreshing = refresh(app, player.refreshToken);
+                    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                    return [refreshing, post(app, "/auth/logout", player.headers)];
+                }
+            );
+
+            expect([refreshed.statusCode, loggedOut.statusCode]).toEqual([200, 204]);
+            expect((await listBases(app, refreshed.json().accessToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "logout",
+            });
+            expect((await refresh(app, refreshed.json().refreshToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "logout",
+            });
+        });
+
+        it("a logout that comes before it: the session stays ended", async () => {
+            const app = await startApp();
+            const player = await createAccount(app);
+
+            const [loggedOut, refreshed] = await behindSessionLock(
+                player.accessToken,
+                2,
+                async () => {
+                    const loggingOut = post(app, "/auth/logout", player.headers);
+                    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                    return [loggingOut, refresh(app, player.refreshToken)];
+                }
+            );
+
+            expect(loggedOut.statusCode).toBe(204);
+            expect(refreshed.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "logout" });
+            expect(await reasonsOf(player.accessToken)).toEqual(["logout"]);
+        });
+    });
+});
+
 describe("the session of a request", () => {
     it("is read once, also by a route that changes something", async () => {
         const booted = await startApp();
@@ -464,9 +779,10 @@ describe("the session of a request", () => {
 describe("the database", () => {
     it("holds no token that works", async () => {
         const app = await startApp();
-        const { accessToken, refreshToken } = await createAccount(app);
-        const secret = refreshToken.split(".")[1];
-        const signature = accessToken.split(".")[1];
+        const player = await createAccount(app);
+        const { accessToken, refreshToken } = (await refresh(app, player.refreshToken)).json();
+        const secrets = [refreshToken, player.refreshToken].map((token) => token.split(".")[1]);
+        const signatures = [accessToken, player.accessToken].map((token) => token.split(".")[1]);
 
         const { rows } = await database.execute<{ name: string }>(
             "select tablename as name from pg_tables where schemaname = 'public'"
@@ -476,14 +792,20 @@ describe("the database", () => {
                 `select t::text as row from "${name}" t`
             );
             for (const { row } of everything) {
-                expect(row).not.toContain(secret);
-                expect(row).not.toContain(signature);
+                for (const secret of [...secrets, ...signatures]) {
+                    expect(row).not.toContain(secret);
+                }
             }
         }
         const { rows: hashes } = await database.execute<{ hash: string }>(
             "select refresh_token_hash as hash from sessions"
         );
-        expect(hashes).toHaveLength(1);
-        expect(hashes[0].hash).toMatch(/^[0-9a-f]{64}$/);
+        const { rows: spent } = await database.execute<{ hash: string }>(
+            "select token_hash as hash from spent_refresh_tokens"
+        );
+        expect([...hashes, ...spent].map(({ hash }) => hash)).toEqual([
+            expect.stringMatching(/^[0-9a-f]{64}$/),
+            expect.stringMatching(/^[0-9a-f]{64}$/),
+        ]);
     });
 });
