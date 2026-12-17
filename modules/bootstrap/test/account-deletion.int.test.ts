@@ -1,18 +1,21 @@
+import { randomBytes } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 import { DomainEventBus, type SessionsRevoked } from "@4x-engine/application";
+import { approveRequest } from "@4x-engine/core";
 import { schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { AppConfig } from "../src/app.js";
+import { loadContentPack, type AppConfig } from "../src/app.js";
+import { copyFixturePack } from "./content-packs.js";
+import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, startPostgres } from "./test-database.js";
+import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
-
-const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
 const START = new Date("2026-01-01T00:00:00Z");
 
@@ -21,18 +24,41 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** START and the default grace of 14 days. */
 const DELETES_AT = new Date(START.getTime() + 14 * DAY_MS);
 
+/** When maintenance may carry out a deletion of DELETES_AT: once servers' clocks agree it's due. */
+const DUE = new Date(DELETES_AT.getTime() + 5000);
+
 const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "Ops Alice" };
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
 let database: Connection["db"];
 let now: Date;
+let contentPackDir: string;
 
 beforeAll(async () => {
     postgres = await startPostgres();
+    // The fixture, with chat, renames, and room for reinforcements.
+    contentPackDir = await copyFixturePack();
+    const basePath = join(contentPackDir, "base.json");
+    const settings = JSON.parse(await readFile(basePath, "utf8"));
+    await writeFile(
+        basePath,
+        JSON.stringify({
+            ...settings,
+            grants: { marches: 2, marchSize: 5, garrisonCapacity: 6, rename: 1 },
+        })
+    );
+    await writeFile(join(contentPackDir, "chat.json"), JSON.stringify({ world: {}, alliance: {} }));
+    await writeFile(
+        join(contentPackDir, "products.json"),
+        JSON.stringify([{ id: "starter.pack", reward: { resources: { alpha: 100 } } }])
+    );
 }, 120_000);
 
-afterAll(() => postgres?.stop());
+afterAll(async () => {
+    await rm(contentPackDir, { recursive: true, force: true });
+    await postgres?.stop();
+});
 
 beforeEach(async () => {
     now = START;
@@ -40,15 +66,43 @@ beforeEach(async () => {
     database = connectForTest(databaseUrl);
 });
 
-/** A bus that records each `account.sessions-revoked`. */
+/**
+ * A bus that records each `account.sessions-revoked`, and holds the transaction that publishes
+ * the next one with `deletion` open, before it commits, once `hold` has a gate in it.
+ */
 function recordingBus() {
     const bus = new DomainEventBus(() => {});
     const revoked: Array<SessionsRevoked> = [];
-    bus.listen("account.sessions-revoked", ({ payload }) => {
+    const disbanded: Array<string> = [];
+    let held: { reached: PromiseWithResolvers<void>; gate: PromiseWithResolvers<void> } | null =
+        null;
+    bus.listen("account.sessions-revoked", async ({ payload }) => {
         revoked.push(payload);
+        const current = held;
+        if (payload.reason === "deletion" && current) {
+            held = null;
+            current.reached.resolve();
+            await current.gate.promise;
+        }
+    });
+    bus.listen("alliance.disbanded", ({ payload }) => {
+        disbanded.push(payload.allianceId);
     });
 
-    return { bus, revoked };
+    return {
+        bus,
+        revoked,
+        disbanded,
+        /** Holds the next deletion until `release`; `inside` resolves once it waits. */
+        hold() {
+            const current = {
+                reached: Promise.withResolvers<void>(),
+                gate: Promise.withResolvers<void>(),
+            };
+            held = current;
+            return { inside: current.reached.promise, release: () => current.gate.resolve() };
+        },
+    };
 }
 
 /** A server on the test's database and clock, with the fake provider and the admin routes. */
@@ -111,8 +165,8 @@ const lookUp = (app: FastifyInstance, accountId: string) =>
     app.inject({ url: `/admin/accounts/${accountId}`, headers: ADMIN });
 
 async function accountRow(accountId: string) {
-    const rows = await database.select().from(schema.accounts);
-    return rows.find((row) => row.id === accountId);
+    const accounts = await database.select().from(schema.accounts);
+    return accounts.find((row) => row.id === accountId);
 }
 
 const revokedByDeletion = { error: "SESSION_REVOKED", reason: "deletion" };
@@ -368,5 +422,613 @@ describe("a banned account", () => {
         const signedIn = await signIn(app, "player");
         expect(signedIn.statusCode).toBe(403);
         expect(signedIn.json().error).toBe("ACCOUNT_BANNED");
+    });
+});
+
+const prune = (app: FastifyInstance) =>
+    app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+
+/** Runs maintenance on `app` and returns what it did to deletions. */
+async function deleteDue(app: FastifyInstance) {
+    const answer = await prune(app);
+    expect(answer.statusCode, answer.body).toBe(200);
+    const { deletedAccounts, failedAccountDeletions } = answer.json();
+    return { deletedAccounts, failedAccountDeletions };
+}
+
+type Device = Awaited<ReturnType<typeof device>>;
+
+/** Founds a base of the device's account, in the world given or the newest one. */
+async function found(app: FastifyInstance, player: Device, worldId?: string) {
+    const answer = await app.inject({
+        method: "POST",
+        url: "/bases",
+        headers: player.headers,
+        payload: worldId ? { worldId } : {},
+    });
+    expect(answer.statusCode, answer.body).toBe(201);
+    return answer.json<{ id: string }>().id;
+}
+
+const rename = (app: FastifyInstance, player: Device, baseId: string, name: string) =>
+    app.inject({
+        method: "PATCH",
+        url: `/bases/${baseId}/profile`,
+        headers: player.headers,
+        payload: { name },
+    });
+
+const post = (app: FastifyInstance, player: Device, baseId: string, kind: string) =>
+    app.inject({
+        method: "POST",
+        url: `/bases/${baseId}/chat/${kind}/messages`,
+        headers: player.headers,
+        payload: { text: "hello" },
+    });
+
+/** Founds an alliance of the leader's base, and takes each member's base in. */
+async function ally(
+    app: FastifyInstance,
+    leader: { player: Device; baseId: string },
+    ...members: Array<{ player: Device; baseId: string }>
+) {
+    const created = await app.inject({
+        method: "POST",
+        url: `/bases/${leader.baseId}/alliance`,
+        headers: leader.player.headers,
+        payload: { name: `allies-${leader.baseId}` },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const allianceId = created.json<{ id: string }>().id;
+    for (const member of members) {
+        await requestToJoin(app, member, allianceId);
+        const approved = await app.inject({
+            method: "POST",
+            url: `/bases/${leader.baseId}/alliance/approve`,
+            headers: leader.player.headers,
+            payload: { baseId: member.baseId },
+        });
+        expect(approved.statusCode, approved.body).toBe(200);
+    }
+    return allianceId;
+}
+
+async function requestToJoin(
+    app: FastifyInstance,
+    { player, baseId }: { player: Device; baseId: string },
+    allianceId: string
+) {
+    const requested = await app.inject({
+        method: "POST",
+        url: `/bases/${baseId}/alliance/request`,
+        headers: player.headers,
+        payload: { allianceId },
+    });
+    expect(requested.statusCode, requested.body).toBe(200);
+}
+
+/** A player who asked for a deletion and signed in again during the wait: a session to end. */
+async function waitingPlayer(app: FastifyInstance, subject: string) {
+    const first = await device(app, subject);
+    await askToDelete(app, first.headers);
+    return device(app, subject);
+}
+
+const fallbackName = (baseId: string) => `Base-${baseId.slice(0, 8)}`;
+
+describe("carrying a deletion out", () => {
+    it("waits for the date, then deletes once what signs in, and keeps the base", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const baseId = await found(app, player);
+        expect((await rename(app, player, baseId, "Rivertown")).statusCode).toBe(200);
+        expect((await post(app, player, baseId, "world")).statusCode).toBe(201);
+        await askToDelete(app, player.headers);
+        const waiting = await device(app, "player");
+        const baseBefore = (await database.select().from(schema.bases)).find(
+            (row) => row.id === baseId
+        )!;
+
+        now = new Date(DUE.getTime() - 1);
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 0, failedAccountDeletions: 0 });
+        expect((await me(app, waiting.headers)).statusCode).toBe(200);
+        expect(await database.select().from(schema.accountIdentities)).toHaveLength(1);
+
+        now = DUE;
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 0, failedAccountDeletions: 0 });
+
+        expect(await database.select().from(schema.accountIdentities)).toEqual([]);
+        expect(await database.select().from(schema.sessions)).toEqual([]);
+        expect(await database.select().from(schema.spentRefreshTokens)).toEqual([]);
+        expect(await database.select().from(schema.baseProfileHistory)).toEqual([]);
+        expect((await accountRow(player.accountId))!.deletedAt).toEqual(DUE);
+        const base = (await database.select().from(schema.bases)).find((row) => row.id === baseId)!;
+        expect(base).toMatchObject({
+            accountId: player.accountId,
+            name: fallbackName(baseId),
+            mapWorldId: baseBefore.mapWorldId,
+            x: baseBefore.x,
+            y: baseBefore.y,
+        });
+        expect(
+            (await database.select().from(schema.chatMessages)).map(({ author }) => author.name)
+        ).toEqual([fallbackName(baseId)]);
+        expect((await lookUp(app, player.accountId)).json().deletion).toMatchObject({
+            deletedAt: DUE.toISOString(),
+        });
+
+        // No token of it works, and its identity starts a new account.
+        expect((await me(app, waiting.headers)).json().error).toBe("UNAUTHORIZED");
+        expect((await refresh(app, waiting.refreshToken)).json().error).toBe(
+            "INVALID_REFRESH_TOKEN"
+        );
+        const fresh = await signIn(app, "player");
+        expect(fresh.statusCode).toBe(201);
+        expect(fresh.json().accountId).not.toBe(player.accountId);
+        expect(fresh.json()).not.toHaveProperty("pendingDeletion");
+    });
+
+    it("ends the sessions of the wait with the event first", async () => {
+        const recorder = recordingBus();
+        const app = await startApp({ domainEvents: recorder.bus });
+        const waiting = await waitingPlayer(app, "player");
+        now = DUE;
+
+        await deleteDue(app);
+
+        expect(recorder.revoked.at(-1)).toEqual({
+            accountId: waiting.accountId,
+            sessionIds: [waiting.refreshToken.split(".")[0]],
+            reason: "deletion",
+        });
+    });
+
+    it("keeps the receipts and the account's row", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const baseId = await found(app, player);
+        await database.insert(schema.receipts).values({
+            provider: "fake",
+            transactionId: "t-1",
+            status: "granted",
+            productId: "gems",
+            accountId: player.accountId,
+            baseId,
+            grantedAt: START,
+            countedAt: START,
+            amounts: {},
+            items: {},
+            eventPoints: [],
+            questProgress: [],
+        });
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        await deleteDue(app);
+
+        expect(await database.select().from(schema.receipts)).toEqual([
+            expect.objectContaining({ accountId: player.accountId, transactionId: "t-1" }),
+        ]);
+        expect(await accountRow(player.accountId)).toBeDefined();
+    });
+
+    it("with no grace days happens at the next pass", async () => {
+        const app = await startApp({ accountDeletionGraceDays: 0 });
+        const player = await device(app, "player");
+        await askToDelete(app, player.headers);
+        now = new Date(START.getTime() + 5000);
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
+
+    it("of a banned account happens all the same, and a new account isn't banned", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        await app.inject({
+            method: "POST",
+            url: `/admin/accounts/${player.accountId}/ban`,
+            headers: ADMIN,
+            payload: { reasonCode: "spam", note: "names the player" },
+        });
+        await deleteAsOperator(app, player.accountId);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+
+        expect((await signIn(app, "player")).statusCode).toBe(201);
+        // The ban stays as the old account's history.
+        expect(await database.select().from(schema.accountBans)).toHaveLength(1);
+    });
+});
+
+describe("the alliances of a deleted account's bases", () => {
+    it("pass a leader's on by the rules of a leave, and send its reinforcements home", async () => {
+        const recorder = recordingBus();
+        const app = await startApp({ domainEvents: recorder.bus });
+        const player = await device(app, "player");
+        const member = await device(app, "member");
+        const leader = { player, baseId: await found(app, player) };
+        const other = { player: member, baseId: await found(app, member) };
+        const allianceId = await ally(app, leader, other);
+        await database.execute(
+            `update bases set units = '{"unit-a": 10}' where id = '${leader.baseId}'`
+        );
+        const sent = await app.inject({
+            method: "POST",
+            url: `/bases/${leader.baseId}/reinforcements`,
+            headers: player.headers,
+            payload: { baseId: other.baseId, army: { "unit-a": 3 } },
+        });
+        expect(sent.statusCode, sent.body).toBe(201);
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        await deleteDue(app);
+
+        const alliance = await app.inject({
+            url: `/alliances/${allianceId}`,
+            headers: member.headers,
+        });
+        expect(alliance.json()).toMatchObject({
+            leaderBaseId: other.baseId,
+            members: [expect.objectContaining({ baseId: other.baseId })],
+        });
+        expect(alliance.json().members).toHaveLength(1);
+        expect(await database.select().from(schema.reinforcements)).toEqual([
+            expect.objectContaining({ senderBaseId: leader.baseId, recalledAt: DUE }),
+        ]);
+        expect(recorder.disbanded).toEqual([]);
+    });
+
+    it("disband a sole member's, and drop a request to join", async () => {
+        const recorder = recordingBus();
+        const app = await startApp({ domainEvents: recorder.bus });
+        const player = await device(app, "player");
+        const stranger = await device(app, "stranger");
+        const own = { player, baseId: await found(app, player) };
+        const theirs = { player: stranger, baseId: await found(app, stranger) };
+        const allianceId = await ally(app, own);
+        const otherAlliance = await ally(app, theirs);
+        const joining = await device(app, "joining");
+        const joiner = { player: joining, baseId: await found(app, joining) };
+        await requestToJoin(app, joiner, otherAlliance);
+        await askToDelete(app, player.headers);
+        await askToDelete(app, joining.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 2, failedAccountDeletions: 0 });
+
+        expect(recorder.disbanded).toEqual([allianceId]);
+        expect(await database.select().from(schema.allianceJoinRequests)).toEqual([]);
+        expect((await database.select().from(schema.alliances)).map(({ id }) => id)).toEqual([
+            otherAlliance,
+        ]);
+    });
+
+    it("in two worlds are left by both bases, which get their fallback names", async () => {
+        const app = await startApp();
+        const opened = await app.inject({ method: "POST", url: "/admin/worlds", headers: ADMIN });
+        expect(opened.statusCode).toBe(201);
+        const worlds = (await database.select().from(schema.worlds)).map(({ id }) => id);
+        const player = await device(app, "player");
+        const friends = await Promise.all(worlds.map((_, index) => device(app, `friend-${index}`)));
+        const pairs = [];
+        for (const [index, worldId] of worlds.entries()) {
+            const own = { player, baseId: await found(app, player, worldId) };
+            const friend = {
+                player: friends[index],
+                baseId: await found(app, friends[index], worldId),
+            };
+            expect((await rename(app, player, own.baseId, `Town ${index}`)).statusCode).toBe(200);
+            // The player leads in the first world, and is a member in the second.
+            const allianceId =
+                index === 0 ? await ally(app, own, friend) : await ally(app, friend, own);
+            pairs.push({ own, friend, allianceId });
+        }
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+
+        const memberships = await database.select().from(schema.allianceMemberships);
+        for (const { own, friend, allianceId } of pairs) {
+            expect(memberships.filter((row) => row.leftAt === null)).toContainEqual(
+                expect.objectContaining({ baseId: friend.baseId, allianceId })
+            );
+            expect(
+                memberships.some((row) => row.baseId === own.baseId && row.leftAt === null)
+            ).toBe(false);
+            const alliance = (await database.select().from(schema.alliances)).find(
+                (row) => row.id === allianceId
+            )!;
+            expect(alliance.leaderBaseId).toBe(friend.baseId);
+            const base = (await database.select().from(schema.bases)).find(
+                (row) => row.id === own.baseId
+            )!;
+            expect(base.name).toBe(fallbackName(own.baseId));
+        }
+    });
+
+    it("takes along a base that joins an alliance while the pass waits for it", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const leader = await device(app, "leader");
+        const own = { player, baseId: await found(app, player) };
+        const theirs = { player: leader, baseId: await found(app, leader) };
+        const allianceId = await ally(app, theirs);
+        await requestToJoin(app, own, allianceId);
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        // The pass found the base in no alliance; it joins one before the pass has its lock.
+        const [deleted] = await behindBaseLock(
+            database,
+            own.baseId,
+            () => [deleteDue(app)],
+            async (_bases, { alliances }) => {
+                const alliance = (await alliances.findByIdForUpdate(allianceId))!;
+                const request = await alliances.findRequest(own.baseId);
+                const pack = loadContentPack(contentPackDir);
+                await alliances.update(
+                    approveRequest(pack, alliance, theirs.baseId, request, now),
+                    now
+                );
+                await alliances.deleteRequest(own.baseId);
+            }
+        );
+
+        expect(deleted).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        const memberships = await database.select().from(schema.allianceMemberships);
+        expect(memberships.filter(({ leftAt }) => leftAt === null)).toEqual([
+            expect.objectContaining({ baseId: theirs.baseId }),
+        ]);
+    });
+});
+
+describe("a pass", () => {
+    it("that fails for one account goes on with the others, and finishes it next time", async () => {
+        const app = await startApp();
+        const failing = await device(app, "failing");
+        const other = await device(app, "other");
+        const failingBase = await found(app, failing);
+        expect((await rename(app, failing, failingBase, "Rivertown")).statusCode).toBe(200);
+        await askToDelete(app, failing.headers);
+        await askToDelete(app, other.headers);
+        // The last step of the failing account's deletion fails, after its others.
+        await database.execute(`
+            create function fail_deletion() returns trigger language plpgsql as $$ begin
+                raise exception 'deletion fails';
+            end $$;
+            create trigger fail_deletion before update of deleted_at on accounts
+                for each row when (new.id = '${failing.accountId}')
+                execute function fail_deletion();
+        `);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 1 });
+        // Nothing of the failing one changed.
+        const base = (await database.select().from(schema.bases)).find(
+            (row) => row.id === failingBase
+        )!;
+        expect(base.name).toBe("Rivertown");
+        expect(
+            (await database.select().from(schema.accountIdentities)).map(
+                ({ accountId }) => accountId
+            )
+        ).toEqual([failing.accountId]);
+        expect((await accountRow(failing.accountId))!.deletedAt).toBeNull();
+
+        await database.execute("drop trigger fail_deletion on accounts");
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await database.select().from(schema.accountIdentities)).toEqual([]);
+    });
+
+    it("on two servers at once deletes once", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(one, "player");
+        await found(one, waiting);
+        now = DUE;
+        const held = recorder.hold();
+
+        const first = deleteDue(one);
+        await held.inside;
+        const second = deleteDue(other);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        expect([await first, await second]).toEqual([
+            { deletedAccounts: 1, failedAccountDeletions: 0 },
+            { deletedAccounts: 0, failedAccountDeletions: 0 },
+        ]);
+        expect(recorder.revoked.filter(({ reason }) => reason === "deletion")).toHaveLength(2);
+    });
+});
+
+describe("at the same moment as the pass, on two servers", () => {
+    it("a receipt that waits for the pass is refused, and grants nothing", async () => {
+        const [one, other] = [await startApp(), await startApp({ receiptsFake: true })];
+        const waiting = await waitingPlayer(other, "player");
+        const baseId = await found(other, waiting);
+        now = DUE;
+
+        // The pass and then the receipt wait for the base's row; the pass asked first.
+        const [passing, granting] = await database.transaction(async (transaction) => {
+            await transaction.execute(`select id from bases where id = '${baseId}' for update`);
+            const pass = deleteDue(one);
+            await expectRowLockWaiters(database, "bases", 1);
+            const receipt = other.inject({
+                method: "POST",
+                url: `/bases/${baseId}/receipts`,
+                headers: waiting.headers,
+                payload: {
+                    provider: "fake",
+                    receipt: { transactionId: "order-1", productId: "starter.pack" },
+                },
+            });
+            await expectRowLockWaiters(database, "bases", 2);
+            return [pass, receipt];
+        });
+
+        expect(await passing).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect((await granting).json()).toMatchObject(revokedByDeletion);
+        expect(await database.select().from(schema.receipts)).toEqual([]);
+    });
+
+    it("a cancel that got the account first wins, and the pass deletes nothing", async () => {
+        const [one, other] = [await startApp(), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        const baseId = await found(other, waiting);
+        now = DUE;
+
+        // Both wait for the account's row; the cancel asked for it first.
+        const [cancelling, passing] = await database.transaction(async (transaction) => {
+            await transaction.execute(
+                `select id from accounts where id = '${waiting.accountId}' for no key update`
+            );
+            const cancel = takeBack(other, waiting.headers);
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            const pass = deleteDue(one);
+            await expectSessions(database, "wait_event_type = 'Lock'", 2);
+            return [cancel, pass];
+        });
+
+        expect((await cancelling).statusCode).toBe(204);
+        expect(await passing).toEqual({ deletedAccounts: 0, failedAccountDeletions: 0 });
+        expect(await accountRow(waiting.accountId)).toMatchObject({
+            deletesAt: null,
+            deletedAt: null,
+        });
+        expect((await database.select().from(schema.bases))[0]).toMatchObject({
+            id: baseId,
+            accountId: waiting.accountId,
+        });
+        expect((await me(other, waiting.headers)).statusCode).toBe(200);
+        expect(await deleteDue(one)).toEqual({ deletedAccounts: 0, failedAccountDeletions: 0 });
+    });
+
+    it("a cancel that comes while the pass commits waits, and finds it carried out", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const cancelling = takeBack(other, waiting.headers);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        expect(await passing).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect((await cancelling).json()).toMatchObject(revokedByDeletion);
+        expect((await accountRow(waiting.accountId))!.deletedAt).toEqual(DUE);
+    });
+
+    it("a sign-in that waits for the pass starts a new account", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const signingIn = signIn(other, "player");
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        await passing;
+        const signedIn = await signingIn;
+        expect(signedIn.statusCode).toBe(201);
+        expect(signedIn.json().accountId).not.toBe(waiting.accountId);
+        expect(
+            (await database.select().from(schema.sessions)).map(({ accountId }) => accountId)
+        ).toEqual([signedIn.json().accountId]);
+    });
+
+    it("a refresh that waits for the pass gets no tokens", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const refreshing = refresh(other, waiting.refreshToken);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        await passing;
+        expect((await refreshing).json().error).toBe("INVALID_REFRESH_TOKEN");
+        expect(await database.select().from(schema.sessions)).toEqual([]);
+    });
+
+    it("a link that waits for the pass is refused, and links nothing", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const linking = other.inject({
+            method: "POST",
+            url: "/auth/link",
+            headers: waiting.headers,
+            payload: { provider: "guest", credential: randomBytes(32).toString("base64url") },
+        });
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        await passing;
+        expect((await linking).json()).toMatchObject(revokedByDeletion);
+        expect(await database.select().from(schema.accountIdentities)).toEqual([]);
+    });
+
+    it("a rename that waits for the pass is refused, and the name stays the fallback", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        const baseId = await found(other, waiting);
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const renaming = rename(other, waiting, baseId, "Rivertown");
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        await passing;
+        expect((await renaming).json()).toMatchObject(revokedByDeletion);
+        const base = (await database.select().from(schema.bases)).find((row) => row.id === baseId)!;
+        expect(base.name).toBe(fallbackName(baseId));
+        expect(await database.select().from(schema.actionKeys)).toEqual([]);
+    });
+
+    it("a founding that waits for the pass founds nothing", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const founding = other.inject({ method: "POST", url: "/bases", headers: waiting.headers });
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        await passing;
+        expect((await founding).json()).toMatchObject(revokedByDeletion);
+        expect(await database.select().from(schema.bases)).toEqual([]);
     });
 });

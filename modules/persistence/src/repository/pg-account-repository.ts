@@ -1,5 +1,11 @@
-import type { Account, AccountDeletion, AccountRepository, RefundListing } from "@4x-engine/core";
-import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
+import type {
+    Account,
+    AccountDeletion,
+    AccountRepository,
+    DueDeletion,
+    RefundListing,
+} from "@4x-engine/core";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -52,6 +58,61 @@ export class PgAccountRepository implements AccountRepository {
             .update(accounts)
             .set({ deletionRequestedAt: null, deletesAt: null, deletionActor: null })
             .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+    }
+
+    listDueForDeletion({
+        dueBy,
+        after,
+        limit,
+    }: {
+        dueBy: Date;
+        after: DueDeletion | null;
+        limit: number;
+    }): Promise<ReadonlyArray<DueDeletion>> {
+        const { id, deletesAt, deletedAt } = schema.accounts;
+
+        // Every condition of the index of waiting deletions, so Postgres reads only that.
+        return this.db
+            .select({ id, deletesAt: sql<Date>`${deletesAt}`.mapWith(deletesAt) })
+            .from(schema.accounts)
+            .where(
+                and(
+                    isNotNull(deletesAt),
+                    isNull(deletedAt),
+                    lte(deletesAt, dueBy),
+                    after
+                        ? sql`(${deletesAt}, ${id}) > (${after.deletesAt}, ${after.id})`
+                        : undefined
+                )
+            )
+            .orderBy(asc(deletesAt), asc(id))
+            .limit(limit);
+    }
+
+    async lockForDeletion(id: string): Promise<Account | null> {
+        const [row] = await this.db
+            .select()
+            .from(schema.accounts)
+            .where(eq(schema.accounts.id, id))
+            .for("update");
+
+        return row ? toAccount(row) : null;
+    }
+
+    async markDeleted(id: string, at: Date): Promise<void> {
+        await this.db
+            .update(schema.accounts)
+            .set({ deletedAt: at })
+            .where(eq(schema.accounts.id, id));
+    }
+
+    async isDeleted(id: string): Promise<boolean> {
+        const [row] = await this.db
+            .select({ deletedAt: schema.accounts.deletedAt })
+            .from(schema.accounts)
+            .where(eq(schema.accounts.id, id));
+
+        return Boolean(row?.deletedAt);
     }
 
     async listByRefunds({

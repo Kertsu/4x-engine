@@ -820,7 +820,11 @@ export const chatMessages = pgTable(
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
         removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
     },
-    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+    (table) => [
+        primaryKey({ columns: [table.channelKey, table.seq] }),
+        // A deleted account's bases get their fallback name in the messages they posted.
+        index("chat_messages_author_base_id_idx").on(table.authorBaseId),
+    ]
 );
 
 /** When each base last posted in each channel: the wait between posts outlives trimmed messages. */

@@ -3,6 +3,9 @@ import type { Account, AccountDeletion } from "./account.js";
 /** Where a page of accounts by their refunds goes on: after this account, in that order. */
 export type RefundCursor = Pick<Account, "refundCount" | "id">;
 
+/** A deletion that waits, as `listDueForDeletion` lists them and pages on after one. */
+export type DueDeletion = { id: string; deletesAt: Date };
+
 /** Which accounts `listByRefunds` lists. */
 export type RefundListing = {
     /** At least 1: accounts without a refund are never listed. */
@@ -29,6 +32,25 @@ export type AccountRepository = {
     scheduleDeletion(id: string, deletion: AccountDeletion): Promise<void>;
     /** Takes back the account's deletion, if it has one that wasn't carried out. */
     cancelDeletion(id: string): Promise<void>;
+    /**
+     * Up to `limit` accounts whose deletion waits and has `deletesAt` at or before `dueBy`,
+     * earliest first, then by id, after `after` in that order. Takes no lock.
+     */
+    listDueForDeletion(options: {
+        dueBy: Date;
+        after: DueDeletion | null;
+        limit: number;
+    }): Promise<ReadonlyArray<DueDeletion>>;
+    /**
+     * Locks the account's row for the deletion that carries it out, until the unit of work ends,
+     * and returns it: null when it doesn't exist. Unlike `lockForSessions`, rows that refer to the
+     * account, such as a base, wait for it, and it for them.
+     */
+    lockForDeletion(id: string): Promise<Account | null>;
+    /** Records that the account's deletion was carried out at `at`. */
+    markDeleted(id: string, at: Date): Promise<void>;
+    /** Whether the account's deletion was carried out, as committed now. Takes no lock. */
+    isDeleted(id: string): Promise<boolean>;
     recordRefund(id: string): Promise<void>;
     /**
      * Up to `limit` accounts with at least `minRefunds` refunds, most refunds first, and of equal

@@ -172,7 +172,9 @@ export function createServices({
     const accessTokens = new AccessTokens(auth.secret);
     const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
     const accountDeletions = new AccountDeletionService(
+        pack,
         clock,
+        random,
         unitOfWork,
         domainEvents,
         sessions,
@@ -244,7 +246,8 @@ export function createServices({
                 unitOfWork,
                 eventHistoryMs,
                 (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY
-            )
+            ),
+            accountDeletions
         ),
     };
 }

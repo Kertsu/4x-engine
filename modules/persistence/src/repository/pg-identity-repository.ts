@@ -45,6 +45,15 @@ export class PgIdentityRepository implements IdentityRepository {
             .orderBy(asc(accountIdentities.linkedAt), asc(accountIdentities.provider));
     }
 
+    async removeAll(accountId: string): Promise<number> {
+        const { accountIdentities } = schema;
+        const { rowCount } = await this.db
+            .delete(accountIdentities)
+            .where(eq(accountIdentities.accountId, accountId));
+
+        return rowCount ?? 0;
+    }
+
     async remove(accountId: string, provider: string): Promise<boolean> {
         const { accountIdentities } = schema;
         const rows = await this.db

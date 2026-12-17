@@ -61,6 +61,11 @@ export type SessionRepository = {
      * with their spent tokens. Passes over those another unit of work holds. Returns how many.
      */
     pruneExpired(refreshedBefore: Date, limit: number): Promise<number>;
+    /**
+     * Deletes every session of the account, with its spent tokens, and returns how many. Waits
+     * for a refresh that holds one.
+     */
+    deleteAll(accountId: string): Promise<number>;
     /** Deletes at most `limit` spent tokens issued before `issuedBefore`. Returns how many. */
     pruneSpent(issuedBefore: Date, limit: number): Promise<number>;
 };
