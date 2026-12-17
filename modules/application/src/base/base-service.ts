@@ -104,7 +104,7 @@ export class BaseService {
                 if (!world) {
                     throw WorldErrors.UNKNOWN_WORLD("world not found");
                 }
-                const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
+                const name = pickName(foundingProfileName(this.pack.profile, id));
                 const base = foundBase(
                     this.pack,
                     { id, accountId, homeWorldId: world.id, name },

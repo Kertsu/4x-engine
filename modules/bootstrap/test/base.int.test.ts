@@ -96,7 +96,7 @@ afterAll(async () => {
 });
 
 async function signUp(api = app) {
-    return (await createAccount(api, `tester-${crypto.randomUUID()}`)).headers;
+    return (await createAccount(api)).headers;
 }
 
 /** A new base with 3 unit-a and a storehouse (marchSize 3), ready to march. */
@@ -3207,7 +3207,7 @@ describe("worlds and matches", () => {
 
 describe("receipt persistence", () => {
     it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
-        const { accountId, headers } = await createAccount(app, "buyer");
+        const { accountId, headers } = await createAccount(app);
         const { id: baseId } = (
             await app.inject({ method: "POST", url: "/bases", headers })
         ).json();
@@ -3755,7 +3755,7 @@ describe("receipts", () => {
     });
 
     async function buyer(api = receiptApp) {
-        const { accountId, headers } = await createAccount(api, "buyer");
+        const { accountId, headers } = await createAccount(api);
         const founded = await api.inject({ method: "POST", url: "/bases", headers });
         expect(founded.statusCode).toBe(201);
         const { id } = founded.json<{ id: string }>();

@@ -106,7 +106,7 @@ async function openWorld(app: FastifyInstance): Promise<string> {
 }
 
 async function signUp(app: FastifyInstance) {
-    return (await createAccount(app, "p")).headers;
+    return (await createAccount(app)).headers;
 }
 
 function found(app: FastifyInstance, headers: object, worldId: string) {
@@ -222,7 +222,7 @@ it("founds on each world's own map, and a founding never waits for another world
         blocks
             .map(({ x, y }) => {
                 const id = crypto.randomUUID();
-                return `insert into accounts (id, name, created_at) values ('${id}', 'held', now());
+                return `insert into accounts (id, created_at) values ('${id}', now());
                     insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
                         resources_at, buildings, x, y, version)
                     values ('${id}', '${id}', '${firstWorld}', '${firstWorld}', 'held ${x} ${y}',

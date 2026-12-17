@@ -202,7 +202,7 @@ async function insertFillerRows(database: Connection["db"]) {
                     + (i - ${ROWS_PER_TABLE / 2}) * interval '1 second' as at,
                 timestamptz '${savedAt.toISOString()}' - i * interval '1 hour' as ended_at
             from generate_series(1, ${ROWS_PER_TABLE}) i;
-        insert into accounts (id, name, created_at) select id, 'filler', at from fillers;
+        insert into accounts (id, created_at) select id, at from fillers;
     `);
     for (const [table, rows] of Object.entries(FILLER_ROWS)) {
         await database.execute(`insert into ${table} ${rows} from fillers`);

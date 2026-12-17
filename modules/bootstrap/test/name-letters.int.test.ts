@@ -1,3 +1,4 @@
+import * as nodeCrypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { buildApi } from "@4x-engine/api";
@@ -27,6 +28,11 @@ import { TEST_AUTH, withActionKeys } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
+vi.mock("node:crypto", async (importOriginal) => {
+    const original = await importOriginal<typeof nodeCrypto>();
+    return { ...original, randomUUID: vi.fn(original.randomUUID) };
+});
+
 const fixture = loadContentPack(
     fileURLToPath(new URL("../../../content/fixture", import.meta.url))
 );
@@ -37,6 +43,11 @@ const clock = { now: () => new Date("2026-01-01T00:00:00Z") };
 const FOUR_DIGITS = [/\d{4}/iu];
 /** Loading refuses a pack that bans every clash number; the letters follow the wanted name. */
 const NO_DIGITS = [/ \d/iu];
+/** The fallback name every base that `found` founds wants: its id starts with the same letters. */
+const NAME = "Base-abcdefab";
+/** `NAME` with `suffix`, cut as founding cuts it to fit `nameMaxLength` 16. */
+const suffixed = (suffix: string) => `${NAME.slice(0, 16 - suffix.length)}${suffix}`;
+const byText = (left: string, right: string) => left.localeCompare(right);
 
 type Server = { app: FastifyInstance; services: Services };
 
@@ -57,6 +68,7 @@ beforeEach(async () => {
     await databases[0].db.delete(schema.baseProfileHistory);
     await databases[0].db.delete(schema.bases);
     await databases[0].db.delete(schema.accounts);
+    vi.mocked(nodeCrypto.randomUUID).mockReset();
     beforeInsert = async () => {};
 });
 
@@ -115,7 +127,7 @@ async function takeNames(names: ReadonlyArray<string>): Promise<Array<Base>> {
         for (const name of names) {
             const id = crypto.randomUUID();
             const accountId = crypto.randomUUID();
-            await accounts.create({ id: accountId, name, createdAt: clock.now() });
+            await accounts.create({ id: accountId, createdAt: clock.now() });
             const base = foundBase(
                 pack,
                 { id, accountId, homeWorldId, name },
@@ -136,13 +148,23 @@ async function takeBlock(base: Base): Promise<void> {
         const id = crypto.randomUUID();
         const accountId = crypto.randomUUID();
         const name = `rival-${id}`;
-        await accounts.create({ id: accountId, name, createdAt: clock.now() });
+        await accounts.create({ id: accountId, createdAt: clock.now() });
         await bases.insert({ ...base, id, accountId, profile: { ...base.profile, name } });
     });
 }
 
-async function found(app: FastifyInstance, name: string) {
-    const { headers } = await createAccount(app, name);
+let foundings = 0;
+
+/**
+ * Founds a base of a new account, or of the account of `headers`, whose fallback name is `NAME`.
+ * The base gets the next id that `randomUUID` gives, so no account may be created meanwhile:
+ * create them first when foundings run at once.
+ */
+async function found(app: FastifyInstance, headers?: { authorization: string }) {
+    headers ??= (await createAccount(app)).headers;
+    foundings += 1;
+    const id = `abcdefab-0000-4000-8000-${String(foundings).padStart(12, "0")}`;
+    vi.mocked(nodeCrypto.randomUUID).mockReturnValueOnce(id);
     return app.inject({ method: "POST", url: "/bases", headers });
 }
 
@@ -164,44 +186,44 @@ function attemptedNames(): Array<string> {
 
 it("founds the 1000th and 1001st base wanting one name with letters when \\d{4} bans the rest", async () => {
     await takeNames([
-        "Player",
-        ...Array.from({ length: 998 }, (_, index) => `Player ${index + 2}`),
+        NAME,
+        ...Array.from({ length: 998 }, (_, index) => suffixed(` ${index + 2}`)),
     ]);
     const random = fixedRandom([0, 1, 2, 3, 4, 5, 6, 7]);
     const app = serve(FOUR_DIGITS, random);
     const attempts = attemptedNames();
 
-    const first = await found(app, "Player");
-    const second = await found(app, "Player");
+    const first = await found(app);
+    const second = await found(app);
 
     expect([first.statusCode, second.statusCode]).toEqual([201, 201]);
-    expect(await nameOf(first)).toBe("Player bcdf");
-    expect(await nameOf(second)).toBe("Player ghjk");
+    expect(await nameOf(first)).toBe(suffixed(" bcdf"));
+    expect(await nameOf(second)).toBe(suffixed(" ghjk"));
     // Each walks the 999 taken numbers once, one try each, then takes the letters once.
     expect(attempts).toHaveLength(2000);
-    expect(attempts.filter((name) => !/ \d+$/u.test(name) && name !== "Player")).toEqual([
-        "Player bcdf",
-        "Player ghjk",
+    expect(attempts.filter((name) => !/ \d+$/u.test(name) && name !== NAME)).toEqual([
+        suffixed(" bcdf"),
+        suffixed(" ghjk"),
     ]);
     expect(random.asked).toBe(8);
 });
 
 it.each([
-    ["a whole-name pattern", /^\w{1,2}$/iu, "Player bbbb"],
-    ["runs of four consonants", /[b-df-hj-np-tv-z]{4}/iu, "Player bbb"],
-    ["all consonants after a space but x and z", / .*[b-df-hj-np-tvw]/iu, "Player xxxx"],
+    ["a whole-name pattern", /^\w{1,2}$/iu, suffixed(" bbbb")],
+    ["runs of four consonants", /[b-df-hj-np-tv-z]{4}/iu, suffixed(" bbb")],
+    ["all consonants after a space but x and z", / .*[b-df-hj-np-tvw]/iu, suffixed(" xxxx")],
 ])("founds with letters a pack allows when it bans %s", async (_, pattern, name) => {
-    await takeNames(["Player"]);
+    await takeNames([NAME]);
     const app = serve([...NO_DIGITS, pattern], fixedRandom(Array.from({ length: 100 }, () => 0)));
 
-    const response = await found(app, "Player");
+    const response = await found(app);
 
     expect(response.statusCode).toBe(201);
     expect(await nameOf(response)).toBe(name);
 });
 
 it("gives two servers founding at once with the same letters different names", async () => {
-    await takeNames(["Player"]);
+    await takeNames([NAME]);
     // Both servers draw `bbbb` first; the one that commits second draws again, with 5 letters.
     const randoms = [
         fixedRandom([0, 0, 0, 0, 1, 1, 1, 1, 1]),
@@ -212,36 +234,34 @@ it("gives two servers founding at once with the same letters different names", a
     const bothHoldLetters = Promise.withResolvers<void>();
     beforeInsert = async (base) => {
         attempts.push(base.profile.name);
-        if (attempts.filter((name) => name === "Player bbbb").length === 2) {
+        if (attempts.filter((name) => name === suffixed(" bbbb")).length === 2) {
             bothHoldLetters.resolve();
         }
-        if (base.profile.name === "Player bbbb") {
+        if (base.profile.name === suffixed(" bbbb")) {
             await bothHoldLetters.promise;
         }
     };
 
-    const responses = await Promise.all(apps.map((app) => found(app, "Player")));
+    const accounts = await Promise.all(apps.map((app) => createAccount(app)));
+    const responses = await Promise.all(
+        apps.map((app, index) => found(app, accounts[index].headers))
+    );
 
     expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
     const names = await Promise.all(responses.map(nameOf));
-    expect(names.toSorted((left, right) => left.localeCompare(right))).toEqual([
-        "Player bbbb",
-        "Player ccccc",
-    ]);
-    expect(attempts.toSorted((left, right) => left.localeCompare(right))).toEqual([
-        "Player",
-        "Player",
-        "Player bbbb",
-        "Player bbbb",
-        "Player ccccc",
-    ]);
+    expect(names.toSorted(byText)).toEqual(
+        [suffixed(" bbbb"), suffixed(" ccccc")].toSorted(byText)
+    );
+    expect(attempts.toSorted(byText)).toEqual(
+        [NAME, NAME, suffixed(" bbbb"), suffixed(" bbbb"), suffixed(" ccccc")].toSorted(byText)
+    );
     expect(randoms.map(({ asked }) => asked).toSorted((left, right) => left - right)).toEqual([
         4, 9,
     ]);
 });
 
 it("keeps the letters across a lost block, drawing them once", async () => {
-    await takeNames(["Player"]);
+    await takeNames([NAME]);
     const app = serve(NO_DIGITS, fixedRandom([0, 0, 0, 0]));
     const attempts: Array<string> = [];
     beforeInsert = async (base) => {
@@ -252,17 +272,22 @@ it("keeps the letters across a lost block, drawing them once", async () => {
         }
     };
 
-    const response = await found(app, "Player");
+    const response = await found(app);
 
     expect(response.statusCode).toBe(201);
-    expect(attempts).toEqual(["Player", "Player bbbb", "Player bbbb"]);
+    expect(attempts).toEqual([NAME, suffixed(" bbbb"), suffixed(" bbbb")]);
 });
 
 it("resets a base to its fallback name with letters when the numbers have run out", async () => {
     const app = serve(NO_DIGITS, fixedRandom([0, 1, 2, 3]));
-    const founded = await found(app, "Player");
+    const founded = await found(app);
     const { id } = founded.json<BaseView>();
     const fallback = `Base-${id.slice(0, 8)}`;
+    // Another name in its place, so that its fallback name can be taken.
+    await new PgUnitOfWork(databases[0].db).run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(id))!;
+        await bases.update({ ...base, profile: { ...base.profile, name: "Player" } });
+    });
     await takeNames([fallback]);
 
     const view = await servers[0].services.profiles.resetProfile(id);
@@ -272,19 +297,19 @@ it("resets a base to its fallback name with letters when the numbers have run ou
 });
 
 it("fails with CONFLICT when the pack allows no letters either, after a limited number of tries", async () => {
-    await takeNames(["Player"]);
+    await takeNames([NAME]);
     const random = fixedRandom(Array.from({ length: 1000 }, () => 0));
     const app = serve([...NO_DIGITS, / \p{L}+$/iu], random);
     const attempts = attemptedNames();
 
-    const response = await found(app, "Player");
+    const response = await found(app);
 
     expect(response.statusCode).toBe(409);
     expect(response.json()).toEqual({
         error: "CONFLICT",
         message: "no free name left for this base",
     });
-    expect(attempts).toEqual(["Player"]);
+    expect(attempts).toEqual([NAME]);
     // No consonant passes in the first place, so nothing is drawn.
     expect(random.asked).toBe(0);
 });

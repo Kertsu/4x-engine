@@ -77,8 +77,9 @@ async function startApp(
     return app;
 }
 
-const signUp = (app: FastifyInstance, name: string) =>
-    app.inject({ method: "POST", url: "/accounts", payload: { name } });
+/** Creates an account whose session has `label` as its device label (see slowDownAccounts). */
+const signUp = (app: FastifyInstance, label: string) =>
+    app.inject({ method: "POST", url: "/accounts", payload: { deviceLabel: label } });
 
 type Answer = Awaited<ReturnType<typeof signUp>>;
 
@@ -88,9 +89,12 @@ function expectBusy(answer: Answer) {
     expect(answer.json()).toEqual({ error: "SERVER_BUSY", message: expect.any(String) });
 }
 
+/** The device labels of the saved accounts' sessions. */
 async function accountNames(): Promise<Array<unknown>> {
-    const { rows } = await database.execute<{ name: string }>("select name from accounts");
-    return rows.map(({ name }) => name);
+    const { rows } = await database.execute<{ label: string }>(
+        "select device_label as label from accounts join sessions on account_id = accounts.id"
+    );
+    return rows.map(({ label }) => label);
 }
 
 /** Work that does nothing but run `query`. Repositories have no way to run any SQL. */
@@ -253,7 +257,7 @@ describe("long work", () => {
                 clock: { now: () => new Date(now) },
             }
         );
-        const { headers } = await createAccount(app, "reader");
+        const { headers } = await createAccount(app);
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
@@ -369,11 +373,11 @@ describe("a lost connection", () => {
         const server = spawnServer(databaseUrl);
         const url = await server.listening();
         await slowDownAccounts(database);
-        const create = (name: string) =>
+        const create = (label: string) =>
             fetch(`${url}/accounts`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ name }),
+                body: JSON.stringify({ deviceLabel: label }),
             });
         expect((await create("first")).status).toBe(201);
 
@@ -496,7 +500,7 @@ it("fails work that caught a failed query, whose commit then saves nothing", asy
 
 it("leaves the founding retry loops at once", async () => {
     const app = await startApp({ queryMs: 1000 });
-    const { headers } = await createAccount(app, "founder");
+    const { headers } = await createAccount(app);
     // A sequence keeps counting when the transaction is rolled back.
     await database.execute(`
         create sequence attempts;

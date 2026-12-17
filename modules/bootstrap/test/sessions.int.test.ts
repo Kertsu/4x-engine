@@ -98,7 +98,7 @@ describe("a new account", () => {
         const answer = await app.inject({
             method: "POST",
             url: "/accounts",
-            payload: { name: "player", deviceLabel: "  Pixel 8  " },
+            payload: { deviceLabel: "  Pixel 8  " },
         });
 
         expect(answer.statusCode).toBe(201);
@@ -148,7 +148,7 @@ describe("a new account", () => {
         const answer = await app.inject({
             method: "POST",
             url: "/accounts",
-            payload: { name: "player", deviceLabel: label },
+            payload: { deviceLabel: label },
         });
 
         expect(answer.statusCode).toBe(400);
@@ -156,7 +156,7 @@ describe("a new account", () => {
     });
 
     it.each([
-        ["a valid one", { name: "player" }],
+        ["a valid one", {}],
         ["an invalid one", { deviceLabel: 5 }],
         ["a list", []],
         ["none", undefined],

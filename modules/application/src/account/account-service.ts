@@ -22,9 +22,9 @@ export class AccountService {
      * Creates an account and its first session together: neither is saved without the other.
      * Throws `DEV_AUTH_OFF`, and changes nothing, unless the server runs with DEV_AUTH.
      */
-    async createAccount(name: string, session: SessionStart = {}): Promise<CreatedAccount> {
+    async createAccount(session: SessionStart = {}): Promise<CreatedAccount> {
         this.requireDevAuth();
-        const account = { id: randomUUID(), name, createdAt: this.clock.now() };
+        const account = { id: randomUUID(), createdAt: this.clock.now() };
 
         return this.unitOfWork.run(async (repositories) => {
             await repositories.accounts.create(account);

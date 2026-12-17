@@ -50,7 +50,6 @@ import {
 
 export const accounts = pgTable("accounts", {
     id: uuid("id").primaryKey(),
-    name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     refundCount: integer("refund_count").notNull().default(0),
 });
