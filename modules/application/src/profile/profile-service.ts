@@ -13,6 +13,7 @@ import {
     type ContentPack,
     type ProfileChanges,
     type ProfileUnlocks,
+    type RandomSource,
     type UnitOfWork,
 } from "@4x-engine/core";
 
@@ -25,6 +26,7 @@ export class ProfileService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
+        private readonly random: RandomSource,
         private readonly unitOfWork: UnitOfWork,
         private readonly commands: BaseCommandRunner
     ) {}
@@ -73,7 +75,7 @@ export class ProfileService {
      */
     resetProfile(baseId: string): Promise<ProfileView> {
         const reportId = randomUUID();
-        return withAvailableProfileName(this.pack.profile, baseId, (pick) =>
+        return withAvailableProfileName(this.pack.profile, baseId, this.random, (pick) =>
             this.unitOfWork.run(async (repositories) => {
                 const found = await repositories.bases.findByIdForUpdate(baseId);
                 if (!found) {

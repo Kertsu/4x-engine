@@ -161,7 +161,7 @@ export function createServices({
         sessions,
         accounts: new AccountService(clock, unitOfWork, sessions),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
-        profiles: new ProfileService(pack, clock, unitOfWork, commands),
+        profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),
         rallies: new RallyService(pack, clock, unitOfWork, actions, commands),
         reinforcements: new ReinforcementService(pack, commands),
