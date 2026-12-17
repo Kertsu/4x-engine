@@ -1,9 +1,16 @@
 import { z } from "zod";
 
+import { parseClientVersion } from "../client/client-version.js";
 import { ContentErrors } from "./content-pack.js";
 import { id } from "./content-schemas.js";
 
-const clientVersion = z.string().regex(/^\d+(\.\d+)*$/, 'a client version looks like "1.4.0"');
+/** Read as apps send theirs, so that the floor and the app's version compare by one rule. */
+const clientVersion = z
+    .string()
+    .refine(
+        (text) => parseClientVersion(text) !== null,
+        'a client version is numbers with dots between them, such as "1.4.0", in at most 32 characters'
+    );
 
 const PackInfoSchema = z.strictObject({
     /** Names the game. A database only ever runs packs with the same id. */

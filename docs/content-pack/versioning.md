@@ -13,12 +13,12 @@ Every pack has a `pack.json`, which says what the pack is. Without it the server
 }
 ```
 
-| Field              | Meaning                                                                                                                                                                                         |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`               | The game, a lowercase slug. It can never change on a database that has run the pack.                                                                                                            |
-| `version`          | Any one line of text, [new for every change](#history-and-new-versions) to the pack. A date works well, with a suffix for a second patch on the same day.                                       |
-| `serverOnly`       | Optional. Files [clients don't get](#serving-the-pack-to-clients), as paths inside the pack, such as `events/raid.json`. Each must be a file this pack has; `pack.json` itself can't be listed. |
-| `minClientVersion` | Optional. The oldest app version that understands the pack, for any of `ios`, `android` and `web`: numbers with dots between them. The server only reads it; nothing enforces it yet.           |
+| Field              | Meaning                                                                                                                                                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`               | The game, a lowercase slug. It can never change on a database that has run the pack.                                                                                                                                                                                          |
+| `version`          | Any one line of text, [new for every change](#history-and-new-versions) to the pack. A date works well, with a suffix for a second patch on the same day.                                                                                                                     |
+| `serverOnly`       | Optional. Files [clients don't get](#serving-the-pack-to-clients), as paths inside the pack, such as `events/raid.json`. Each must be a file this pack has; `pack.json` itself can't be listed.                                                                               |
+| `minClientVersion` | Optional. The oldest app version that understands the pack, for any of `ios`, `android` and `web`: numbers with dots between them, such as `1.4.0`, in at most 32 characters, and anything after a `+` counts for nothing. The server only reads it; nothing enforces it yet. |
 
 [`drops.json`](drops.md) counts as listed in `serverOnly` whether it is or not, since it can hold chances that a pack hides, and so does every file of a `drops/` folder. The same goes for `shops.json` and a `shops/` folder, kept for rotating shops.
 
