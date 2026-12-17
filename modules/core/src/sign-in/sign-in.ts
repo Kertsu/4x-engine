@@ -1,5 +1,5 @@
 import type { ContentPack, SignInPack } from "../content/content-pack.js";
-import { gameDaysBetween } from "../game-time/game-time.js";
+import { doneInPeriodOrLater, gameDaysBetween } from "../game-time/game-time.js";
 
 export type SignInProgress = { streak: number; lastClaimedAt: Date };
 
@@ -9,7 +9,11 @@ export type SignInStatus = {
     nextReward: SignInPack["days"][number] | null;
 };
 
-/** Projects the active streak and the next claim, without changing saved progress. */
+/**
+ * Projects the active streak and the next claim, without changing saved progress. A claim on a
+ * later game day than `now`'s, by a server whose clock is ahead, counts as today's (see
+ * doneInPeriodOrLater) and keeps its streak.
+ */
 export function signInStatus(
     pack: ContentPack,
     progress: SignInProgress | null,
@@ -29,5 +33,8 @@ export function signInStatus(
             ? streak % signIn.days.length
             : Math.min(streak, signIn.days.length - 1);
 
-    return { streak, claimedToday: daysSinceClaim === 0, nextReward: signIn.days[rewardIndex] };
+    const claimedToday =
+        progress !== null && doneInPeriodOrLater("daily", pack.time, progress.lastClaimedAt, now);
+
+    return { streak, claimedToday, nextReward: signIn.days[rewardIndex] };
 }

@@ -42,6 +42,21 @@ export function gamePeriodAt(kind: GamePeriodKind, time: TimeSettings, at: Date)
     return { startsAt: startOf(1), endsAt: startOf(1, 1) };
 }
 
+/**
+ * Whether something done at `doneAt` counts for the game period of `kind` at `now`: it was done
+ * in that period or a later one. Later happens when another server's clock is ahead and did it
+ * in the next period already: that period counts, so a server that is behind never lets it be
+ * done again for the period that just ended. periodCountAt has the same rule for counts.
+ */
+export function doneInPeriodOrLater(
+    kind: GamePeriodKind,
+    time: TimeSettings,
+    doneAt: Date,
+    now: Date
+): boolean {
+    return doneAt >= gamePeriodAt(kind, time, now).startsAt;
+}
+
 /** How many game days later `to` is than `from`: 0 on the same day, 1 on the next. */
 export function gameDaysBetween(time: TimeSettings, from: Date, to: Date): number {
     const [first, last] = [from, to].map((at) =>

@@ -18,7 +18,7 @@
 }
 ```
 
-The optional `dailyReward` uses the usual resource and item reward shape. It can be claimed once per game day, which starts at the hour set in [`time.json`](time.md). `pointsPerPremiumSpent` maps premium resource ids to nonnegative integer rates and defaults to an empty map.
+The optional `dailyReward` uses the usual resource and item reward shape. It can be claimed once per game day, which starts at the hour set in [`time.json`](time.md). A claim that a server whose clock is ahead made on the next day already counts as today's on a server that is behind ([servers whose clocks differ](time.md#servers-whose-clocks-differ)). `pointsPerPremiumSpent` maps premium resource ids to nonnegative integer rates and defaults to an empty map.
 
 Bases start at 0 VIP points. Use a [`vipPoints` item](items.md), claim configured [sign-in streak](sign-in.md) points, or spend premium currency on a successful [store purchase](store.md) with a configured rate. Receiving currency does not award points. Points never expire or decrease, and points above the last threshold are kept so an extended ladder applies immediately.
 
