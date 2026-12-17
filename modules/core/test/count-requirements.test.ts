@@ -323,3 +323,75 @@ describe("count of a building's own instances", () => {
         expect(upgrade([2, 0, 2])).not.toThrow();
     });
 });
+
+/** Two barracks slots whose level 2 needs both at level 2, slot 0 starting at `startingLevel`. */
+const levelTwoNeedsBoth = (startingLevel: number) => {
+    const files = barracks([{}, {}], [[], [own(2, 2)], []]);
+    return { ...files, buildings: [{ ...files.buildings[0], startingLevel }] };
+};
+
+/** Two barracks slots whose level 3 needs one of two entries. */
+const lastLevelNeedsEither = (first: unknown, second: unknown) =>
+    barracks([{}, {}], [[], [], [{ anyOf: [first, second] }]]);
+
+describe("count of a building's own instances at boot", () => {
+    it("rejects slot 2 of three needing three instances", () => {
+        expect(bootError(barracks([{}, {}, { requires: [own(1, 3)] }]))).toContain(
+            "slot can never be built: no base reaches 3 × building barracks level 1\n" +
+                "  → at buildings[0].slots[2].requires[0]"
+        );
+        expect(bootError(barracks([{}, {}, { requires: [own(1, 2)] }]))).toBeUndefined();
+    });
+
+    it("rejects a level needing two instances when the second needs that level first", () => {
+        const error = bootError(barracks([{}, { requires: [own(3)] }], [[], [], [own(2, 2)]]));
+
+        expect(error).toContain("→ at buildings[0].slots[1].requires[0]");
+        expect(error).toContain(
+            "level can never be built: no base reaches 2 × building barracks level 2\n" +
+                "  → at buildings[0].levels[2].requires[0]"
+        );
+    });
+
+    it("rejects a level that needs as many instances at it as there are slots", () => {
+        expect(bootError(barracks([{}, {}], [[], [own(2, 2)]]))).toContain(
+            "→ at buildings[0].levels[1].requires[0]"
+        );
+        expect(bootError(barracks([{}, {}], [[], [own(1, 2)]]))).toBeUndefined();
+    });
+
+    it("counts startingLevel on slot 0 only", () => {
+        const startsHigh = (slots: Array<unknown>) => {
+            const files = barracks(slots, [[], [], [own(2, 2)]]);
+            return { ...files, buildings: [{ ...files.buildings[0], startingLevel: 2 }] };
+        };
+
+        expect(bootError(startsHigh([{}, { requires: [own(2)] }]))).toBeUndefined();
+        expect(bootError(startsHigh([{}, { requires: [own(3)] }]))).toContain(
+            "→ at buildings[0].slots[1].requires[0]"
+        );
+        expect(bootError(startsHigh([{}, { requires: [own(2, 2)] }]))).toContain(
+            "→ at buildings[0].slots[1].requires[0]"
+        );
+    });
+
+    it("rejects a level that slot 0 starts past but no other slot can reach", () => {
+        // Level 2 needs two instances at 2: slot 0 may start at 2, but slot 1 stays at 1.
+        for (const startingLevel of [0, 1, 2]) {
+            expect(bootError(levelTwoNeedsBoth(startingLevel))).toContain(
+                "level can never be built: no base reaches 2 × building barracks level 2\n" +
+                    "  → at buildings[0].levels[1].requires[0]"
+            );
+        }
+        expect(bootError(levelTwoNeedsBoth(3))).toContain(
+            "→ at buildings[0].levels[1].requires[0]"
+        );
+    });
+
+    it("needs only one option of an anyOf to be reachable", () => {
+        expect(bootError(lastLevelNeedsEither(own(3, 2), own(2, 2)))).toBeUndefined();
+        expect(bootError(lastLevelNeedsEither(own(3, 2), own(3)))).toContain(
+            "→ at buildings[0].levels[2].requires[0]"
+        );
+    });
+});
