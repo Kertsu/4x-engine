@@ -350,6 +350,7 @@ describe("alliance build help", () => {
             {
                 id: "successor",
                 buildingId: target.buildingId,
+                slot: 0,
                 targetLevel: 3,
                 startedAt: at(0),
                 endsAt: at(60),

@@ -159,10 +159,15 @@ export class BaseService {
         );
     }
 
-    startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+    /** Builds or upgrades one instance; `slot` may be left out for a building with one. */
+    startUpgrade(
+        accountId: string,
+        baseId: string,
+        order: { buildingId: string; slot?: number }
+    ): Promise<BaseView> {
         const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, { id, buildingId }, now)
+            startUpgrade(this.pack, base, { id, ...order }, now)
         );
     }
 

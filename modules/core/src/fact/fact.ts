@@ -13,8 +13,8 @@ export const FACT_KINDS = {
     "resource.gathered": { resourceId: "string", amount: "number", nodeLevel: "number" },
     /** A shipment landed with `amount` of `resourceId` after tax, before storage caps. */
     "resource.transferred": { resourceId: "string", amount: "number" },
-    /** A build finished, bringing `buildingId` to `level`. */
-    "building.upgraded": { buildingId: "string", level: "number" },
+    /** A build finished, bringing the instance in `slot` of `buildingId` to `level`. */
+    "building.upgraded": { buildingId: "string", slot: "number", level: "number" },
     /** A training job finished: `count` units of `unitId` joined the base. */
     "unit.trained": { unitId: "string", count: "number" },
     /** Research finished, bringing `researchId` to `level`. */
