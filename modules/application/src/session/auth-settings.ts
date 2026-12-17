@@ -6,9 +6,17 @@ export type AuthSettings = {
     accessTokenTtlSeconds?: number;
     /** How long a session lasts after its last refresh; default DEFAULT_REFRESH_TOKEN_TTL_DAYS. */
     refreshTokenTtlDays?: number;
+    /**
+     * How many sessions an account may have at once; default 1. A new one revokes the oldest
+     * past it.
+     */
+    maxSessionsPerAccount?: number;
 };
 
 /** Fifteen minutes. */
 export const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 900;
 
 export const DEFAULT_REFRESH_TOKEN_TTL_DAYS = 60;
+
+/** One device at a time: a sign-in elsewhere signs this one out. */
+export const DEFAULT_MAX_SESSIONS_PER_ACCOUNT = 1;

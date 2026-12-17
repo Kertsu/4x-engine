@@ -3,9 +3,12 @@ import { randomUUID } from "node:crypto";
 import {
     addMilliseconds,
     addSeconds,
+    capReason,
+    CommonErrors,
     isSessionLive,
     SessionErrors,
     SessionRevoked,
+    sessionsPastCap,
     MS_PER_DAY,
     type Clock,
     type RefreshableSession,
@@ -21,6 +24,7 @@ import { safeEquals } from "../shared/safe-equals.js";
 import type { AccessTokens } from "./access-token.js";
 import {
     DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+    DEFAULT_MAX_SESSIONS_PER_ACCOUNT,
     DEFAULT_REFRESH_TOKEN_TTL_DAYS,
     type AuthSettings,
 } from "./auth-settings.js";
@@ -45,6 +49,7 @@ export type SessionStart = {
 export class SessionService {
     private readonly accessTokenTtlSeconds: number;
     private readonly refreshTokenTtlDays: number;
+    private readonly maxSessions: number;
 
     constructor(
         private readonly clock: Clock,
@@ -55,6 +60,7 @@ export class SessionService {
         this.accessTokenTtlSeconds =
             settings.accessTokenTtlSeconds ?? DEFAULT_ACCESS_TOKEN_TTL_SECONDS;
         this.refreshTokenTtlDays = settings.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS;
+        this.maxSessions = settings.maxSessionsPerAccount ?? DEFAULT_MAX_SESSIONS_PER_ACCOUNT;
     }
 
     /** Starts a session of the account in a unit of work of its own. */
@@ -66,14 +72,33 @@ export class SessionService {
 
     /**
      * Starts a session of the account in the caller's unit of work, which saves it, and returns
-     * its first tokens.
+     * its first tokens. Under the limit of sessions per account, it revokes the oldest of the
+     * account's other sessions past it (`session-cap`), or with a limit of 1 all of them
+     * (`signed-in-elsewhere`), and every expired one with them. It locks the account first, so
+     * sessions that start at once take turns and never leave more than the limit.
+     *
+     * Throws `NOT_FOUND` for an account that doesn't exist.
      */
     async startIn(
         repositories: Repositories,
         accountId: string,
         { deviceLabel }: SessionStart = {}
     ): Promise<SessionTokens> {
+        if (!(await repositories.accounts.lockForSessions(accountId))) {
+            throw CommonErrors.NOT_FOUND("no such account");
+        }
         const now = this.clock.now();
+        const pastCap = sessionsPastCap(await repositories.sessions.listUnrevoked(accountId), {
+            now,
+            maxSessions: this.maxSessions,
+            refreshTokenTtlDays: this.refreshTokenTtlDays,
+        });
+        await this.revokeSessions(repositories, {
+            accountId,
+            sessionIds: pastCap.map(({ id }) => id),
+            reason: capReason(this.maxSessions),
+        });
+
         const session = {
             id: randomUUID(),
             accountId,

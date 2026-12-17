@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus } from "@4x-engine/application";
+import { createServices, DomainEventBus, type AuthSettings } from "@4x-engine/application";
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -283,16 +283,19 @@ describe("an access token", () => {
     });
 });
 
-/** The services of a server of the test's own, on the test's database and clock. */
-function startServices() {
+/**
+ * The services of a server of the test's own, on the test's clock and database, through a
+ * connection pool of its own.
+ */
+function startServices(auth: Partial<AuthSettings> = {}) {
     return createServices({
         pack: loadContentPack(contentPackDir),
         packIdentity: unbootedPack,
         clock: { now: () => now },
         random: cryptoRandom,
-        unitOfWork: new PgUnitOfWork(database),
+        unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
         domainEvents: new DomainEventBus(() => {}),
-        auth: { ...TEST_AUTH, accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS },
+        auth: { ...TEST_AUTH, accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS, ...auth },
     });
 }
 
@@ -306,9 +309,13 @@ function startCountingServer() {
     return { app, verify };
 }
 
-/** Another session of the account, as signing in on another device starts one. */
-async function startSession(accountId: string) {
-    const { accessToken, refreshToken } = await startServices().sessions.start(accountId);
+/**
+ * Another session of the account, as signing in on another device starts one. By default on a
+ * server that lets an account have 3, so the account's other sessions stay.
+ */
+async function startSession(accountId: string, auth: Partial<AuthSettings> = {}) {
+    const services = startServices({ maxSessionsPerAccount: 3, ...auth });
+    const { accessToken, refreshToken } = await services.sessions.start(accountId);
 
     return { accessToken, refreshToken, headers: { authorization: `Bearer ${accessToken}` } };
 }
@@ -713,6 +720,159 @@ describe("refreshing", () => {
             expect(loggedOut.statusCode).toBe(204);
             expect(refreshed.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "logout" });
             expect(await reasonsOf(player.accessToken)).toEqual(["logout"]);
+        });
+    });
+});
+
+describe("a new session", () => {
+    it("ends the account's other sessions, as signed in elsewhere", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const stranger = await createAccount(app);
+
+        const otherDevice = await startSession(player.accountId, { maxSessionsPerAccount: 1 });
+
+        for (const answer of [
+            await listBases(app, player.accessToken),
+            await refresh(app, player.refreshToken),
+        ]) {
+            expect(answer.statusCode).toBe(401);
+            expect(answer.json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "signed-in-elsewhere",
+            });
+        }
+        expect((await listBases(app, otherDevice.accessToken)).statusCode).toBe(200);
+        expect((await listBases(app, stranger.accessToken)).statusCode).toBe(200);
+    });
+
+    it("with a higher limit, ends the oldest past it", async () => {
+        const app = await startApp();
+        const first = await createAccount(app);
+        now = daysAfterStart(1);
+        const second = await startSession(first.accountId);
+        now = daysAfterStart(2);
+        const third = await startSession(first.accountId);
+        expect(await reasonsOf(first.accessToken)).toEqual([null]);
+
+        now = daysAfterStart(3);
+        const fourth = await startSession(first.accountId);
+
+        expect(
+            await reasonsOf(
+                first.accessToken,
+                second.accessToken,
+                third.accessToken,
+                fourth.accessToken
+            )
+        ).toEqual(["session-cap", null, null, null]);
+        expect((await refresh(app, first.refreshToken)).json()).toMatchObject({
+            error: "SESSION_REVOKED",
+            reason: "session-cap",
+        });
+    });
+
+    it("ends an expired session before an older one that lives", async () => {
+        const app = await startApp();
+        const older = await createAccount(app);
+        now = daysAfterStart(1);
+        const expired = await startSession(older.accountId);
+        now = daysAfterStart(50);
+        const renewed = (await refresh(app, older.refreshToken)).json();
+        now = daysAfterStart(62);
+
+        const newest = await startSession(older.accountId, { maxSessionsPerAccount: 2 });
+
+        expect(await reasonsOf(older.accessToken, expired.accessToken)).toEqual([
+            null,
+            "session-cap",
+        ]);
+        expect((await refresh(app, renewed.refreshToken)).statusCode).toBe(200);
+        expect((await listBases(app, newest.accessToken)).statusCode).toBe(200);
+    });
+
+    it("is refused for an account that doesn't exist", async () => {
+        await (await startApp()).close();
+
+        await expect(startSession(crypto.randomUUID())).rejects.toMatchObject({
+            code: "NOT_FOUND",
+        });
+    });
+
+    describe("at the same time as another of the account", () => {
+        it.each([1, 3])(
+            "on another server, with a limit of %i, leaves no more",
+            async (maxSessionsPerAccount) => {
+                const app = await startApp();
+                const player = await createAccount(app);
+                const older: Array<string> = [player.accessToken];
+                for (let other = 1; other < maxSessionsPerAccount; other += 1) {
+                    now = daysAfterStart(other);
+                    older.push((await startSession(player.accountId)).accessToken);
+                }
+                now = daysAfterStart(maxSessionsPerAccount);
+                const servers = [1, 2].map(() => startServices({ maxSessionsPerAccount }));
+
+                // Both reach the revocation of the oldest session, unless one waits before.
+                const started = await behindSessionLock(player.accessToken, 2, async () =>
+                    servers.map(({ sessions }) => sessions.start(player.accountId))
+                );
+
+                const newer = started.map(({ accessToken }) => accessToken);
+                const reasons = await reasonsOf(...older, ...newer);
+                expect(reasons.filter((reason) => reason === null)).toHaveLength(
+                    maxSessionsPerAccount
+                );
+            }
+        );
+    });
+
+    describe("that ends a session being refreshed", () => {
+        it("after the refresh: the refreshed session ends", async () => {
+            const app = await startApp();
+            const player = await createAccount(app);
+            const elsewhere = startServices();
+
+            const [refreshed, started] = await behindSessionLock(
+                player.accessToken,
+                2,
+                async () => {
+                    const refreshing = refresh(app, player.refreshToken);
+                    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                    return [refreshing, elsewhere.sessions.start(player.accountId)];
+                }
+            );
+
+            expect(refreshed.statusCode).toBe(200);
+            const { accessToken } = refreshed.json();
+            expect((await listBases(app, accessToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "signed-in-elsewhere",
+            });
+            expect((await listBases(app, started.accessToken)).statusCode).toBe(200);
+        });
+
+        it("before the refresh: the refresh is refused", async () => {
+            const app = await startApp();
+            const player = await createAccount(app);
+            const elsewhere = startServices();
+
+            const [started, refreshed] = await behindSessionLock(
+                player.accessToken,
+                2,
+                async () => {
+                    const starting = elsewhere.sessions.start(player.accountId);
+                    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                    return [starting, refresh(app, player.refreshToken)];
+                }
+            );
+
+            expect(refreshed.json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "signed-in-elsewhere",
+            });
+            expect((await listBases(app, started.accessToken)).statusCode).toBe(200);
+            expect(await reasonsOf(player.accessToken)).toEqual(["signed-in-elsewhere"]);
         });
     });
 });

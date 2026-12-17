@@ -34,6 +34,9 @@ const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
 /** Ten years. */
 const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 
+/** Far more devices than a player has; every new session reads them all. */
+const MAX_SESSIONS_PER_ACCOUNT = 100;
+
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
 
@@ -166,6 +169,12 @@ export function appConfigFromEnvironment(): AppConfig {
             min: 1,
             max: MAX_REFRESH_TOKEN_TTL_DAYS,
             unit: "days",
+            integer: true,
+        }),
+        maxSessionsPerAccount: numberEnv("MAX_SESSIONS_PER_ACCOUNT", {
+            min: 1,
+            max: MAX_SESSIONS_PER_ACCOUNT,
+            unit: "sessions",
             integer: true,
         }),
         logger: true,
