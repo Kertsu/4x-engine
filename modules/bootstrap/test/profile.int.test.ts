@@ -318,7 +318,13 @@ it("founds with the fallback name, as the account has none", async () => {
     expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
     await expect(
         transactions.run(({ accounts }) => accounts.findById(owner.accountId))
-    ).resolves.toEqual({ id: owner.accountId, createdAt: now, refundCount: 0 });
+    ).resolves.toEqual({
+        id: owner.accountId,
+        createdAt: now,
+        refundCount: 0,
+        deletion: null,
+        deletedAt: null,
+    });
 });
 
 it("persists store unlocks, consumes only one concurrent token, and scores the rename", async () => {

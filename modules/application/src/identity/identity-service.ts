@@ -18,8 +18,15 @@ import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
 import { publicSummaryOf, toIdentityViews, type IdentitiesView } from "./identity-view.js";
 
-/** A signed-in player: the account, a new session's tokens, and whether the account is new. */
-export type SignedIn = SessionTokens & { accountId: string; created: boolean };
+/**
+ * A signed-in player: the account, a new session's tokens, whether the account is new, and when
+ * it is to be deleted (null: it isn't).
+ */
+export type SignedIn = SessionTokens & {
+    accountId: string;
+    created: boolean;
+    deletesAt: Date | null;
+};
 
 /** A provider's subject, without anything else a provider said, such as an email. */
 type Subject = Pick<VerifiedIdentity, "provider" | "subject">;
@@ -109,8 +116,8 @@ export class IdentityService {
             );
             if (accountId) {
                 await this.lockOwner(repositories, identity, accountId);
-                const tokens = await this.sessions.startIn(repositories, accountId, session);
-                return { accountId, created: false, ...tokens };
+                const started = await this.sessions.startIn(repositories, accountId, session);
+                return { accountId, created: false, ...started };
             }
             requirePlace();
 
@@ -124,9 +131,9 @@ export class IdentityService {
                 // Another sign-in created an account with it first: this one signs in to that.
                 throw new RetryWork();
             }
-            const tokens = await this.sessions.startIn(repositories, account.id, session);
+            const started = await this.sessions.startIn(repositories, account.id, session);
 
-            return { accountId: account.id, created: true, ...tokens };
+            return { accountId: account.id, created: true, ...started };
         });
     }
 
@@ -137,7 +144,8 @@ export class IdentityService {
      * Throws `UNKNOWN_IDENTITY_PROVIDER`, `INVALID_CREDENTIAL` and `IDENTITY_PROVIDER_UNAVAILABLE`
      * (see `verify`), `IDENTITY_IN_USE` with the other account's public summary when the identity
      * belongs to another account, `PROVIDER_ALREADY_LINKED` when the account has another identity
-     * of the provider, and `SESSION_REVOKED` (`ban`) when the account is banned.
+     * of the provider, and `SESSION_REVOKED` (`ban`, `deletion`) when the account is banned or
+     * was deleted.
      */
     async link(accountId: string, provider: string, credential: unknown): Promise<IdentitiesView> {
         const identity = await this.verify(provider, credential);
@@ -179,8 +187,8 @@ export class IdentityService {
      * account without identities can't sign in again once its sessions end.
      *
      * Throws `IDENTITY_NOT_LINKED` when the account has none of the provider, and `LAST_IDENTITY`
-     * when it is the account's last one, unless `confirmed`, and `SESSION_REVOKED` (`ban`) when
-     * the account is banned.
+     * when it is the account's last one, unless `confirmed`, and `SESSION_REVOKED` (`ban`,
+     * `deletion`) when the account is banned or was deleted.
      */
     unlink(accountId: string, provider: string, confirmed: boolean): Promise<IdentitiesView> {
         return this.actions.run(
@@ -257,11 +265,15 @@ export class IdentityService {
 
     /**
      * Locks the caller's account for work on its identities. Throws `SESSION_REVOKED` with `ban`
-     * when it is banned: a ban that commits while the caller's request waits for the lock has
-     * revoked the session it came with, and that is what each request of it gets from then on.
+     * when it is banned, and with `deletion` when it was deleted: a ban or a deletion that commits
+     * while the caller's request waits for the lock has ended the session it came with, and that
+     * is what each request of it gets from then on.
      */
     private async lockUnbanned(repositories: Repositories, accountId: string): Promise<void> {
-        await repositories.accounts.lockForIdentities(accountId);
+        const account = await repositories.accounts.lockForIdentities(accountId);
+        if (account?.deletedAt) {
+            throw new SessionRevoked("deletion");
+        }
         if (await repositories.accountBans.findActive(accountId, this.clock.now())) {
             throw new SessionRevoked("ban");
         }

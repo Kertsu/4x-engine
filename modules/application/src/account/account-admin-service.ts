@@ -15,8 +15,9 @@ import {
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import { toIdentityViews } from "../identity/identity-view.js";
 import type { SessionService } from "../session/session-service.js";
-import { toAdminSessionView, type AdminAccountView } from "./account-admin-view.js";
+import { toAdminSessionView, toDeletionView, type AdminAccountView } from "./account-admin-view.js";
 import { toAccountBanView, type AccountBanView } from "./account-ban-view.js";
+import type { AccountDeletionService, ScheduledDeletion } from "./account-deletion-service.js";
 
 /** How many of an account's sessions its lookup shows, newest first. */
 export const LOOKUP_SESSIONS = 100;
@@ -45,8 +46,22 @@ export class AccountAdminService {
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
         private readonly domainEvents: DomainEventBus,
-        private readonly sessions: SessionService
+        private readonly sessions: SessionService,
+        private readonly deletions: AccountDeletionService
     ) {}
+
+    /**
+     * Asks for the account's deletion for its player, as a support request or the game's web
+     * form does, with the operator's name: as the player's own request (see
+     * `AccountDeletionService.scheduleIn`), it waits its grace days and revokes all the account's
+     * sessions. Asked for again, it keeps the first. Throws `NOT_FOUND` for an account that
+     * doesn't exist.
+     */
+    scheduleDeletion(actor: string, accountId: string): Promise<ScheduledDeletion> {
+        return this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+            this.deletions.scheduleIn({ ...repositories, domainEvents }, accountId, actor)
+        );
+    }
 
     /**
      * Bans the account from now until `until`, or for good without it, and revokes all its
@@ -145,6 +160,7 @@ export class AccountAdminService {
             id: found.account.id,
             createdAt: found.account.createdAt.toISOString(),
             refundCount: found.account.refundCount,
+            deletion: toDeletionView(found.account),
             ban: active ? toAccountBanView(active) : null,
             bases: found.bases.map(({ base, world }) => ({
                 id: base.id,

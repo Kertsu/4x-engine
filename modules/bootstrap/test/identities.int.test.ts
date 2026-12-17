@@ -130,6 +130,7 @@ describe("signing in as a guest", () => {
             id: accountId,
             createdAt: START.toISOString(),
             identities: [{ provider: "guest", linkedAt: START.toISOString() }],
+            deletesAt: null,
         });
         expect(await identityRows()).toEqual([
             {

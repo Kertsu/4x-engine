@@ -17,7 +17,7 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 
 `POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts. Each one uses up a place of its address's [new accounts](#limits-per-address), and 429 `RATE_LIMITED` refuses it when none is left.
 
-`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }] }`, its identities oldest first. It never shows what an identity's provider knows the player by.
+`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }], deletesAt }`, its identities oldest first, and `deletesAt` the date of its [deletion](#deleting-an-account) while one waits, null otherwise. It never shows what an identity's provider knows the player by.
 
 ## Signing in
 
@@ -26,6 +26,7 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 | Answer                              | When                                                                                                                                                                                             | The client                                                                                               |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | 200                                 | The identity's account signed in.                                                                                                                                                                | Keeps the tokens.                                                                                        |
+| 200 with `pendingDeletion`          | The identity's account signed in, and its [deletion](#deleting-an-account) waits: `{ code: "ACCOUNT_PENDING_DELETION", deletesAt }`.                                                             | Keeps the tokens, and asks the player whether to keep the account.                                       |
 | 201                                 | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.                                                            |
 | 400 `UNKNOWN_IDENTITY_PROVIDER`     | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider.                                                  |
 | 401 `INVALID_CREDENTIAL`            | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.                                                        |
@@ -241,7 +242,7 @@ New sessions of one account take turns: each locks the account's row first, so t
 | `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
 | `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
 | `ban`                 | an operator [banned](#bans) the account.                                                 |
-| `deletion`            | the account is to be deleted. Nothing deletes yet.                                       |
+| `deletion`            | the account's player or an operator asked for it to be [deleted](#deleting-an-account).  |
 
 After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
 
@@ -283,15 +284,16 @@ Every admin route about an account takes its id. A player finds theirs in the cl
 
 `GET /admin/accounts/<account id>`, with the two headers below, shows the account:
 
-| Field             | What                                                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `id`, `createdAt` | The account.                                                                                                         |
-| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                  |
-| `ban`             | Its active ban, as below, or null.                                                                                   |
-| `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                         |
-| `identities`      | How it signs in: `{ provider, linkedAt }`, oldest first.                                                             |
-| `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`. |
-| `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                       |
+| Field             | What                                                                                                                                                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `createdAt` | The account.                                                                                                                                                                                                                |
+| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                                                                                                                         |
+| `deletion`        | Its [deletion](#deleting-an-account), `{ requestedAt, deletesAt, actor, deletedAt }`, or null when none was asked for. `actor` is the operator who asked, null for the player; `deletedAt` is null until it is carried out. |
+| `ban`             | Its active ban, as below, or null.                                                                                                                                                                                          |
+| `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                                                                                                                                |
+| `identities`      | How it signs in: `{ provider, linkedAt }`, oldest first.                                                                                                                                                                    |
+| `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`.                                                                                                        |
+| `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                                                                                                                              |
 
 **Serial refunders.** Used items aren't taken back after a refund, so a player could buy, use and refund again and again. Each refund counts on the account, and `GET /admin/accounts?minRefunds=<n>`, with the same headers, lists the accounts with at least `n` refunds (default 1, at least 1), most first: `{ accounts: [{ id, createdAt, refundCount }], next }`, 50 a page. Pass `next` as `?after=<next>` for the following page; it is null on the last. Accounts with equal counts come by id, so paging goes on across them. A count that grows while you page moves its account up: one you have read never comes again, and one you haven't may be missed until you read the list again. Look such an account up, and ban it when it keeps doing so.
 
@@ -323,6 +325,43 @@ The answer is the ban (201). Its sessions end in the same transaction, which pub
 ### What is kept
 
 Every ban is a row of `account_bans` for good: `from`, `until`, `reasonCode`, `note`, `actor` (the operator's name) and `liftedAt`. The account is banned while a row is active: not lifted, and `until` null or still ahead.
+
+## Deleting an account
+
+A player can delete their account from the game, as the App Store (guideline 5.1.1(v)) and Google Play ask. The deletion waits `ACCOUNT_DELETION_GRACE_DAYS` (default 14), so a player who changes their mind, or whose child pressed the button, can take it back. Then maintenance carries it out.
+
+### Asking for it
+
+`POST /accounts/me/deletion` asks for the caller's account to be deleted. It answers `{ deletesAt }` (201): nothing is deleted before that time. In the same transaction it ends every session of the account, the caller's own too, with the reason `deletion`, and publishes [`account.sessions-revoked`](#other-features-hear-of-it) once: from the commit on, every device of the account gets 401 `SESSION_REVOKED` with `deletion`, and its live connections close.
+
+Asked for again while a deletion waits, it keeps the first date, ends no session and answers `{ deletesAt }` with that date (200). So the date can't be pushed back by asking again, and a click sent twice deletes on the first date. Like logging out, the route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): a copy sent because the answer was lost finds its session ended and gets `SESSION_REVOKED` with `deletion`, which tells the client that the first one worked.
+
+An operator asks for it with `POST /admin/accounts/<account id>/deletion`, with the [admin headers](#banning-and-lifting), `X-Admin-Actor` once, when a player asks through support or the game's web form (the form is the game's, not the engine's): it works as the player's own request, and keeps the operator's name with the deletion. The lookup shows the deletion and who asked for it. Only the account's own player, with one of its sessions, and an operator can ask: no route takes another player's account.
+
+`ACCOUNT_DELETION_GRACE_DAYS` is a whole number of days from 0 to 365; anything else stops the boot. A deletion keeps the date it was given: a new value applies to the deletions asked for from then on. With 0 there is no wait, and the next maintenance pass deletes the account; until then the player can still sign in and take it back. Keep it above 0 on a live game.
+
+### Waiting
+
+While a deletion waits, the account is as it was: its bases play on, and a player who [signs in](#signing-in) gets their tokens (200) with
+
+```json
+{
+    "pendingDeletion": {
+        "code": "ACCOUNT_PENDING_DELETION",
+        "deletesAt": "2026-02-01T12:00:00.000Z"
+    }
+}
+```
+
+beside `accountId`, `accessToken` and `refreshToken`. It isn't an error: the client shows the date and offers to keep the account. `GET /accounts/me` shows `deletesAt` too, null when nothing waits. A refresh tells nothing new: a session that refreshes was started after the deletion was asked for, by a sign-in that showed the date.
+
+### Taking it back
+
+`DELETE /accounts/me/deletion` takes the waiting deletion back (204): the account stays, and the sessions it ended stay ended. Without a waiting deletion it changes nothing and answers 204 too, so sending it twice is safe. It takes no `Idempotency-Key` either. Once the deletion has been carried out, the request gets 401 `SESSION_REVOKED` with `deletion`, as every other request of the account does. A deletion can be taken back until it is carried out, also after `deletesAt` while maintenance hasn't come to it yet.
+
+### Banned accounts
+
+A ban doesn't stop a deletion, and a deletion doesn't lift a ban. A banned player can't sign in, so they can't ask for a deletion or take one back themselves; an operator can ask for it for them. A ban that starts while a deletion waits ends the sessions as any ban does, and the deletion is carried out on its date. A sign-in of a banned account that waits for deletion gets `ACCOUNT_BANNED`, not the date.
 
 ## Tokens
 

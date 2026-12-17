@@ -40,14 +40,21 @@ const UnlinkQuery = z.object({ confirm: z.enum(["true", "false"]).optional() });
 export function registerIdentityRoutes({ app, services, callers, rateLimits }: RouteContext) {
     app.post("/auth/sign-in", { bodyLimit: MAX_CREDENTIAL_BODY_BYTES }, async (request, reply) => {
         const { provider, credential, deviceLabel } = SignInRequest.parse(request.body);
-        const { created, ...signedIn } = await services.identities.signIn(
+        const { created, deletesAt, ...signedIn } = await services.identities.signIn(
             provider,
             credential,
             { deviceLabel },
             rateLimits.newAccountsOf(request)
         );
 
-        return reply.status(created ? StatusCodes.CREATED : StatusCodes.OK).send(signedIn);
+        // Not an error: the player signed in, and may take the deletion back.
+        const pendingDeletion = deletesAt && {
+            code: "ACCOUNT_PENDING_DELETION",
+            deletesAt: deletesAt.toISOString(),
+        };
+        return reply
+            .status(created ? StatusCodes.CREATED : StatusCodes.OK)
+            .send(pendingDeletion ? { ...signedIn, pendingDeletion } : signedIn);
     });
 
     app.post("/auth/link", { bodyLimit: MAX_CREDENTIAL_BODY_BYTES }, async (request) => {

@@ -37,13 +37,13 @@ export class AccountService {
         return withNewAccountPlace(newAccounts, () =>
             this.domainEvents.run(this.unitOfWork, async (repositories, domainEvents) => {
                 const account = await createAccountIn(repositories, this.clock.now());
-                const tokens = await this.sessions.startIn(
+                const { accessToken, refreshToken } = await this.sessions.startIn(
                     { ...repositories, domainEvents },
                     account.id,
                     session
                 );
 
-                return { accountId: account.id, ...tokens };
+                return { accountId: account.id, accessToken, refreshToken };
             })
         );
     }
@@ -71,6 +71,7 @@ export class AccountService {
             id: found.account.id,
             createdAt: found.account.createdAt.toISOString(),
             identities: toIdentityViews(found.identities),
+            deletesAt: found.account.deletion?.deletesAt.toISOString() ?? null,
         };
     }
 }

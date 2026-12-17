@@ -58,6 +58,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
+    vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "30");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
@@ -76,8 +77,16 @@ it("reads each limit in seconds", () => {
         accessTokenTtlSeconds: 60,
         refreshTokenTtlDays: 30,
         maxSessionsPerAccount: 3,
+        accountDeletionGraceDays: 30,
         eventFreezePollMs: 500,
     });
+});
+
+it("takes ACCOUNT_DELETION_GRACE_DAYS=0 for no wait, and leaves it unset by default", () => {
+    expect(appConfigFromEnvironment().accountDeletionGraceDays).toBeUndefined();
+    vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "0");
+
+    expect(appConfigFromEnvironment().accountDeletionGraceDays).toBe(0);
 });
 
 it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
@@ -119,6 +128,11 @@ it.each([
     ["MAX_SESSIONS_PER_ACCOUNT", "1.5"],
     ["MAX_SESSIONS_PER_ACCOUNT", "101"],
     ["MAX_SESSIONS_PER_ACCOUNT", "one"],
+    // A deletion is due on a day, and none waits backwards or for years.
+    ["ACCOUNT_DELETION_GRACE_DAYS", "-1"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "0.5"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "366"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "two weeks"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
 ])("refuses %s=%s by name", (name, value) => {
