@@ -120,10 +120,11 @@ export type BannedSuffixNumbers = { name: string; kind: string; from: number; to
  */
 export function findBannedSuffixNumbers(rules: NameRules): BannedSuffixNumbers | null {
     for (const name of shortestFallbackNames()) {
+        const starts = nameStarts(name, name);
         for (const range of SUFFIX_NUMBER_RANGES) {
             let allowed = false;
             for (let attempt = range.from; attempt <= range.to && !allowed; attempt += 1) {
-                allowed = attemptName(rules, { name, fallback: name, attempt }) !== null;
+                allowed = attemptName(rules, starts, attempt) !== null;
             }
             if (!allowed) {
                 return { name, ...range };
@@ -202,32 +203,111 @@ export function profileNameCandidate(
         random,
     }: { name: string; baseId: string; attempt: NameAttempt; random: RandomSource }
 ): ProfileNameCandidate {
-    const fallback = defaultBaseName(rules, baseId);
-    if ("number" in attempt) {
-        const last = attempt.number + MAX_SKIPPED_NAME_ATTEMPTS;
-        for (
-            let next = attempt.number;
-            next < last && hasSuffixRoom(rules, ` ${next}`);
-            next += 1
-        ) {
-            const candidate = attemptName(rules, { name, fallback, attempt: next });
-            if (candidate !== null) {
-                return { name: candidate, attempt: { number: next } };
-            }
-        }
-        return lettersCandidate(rules, { name, fallback, letters: 0, random });
+    const starts = nameStarts(name, defaultBaseName(rules, baseId));
+    const numbered = "number" in attempt ? numberCandidate(rules, starts, attempt.number) : null;
+    return numbered
+        ? { name: numbered.name, attempt: { number: numbered.number } }
+        : lettersCandidate(rules, { starts, letters: attemptLetters(attempt), random });
+}
+
+/**
+ * The candidates `profileNameCandidate` gives for `attempt` and, as if each were taken, for
+ * the attempts after it, in that order, so a founding can ask which of them are free at once.
+ * There are at most `count` of them, and the search for the next one stops at `count` numbers
+ * past `attempt`, so that numbers the pack skips cost little work in one list. Random letters
+ * come only in a list of their own: when the numbers run out after some candidates, the list
+ * ends before the letters, so none are drawn while a number may still be free.
+ *
+ * Throws `CONFLICT` as `profileNameCandidate` does.
+ */
+export function profileNameCandidates(
+    rules: NameRules,
+    {
+        name,
+        baseId,
+        attempt,
+        random,
+        count,
+    }: { name: string; baseId: string; attempt: NameAttempt; random: RandomSource; count: number }
+): Array<ProfileNameCandidate> {
+    const starts = nameStarts(name, defaultBaseName(rules, baseId));
+    if (!("number" in attempt)) {
+        return [lettersCandidate(rules, { starts, letters: attempt.letters, random })];
     }
-    return lettersCandidate(rules, { name, fallback, letters: attempt.letters, random });
+    const candidates: Array<NumberCandidate> = [];
+    for (let next = attempt.number; candidates.length < count && next < attempt.number + count;) {
+        const candidate = numberCandidate(rules, starts, next);
+        if (candidate === null) {
+            break;
+        }
+        candidates.push(candidate);
+        next = candidate.number + 1;
+    }
+    return candidates.length > 0
+        ? candidates.map((candidate) => ({
+              name: candidate.name,
+              attempt: { number: candidate.number },
+          }))
+        : [lettersCandidate(rules, { starts, letters: 0, random })];
+}
+
+function attemptLetters(attempt: NameAttempt): number {
+    return "letters" in attempt ? attempt.letters : 0;
+}
+
+/**
+ * The cuts of a name and then of its fallback name that `suffixedName` tries, worked out once
+ * for all the attempts of a name.
+ */
+type NameStarts = { name: string; cuts: ReadonlyArray<ReadonlyArray<NameCut>> };
+/** A start of a name without its trailing spaces, and its length in code points with them. */
+type NameCut = { cut: string; length: number };
+
+function nameStarts(name: string, fallback: string): NameStarts {
+    return { name, cuts: [nameCuts(name), nameCuts(fallback)] };
+}
+
+/**
+ * Every start of `name` at whole visible characters, longest first, without trailing spaces
+ * and leaving out the empty ones. Of starts that are equal without their spaces, only the
+ * shortest is kept: it fits every room the others fit, and its name is the same.
+ */
+function nameCuts(name: string): Array<NameCut> {
+    const cuts: Array<NameCut> = [];
+    let start = "";
+    let length = 0;
+    for (const { segment } of graphemes.segment(name)) {
+        start += segment;
+        length += nameLength(segment);
+        const cut = start.trimEnd();
+        if (cut) {
+            cuts.push({ cut, length });
+        }
+    }
+    return cuts.toReversed().filter((cut, index, all) => all[index + 1]?.cut !== cut.cut);
+}
+
+type NumberCandidate = { name: string; number: number };
+
+/** The first numbered attempt from `from` on that has a name a rename accepts, or null. */
+function numberCandidate(
+    rules: NameRules,
+    starts: NameStarts,
+    from: number
+): NumberCandidate | null {
+    const last = from + MAX_SKIPPED_NAME_ATTEMPTS;
+    for (let next = from; next < last && hasSuffixRoom(rules, ` ${next}`); next += 1) {
+        const candidate = attemptName(rules, starts, next);
+        if (candidate !== null) {
+            return { name: candidate, number: next };
+        }
+    }
+    return null;
 }
 
 function lettersCandidate(
     rules: NameRules,
-    {
-        name,
-        fallback,
-        letters,
-        random,
-    }: { name: string; fallback: string; letters: number; random: RandomSource }
+    { starts, letters, random }: { starts: NameStarts; letters: number; random: RandomSource }
 ): ProfileNameCandidate {
     if (letters >= MAX_LETTER_NAME_TRIES) {
         throw CommonErrors.CONFLICT("no free name left for this base");
@@ -236,7 +316,7 @@ function lettersCandidate(
     const longest = Math.min(FIRST_SUFFIX_LETTER_COUNT + letters, rules.nameMaxLength - 2);
     for (let count = longest; count >= 1; count -= 1) {
         for (let draw = 0; draw < MAX_LETTER_DRAWS; draw += 1) {
-            const candidate = drawLetters(rules, { name, fallback, count, random });
+            const candidate = drawLetters(rules, { starts, count, random });
             if (candidate !== null) {
                 return { name: candidate, attempt: { letters } };
             }
@@ -251,77 +331,50 @@ function lettersCandidate(
  */
 function drawLetters(
     rules: NameRules,
-    {
-        name,
-        fallback,
-        count,
-        random,
-    }: { name: string; fallback: string; count: number; random: RandomSource }
+    { starts, count, random }: { starts: NameStarts; count: number; random: RandomSource }
 ): string | null {
     let ending = "";
     let candidate: string | null = null;
     for (let place = 0; place < count; place += 1) {
         const passing = Array.from(SUFFIX_LETTERS).filter(
-            (letter) =>
-                suffixedName(rules, { name, fallback, suffix: ` ${ending}${letter}` }) !== null
+            (letter) => suffixedName(rules, starts, ` ${ending}${letter}`) !== null
         );
         if (passing.length === 0) {
             return null;
         }
         ending += passing[random.below(passing.length)];
-        candidate = suffixedName(rules, { name, fallback, suffix: ` ${ending}` });
+        candidate = suffixedName(rules, starts, ` ${ending}`);
     }
     return candidate;
 }
 
 /** The name of one numbered attempt that a rename would accept, or null. */
-function attemptName(
-    rules: NameRules,
-    { name, fallback, attempt }: { name: string; fallback: string; attempt: number }
-): string | null {
+function attemptName(rules: NameRules, starts: NameStarts, attempt: number): string | null {
     if (attempt === 1) {
-        return name;
+        return starts.name;
     }
     const suffix = ` ${attempt}`;
     if (!hasSuffixRoom(rules, suffix)) {
         throw CommonErrors.CONFLICT("no free name left for this base");
     }
-    return suffixedName(rules, { name, fallback, suffix });
+    return suffixedName(rules, starts, suffix);
 }
 
 function hasSuffixRoom(rules: NameRules, suffix: string): boolean {
     return rules.nameMaxLength - nameLength(suffix) >= 1;
 }
 
-/** The longest cut of `name`, then of `fallback`, that a rename accepts with `suffix`, or null. */
-function suffixedName(
-    rules: NameRules,
-    { name, fallback, suffix }: { name: string; fallback: string; suffix: string }
-): string | null {
+/** The longest cut of the name, then of the fallback, that a rename accepts with `suffix`, or null. */
+function suffixedName(rules: NameRules, starts: NameStarts, suffix: string): string | null {
     const room = rules.nameMaxLength - nameLength(suffix);
-    for (const start of [name, fallback]) {
-        for (let length = room; length >= 1; length -= 1) {
-            const cut = cutName(start, length).trimEnd();
-            if (cut && isValidProfileName(rules, `${cut}${suffix}`)) {
+    for (const cuts of starts.cuts) {
+        for (const { cut, length } of cuts) {
+            if (length <= room && isValidProfileName(rules, `${cut}${suffix}`)) {
                 return `${cut}${suffix}`;
             }
         }
     }
     return null;
-}
-
-/** The longest start of `name` of at most `maxLength` code points that splits no grapheme. */
-function cutName(name: string, maxLength: number): string {
-    let cut = "";
-    let length = 0;
-    for (const { segment } of graphemes.segment(name)) {
-        length += nameLength(segment);
-        if (length > maxLength) {
-            break;
-        }
-        cut += segment;
-    }
-    return cut;
 }
 
 export function newBaseProfile(name: string): BaseProfile {
