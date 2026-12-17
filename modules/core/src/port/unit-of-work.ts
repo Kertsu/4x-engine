@@ -13,6 +13,7 @@ import type { ReceiptRepository } from "../receipt/receipt-repository.js";
 import type { ReinforcementRepository } from "../reinforcement/reinforcement-repository.js";
 import type { ReportRepository } from "../report/report-repository.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
+import type { SessionRepository } from "../session/session-repository.js";
 import type { TransferRepository } from "../transfer/transfer-repository.js";
 import type { MatchRepository } from "../world/match-repository.js";
 import type { SeasonRepository } from "../world/season-repository.js";
@@ -20,6 +21,7 @@ import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
+    sessions: SessionRepository;
     bases: BaseRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;
@@ -61,6 +63,12 @@ export class RetryWork extends Error {}
  */
 export type UnitOfWork = {
     run<T>(work: Work<T>): Promise<T>;
+    /**
+     * Like run, but without the work lock, so it neither waits for `runAlone` and `tryAlone` nor
+     * holds them up. Only for short work that nothing done alone changes or reads: the check of
+     * the session on every request.
+     */
+    runWithoutWorkLock<T>(work: Work<T>): Promise<T>;
     /**
      * Like run, with the longer transaction limit, which one query may use up. For maintenance and
      * for finalising an event, whoever starts them.

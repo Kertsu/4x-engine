@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
@@ -48,10 +49,7 @@ async function startApp(
 
 /** A new account's headers. */
 async function signUp(app: FastifyInstance) {
-    const account = await app.inject({ method: "POST", url: "/accounts", payload: { name: "a" } });
-    expect(account.statusCode).toBe(201);
-
-    return { authorization: `Bearer ${account.json().token}` };
+    return (await createAccount(app, "a")).headers;
 }
 
 const openWorld = async (app: FastifyInstance) => {
@@ -155,12 +153,7 @@ it("founds each base in the newest world", async () => {
     const database = connectForTest(databaseUrl);
     const app = await startApp(databaseUrl);
     const found = async () => {
-        const account = await app.inject({
-            method: "POST",
-            url: "/accounts",
-            payload: { name: "a" },
-        });
-        const headers = { authorization: `Bearer ${account.json().token}` };
+        const { headers } = await createAccount(app, "a");
         const base = await app.inject({ method: "POST", url: "/bases", headers });
         expect(base.statusCode).toBe(201);
         const { rows } = await database.execute<{ number: number }>(`

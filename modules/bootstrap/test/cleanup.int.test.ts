@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 
 import type { AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import {
@@ -80,13 +81,12 @@ const signUp = (app: FastifyInstance) =>
 
 /** A player with a base. */
 async function player(app: FastifyInstance) {
-    const { accountId, token } = (await signUp(app)).json();
-    const headers = { authorization: `Bearer ${token}` };
+    const { accountId, headers } = await createAccount(app, "player");
     const { id } = (await app.inject({ method: "POST", url: "/bases", headers })).json();
 
     return {
         id: String(id),
-        accountId: String(accountId),
+        accountId,
         headers,
         read: () => app.inject({ method: "GET", url: `/bases/${id}`, headers }),
     };

@@ -27,13 +27,15 @@ import { PgReinforcementRepository } from "../repository/pg-reinforcement-reposi
 import { PgReportRepository } from "../repository/pg-report-repository.js";
 import { PgScoutRepository } from "../repository/pg-scout-repository.js";
 import { PgSeasonRepository } from "../repository/pg-season-repository.js";
+import { PgSessionRepository } from "../repository/pg-session-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { PgWorldRepository } from "../repository/pg-world-repository.js";
 import { inTransaction, setLockLimit } from "./pg-transaction.js";
 
 type WorkOptions = {
-    lock: "shared" | "exclusive";
+    /** How it holds the work lock: "none" doesn't take it. */
+    lock: "shared" | "exclusive" | "none";
     /** Allows the longer transaction, and one query to take all of it. */
     long: boolean;
     /** How long to wait for the work lock, when that isn't the limit of every other lock. */
@@ -46,14 +48,14 @@ const CLEANUP_LOCK_MS = MS_PER_SECOND;
 /** The work lock wasn't free within `workLockMs`. */
 class WorkLockTaken extends Error {}
 
-const WORK_LOCK_FUNCTION = {
+const WORK_LOCK_FUNCTION: Record<"shared" | "exclusive", string> = {
     shared: "pg_advisory_xact_lock_shared",
     exclusive: "pg_advisory_xact_lock",
 };
 
 /**
  * Runs each unit of work in a Postgres transaction under `limits`, holding the work lock until it
- * ends.
+ * ends, but for `runWithoutWorkLock`.
  */
 export class PgUnitOfWork implements UnitOfWork {
     constructor(
@@ -63,6 +65,10 @@ export class PgUnitOfWork implements UnitOfWork {
 
     run<T>(work: Work<T>): Promise<T> {
         return this.runLocked({ lock: "shared", long: false }, work);
+    }
+
+    runWithoutWorkLock<T>(work: Work<T>): Promise<T> {
+        return this.runLocked({ lock: "none", long: false }, work);
     }
 
     runLong<T>(work: Work<T>): Promise<T> {
@@ -100,6 +106,10 @@ export class PgUnitOfWork implements UnitOfWork {
         for (;;) {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
+                    if (lock === "none") {
+                        return work(repositoriesOf(executor));
+                    }
+
                     const lockWork = sql`select ${sql.raw(WORK_LOCK_FUNCTION[lock])}(${WORK_LOCK})`;
                     if (workLockMs === undefined) {
                         await executor.execute(lockWork);
@@ -126,6 +136,7 @@ export class PgUnitOfWork implements UnitOfWork {
 function repositoriesOf(executor: Executor): Repositories {
     return {
         accounts: new PgAccountRepository(executor),
+        sessions: new PgSessionRepository(executor),
         bases: new PgBaseRepository(executor),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),

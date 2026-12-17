@@ -12,6 +12,14 @@ const CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** The changing routes that take no key, each with what makes sending it twice safe without one. */
 const ROUTES_WITHOUT_KEY = new Map([
     ["POST /accounts", "there is no account yet to keep a key for"],
+    // Its answer is new tokens, which must never be saved; a repeat ends the session.
+    ["POST /auth/refresh", "the first copy spends the refresh token, so a second ends the session"],
+    // A key would never answer a repeat: the session it ended is checked before the key.
+    ["POST /auth/logout", "a second copy finds the session revoked, and changes nothing"],
+    [
+        "POST /auth/sign-out-everywhere",
+        "a second copy finds the session revoked, and changes nothing",
+    ],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
 ]);
 
@@ -41,7 +49,8 @@ export function requireActionKeys(
 
         const { handler } = route;
         route.handler = async function (request, reply) {
-            // First, so that a caller without an account learns nothing else.
+            // First, so that a caller without an account learns nothing else. The handler asks
+            // again inside the action, which can start no other unit of work: it gets this answer.
             const accountId = await callers.accountIdOf(request);
             const action = { accountId, key: keyOf(request), requestHash: hashOf(request) };
 

@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
+import { createAccount } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { startPostgres } from "./test-database.js";
@@ -42,12 +43,7 @@ afterAll(async () => {
 it("tells a signed-in player the engine's time and when the day, week and month end", async () => {
     // Sunday 1 March, but before 04:00 it's still Saturday and February.
     now = new Date("2026-03-01T03:59:59.999Z");
-    const signUp = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    const headers = { authorization: `Bearer ${signUp.json().token}` };
+    const { headers } = await createAccount(app);
     const getTime = async () => {
         const response = await app.inject({ url: "/time", headers });
         expect(response.statusCode).toBe(200);

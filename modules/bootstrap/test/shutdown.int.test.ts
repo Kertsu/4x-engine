@@ -133,8 +133,8 @@ it("stops a maintenance pass after the step in progress", async () => {
     const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
     const url = await server.listening();
     const agent = keepAliveAgent();
-    const { token } = JSON.parse((await send(agent, url, "/accounts")).body);
-    const { id } = JSON.parse((await send(agent, url, "/bases", token)).body);
+    const { accessToken } = JSON.parse((await send(agent, url, "/accounts")).body);
+    const { id } = JSON.parse((await send(agent, url, "/bases", accessToken)).body);
     // The pass sees these rows only once its step can go on.
     await database.transaction(async (transaction) => {
         await transaction.execute("lock table spawn_arrivals in access exclusive mode");

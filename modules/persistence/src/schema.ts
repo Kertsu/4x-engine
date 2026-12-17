@@ -20,6 +20,7 @@ import type {
     ReinforcementDefence,
     ScheduleSlot,
     ScoutResult,
+    SessionRevokeReason,
     TierScope,
 } from "@4x-engine/core";
 import { sql } from "drizzle-orm";
@@ -47,6 +48,59 @@ export const accounts = pgTable("accounts", {
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     refundCount: integer("refund_count").notNull().default(0),
 });
+
+/**
+ * The signed-in devices of each account (see docs/content-pack/accounts.md). Only a hash of the
+ * current refresh token is kept, so no row holds a token that works.
+ */
+export const sessions = pgTable(
+    "sessions",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        lastRefreshedAt: timestamp("last_refreshed_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+        /** SHA-256 of the secret of the current refresh token, in hex. */
+        refreshTokenHash: text("refresh_token_hash").notNull(),
+        revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
+        revokeReason: text("revoke_reason").$type<SessionRevokeReason>(),
+        deviceLabel: text("device_label"),
+    },
+    (table) => [
+        index("sessions_account_id_idx").on(table.accountId),
+        index("sessions_last_refreshed_at_idx").on(table.lastRefreshedAt),
+        check(
+            "sessions_revoked_with_reason",
+            sql`(${table.revokedAt} is null) = (${table.revokeReason} is null)`
+        ),
+    ]
+);
+
+/**
+ * The refresh tokens a session has replaced, so that one sent again is told apart from a token
+ * that was never issued. Each is kept until it would have expired by itself.
+ */
+export const spentRefreshTokens = pgTable(
+    "spent_refresh_tokens",
+    {
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        /** SHA-256 of its secret, in hex. */
+        tokenHash: text("token_hash").notNull(),
+        /** When it was issued: it would have expired a refresh token lifetime later. */
+        issuedAt: timestamp("issued_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.sessionId, table.tokenHash] }),
+        index("spent_refresh_tokens_issued_at_idx").on(table.issuedAt),
+    ]
+);
 
 /**
  * The actions players asked for in the last day, so that one sent twice runs once. Each row is

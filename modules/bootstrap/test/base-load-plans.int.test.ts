@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { DevAuthenticator } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import {
@@ -15,6 +14,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
+import { TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres } from "./test-database.js";
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
@@ -126,7 +126,7 @@ it("loads a base without reading a table in full", async () => {
         random: cryptoRandom,
         unitOfWork,
         domainEvents: new DomainEventBus(() => {}),
-        authenticator: new DevAuthenticator("test"),
+        auth: TEST_AUTH,
         receiptProviders: new Map(),
     });
     await bases.getBase(base.accountId, base.id);

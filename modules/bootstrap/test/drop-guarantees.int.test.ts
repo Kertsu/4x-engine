@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import { RetryWork, type ActionKeyRepository, type UnitOfWork } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
@@ -9,9 +9,10 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack, type AppConfig } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
 import { fixedRandom } from "./fixed-random.js";
-import { createApp, withActionKeys } from "./test-app.js";
+import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -85,8 +86,7 @@ async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstanc
 
 /** A player with a base that holds 100 of each drop item and a crate. */
 async function player(app: FastifyInstance) {
-    const signedUp = await app.inject({ method: "POST", url: "/accounts", payload: { name: "p" } });
-    const headers = { authorization: `Bearer ${signedUp.json().token}` };
+    const { headers } = await createAccount(app, "p");
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     const id = String(founded.json().id);
     await new PgUnitOfWork(database).run(async ({ bases }) => {
@@ -283,6 +283,7 @@ describe("a guarantee over HTTP", () => {
                 transactions.run((repositories) =>
                     work({ ...repositories, actionKeys: failOnce(repositories.actionKeys) })
                 ),
+            runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
             runLong: (work) => transactions.runLong(work),
             runAlone: (work) => transactions.runAlone(work),
             tryAlone: (work) => transactions.tryAlone(work),
@@ -298,7 +299,7 @@ describe("a guarantee over HTTP", () => {
             random,
             unitOfWork,
             domainEvents: new DomainEventBus(() => {}),
-            authenticator: new DevAuthenticator("test"),
+            auth: TEST_AUTH,
         });
         const app = withActionKeys(buildApi(services));
         onTestFinished(() => app.close());

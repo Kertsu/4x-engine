@@ -15,6 +15,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
@@ -116,12 +117,7 @@ afterAll(async () => {
 });
 
 async function player(role?: string) {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app);
     const created = await app.inject({ method: "POST", url: "/bases", headers });
     expect(created.statusCode).toBe(201);
     const { id } = created.json<{ id: string }>();
