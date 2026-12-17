@@ -17,7 +17,7 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
-import { startLoop } from "./background/background-loop.js";
+import { startLoop, type LoopPass } from "./background/background-loop.js";
 import { oneAtATime } from "./background/one-at-a-time.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
@@ -150,32 +150,21 @@ export async function createApp(
     });
 
     const loops: Array<() => Promise<void>> = [];
+    const { log } = app;
+    // Every loop starts here, so each one stops with the others.
+    const startBackground = (name: string, intervalMs: number, pass: LoopPass) =>
+        loops.push(startLoop(log, { name, intervalMs, stopping: stopping.signal }, pass));
     if (config.eventFreezePollMs) {
-        const schedule = {
-            name: "event freezing",
-            intervalMs: config.eventFreezePollMs,
-            stopping: stopping.signal,
-        };
-        const logPass = freezeLog(app.log);
-        loops.push(
-            startLoop(app.log, schedule, async (signal) =>
-                logPass(await background.freezer.freezeDue({ signal }))
-            )
+        const logPass = freezeLog(log);
+        startBackground("event freezing", config.eventFreezePollMs, async (signal) =>
+            logPass(await background.freezer.freezeDue({ signal }))
         );
     }
     if (config.pruneIntervalMs) {
-        const { log } = app;
-        const schedule = {
-            name: "maintenance",
-            intervalMs: config.pruneIntervalMs,
-            stopping: stopping.signal,
-        };
-        loops.push(
-            startLoop(log, schedule, async (signal) => {
-                const counts = await background.maintenance.run(pruneMarginMs, signal);
-                log.info({ counts }, "maintenance complete");
-            })
-        );
+        startBackground("maintenance", config.pruneIntervalMs, async (signal) => {
+            const counts = await background.maintenance.run(pruneMarginMs, signal);
+            log.info({ counts }, "maintenance complete");
+        });
     }
     drainConnections(app);
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
