@@ -1,17 +1,18 @@
 import { fileURLToPath } from "node:url";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createApp, cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
+import { cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
+import { createAppAsSent, TEST_AUTH } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,
@@ -54,7 +55,7 @@ beforeEach(async () => {
 });
 
 async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstance> {
-    const app = await createApp({
+    const app = await createAppAsSent({
         databaseUrl,
         contentPackDir,
         authSecret: "test",
@@ -684,7 +685,6 @@ async function startWithMistake(
     handler: (services: Services, accountId: string, baseId: string) => unknown
 ): Promise<FastifyInstance> {
     await (await startApp()).close();
-    const authenticator = new DevAuthenticator("test");
     const services = createServices({
         pack: loadContentPack(contentPackDir),
         packIdentity: unbootedPack,
@@ -692,19 +692,20 @@ async function startWithMistake(
         random: cryptoRandom,
         unitOfWork,
         domainEvents: new DomainEventBus(() => {}),
-        authenticator,
+        auth: TEST_AUTH,
     });
     const app = buildApi(services);
     onTestFinished(() => app.close());
-    app.post<{ Params: { baseId: string } }>("/mistake/:baseId", async (request) => {
-        const token = request.headers.authorization!.slice("Bearer ".length);
-        return handler(services, (await authenticator.verify(token))!, request.params.baseId);
-    });
+    // The account comes in the path: reading the session inside the action would be a mistake too.
+    app.post<{ Params: { accountId: string; baseId: string } }>(
+        "/mistake/:accountId/:baseId",
+        async ({ params }) => handler(services, params.accountId, params.baseId)
+    );
 
     return app;
 }
 
-const mistake = ({ id }: { id: string }): Request => ({ path: `/mistake/${id}` });
+const mistake = ({ accountId, id }: Player): Request => ({ path: `/mistake/${accountId}/${id}` });
 
 describe("a route that would change something without its key fails", () => {
     it("before it starts", async () => {

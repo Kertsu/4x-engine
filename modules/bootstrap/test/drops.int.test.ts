@@ -1,7 +1,7 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import { RetryWork, type ActionKeyRepository, type UnitOfWork } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
@@ -12,7 +12,7 @@ import { loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
 import { fixedRandom } from "./fixed-random.js";
-import { createApp, withActionKeys } from "./test-app.js";
+import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -230,6 +230,7 @@ describe("using drop items", () => {
                 transactions.run((repositories) =>
                     work({ ...repositories, actionKeys: failOnce(repositories.actionKeys) })
                 ),
+            runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
             runLong: (work) => transactions.runLong(work),
             runAlone: (work) => transactions.runAlone(work),
             tryAlone: (work) => transactions.tryAlone(work),
@@ -243,7 +244,7 @@ describe("using drop items", () => {
             random,
             unitOfWork,
             domainEvents: new DomainEventBus(() => {}),
-            authenticator: new DevAuthenticator("test"),
+            auth: TEST_AUTH,
         });
         const app = withActionKeys(buildApi(services));
         onTestFinished(() => app.close());

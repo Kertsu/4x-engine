@@ -41,7 +41,8 @@ export function requireActionKeys(
 
         const { handler } = route;
         route.handler = async function (request, reply) {
-            // First, so that a caller without an account learns nothing else.
+            // First, so that a caller without an account learns nothing else. The handler asks
+            // again inside the action, which can start no other unit of work: it gets this answer.
             const accountId = await callers.accountIdOf(request);
             const action = { accountId, key: keyOf(request), requestHash: hashOf(request) };
 

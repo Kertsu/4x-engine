@@ -1,7 +1,7 @@
 import * as nodeCrypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
@@ -23,7 +23,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
-import { withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -65,6 +65,7 @@ beforeAll(async () => {
                 };
                 return work(repositories);
             }),
+        runWithoutWorkLock: (work) => transactions.runWithoutWorkLock(work),
         runLong: (work) => transactions.runLong(work),
         runAlone: (work) => transactions.runAlone(work),
         tryAlone: (work) => transactions.tryAlone(work),
@@ -78,7 +79,7 @@ beforeAll(async () => {
                 random: cryptoRandom,
                 unitOfWork,
                 domainEvents: new DomainEventBus(() => {}),
-                authenticator: new DevAuthenticator("test"),
+                auth: TEST_AUTH,
             })
         )
     );
@@ -90,7 +91,7 @@ beforeAll(async () => {
                 clock,
                 unitOfWork,
                 domainEvents: new DomainEventBus(() => {}),
-                authenticator: new DevAuthenticator("test"),
+                auth: TEST_AUTH,
             })
         )
     );

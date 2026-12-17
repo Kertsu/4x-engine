@@ -1,5 +1,4 @@
 import type {
-    Authenticator,
     Clock,
     ContentPack,
     PackIdentity,
@@ -9,6 +8,7 @@ import type {
 } from "@4x-engine/core";
 
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { AuthSettings } from "../session/auth-settings.js";
 
 /** What every service is built from; bootstrap supplies the implementations. */
 export type ServiceDependencies = {
@@ -21,7 +21,8 @@ export type ServiceDependencies = {
     unitOfWork: UnitOfWork;
     /** Delivers the domain events of every player's action. Listeners are registered on it. */
     domainEvents: DomainEventBus;
-    authenticator: Authenticator;
+    /** How sessions and their tokens work. */
+    auth: AuthSettings;
     /** How long leaderboards can be read after their window could be finalised; default 30 days. */
     eventHistoryMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;

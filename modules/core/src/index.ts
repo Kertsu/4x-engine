@@ -46,6 +46,10 @@ export * from "./action/player-action.js";
 export * from "./account/account.js";
 export * from "./account/account-repository.js";
 
+export * from "./session/session.js";
+export * from "./session/session-errors.js";
+export * from "./session/session-repository.js";
+
 export * from "./base/base.js";
 export * from "./base/base-errors.js";
 export * from "./base/base-repository.js";

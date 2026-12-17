@@ -28,6 +28,9 @@ const MAX_HISTORY_DAYS = 36_500;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
+/** A day: an access token can't be revoked on a connection that doesn't ask again. */
+const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
+
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
 
@@ -150,6 +153,12 @@ export function appConfigFromEnvironment(): AppConfig {
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
+        accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
+            min: 1,
+            max: MAX_ACCESS_TOKEN_TTL_SECONDS,
+            unit: "seconds",
+            integer: true,
+        }),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,

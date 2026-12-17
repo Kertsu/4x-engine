@@ -1,3 +1,5 @@
+import type { Authenticator } from "@4x-engine/core";
+
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
@@ -21,6 +23,9 @@ import { ReceiptService } from "./receipt/receipt-service.js";
 import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
 import { ScoutService } from "./scout/scout-service.js";
+import { AccessTokens } from "./session/access-token.js";
+import { SessionAuthenticator } from "./session/session-authenticator.js";
+import { SessionService } from "./session/session-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { SignInService } from "./sign-in/sign-in-service.js";
 import { StoreService } from "./store/store-service.js";
@@ -66,6 +71,9 @@ export * from "./reinforcement/reinforcement-view.js";
 export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
+export * from "./session/auth-settings.js";
+export * from "./session/session-authenticator.js";
+export * from "./session/session-service.js";
 export * from "./shared/safe-equals.js";
 export * from "./shared/service-dependencies.js";
 export * from "./sign-in/sign-in-service.js";
@@ -81,6 +89,9 @@ export * from "./vip/vip-view.js";
 /** Every service the API calls, one per feature. */
 export type Services = {
     actions: PlayerActions;
+    /** Tells who sent a request, from its access token. */
+    authenticator: Authenticator;
+    sessions: SessionService;
     accounts: AccountService;
     bases: BaseService;
     profiles: ProfileService;
@@ -114,7 +125,7 @@ export function createServices({
     random,
     unitOfWork: anyWork,
     domainEvents,
-    authenticator,
+    auth,
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
@@ -122,10 +133,14 @@ export function createServices({
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
+    const accessTokens = new AccessTokens(auth.secret);
+    const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
 
     return {
         actions,
-        accounts: new AccountService(clock, unitOfWork, authenticator),
+        authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
+        sessions,
+        accounts: new AccountService(clock, unitOfWork, sessions),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, unitOfWork, commands),
         marches: new MarchService(pack, commands),

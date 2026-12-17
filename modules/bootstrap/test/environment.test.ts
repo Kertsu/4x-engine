@@ -23,6 +23,8 @@ it("uses the defaults for what is unset or empty", () => {
         pruneIntervalMs: undefined,
         pruneMarginMs: undefined,
         eventHistoryMs: undefined,
+        authSecret: "dev-secret",
+        accessTokenTtlSeconds: undefined,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -39,6 +41,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("PRUNE_INTERVAL_MINUTES", "7");
     vi.stubEnv("PRUNE_MARGIN_HOURS", "0");
     vi.stubEnv("EVENT_HISTORY_DAYS", "1.5");
+    vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -53,6 +56,7 @@ it("reads each limit in seconds", () => {
         pruneIntervalMs: 420_000,
         pruneMarginMs: 0,
         eventHistoryMs: 129_600_000,
+        accessTokenTtlSeconds: 60,
     });
 });
 
@@ -75,6 +79,11 @@ it.each([
     ["EVENT_HISTORY_DAYS", "0"],
     ["EVENT_HISTORY_DAYS", "40000"],
     ["EVENT_HISTORY_DAYS", "a month"],
+    // A token that never works, or one that works for days after it was taken.
+    ["ACCESS_TOKEN_TTL_SECONDS", "0"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "90.5"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "86401"],
+    ["ACCESS_TOKEN_TTL_SECONDS", "15m"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

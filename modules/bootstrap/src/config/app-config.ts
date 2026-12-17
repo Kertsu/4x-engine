@@ -13,7 +13,10 @@ export type AppConfig = {
     contentPackDir: string;
     /** Lets a pack run again that is older than the active one, for development. */
     allowPackDowngrade?: boolean;
+    /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
+    /** How long an access token works; default 900 seconds. */
+    accessTokenTtlSeconds?: number;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;
