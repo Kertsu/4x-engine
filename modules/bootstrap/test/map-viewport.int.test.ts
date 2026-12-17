@@ -469,6 +469,19 @@ it.each([1, 2, 3])(
             expect(answer.statusCode).toBeLessThan(500);
         };
 
+        // Bases found random places, so the random actions may bring no gather to a node an ally
+        // holds. One is sent first, so that every run has it.
+        const [holder, ally] = players.map((entry) => entry.player);
+        const gather = { nodeId: "node-3", army: { "unit-a": 3 } };
+        const sent = await holder.post("/marches", gather);
+        expect(sent.statusCode).toBe(201);
+        now = new Date(sent.json<{ marches: Array<{ arrivesAt: string }> }>().marches[0].arrivesAt);
+        expect((await viewOf(world, world.firstWorld)).nodes).toContainEqual(
+            expect.objectContaining({ id: gather.nodeId, occupiedBy: holder.id })
+        );
+        expect((await ally.post("/marches", gather)).statusCode).toBe(201);
+        seen.alliedGathers++;
+
         let compared = 0;
         for (let round = 0; round < 6; round++) {
             for (let step = 0; step < 12; step++) {
