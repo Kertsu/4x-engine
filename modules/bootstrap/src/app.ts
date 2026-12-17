@@ -1,5 +1,11 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
-import { createServices, DomainEventBus } from "@4x-engine/application";
+import {
+    ARRIVAL_KINDS,
+    ARRIVAL_LOCK_WAIT_MS,
+    ArrivalService,
+    createServices,
+    DomainEventBus,
+} from "@4x-engine/application";
 import {
     CommonErrors,
     isAnalyticsKind,
@@ -17,6 +23,7 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
+import { arrivalLog } from "./arrival/arrival-log.js";
 import { startLoop } from "./background/background-loop.js";
 import { oneAtATime } from "./background/one-at-a-time.js";
 import { systemClock } from "./clock/system-clock.js";
@@ -56,6 +63,9 @@ function analyticsSettings(
 /**
  * Composition root: validates the pack, migrates the database, opens its first world if it has
  * none, makes the pack its active one and wires every layer.
+ *
+ * Background work holds at most two connections at a time: one for arrivals, which have to be on
+ * time, and one for every other loop. The rest of the pool is left for requests.
  *
  * Closing the app finishes the requests in progress, then stops the background work, then lets the
  * after-commit work of domain events finish, then closes the connection pool. Throws
@@ -126,10 +136,10 @@ export async function createApp(
         receiptProviders,
     };
     const services = createServices(dependencies);
-    // The same, for the loops: together they hold one connection at a time. On the app's unit
-    // of work, so the bases they settle write analytics as a request's would.
-    // With a bus of their own: the services register their listeners on the bus they get, and the
-    // loops carry out no player's action, so they publish nothing.
+    // The same, for the loops but arrivals: together they hold one connection at a time. On the
+    // app's unit of work, so the bases they settle write analytics as a request's would.
+    // With a bus of their own: the services register their listeners on the bus they get, and
+    // these loops carry out no player's action, so they publish nothing.
     const background = createServices({
         ...dependencies,
         unitOfWork: oneAtATime(unitOfWork),
@@ -138,6 +148,16 @@ export async function createApp(
         ),
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
+    // A lane of their own, as a maintenance step may hold the other one for minutes. On the app's
+    // bus, which has the listeners and which the shutdown waits for: kinds publish what happened.
+    const arrivals = new ArrivalService(
+        pack.content,
+        clock,
+        oneAtATime(unitOfWork),
+        domainEvents,
+        [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])],
+        { lockWaitMs: Math.min(ARRIVAL_LOCK_WAIT_MS, limits.lockMs) }
+    );
 
     const stopping = new AbortController();
     app = buildApi(services, {
@@ -159,6 +179,19 @@ export async function createApp(
         loops.push(
             startLoop(app.log, schedule, async (signal) =>
                 logPass(await background.freezer.freezeDue({ signal }))
+            )
+        );
+    }
+    if (config.arrivalsPollMs) {
+        const schedule = {
+            name: "arrivals",
+            intervalMs: config.arrivalsPollMs,
+            stopping: stopping.signal,
+        };
+        const logPass = arrivalLog(app.log);
+        loops.push(
+            startLoop(app.log, schedule, async (signal) =>
+                logPass(await arrivals.processDue({ signal }))
             )
         );
     }

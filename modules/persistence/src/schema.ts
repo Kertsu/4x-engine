@@ -35,6 +35,7 @@ import {
     boolean,
     check,
     doublePrecision,
+    foreignKey,
     index,
     integer,
     json,
@@ -43,6 +44,7 @@ import {
     jsonb,
     pgTable,
     primaryKey,
+    smallint,
     text,
     timestamp,
     uuid,
@@ -572,6 +574,67 @@ export const scouts = pgTable(
         index("scouts_sender_arrives_at_idx").on(table.senderBaseId, table.arrivesAt),
         index("scouts_target_arrives_at_idx").on(table.targetBaseId, table.arrivesAt),
         index("scouts_returns_at_idx").on(table.returnsAt),
+    ]
+);
+
+/**
+ * The scheduled list: every shared moment still to be processed on time, one row each (see
+ * docs/arrivals.md), with the bases it lists in `arrival_bases`. A row is added with what causes
+ * it and deleted in the transaction that saves its result, so it is applied once. Its order is
+ * `due_at`, `rank`, `id` (see compareScheduledArrivals); the details are in its kind's own row,
+ * `detail_id`.
+ *
+ * `due_at` keeps milliseconds, as a Date does, so that the database orders like
+ * compareScheduledArrivals whoever wrote the row.
+ */
+export const arrivals = pgTable(
+    "arrivals",
+    {
+        id: uuid("id").primaryKey(),
+        kind: text("kind").notNull(),
+        rank: smallint("rank").notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        /** The map point, if any: the world whose map it is on, and the point's id there. */
+        worldId: uuid("world_id"),
+        pointId: text("point_id"),
+        detailId: uuid("detail_id"),
+    },
+    (t) => [
+        // Due by now, first to last.
+        index("arrivals_due_idx").on(t.dueAt, t.rank, t.id),
+        // At a map point, first to last: what holds an arrival back.
+        index("arrivals_point_idx").on(t.worldId, t.pointId, t.dueAt, t.rank, t.id),
+        // What arrival_bases refers to, so that it keeps the same time and rank.
+        unique("arrivals_id_due_at_rank_key").on(t.id, t.dueAt, t.rank),
+        check("arrivals_point", sql`(${t.worldId} is null) = (${t.pointId} is null)`),
+    ]
+);
+
+/**
+ * The bases each arrival lists, with its time and rank, which the foreign key keeps equal to the
+ * arrival's. Ordered by base, so the first arrival of a base, or the first before another one, is
+ * one step into `arrival_bases_order_idx`, however many the base has.
+ *
+ * `base_id` has no foreign key, for the reason `reports.base_id` has none.
+ */
+export const arrivalBases = pgTable(
+    "arrival_bases",
+    {
+        arrivalId: uuid("arrival_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        rank: smallint("rank").notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.arrivalId, t.baseId] }),
+        index("arrival_bases_order_idx").on(t.baseId, t.dueAt, t.rank, t.arrivalId),
+        foreignKey({
+            name: "arrival_bases_arrival_fk",
+            columns: [t.arrivalId, t.dueAt, t.rank],
+            foreignColumns: [arrivals.id, arrivals.dueAt, arrivals.rank],
+        })
+            .onUpdate("cascade")
+            .onDelete("cascade"),
     ]
 );
 

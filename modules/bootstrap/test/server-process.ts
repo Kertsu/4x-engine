@@ -11,8 +11,8 @@ const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.
 
 /**
  * The built server in a process of its own, killed when the test ends if it still runs. Its event
- * freeze loop is off unless `environment` sets EVENT_FREEZE_POLL_SECONDS, so that it opens no
- * transaction a test doesn't expect.
+ * freeze loop and its arrivals worker are off unless `environment` sets EVENT_FREEZE_POLL_SECONDS
+ * or ARRIVALS_POLL_SECONDS, so that it opens no transaction a test doesn't expect.
  */
 export function spawnServer(databaseUrl: string, environment: Record<string, string> = {}) {
     const child = spawn(process.execPath, [entryPoint], {
@@ -21,6 +21,7 @@ export function spawnServer(databaseUrl: string, environment: Record<string, str
             CONTENT_PACK: contentPackDir,
             PORT: "0",
             EVENT_FREEZE_POLL_SECONDS: "0",
+            ARRIVALS_POLL_SECONDS: "0",
             ...environment,
         },
         stdio: ["ignore", "pipe", "pipe"],

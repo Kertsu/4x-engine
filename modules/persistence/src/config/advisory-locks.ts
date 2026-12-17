@@ -18,3 +18,9 @@ export const WORLD_LOCK = 4_000_000_004;
  * hash share a lock, which only makes one wait for the other.
  */
 export const EVENT_WINDOW_LOCK_CLASS = 1;
+
+/**
+ * The class of a map point's lock, taken for its arrivals (see ArrivalRepository.lockPoint):
+ * `pg_advisory_xact_lock(ARRIVAL_POINT_LOCK_CLASS, hashtext(worldId || '/' || pointId))`.
+ */
+export const ARRIVAL_POINT_LOCK_CLASS = 2;

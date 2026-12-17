@@ -540,6 +540,13 @@
       "when": 1797510423688,
       "tag": "20261217122703_remember_passed_windows",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797523349696,
+      "tag": "20261217160229_scheduled_arrivals",
+      "breakpoints": true
     }
   ]
 }

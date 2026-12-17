@@ -28,6 +28,7 @@ it("uses the defaults for what is unset or empty", () => {
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
+        arrivalsPollMs: 1000,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -48,6 +49,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
+    vi.stubEnv("ARRIVALS_POLL_SECONDS", "0.25");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -66,6 +68,7 @@ it("reads each limit in seconds", () => {
         refreshTokenTtlDays: 30,
         maxSessionsPerAccount: 3,
         eventFreezePollMs: 500,
+        arrivalsPollMs: 250,
     });
 });
 
@@ -75,9 +78,17 @@ it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
     expect(appConfigFromEnvironment().eventFreezePollMs).toBeUndefined();
 });
 
+it("turns the arrivals worker off with ARRIVALS_POLL_SECONDS=0", () => {
+    vi.stubEnv("ARRIVALS_POLL_SECONDS", "0");
+
+    expect(appConfigFromEnvironment().arrivalsPollMs).toBeUndefined();
+});
+
 it.each([
     ["DATABASE_POOL_SIZE", "ten"],
     ["DATABASE_POOL_SIZE", "1"],
+    // Background work may hold two connections, one for arrivals and one for the other loops.
+    ["DATABASE_POOL_SIZE", "2"],
     ["DATABASE_POOL_SIZE", "2.5"],
     ["DATABASE_QUERY_TIMEOUT_SECONDS", "abc"],
     ["DATABASE_QUERY_TIMEOUT_SECONDS", "10s"],
@@ -110,6 +121,8 @@ it.each([
     ["MAX_SESSIONS_PER_ACCOUNT", "one"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
+    ["ARRIVALS_POLL_SECONDS", "-1"],
+    ["ARRIVALS_POLL_SECONDS", "1s"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

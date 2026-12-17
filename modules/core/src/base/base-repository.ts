@@ -13,6 +13,12 @@ export type ProfileAtMoment = ProfileMoment & {
     previous: ProfileIdentity | null;
 };
 
+/**
+ * How long to wait for a lock, when not as long as for any other: once that has passed, the work
+ * fails with `SERVER_BUSY` and saves nothing.
+ */
+export type LockWait = { waitMs: number };
+
 export type BaseSaveOptions = {
     /** Windows read in full for retraction; only these may lose saved tier claims. */
     replaceEventClaimsIn?: Array<string>;
@@ -46,8 +52,11 @@ export type BaseRepository = {
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /** The base's map and tile without loading its private state. */
     findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
-    /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
-    lockByIds(ids: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Locks these rows and unresolved scout dependencies in ascending id order, without loading
+     * them. With `wait`, gives up on them after its time instead of the ordinary limit.
+     */
+    lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void>;
     /**
      * Locks the row for share until the transaction ends, for work that reads the base and must
      * not see it change: a save waits for it, other share locks don't. Such work never locks the

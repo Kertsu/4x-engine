@@ -21,6 +21,7 @@ import {
     PgAnalyticsRepository,
     type AnalyticsSettings,
 } from "../repository/pg-analytics-repository.js";
+import { PgArrivalRepository } from "../repository/pg-arrival-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgChatRepository } from "../repository/pg-chat-repository.js";
@@ -156,6 +157,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         transfers: new PgTransferRepository(executor),
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
+        arrivals: new PgArrivalRepository(executor),
         alliances: new PgAllianceRepository(executor),
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),

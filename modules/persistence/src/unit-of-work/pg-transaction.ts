@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
 
-import { MS_PER_SECOND, ServerBusy, type BusyReason } from "@4x-engine/core";
+import { MS_PER_SECOND, ServerBusy, type BusyReason, type LockWait } from "@4x-engine/core";
 import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { Pool, PoolClient } from "pg";
@@ -91,6 +91,34 @@ export async function inTransaction<T>(
 /** Changes how long the running transaction waits for a lock from now on. */
 export function setLockLimit(lockMs: number): SQL {
     return sql.raw(`set local lock_timeout = ${lockMs}`);
+}
+
+/**
+ * Runs `lock` waiting at most `wait.waitMs` for a lock, then sets the transaction's own limit back.
+ * Without `wait`, runs it as it is. Once a lock isn't free in time the transaction has failed, so
+ * nothing is set back then.
+ */
+export async function withLockWait<T>(
+    executor: Executor,
+    wait: LockWait | undefined,
+    lock: () => Promise<T>
+): Promise<T> {
+    if (!wait) {
+        return lock();
+    }
+
+    const {
+        rows: [{ limit }],
+    } = await executor.execute<{ limit: string }>(
+        sql`select current_setting('lock_timeout') as "limit"`
+    );
+    // 0 would mean no limit at all.
+    const waitMs = Math.max(1, Math.round(wait.waitMs));
+    await executor.execute(sql`select set_config('lock_timeout', ${`${waitMs}ms`}, true)`);
+    const result = await lock();
+    await executor.execute(sql`select set_config('lock_timeout', ${limit}, true)`);
+
+    return result;
 }
 
 async function acquire(pool: Pool): Promise<PoolClient> {
