@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus, type Services } from "@4x-engine/application";
 import {
     addSeconds,
@@ -14,9 +14,10 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
-import { withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys } from "./test-app.js";
 import { WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -94,7 +95,7 @@ beforeAll(async () => {
         random: cryptoRandom,
         unitOfWork: transactions,
         domainEvents: new DomainEventBus(() => {}),
-        authenticator: new DevAuthenticator("test"),
+        auth: TEST_AUTH,
     });
     app = withActionKeys(buildApi(services, { adminToken: "admin" }));
 }, 120_000);
@@ -106,10 +107,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(name: string) {
-    const account = await app.inject({ method: "POST", url: "/accounts", payload: { name } });
-    expect(account.statusCode).toBe(201);
-    const accountId = account.json<{ accountId: string }>().accountId;
-    const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    const { accountId, headers } = await createAccount(app, name);
     const base = await app.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();

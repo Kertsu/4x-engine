@@ -11,6 +11,7 @@ import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
+import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { startPostgres } from "./test-database.js";
@@ -70,10 +71,7 @@ beforeEach(() => {
 
 /** A player with a base of 10 units. */
 async function player() {
-    const account = (
-        await app.inject({ method: "POST", url: "/accounts", payload: { name: "tester" } })
-    ).json();
-    const headers = { authorization: `Bearer ${account.token}` };
+    const { headers } = await createAccount(app);
     const base = (await app.inject({ method: "POST", url: "/bases", headers })).json<{
         id: string;
         mapWorldId: string;

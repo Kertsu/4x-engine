@@ -5,6 +5,7 @@ import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
+import { createAccount } from "./accounts.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
@@ -66,12 +67,7 @@ async function writesOf(work: () => Promise<unknown>): Promise<Array<string>> {
 }
 
 async function player() {
-    const account = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "player" },
-    });
-    const headers = { authorization: `Bearer ${account.json().token}` };
+    const { headers } = await createAccount(app, "player");
     const request = async (method: "GET" | "POST", path: string, payload?: object) => {
         const answer = await app.inject({ method, url: `/bases${path}`, headers, payload });
         expect(answer.statusCode).toBeLessThan(300);

@@ -1,5 +1,4 @@
-import type { AccountService } from "@4x-engine/application";
-import { CommonErrors } from "@4x-engine/core";
+import { CommonErrors, type Authenticator, type VerifiedAccess } from "@4x-engine/core";
 import type { FastifyRequest } from "fastify";
 
 const BEARER_PREFIX = "Bearer ";
@@ -11,19 +10,42 @@ export function bearerTokenOf(request: FastifyRequest): string | null {
     return header.startsWith(BEARER_PREFIX) ? header.slice(BEARER_PREFIX.length) : null;
 }
 
-/** Works out which account makes a request, from its bearer token. */
+/**
+ * Works out who makes a request, from its bearer token, once per request: every later ask gets the
+ * same answer without reading the session again. So a request has one identity, and a route that
+ * is an action can ask inside it, where no other unit of work may start.
+ */
 export class CallerResolver {
-    constructor(private readonly accounts: AccountService) {}
+    private readonly callers = new WeakMap<FastifyRequest, Promise<VerifiedAccess>>();
 
-    /** Throws `UNAUTHORIZED` for a request without a valid token. */
+    constructor(private readonly authenticator: Authenticator) {}
+
+    /**
+     * The account and session of the request. Throws `UNAUTHORIZED` without a valid token, and
+     * what `Authenticator.verify` throws.
+     */
+    callerOf(request: FastifyRequest): Promise<VerifiedAccess> {
+        let caller = this.callers.get(request);
+        if (!caller) {
+            caller = this.resolve(request);
+            this.callers.set(request, caller);
+        }
+
+        return caller;
+    }
+
+    /** The account of the request; throws as `callerOf` does. */
     async accountIdOf(request: FastifyRequest): Promise<string> {
-        const token = bearerTokenOf(request);
-        const accountId = token ? await this.accounts.authenticate(token) : null;
+        return (await this.callerOf(request)).accountId;
+    }
 
-        if (!accountId) {
+    private async resolve(request: FastifyRequest): Promise<VerifiedAccess> {
+        const token = bearerTokenOf(request);
+        const caller = token ? await this.authenticator.verify(token) : null;
+        if (!caller) {
             throw CommonErrors.UNAUTHORIZED();
         }
 
-        return accountId;
+        return caller;
     }
 }

@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import {
@@ -15,8 +15,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
-import { withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -53,7 +54,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
             random: cryptoRandom,
             unitOfWork: new PgUnitOfWork(database.db),
             domainEvents: new DomainEventBus(() => {}),
-            authenticator: new DevAuthenticator("test"),
+            auth: TEST_AUTH,
         });
         return withActionKeys(buildApi(services, { adminToken: "admin" }));
     } finally {
@@ -103,12 +104,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(api = app) {
-    const account = await api.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: `player-${crypto.randomUUID().slice(0, 8)}` },
-    });
-    const headers = { authorization: `Bearer ${account.json<{ token: string }>().token}` };
+    const { headers } = await createAccount(api, `player-${crypto.randomUUID().slice(0, 8)}`);
     const base = await api.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();

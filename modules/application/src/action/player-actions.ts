@@ -64,6 +64,8 @@ export class PlayerActions {
     ) {
         this.otherWork = {
             run: (work) => this.outsideAnAction(() => unitOfWork.run(work)),
+            runWithoutWorkLock: (work) =>
+                this.outsideAnAction(() => unitOfWork.runWithoutWorkLock(work)),
             runLong: (work) => this.outsideAnAction(() => unitOfWork.runLong(work)),
             runAlone: (work) => this.outsideAnAction(() => unitOfWork.runAlone(work)),
             tryAlone: (work) => this.outsideAnAction(() => unitOfWork.tryAlone(work)),

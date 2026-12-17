@@ -28,6 +28,15 @@ const MAX_HISTORY_DAYS = 36_500;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
+/** A day. A longer one lets a token taken from a device work for days. */
+const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
+
+/** Ten years. */
+const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
+
+/** Far more devices than a player has; every new session reads them all. */
+const MAX_SESSIONS_PER_ACCOUNT = 100;
+
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
 
@@ -150,6 +159,24 @@ export function appConfigFromEnvironment(): AppConfig {
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
+        accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
+            min: 1,
+            max: MAX_ACCESS_TOKEN_TTL_SECONDS,
+            unit: "seconds",
+            integer: true,
+        }),
+        refreshTokenTtlDays: numberEnv("REFRESH_TOKEN_TTL_DAYS", {
+            min: 1,
+            max: MAX_REFRESH_TOKEN_TTL_DAYS,
+            unit: "days",
+            integer: true,
+        }),
+        maxSessionsPerAccount: numberEnv("MAX_SESSIONS_PER_ACCOUNT", {
+            min: 1,
+            max: MAX_SESSIONS_PER_ACCOUNT,
+            unit: "sessions",
+            integer: true,
+        }),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
