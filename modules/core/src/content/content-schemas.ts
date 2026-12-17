@@ -661,6 +661,8 @@ export const MAX_CHAT_LENGTH = 2000;
 export const MAX_CHAT_KEEP = 5000;
 /** Code points in one chat message when the pack doesn't say. */
 export const DEFAULT_CHAT_LENGTH = 500;
+/** Seconds a base waits between two posts in one channel when the pack doesn't say. */
+export const DEFAULT_CHAT_POST_INTERVAL_SECONDS = 5;
 
 /**
  * The rules of one kind of chat channel: how long a message may be in code points, how many
@@ -670,7 +672,11 @@ export const DEFAULT_CHAT_LENGTH = 500;
 function chatKindSchema(defaultKeep: number) {
     return z.strictObject({
         maxLength: z.number().int().positive().max(MAX_CHAT_LENGTH).default(DEFAULT_CHAT_LENGTH),
-        postIntervalSeconds: z.number().int().nonnegative().default(0),
+        postIntervalSeconds: z
+            .number()
+            .int()
+            .nonnegative()
+            .default(DEFAULT_CHAT_POST_INTERVAL_SECONDS),
         keep: z.number().int().positive().max(MAX_CHAT_KEEP).default(defaultKeep),
         requires: PurchaseRequirementsSchema.optional(),
     });

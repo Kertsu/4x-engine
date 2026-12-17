@@ -19,13 +19,13 @@ Each kind takes the same settings, all optional:
 | Setting               | Meaning                                                                                                                             | Default                             |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `maxLength`           | The longest message, in code points (an emoji made of several, such as a flag, counts each of them). At most 2000.                  | 500                                 |
-| `postIntervalSeconds` | How long a base waits after its post before it posts again in the same channel. 0 lets it post at once.                             | 0                                   |
+| `postIntervalSeconds` | How long a base waits after its post before it posts again in the same channel. 0 lets it post at once.                             | 5                                   |
 | `keep`                | How many of a channel's newest messages it keeps. At most 5000.                                                                     | 200 for `world`, 500 for `alliance` |
 | `requires`            | What a base needs to post, as for a [store offer](store.md): building or research `levels` and a `vipLevel`. Reading needs nothing. | nothing                             |
 
 Any other key, here or at the top, stops the boot. Later kinds (`direct`, `match`) and settings (`filter`, an alliance's `systemMessages`) will join the file.
 
-`chat.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
+`chat.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`. A default counts only through what the file says: the [hash](versioning.md#hashes) is of the JSON, not of the settings it gives. So a pack that leaves out `postIntervalSeconds` let bases post at once until the default became 5 seconds (#327), and makes them wait 5 seconds since, with the same hash: a database that ran it boots it as before.
 
 ## Channels
 
@@ -37,7 +37,7 @@ A channel starts with its first post. A world's channel stays; an alliance's goe
 
 `POST /bases/:id/chat/:kind/messages` with `{ text }`. The text is trimmed, and refused with `INVALID_CHAT_TEXT` when nothing is left that shows: only white space, characters that are never drawn (a zero-width space, a Hangul filler) or control and format characters. A NUL, or half of a surrogate pair, is refused anywhere in it, since the database can't store either. More than `maxLength` code points is `CHAT_TEXT_TOO_LONG`. A base without what `requires` asks, counted as of now (an upgrade that has finished counts, also before the base is saved again), gets `CHAT_REQUIREMENTS_NOT_MET`.
 
-A base that posted in the channel less than `postIntervalSeconds` ago gets `CHAT_RATE_LIMITED`, with the time it may post again. Each base's last post in each channel is kept apart from the messages, so the wait holds when the message itself is no longer kept, and two posts of one base at once, also on two servers, wait for each other: one gets through. The wait is timed with the clock of each server: from the time the server that took the last post had, to the time of the one that takes the next. So a server whose clock is off by a little shortens or lengthens the wait by that much, and a last post timed far ahead holds nobody back for longer than the interval: a base waits only while the two times are less than the interval apart. With no interval a base never waits.
+A base that posted in the channel less than `postIntervalSeconds` ago gets `CHAT_RATE_LIMITED`, with the time it may post again. Each base's last post in each channel is kept apart from the messages, so the wait holds when the message itself is no longer kept, and two posts of one base at once, also on two servers, wait for each other: one gets through. The wait is timed with the clock of each server: from the time the server that took the last post had, to the time of the one that takes the next. So a server whose clock is off by a little shortens or lengthens the wait by that much, and a last post timed far ahead holds nobody back for longer than the interval: a base waits only while the two times are less than the interval apart. With `postIntervalSeconds: 0` a base never waits.
 
 A message's `postedAt` is the time of the server that took it. Servers' clocks may differ a little, so times can go back a little from one message to the next: `seq` is the order.
 

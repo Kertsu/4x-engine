@@ -38,7 +38,19 @@ export type QuestStatus = {
 
 /** What the base sees of its quests at `now`, in pack order. The base is already settled. */
 export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<QuestStatus> {
-    return pack.quests.quests.map((quest) => questStatus(pack, base, quest, now));
+    const at = questTime(base, now);
+    return pack.quests.quests.map((quest) => questStatus(pack, base, quest, at));
+}
+
+/**
+ * The time quests count at for something at `at` on a base: `at`, or the base's last settle when
+ * that is later. Later happens when another server's clock is ahead and settled the base already:
+ * past a reset, that settle delivered the period before it and the base no longer holds its
+ * progress, so a server that is behind counts, shows and claims in the later period too, and never
+ * pays the period that ended again. Within one period this changes nothing.
+ */
+export function questTime(base: Pick<Base, "resourcesAt">, at: Date): Date {
+    return base.resourcesAt > at ? base.resourcesAt : at;
 }
 
 export function questStatus(pack: ContentPack, base: Base, quest: QuestDef, at: Date): QuestStatus {
@@ -85,8 +97,12 @@ function questGate(base: Base, quest: QuestDef, at: Date) {
     return { locked: unmet.length > 0 || waitingForPredecessor, unmet };
 }
 
-/** Scores each matching count step in the period containing the fact. */
+/**
+ * Scores each matching count step of a quest the fact's time unlocks, in the period the fact
+ * counts in (see questTime).
+ */
 export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
+    const at = questTime(base, fact.occurredAt);
     let current = base;
     const contributions: Array<QuestContribution> = [];
     for (const quest of pack.quests.quests) {
@@ -98,7 +114,7 @@ export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
             continue;
         }
 
-        const progress = progressOf(pack, current, quest, fact.occurredAt);
+        const progress = progressOf(pack, current, quest, at);
         const points = { ...progress.points };
         const added: QuestContribution["points"] = {};
         for (const score of scored) {
@@ -115,8 +131,9 @@ export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
 export function retractQuestProgress(
     base: Base,
     contributions: Array<QuestContribution>,
-    at: Date
+    now: Date
 ): RewardClawback {
+    const at = questTime(base, now);
     const credits: Array<CountRewardCredit> = [];
     const questProgress = base.questProgress.map((progress) => {
         if (

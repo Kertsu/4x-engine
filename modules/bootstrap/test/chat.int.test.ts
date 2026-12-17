@@ -387,7 +387,7 @@ describe("world chat", () => {
 
 describe("text", () => {
     it("counts code points, and refuses blank, invisible, NUL, half pairs and too long", async () => {
-        const server = await serverWith({ world: { maxLength: 5 } });
+        const server = await serverWith({ world: { maxLength: 5, postIntervalSeconds: 0 } });
         await openWorld(server);
         const player = await foundPlayer(server);
 
@@ -549,8 +549,8 @@ describe("clocks", () => {
 describe("no interval", () => {
     it("never holds a base back, also behind a time another server set", async () => {
         const [behind, ahead] = [
-            await serverWith({ world: {} }),
-            await serverWith({ world: {} }, 3),
+            await serverWith({ world: { postIntervalSeconds: 0 } }),
+            await serverWith({ world: { postIntervalSeconds: 0 } }, 3),
         ];
         await openWorld(behind);
         const [player, other] = [await foundPlayer(behind), await foundPlayer(behind)];
@@ -603,7 +603,7 @@ async function baseVersion(id: string): Promise<number> {
 
 describe("reading", () => {
     it("pages forward by seq, from what is kept, and never past the newest", async () => {
-        const server = await serverWith({ world: { keep: 60 } });
+        const server = await serverWith({ world: { keep: 60, postIntervalSeconds: 0 } });
         await openWorld(server);
         const player = await foundPlayer(server);
         for (let index = 1; index <= 65; index += 1) {
@@ -695,7 +695,7 @@ describe("reading", () => {
 
 describe("trimming", () => {
     it("keeps the newest `keep` and never gives a seq out again", async () => {
-        const server = await serverWith({ world: { keep: 3 } });
+        const server = await serverWith({ world: { keep: 3, postIntervalSeconds: 0 } });
         await openWorld(server);
         const player = await foundPlayer(server);
         const key = await worldKey(player);
@@ -705,7 +705,7 @@ describe("trimming", () => {
         expect(await storedSeqs(key)).toEqual([3, 4, 5]);
 
         // A pack update lowers keep: reads show the newest at once, the next post trims.
-        const lowered = await serverWith({ world: { keep: 1 } });
+        const lowered = await serverWith({ world: { keep: 1, postIntervalSeconds: 0 } });
         expect(seqs(await page(player.read("world", 0, lowered)))).toEqual([5]);
         expect((await posted(player.post("world", "After", { on: lowered }))).seq).toBe(6);
         expect(await storedSeqs(key)).toEqual([6]);
@@ -765,7 +765,7 @@ describe("alliance chat", () => {
     });
 
     it("names the channel, so a base that changes alliance starts its reading again", async () => {
-        const server = await serverWith({ alliance: {} });
+        const server = await serverWith({ alliance: { postIntervalSeconds: 0 } });
         const [mover, first, second, third] = await Promise.all(
             [1, 2, 3, 4].map(() => foundPlayer(server))
         );
@@ -810,7 +810,10 @@ describe("alliance chat", () => {
     });
 
     it("keeps each member's name and tag as they posted it", async () => {
-        const server = await serverWith({ world: {}, alliance: {} });
+        const server = await serverWith({
+            world: { postIntervalSeconds: 0 },
+            alliance: { postIntervalSeconds: 0 },
+        });
         await openWorld(server);
         const player = await foundPlayer(server);
         const { tag } = await allianceOf(player);
@@ -878,7 +881,7 @@ describe("alliance chat", () => {
     });
 
     it("goes with its alliance, also when a post waits for the lock", async () => {
-        const server = await serverWith({ alliance: {} });
+        const server = await serverWith({ alliance: { postIntervalSeconds: 0 } });
         const [leader, member] = [await foundPlayer(server), await foundPlayer(server)];
         const { id } = await allianceOf(leader, member);
         const key = `alliance:${id}`;
@@ -994,7 +997,7 @@ describe("the lock order", () => {
     });
 
     it("waits as long as ever for anything after the channel", async () => {
-        const server = await serverWith({ world: {} });
+        const server = await serverWith({ world: { postIntervalSeconds: 0 } });
         await openWorld(server);
         const player = await foundPlayer(server);
 
@@ -1019,7 +1022,10 @@ describe("the lock order", () => {
     });
 
     it("never deadlocks with what takes the same locks, in any mix", async () => {
-        const server = await serverWith({ world: {}, alliance: { postIntervalSeconds: 0 } });
+        const server = await serverWith({
+            world: { postIntervalSeconds: 0 },
+            alliance: { postIntervalSeconds: 0 },
+        });
         const players = await Promise.all(Array.from({ length: 8 }, () => foundPlayer(server)));
         const [leader, kicked, leaving, builder, helped, helper, ...others] = players;
         const { id } = await allianceOf(leader, ...players.slice(1));
