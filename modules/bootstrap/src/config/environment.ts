@@ -26,6 +26,9 @@ const MAX_MARGIN_HOURS = 876_000;
 /** As long as MAX_MARGIN_HOURS. */
 const MAX_HISTORY_DAYS = 36_500;
 
+/** How often a server checks that its pack is still the active one, unless configured. */
+const DEFAULT_PACK_ACTIVE_CHECK_SECONDS = 5;
+
 /** How often a server looks for event rankings to freeze, unless configured. */
 const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
 
@@ -169,6 +172,13 @@ export function appConfigFromEnvironment(): AppConfig {
     const eventFreezePollSeconds =
         numberEnv("EVENT_FREEZE_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
         DEFAULT_EVENT_FREEZE_POLL_SECONDS;
+    // Never 0: a server that doesn't check would serve an old pack for good.
+    const packActiveCheckSeconds =
+        numberEnv("PACK_ACTIVE_CHECK_SECONDS", {
+            min: MIN_LIMIT_SECONDS,
+            max: MAX_LIMIT_SECONDS,
+            unit: "seconds",
+        }) ?? DEFAULT_PACK_ACTIVE_CHECK_SECONDS;
     const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
         min: 1,
         max: MAX_HISTORY_DAYS,
@@ -185,6 +195,7 @@ export function appConfigFromEnvironment(): AppConfig {
         databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
+        packActiveCheckMs: packActiveCheckSeconds * MS_PER_SECOND,
         authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
         accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
             min: 1,

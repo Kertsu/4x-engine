@@ -18,6 +18,9 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
 /** When a client that got a 503 may try again. */
 const RETRY_AFTER_SECONDS = 2;
 
+/** Codes whose client may try again sooner: another server can take the request at once. */
+const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = { PACK_OUTDATED: 1 };
+
 /**
  * Answers a domain error with its code, its details and the status of its kind (a 503 also says
  * when to try again, and SERVER_BUSY logs which limit was hit), a request that fails
@@ -31,7 +34,10 @@ export function registerErrorHandler(app: FastifyInstance) {
                 request.log.warn({ reason: error.reason, err: error.cause }, "server busy");
             }
             if (error.kind === "unavailable") {
-                reply.header("retry-after", RETRY_AFTER_SECONDS);
+                reply.header(
+                    "retry-after",
+                    RETRY_SOONER_SECONDS[error.code] ?? RETRY_AFTER_SECONDS
+                );
             }
 
             return reply

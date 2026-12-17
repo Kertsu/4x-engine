@@ -14,7 +14,7 @@ import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
-import { registerHealthRoutes } from "./health/health-routes.js";
+import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -57,8 +57,16 @@ export type ApiOptions = {
      * `/content`, and names its hash in `X-Pack-Hash` on every answer. Without it neither exists.
      */
     pack?: ClientPack;
-    /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
+    /**
+     * Aborted when the server stops, or must start no more work: a maintenance pass in progress then
+     * starts no other step.
+     */
     stopping?: AbortSignal;
+    /**
+     * Why the server takes no request now, such as `PACK_OUTDATED`; undefined while it does. Every
+     * new request but `GET /health` then gets that error.
+     */
+    refusal?: () => Error | undefined;
 };
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
@@ -71,6 +79,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         sendPackHash(app, options.pack.manifest.hash);
     }
     registerErrorHandler(app);
+    if (options.refusal) {
+        refuseRequests(app, options.refusal);
+    }
     requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);

@@ -63,13 +63,47 @@ Each game has a database of its own, and one pack is active in it: the one its s
 | Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                             |
 | Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.    |
 
-A refused boot leaves the history as it was, and the active pack stays active. Servers that start together take turns, so each is checked against what the one before it left, and the last one's pack is active. Servers that already run don't notice a new pack: they keep their own until they restart, and one that restarts with the old pack is refused.
+A refused boot leaves the history as it was, and the active pack stays active. Servers that start together take turns, so each is checked against what the one before it left, and the last one's pack is active. Servers that already run with another pack [stop taking requests](#deploying-a-new-pack) within a few seconds, and one that restarts with the old pack is refused.
 
 Which pack is older depends on when the database first ran it, by the database's clock, never on the text of `version`. A pack this database has never run can't be recognised as old.
 
 **Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
 
 While you work on a pack locally, change `version` whenever you change a file, or start with an empty database.
+
+## Deploying a new pack
+
+A new pack goes live when a server boots with it: once it has passed every check and listens for players, it becomes the active pack, in one step. Until then the new server takes no player (`503 SERVER_STARTING`, and `GET /ready` fails), and the servers with the old pack go on as before. If the new one is refused, or can't listen, such as when its port is taken, it exits and they never notice.
+
+If the new server fails after its pack became active, the old ones stay outdated, and players get no answer. Start a server with the new pack again. To go back to the old content instead, deploy the old files with a new `version` (see [roll forward](#history-and-new-versions)).
+
+Every server checks every `PACK_ACTIVE_CHECK_SECONDS` (default 5) whether its pack is still the active one. One that finds another pack active is outdated, for good:
+
+- It answers every request with `503 PACK_OUTDATED` and `Retry-After: 1`, before it does anything. The player's app waits a second and sends the request again, with the same `Idempotency-Key`, and a server with the new pack runs it. Nothing ran twice and nothing is half done: what the old server had started, it finishes first, within the [time limits](../getting-started.md#outdated-server) of the database.
+- `GET /ready` fails, so the host stops sending players to it. `GET /health` still works.
+- Its maintenance, event freezing and other background work stop after the step they are in, so an old pack never works on what the new one is in charge of.
+- It stays like that until it is stopped, even if its pack becomes the active one again. Stop it then; it would only be refused if it booted again with its old pack.
+
+### Recreate or rolling
+
+There are two ways to deploy, and the host you run on usually lets you choose.
+
+**Recreate** stops every old server, then starts the new ones. It is the simplest, and what we recommend for a small game: one server, or a few. Players get no answer for the moment the game is down, usually some seconds, and their app tries again. No old and new server ever answer side by side.
+
+**Rolling** starts a new server while the old ones still run, and stops the old ones once the new one is ready. There is no moment without a server. But as soon as the new server has booted, the old ones refuse everything with `PACK_OUTDATED` until the host stops them, so players whose requests still reach an old server wait a second and try again, for as long as the host takes to notice that the server isn't ready. Keep that short: let the host check `GET /ready` every few seconds. A player may also get the new pack's [header](#serving-the-pack-to-clients) from one answer and the old one's from the next; the app [handles that](#how-a-client-updates).
+
+What players see is the same with both: a short wait, then the new pack, downloaded by the app the first time an answer names it. Nobody has to sign in again.
+
+### Health checks of the host
+
+Most hosts, such as a container platform or a load balancer, ask two questions. Set them up like this:
+
+| The host asks                               | Route         | Answer                                                                                                                                     |
+| ------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Should this server get players? (readiness) | `GET /ready`  | 200 yes. 503 no: it is still starting, its pack is outdated, or it is stopping. Check every 2 to 5 seconds, and take it out after one 503. |
+| Is this process still alive? (liveness)     | `GET /health` | 200 as long as the process runs. Restart the server only after several failed checks in a row.                                             |
+
+Don't use `GET /ready` to decide when to restart a server: an outdated one would boot with its old pack again and be refused. Both routes need no session, answer without the database, and say nothing else about the server. More is in [getting started](../getting-started.md#health-checks).
 
 ## Changed numbers in a live game
 
