@@ -11,8 +11,11 @@ const MAX_PORT = 65_535;
 /** Shorter than the 30 seconds most hosts wait before they kill the process. */
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 20 * MS_PER_SECOND;
 
-/** Background work may hold one connection at a time, so a request always has another. */
-const MIN_POOL_SIZE = 2;
+/**
+ * Background work holds at most two connections at a time, one for arrivals and one for the other
+ * loops (see createApp), so a request always has another.
+ */
+const MIN_POOL_SIZE = 3;
 
 /** One millisecond, the shortest limit Postgres and Node keep. */
 const MIN_LIMIT_SECONDS = 0.001;
@@ -28,6 +31,9 @@ const MAX_HISTORY_DAYS = 36_500;
 
 /** How often a server looks for event rankings to freeze, unless configured. */
 const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
+
+/** How often a server looks for due arrivals, unless configured. */
+const DEFAULT_ARRIVALS_POLL_SECONDS = 1;
 
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
@@ -169,6 +175,9 @@ export function appConfigFromEnvironment(): AppConfig {
     const eventFreezePollSeconds =
         numberEnv("EVENT_FREEZE_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
         DEFAULT_EVENT_FREEZE_POLL_SECONDS;
+    const arrivalsPollSeconds =
+        numberEnv("ARRIVALS_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
+        DEFAULT_ARRIVALS_POLL_SECONDS;
     const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
         min: 1,
         max: MAX_HISTORY_DAYS,
@@ -222,6 +231,8 @@ export function appConfigFromEnvironment(): AppConfig {
         },
         // 0 turns the loop off, for a server that must not freeze.
         eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
+        // 0 turns the loop off, for a server that must not process arrivals.
+        arrivalsPollMs: arrivalsPollSeconds * MS_PER_SECOND || undefined,
     };
 }
 

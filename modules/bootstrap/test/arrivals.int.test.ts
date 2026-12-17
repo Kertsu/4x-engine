@@ -31,11 +31,13 @@ import { loadContentPack } from "../src/app.js";
 import { addArrival, holdings, TEST_REPORT, testArrival, testKind } from "./arrival-kinds.js";
 import { fixturePack } from "./content-packs.js";
 import { expectRowLockWaiters } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,
     startPostgres,
     terminateSessions,
+    WAIT,
 } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -172,6 +174,31 @@ async function waitingIds(): Promise<Array<string>> {
 }
 
 const point = (pointId: string, worldId = randomUUID()): MapPoint => ({ worldId, pointId });
+
+it("applies a due arrival with nobody reading, dated its time", async () => {
+    const [baseId] = await insertBases(1);
+    const kind = testKind();
+    const app = await createApp({
+        databaseUrl,
+        authSecret: "test",
+        contentPackDir: fixturePack,
+        clock,
+        // As often as a test can wait for it, on real timers.
+        arrivalsPollMs: 20,
+        arrivalKinds: [kind],
+    });
+    const dueAt = after(120_000);
+    const id = await add({ dueAt, baseIds: [baseId] });
+
+    now = after(600_000);
+
+    await expect.poll(waitingIds, WAIT).toEqual([]);
+    expect(await testReports()).toEqual([{ arrivalId: id, baseId, at: dueAt }]);
+    const [base] = await database.select().from(schema.bases);
+    // Settled to the arrival's time, not to when it ran.
+    expect(base.resourcesAt).toEqual(dueAt);
+    await app.close();
+});
 
 it("is applied once when two servers take it at the same time", async () => {
     const [baseId] = await insertBases(1);
@@ -771,4 +798,130 @@ it("goes along the arrivals of one base without searching the list for each", as
     // Taken with the first search, not after the base's whole chain.
     expect(kind.applied.indexOf(unrelated)).toBeLessThan(10);
     expect(worker.dueCalls()).toBeLessThanOrEqual(201 / 10 + 2);
+});
+
+describe("on a server", () => {
+    it("finishes the arrival in progress when it stops, and starts no other", async () => {
+        const [baseId, otherId] = await insertBases(2);
+        const held = Promise.withResolvers<void>();
+        const entered = Promise.withResolvers<void>();
+        const kind = testKind({
+            beforeApply: async () => {
+                entered.resolve();
+                await held.promise;
+            },
+        });
+        const first = await add({ dueAt: after(1), baseIds: [baseId] });
+        const second = await add({ dueAt: after(2), baseIds: [otherId] });
+        const app = await createApp({
+            databaseUrl,
+            authSecret: "test",
+            contentPackDir: fixturePack,
+            clock,
+            arrivalsPollMs: 20,
+            arrivalKinds: [kind],
+        });
+        await entered.promise;
+        // Runs after the server's own hook, which tells the loops to stop.
+        const stopping = Promise.withResolvers<void>();
+        app.addHook("preClose", async () => stopping.resolve());
+
+        const closing = app.close();
+        await stopping.promise;
+        held.resolve();
+        await closing;
+
+        expect(kind.applied).toEqual([first]);
+        expect(await waitingIds()).toEqual([second]);
+    });
+
+    it("has a lane of its own, and leaves a connection for requests in a pool of three", async () => {
+        const [baseId, otherId] = await insertBases(2);
+        const held = Promise.withResolvers<void>();
+        const entered = Promise.withResolvers<void>();
+        const kind = testKind({
+            beforeApply: async ({ arrival }) => {
+                if (arrival.baseIds.includes(otherId)) {
+                    entered.resolve();
+                    await held.promise;
+                }
+            },
+        });
+        const events = new DomainEventBus(() => {});
+        const app = await createApp({
+            databaseUrl,
+            authSecret: "test",
+            contentPackDir: fixturePack,
+            clock,
+            databasePoolSize: 3,
+            // A request that finds no connection fails at once, and the other lane waits for its
+            // lock for as long as the test.
+            databaseLimits: { connectionMs: 2000, lockMs: 60_000 },
+            arrivalsPollMs: 20,
+            eventFreezePollMs: 20,
+            arrivalKinds: [kind],
+            domainEvents: events,
+        });
+
+        await database.transaction(async (locked) => {
+            // The other loops' lane waits here, as behind a long maintenance step.
+            await locked.execute("lock table event_freeze_cursor in access exclusive mode");
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+            await add({ dueAt: now, baseIds: [baseId] });
+            await expect.poll(() => kind.applied.length, WAIT).toBe(1);
+
+            await add({ dueAt: now, baseIds: [otherId] });
+            await entered.promise;
+            // Both lanes hold a connection; the third is the request's.
+            expect(
+                (await app.inject({ method: "POST", url: "/accounts", payload: { name: "late" } }))
+                    .statusCode
+            ).toBe(201);
+        });
+        held.resolve();
+        await expect.poll(waitingIds, WAIT).toEqual([]);
+        await app.close();
+    });
+
+    it("delivers what a kind publishes to the server's listeners", async () => {
+        const [baseId] = await insertBases(1);
+        const delivered: Array<string> = [];
+        const afterCommit = Promise.withResolvers<void>();
+        const events = new DomainEventBus(() => {});
+        events.listen("march.dispatched", ({ payload }, context) => {
+            delivered.push(payload.marchId);
+            context.afterCommit(() => afterCommit.resolve());
+        });
+        const kind: ArrivalKind = {
+            ...testKind(),
+            apply: async ({ arrival, repositories }) => {
+                repositories.domainEvents.publish("march.dispatched", {
+                    marchId: arrival.id,
+                    baseId,
+                    worldId: randomUUID(),
+                    target: { baseId },
+                    rally: null,
+                    arrivesAt: arrival.dueAt,
+                    returnsAt: arrival.dueAt,
+                });
+                return [];
+            },
+        };
+        const app = await createApp({
+            databaseUrl,
+            authSecret: "test",
+            contentPackDir: fixturePack,
+            clock,
+            arrivalsPollMs: 20,
+            arrivalKinds: [kind],
+            domainEvents: events,
+        });
+
+        const id = await add({ dueAt: now, baseIds: [baseId] });
+
+        await afterCommit.promise;
+        expect(delivered).toEqual([id]);
+        await app.close();
+    });
 });

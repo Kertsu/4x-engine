@@ -2,7 +2,7 @@
 
 What several players share, such as a march landing at a spawn or a transfer reaching another base, is processed once, when it happens, and its result is saved. What only affects one base stays lazy, as described in the [principles](../README.md#principles). This page is about the list and the worker that do that; each kind of arrival has its rules in its own page of the content pack.
 
-**State today.** The list and the service that processes it are in place, and no kind uses them yet: everything players see still works as before. Transfers are the first kind to move here (#257), then reinforcements, attacks, scouts, spawns, nodes and rallies. Catching a base up on its overdue arrivals when a request reads it, and failure handling, come with #256.
+**State today.** The list and the worker are in place, and no kind uses them yet: everything players see still works as before. Transfers are the first kind to move here (#257), then reinforcements, attacks, scouts, spawns, nodes and rallies. Catching a base up on its overdue arrivals when a request reads it, and failure handling, come with #256.
 
 ## The scheduled list
 
@@ -44,7 +44,7 @@ A base becomes involved at a place only through an arrival there, or, outside on
 
 ## The worker
 
-`ArrivalService` in `application` processes the list in passes. A pass takes the due arrivals that nothing earlier holds back, by the server's own clock, at most 100 at a time, and processes each in a transaction of its own:
+`ArrivalService` in `application` runs on every server, every `ARRIVALS_POLL_SECONDS` (default 1; see [getting started](getting-started.md#setup)). A pass takes the due arrivals that nothing earlier holds back, by the server's own clock, at most 100 at a time, and processes each in a transaction of its own:
 
 1. Read the row, without a lock, and plan the bases it involves: those it lists, and those its kind adds (`otherBaseIds`, such as a node's holder). Add where those are involved (`involvementOf`) and its own point.
 2. Lock those bases in ascending id order, then those points, then the row itself (see [lock order](conventions.md)). The bases and points are waited for at most half a second (or the ordinary lock limit, if shorter): then the arrival is left for the next pass, so a player's long action holds up nothing else.
@@ -56,7 +56,7 @@ The kind's result is dated `due_at`, however late it ran: a wall finished at 10:
 
 **Clocks.** What is due is decided by the clock of the server that processes it, as everywhere else. A server whose clock is ahead may process an arrival up to that much early; its result is still dated `due_at`. Until catch-up (#256) exists, a request can also save a base past the time of an arrival that hasn't run yet; that arrival then applies to the base as it is, since a settle never goes back.
 
-**Kinds.** A kind is an `ArrivalKind` in `application` (`apply`, and `end`, which ends it safely for failure handling), registered in `ARRIVAL_KINDS`, the one list a server knows. A kind may publish domain events through its repositories, on the bus the service is given.
+**Kinds.** A kind is an `ArrivalKind` in `application` (`apply`, and `end`, which ends it safely for failure handling), registered in `ARRIVAL_KINDS`, the one list a server knows. A kind may publish domain events through its repositories: the worker uses the server's bus, so its listeners get them and the shutdown waits for their after-commit work.
 
 ## What can't run
 
@@ -64,6 +64,12 @@ The kind's result is dated `due_at`, however late it ran: a wall finished at 10:
 - **A kind that throws, or an arrival that runs past a time limit** (a query, its transaction, or an idle moment, such as a long settle): the transaction rolls back and the arrival stays. This server tries it again after 1 second, then 2, 4 and so on, at most every minute, and logs each try. Until #256 brings failure handling, that goes on until the code is fixed or an operator removes the row; nothing is cancelled.
 
 Either way the row holds back the later arrivals of its bases and its map point, and nothing else. A database that can't be reached, a lost connection, or a limit hit before the arrival's work started (no free connection, the work lock) ends the pass; the next one tries again.
+
+## Connections
+
+The worker has a lane of its own, which holds one connection at a time: the other loops share one other lane, where a maintenance step may take minutes. So background work holds at most two connections of a server's pool, and `DATABASE_POOL_SIZE` is at least 3. Arrivals still wait for the work lock like every request while maintenance holds it alone.
+
+**Not on time when requests fill the pool.** The lane takes its connection from the same pool as requests, when it needs one. While requests hold every connection, it waits like a request (`connection_limit` after `DATABASE_CONNECTION_TIMEOUT_SECONDS`), and arrivals are late until a connection is free. A connection kept for the lane would fix that; it isn't built yet.
 
 ## Adding a kind
 
