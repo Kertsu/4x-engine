@@ -14,12 +14,22 @@ export type PublishingRepositories = Repositories & { domainEvents: DomainEventP
 /** Work outside the database, such as a live message, that runs once the transaction committed. */
 export type AfterCommit = () => Promise<void> | void;
 
+/** Work in the transaction, once every listener of the try's events has run. */
+export type BeforeCommit = () => Promise<void> | void;
+
 /** What a listener gets besides the event. */
 export type ListenerContext = {
     /** Those of the unit of work that published it: its writes commit or roll back with it. */
     repositories: Repositories;
     /** Runs `work` once the transaction has committed, and never if it doesn't. */
     afterCommit: (work: AfterCommit) => void;
+    /**
+     * Runs `work` in the transaction once every listener of every event of the try has run, in
+     * the order asked for. For a listener that collects what several events change, and writes it
+     * at once in a fixed order. It may wait for rows: the event definitions that nobody may wait
+     * with are taken after it. Work that throws fails the unit of work, as a listener does.
+     */
+    beforeCommit: (work: BeforeCommit) => void;
 };
 
 export type DomainEventListener<Type extends DomainEventType> = (
@@ -36,7 +46,8 @@ type PendingWork = { type: DomainEventType; work: AfterCommit };
  * The in-process, synchronous domain-event bus. Work publishes events while it runs; once it has
  * finished, still in its transaction, each one goes to its listeners, in the order they were
  * published, and to each listener in the order it was registered. A listener that throws fails
- * the unit of work, so nothing is saved.
+ * the unit of work, so nothing is saved. Before-commit work that listeners asked for runs after
+ * the last listener, still in the transaction.
  *
  * The events belong to one try of one unit of work: each try gets a new publisher. So a try that
  * fails, or that RetryWork runs again, leaves nothing behind, and work that runs at the same time
@@ -100,21 +111,33 @@ export class DomainEventBus {
         repositories: Repositories
     ): Promise<Array<PendingWork>> {
         const afterCommit: Array<PendingWork> = [];
+        const beforeCommit: Array<BeforeCommit> = [];
         let delivering = true;
+        const whileDelivering = () => {
+            if (!delivering) {
+                throw new Error("ask for work around the commit while the listener runs");
+            }
+        };
         try {
             for (const event of events) {
                 const context: ListenerContext = {
                     repositories,
                     afterCommit: (work) => {
-                        if (!delivering) {
-                            throw new Error("ask for after-commit work while the listener runs");
-                        }
+                        whileDelivering();
                         afterCommit.push({ type: event.type, work });
+                    },
+                    beforeCommit: (work) => {
+                        whileDelivering();
+                        beforeCommit.push(work);
                     },
                 };
                 for (const listener of this.listeners.get(event.type) ?? []) {
                     await listener(event, context);
                 }
+            }
+            // One after the other, also what before-commit work asks for meanwhile.
+            for (let index = 0; index < beforeCommit.length; index += 1) {
+                await beforeCommit[index]();
             }
         } finally {
             delivering = false;
