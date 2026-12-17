@@ -1,5 +1,5 @@
 import { safeEquals, type Services } from "@4x-engine/application";
-import { CommonErrors } from "@4x-engine/core";
+import { CommonErrors, type Clock } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
@@ -24,6 +24,10 @@ import { registerPrizeRoutes } from "./prize/prize-routes.js";
 import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
+import {
+    registerAuthRateLimits,
+    type AuthRateLimitOptions,
+} from "./rate-limit/auth-rate-limits.js";
 import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
 import { registerReinforcementRoutes } from "./reinforcement/reinforcement-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
@@ -37,8 +41,21 @@ import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 import { registerVipRoutes } from "./vip/vip-routes.js";
 import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-routes.js";
 
+/**
+ * Which proxies in front of the server are believed when they say, in `X-Forwarded-For`, whom a
+ * request came from: how many there are, or their addresses and ranges (`10.0.0.0/8`, and the
+ * names `loopback`, `linklocal` and `uniquelocal`). Without it the address is the connection's.
+ */
+export type TrustProxy = number | ReadonlyArray<string>;
+
 export type ApiOptions = {
     logger?: boolean;
+    /** Whose address a request is from; by default the connection's, whatever its headers say. */
+    trustProxy?: TrustProxy;
+    /** The limits on signing in per address. On by default (see registerAuthRateLimits). */
+    authRateLimits?: Partial<AuthRateLimitOptions>;
+    /** The server's clock, for the windows of the limits. The system's by default. */
+    clock?: Clock;
     /**
      * Enables `POST /maintenance/prune` for callers that send it as a bearer token. Without it
      * the route doesn't exist.
@@ -55,10 +72,33 @@ export type ApiOptions = {
     stopping?: AbortSignal;
 };
 
+const SYSTEM_CLOCK: Clock = { now: () => new Date() };
+
+/**
+ * Fastify's form of `trustProxy`. A count becomes a function that trusts that many hops before
+ * the server: Fastify now trusts nothing for a count, since a client that reaches the server
+ * past its proxies could name any address.
+ */
+function trustProxyOption(trustProxy: TrustProxy | undefined) {
+    if (typeof trustProxy === "number") {
+        return (_address: string, hop: number) => hop < trustProxy;
+    }
+
+    return trustProxy && [...trustProxy];
+}
+
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
-    const app = Fastify({ logger: options.logger ?? false });
+    const { trustProxy } = options;
+    const app = Fastify({
+        logger: options.logger ?? false,
+        trustProxy: trustProxyOption(trustProxy),
+    });
     const callers = new CallerResolver(services.authenticator);
+    registerAuthRateLimits(app, {
+        clock: options.clock ?? SYSTEM_CLOCK,
+        ...options.authRateLimits,
+    });
     const context: RouteContext = { app, services, callers };
 
     registerErrorHandler(app);

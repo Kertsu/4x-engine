@@ -1,3 +1,4 @@
+import type { TrustProxy } from "@4x-engine/api";
 import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
@@ -31,6 +32,13 @@ export type AppConfig = {
     refreshTokenTtlDays?: number;
     /** How many sessions an account may have at once; default 1. */
     maxSessionsPerAccount?: number;
+    /**
+     * Requests to `/auth/*` and `POST /accounts` an address may send per minute
+     * (AUTH_REQUESTS_PER_MINUTE_PER_IP); default 30, 0 for no limit.
+     */
+    authRequestsPerMinutePerIp?: number;
+    /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
+    trustProxy?: TrustProxy;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;

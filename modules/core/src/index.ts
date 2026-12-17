@@ -3,6 +3,7 @@
 export * from "./shared/amounts.js";
 export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
+export * from "./shared/rate-limited.js";
 export * from "./shared/percent.js";
 export * from "./shared/time.js";
 export * from "./shared/weighted-pick.js";

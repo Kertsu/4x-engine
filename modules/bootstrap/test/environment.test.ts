@@ -356,3 +356,92 @@ it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => 
 
     expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
 });
+
+describe("the limits on signing in", () => {
+    it("keep their defaults when unset, and trust no proxy", () => {
+        expect(appConfigFromEnvironment()).toMatchObject({
+            authRequestsPerMinutePerIp: undefined,
+            trustProxy: undefined,
+        });
+    });
+
+    it("are read as whole numbers, 0 turning one off", () => {
+        vi.stubEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", "0");
+
+        expect(appConfigFromEnvironment()).toMatchObject({
+            authRequestsPerMinutePerIp: 0,
+        });
+    });
+
+    it.each([
+        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "-1"],
+        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "2.5"],
+        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "lots"],
+    ])("stop the boot for %s=%s", (name, value) => {
+        vi.stubEnv(name, value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(`${name} must be a whole number`);
+    });
+});
+
+describe("TRUST_PROXY", () => {
+    it.each([
+        ["0", undefined],
+        ["", undefined],
+        ["2", 2],
+        ["loopback", ["loopback"]],
+        [
+            " 10.0.0.0/8, 192.168.1.5 ,fd00::/8,uniquelocal",
+            ["10.0.0.0/8", "192.168.1.5", "fd00::/8", "uniquelocal"],
+        ],
+    ])("reads %j", (value, trustProxy) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(appConfigFromEnvironment().trustProxy).toEqual(trustProxy);
+    });
+
+    it.each([
+        "true",
+        "*",
+        "0.0.0.0/0",
+        "10.0.0.1, ::/0",
+        "::ffff:0.0.0.0/96",
+        "::ffff:0:0/96",
+        "0.0.0.0/1,128.0.0.0/1",
+        "128.0.0.0/1, 0.0.0.0/2, 64.0.0.0/2",
+        "0.0.0.0/1, ::ffff:128.0.0.0/97",
+        "0.0.0.0/1, 128.0.0.0/2, 192.0.0.0/3, 224.0.0.0/3",
+        "::/1, 8000::/1",
+        "2000::/3",
+        "2000::/4, 3000:0:0:0:0:0:0:0/4",
+    ])("refuses %j, which would believe any address a client names", (value) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            "TRUST_PROXY must not believe every address"
+        );
+    });
+
+    it.each([
+        "0.0.0.0/1",
+        "0.0.0.0/1, 128.0.0.0/2, 192.0.0.0/3",
+        "::ffff:0.0.0.0/97, 10.0.0.0/8",
+        "::ffff:0:0/95",
+        "::/3",
+        "2000::/4, 3000::/5",
+        "10.0.0.0/8, 172.16.0.0/12, fd00::/8, uniquelocal, loopback",
+    ])("takes %j, which leaves addresses out", (value) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(appConfigFromEnvironment().trustProxy).toHaveLength(value.split(",").length);
+    });
+
+    it.each(["false", "11", "proxy.example.com", "10.0.0.0/33", "10.0.0.0/8/1", "1, 10.0.0.1"])(
+        "refuses %j",
+        (value) => {
+            vi.stubEnv("TRUST_PROXY", value);
+
+            expect(() => appConfigFromEnvironment()).toThrow("TRUST_PROXY must be");
+        }
+    );
+});

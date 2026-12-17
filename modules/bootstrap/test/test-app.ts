@@ -25,8 +25,9 @@ export async function createApp(
 }
 
 /**
- * The server, with requests as the test sends them. Its sessions and tokens outlast the test, and
- * it creates accounts with `POST /accounts`, unless `config` says otherwise.
+ * The server, with requests as the test sends them. Its sessions and tokens outlast the test, it
+ * creates accounts with `POST /accounts`, and it limits no address, since every request of a test
+ * comes from the same one, unless `config` says otherwise.
  */
 export function createAppAsSent(
     config: Parameters<typeof createRealApp>[0],
@@ -35,7 +36,13 @@ export function createAppAsSent(
     const { accessTokenTtlSeconds, refreshTokenTtlDays, devAuth } = TEST_AUTH;
 
     return createRealApp(
-        { accessTokenTtlSeconds, refreshTokenTtlDays, devAuth, ...config },
+        {
+            accessTokenTtlSeconds,
+            refreshTokenTtlDays,
+            devAuth,
+            authRequestsPerMinutePerIp: 0,
+            ...config,
+        },
         ...options
     );
 }
