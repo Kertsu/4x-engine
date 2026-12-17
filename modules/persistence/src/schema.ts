@@ -73,6 +73,12 @@ export const sessions = pgTable(
         }).notNull(),
         /** SHA-256 of the secret of the current refresh token, in hex. */
         refreshTokenHash: text("refresh_token_hash").notNull(),
+        /**
+         * The refresh token whose use issued the current one, and when it was first used: it may
+         * be sent again for a while (REFRESH_RETRY_SECONDS). Null until the first refresh.
+         */
+        retryTokenHash: text("retry_token_hash"),
+        retryTokenUsedAt: timestamp("retry_token_used_at", { withTimezone: true, mode: "date" }),
         revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
         revokeReason: text("revoke_reason").$type<SessionRevokeReason>(),
         deviceLabel: text("device_label"),
@@ -83,6 +89,10 @@ export const sessions = pgTable(
         check(
             "sessions_revoked_with_reason",
             sql`(${table.revokedAt} is null) = (${table.revokeReason} is null)`
+        ),
+        check(
+            "sessions_retry_token_with_time",
+            sql`(${table.retryTokenHash} is null) = (${table.retryTokenUsedAt} is null)`
         ),
     ]
 );

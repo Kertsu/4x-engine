@@ -10,6 +10,7 @@ import {
     SessionRevoked,
     sessionsPastCap,
     MS_PER_DAY,
+    REFRESH_RETRY_SECONDS,
     type Clock,
     type RefreshableSession,
     type Repositories,
@@ -122,9 +123,12 @@ export class SessionService {
      * Replaces a session's refresh token with a new one, and gives a new access token with it.
      * The session then lasts a refresh token lifetime from now.
      *
-     * Sending a refresh token that was replaced before revokes its session (`refresh-reuse`):
-     * either it was stolen, or the answer to its refresh was lost, and nobody can tell which. A
-     * token that was never issued changes nothing, nor does one that would have expired by now.
+     * The token whose use issued the current one may be sent again for REFRESH_RETRY_SECONDS
+     * after that first use, as when its answer was lost: it gets a new pair in place of the
+     * current one, which then counts as spent. Sending any other refresh token that was replaced
+     * before revokes its session (`refresh-reuse`): either it was stolen, or the answer to its
+     * refresh was lost, and nobody can tell which. A token that was never issued changes nothing,
+     * nor does one that would have expired by now.
      *
      * Throws `INVALID_REFRESH_TOKEN` for those, `SESSION_EXPIRED` for a current token of a session
      * that wasn't refreshed for a refresh token lifetime, and `SESSION_REVOKED` for one of a
@@ -142,7 +146,10 @@ export class SessionService {
                 return { refused: "INVALID_REFRESH_TOKEN" };
             }
             if (safeEquals(refreshable.refreshTokenHash, presented.hash)) {
-                return this.rotate(repositories, refreshable);
+                return this.rotate(repositories, refreshable, "current");
+            }
+            if (this.isRetry(refreshable, presented.hash)) {
+                return this.rotate(repositories, refreshable, "retry");
             }
 
             return this.answerSpent(repositories, refreshable.session, presented.hash);
@@ -199,10 +206,30 @@ export class SessionService {
         return repositories.sessions.revoke(revocation, this.clock.now());
     }
 
-    /** For the current refresh token of a session that `lockForRefresh` locked. */
+    /**
+     * Whether the token is the one whose use issued the current token, sent again within
+     * REFRESH_RETRY_SECONDS of that first use. Once the current token is used, it is the one a
+     * retry may send, so a token whose successor was used never is.
+     */
+    private isRetry({ retryToken }: RefreshableSession, hash: string): boolean {
+        if (!retryToken || !safeEquals(retryToken.hash, hash)) {
+            return false;
+        }
+
+        // By this server's clock: one that is behind lengthens the window by as much.
+        const until = addSeconds(retryToken.usedAt, REFRESH_RETRY_SECONDS);
+        return this.clock.now() < until;
+    }
+
+    /**
+     * Replaces the current refresh token of a session that `lockForRefresh` locked: when it is
+     * sent (`current`), or when the token it was issued for is sent again in time (`retry`). The
+     * replaced token counts as spent either way, with its own time of issue.
+     */
     private async rotate(
         repositories: Repositories,
-        { session, refreshTokenHash }: RefreshableSession
+        { session, refreshTokenHash, retryToken }: RefreshableSession,
+        sent: "current" | "retry"
     ): Promise<RefreshOutcome> {
         const now = this.clock.now();
         if (session.revokeReason) {
@@ -220,6 +247,11 @@ export class SessionService {
             refreshTokenHash: next.hash,
             refreshedAt,
             spent: { hash: refreshTokenHash, issuedAt: session.lastRefreshedAt },
+            // A retry keeps the first use's time, so it never extends the window.
+            retryToken:
+                sent === "retry" && retryToken
+                    ? retryToken
+                    : { hash: refreshTokenHash, usedAt: refreshedAt },
         });
 
         return {

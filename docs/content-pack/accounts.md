@@ -31,21 +31,39 @@ A token is checked in this order, and the first failure answers: its shape, its 
 
 `POST /auth/refresh { refreshToken }` takes no access token, since the client's may have run out. It returns `{ accessToken, refreshToken }`: a new access token, and a new refresh token in place of the one sent, which is now **spent**. The session then lasts `REFRESH_TOKEN_TTL_DAYS` from now. Refreshing never ends another session.
 
-| Answer                      | When                                                                                                                    | The client                                                        |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 200                         | The token is the session's current one.                                                                                 | Keeps both new tokens, and forgets the old.                       |
-| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                       | Signs in again.                                                   |
-| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly. | Signs in again.                                                   |
-| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent.            | Signs in again.                                                   |
-| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                          | Has a bug.                                                        |
-| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                 | Sends the same token again after `Retry-After`.                   |
-| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                             | Sends the same token once more: it works, or it ends the session. |
+| Answer                      | When                                                                                                                           | The client                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| 200                         | The token is the session's current one, or a [retry](#a-lost-answer) of the last one used, within 30 seconds of its first use. | Keeps both new tokens, and forgets the old.                                |
+| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                              | Signs in again.                                                            |
+| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly.        | Signs in again.                                                            |
+| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent and isn't a retry. | Signs in again.                                                            |
+| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                                 | Has a bug.                                                                 |
+| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                        | Sends the same token again after `Retry-After`.                            |
+| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                                    | Sends the same token again at once: it works either way within 30 seconds. |
 
-**A spent token ends its session.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart, so either way it revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. That means: if the answer to a refresh doesn't arrive, the session is lost, and so is it when two refreshes with the same token race. A client sends one refresh at a time and saves the new tokens before it uses them. After a lost answer it may send the old token once more: that works if the first refresh wasn't saved, and if it was, the session is lost either way and the client signs in again. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
+**A spent token ends its session, but for a retry.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart. So it allows one thing: the token whose use issued the session's current one may be sent again within 30 seconds of that first use (`REFRESH_RETRY_SECONDS`, not a setting). Any other spent token revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
+
+### A lost answer
+
+When the answer to a refresh doesn't arrive, the client sends the same refresh token again, at once. Within 30 seconds of its first use, and as long as no token issued after it has been used, that retry gets a new pair. The database keeps only hashes, so it can't give back the first pair: the retry's pair becomes the current one, and the first pair counts as spent at once, although nobody used it. A retry whose answer is lost too can be sent again the same way. The 30 seconds count from the first use, as the first server saved it, and a retry never moves them on.
+
+| Sent                                                        | Answer                                    |
+| ----------------------------------------------------------- | ----------------------------------------- |
+| The current token                                           | New tokens                                |
+| The token used last, within 30 seconds of its first use     | New tokens; the pair before them is spent |
+| The token used last, 30 seconds or more after its first use | `SESSION_REVOKED`, `refresh-reuse`        |
+| A token whose successor was used, however soon              | `SESSION_REVOKED`, `refresh-reuse`        |
+| A pair a retry replaced                                     | `SESSION_REVOKED`, `refresh-reuse`        |
+
+So a client still sends one refresh at a time and saves the new tokens before it uses them. Two refreshes with the same token at once both get tokens, the second as a retry, and only the second pair is current: a client that kept the first pair loses the session when it refreshes with it.
+
+**What the 30 seconds cost.** A thief with a copy of a refresh token can use it within 30 seconds of the owner's first use, or before it, and get tokens of their own. That is noticed when the other holder refreshes next, at the latest: whoever used the token first holds a pair that the second use replaced, and whoever used it second holds the current pair, which works until the first one refreshes. Then the session ends, for both, with `refresh-reuse`. Until then both holders' tokens work, however long that is: if the other holder never refreshes again, the thief keeps the session. A copy used after the owner has refreshed again, or 30 seconds or more after the first use, ends the session at once.
+
+A server whose clock is behind the one that saved the first use gives a retry that much longer, and never refuses one that came at once: it counts the 30 seconds from the saved time by its own clock.
 
 Only a token the session really had counts as spent. A refresh token is `<session id>.<secret>`, and the server keeps the SHA-256 of each secret a session has spent (`spent_refresh_tokens`) until that token would have expired on its own: `REFRESH_TOKEN_TTL_DAYS` after it was issued. A made-up token, also one that names a real session, matches nothing and changes nothing. So does a spent token that old: it would be refused as expired anyway. Each refresh adds one such row.
 
-Refreshes of one session take turns: each locks the session's row (`for update`) before it looks at the token, so two at once can't both win, and a refresh and a logout at once leave the session ended. A refresh locks nothing else, and never the account.
+Refreshes of one session take turns: each locks the session's row (`for update`) before it looks at the token, so one that waits sees what the one before it saved, and a refresh and a logout at once leave the session ended. The row keeps the hash of the token whose use issued the current one, and when it was first used, for a retry. A refresh locks nothing else, and never the account.
 
 A server whose clock is a little behind another's doesn't move a session's last refresh back: the later of the two times counts.
 
@@ -81,7 +99,7 @@ A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in 
 
 ## What is kept
 
-A session is one row, and each refresh adds a row with the hash of the token it spent. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
+A session is one row, and each refresh, retries too, adds a row with the hash of the token it spent and when that token was issued. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
 
 ## Changing the settings
 

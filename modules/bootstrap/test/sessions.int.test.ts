@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { buildApi } from "@4x-engine/api";
@@ -116,6 +116,8 @@ describe("a new account", () => {
                 createdAt: START,
                 lastRefreshedAt: START,
                 refreshTokenHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+                retryTokenHash: null,
+                retryTokenUsedAt: null,
                 revokedAt: null,
                 revokeReason: null,
                 deviceLabel: "Pixel 8",
@@ -461,6 +463,19 @@ async function behindSessionLock<Answer>(
     return Promise.all(answers);
 }
 
+/** How long a spent refresh token may be sent again (REFRESH_RETRY_SECONDS). */
+const RETRY_SECONDS = 30;
+
+/** `now` that many seconds on. */
+const later = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+
+/** The hash the database keeps of a refresh token. */
+const hashOf = (refreshToken: string) =>
+    createHash("sha256").update(refreshToken.split(".")[1]).digest("hex");
+
+/** The hash of the session's current refresh token. */
+const currentHash = async (accessToken: string) => (await sessionOf(accessToken)).refreshTokenHash;
+
 /** A secret as long as a refresh token's, that nobody issued. */
 const anySecret = () =>
     Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -491,10 +506,11 @@ describe("refreshing", () => {
         expect((await refresh(app, renewed.refreshToken)).statusCode).toBe(200);
     });
 
-    it("again with a spent token, as when its answer was lost, ends the session", async () => {
+    it("again with a spent token, past the 30 seconds for a retry, ends the session", async () => {
         const app = await startApp();
         const player = await createAccount(app);
         const lost = (await refresh(app, player.refreshToken)).json();
+        now = later(RETRY_SECONDS);
 
         const again = await refresh(app, player.refreshToken);
 
@@ -675,7 +691,7 @@ describe("refreshing", () => {
     });
 
     describe("at the same time as", () => {
-        it("another refresh with the same token: one wins, then the session ends", async () => {
+        it("another refresh with the same token, on another server: one current token", async () => {
             const [one, other] = [await startApp(), await startApp()];
             const player = await createAccount(one);
 
@@ -684,15 +700,18 @@ describe("refreshing", () => {
                 refresh(other, player.refreshToken),
             ]);
 
-            const statuses = answers.map(({ statusCode }) => statusCode).toSorted((a, b) => a - b);
-            expect(statuses).toEqual([200, 401]);
-            const winner = answers.find(({ statusCode }) => statusCode === 200)!.json();
-            const loser = answers.find(({ statusCode }) => statusCode === 401)!.json();
-            expect(loser).toMatchObject({ error: "SESSION_REVOKED", reason: "refresh-reuse" });
-            expect((await listBases(one, winner.accessToken)).json()).toMatchObject({
+            // The second waited for the first and saw it: a retry, whose pair replaced the first's.
+            expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+            const tokens = answers.map((answer) => answer.json().refreshToken);
+            const current = await currentHash(player.accessToken);
+            const kept = tokens.filter((token) => hashOf(token) === current);
+            const replaced = tokens.filter((token) => hashOf(token) !== current);
+            expect([kept.length, replaced.length]).toEqual([1, 1]);
+            expect((await refresh(other, replaced[0])).json()).toMatchObject({
                 error: "SESSION_REVOKED",
+                reason: "refresh-reuse",
             });
-            expect((await refresh(other, winner.refreshToken)).json()).toMatchObject({
+            expect((await refresh(one, kept[0])).json()).toMatchObject({
                 error: "SESSION_REVOKED",
             });
         });
@@ -739,6 +758,191 @@ describe("refreshing", () => {
             expect(loggedOut.statusCode).toBe(204);
             expect(refreshed.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "logout" });
             expect(await reasonsOf(player.accessToken)).toEqual(["logout"]);
+        });
+    });
+});
+
+const expectReuse = (answer: { json: () => unknown }) =>
+    expect(answer.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "refresh-reuse" });
+
+describe("a retry of a refresh", () => {
+    it("after a lost answer keeps the session, also after a second lost answer", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const first = await refresh(app, player.refreshToken);
+        now = later(10);
+
+        const second = await refresh(app, player.refreshToken);
+        now = later(10);
+        const third = await refresh(app, player.refreshToken);
+
+        expect([first, second, third].map(({ statusCode }) => statusCode)).toEqual([200, 200, 200]);
+        const latest = third.json();
+        expect(await currentHash(player.accessToken)).toBe(hashOf(latest.refreshToken));
+        expect((await listBases(app, latest.accessToken)).statusCode).toBe(200);
+        expect((await refresh(app, latest.refreshToken)).statusCode).toBe(200);
+    });
+
+    it("gets a pair that replaces the last one, which then ends the session if used", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const lost = (await refresh(app, player.refreshToken)).json();
+        const retried = (await refresh(app, player.refreshToken)).json();
+
+        expectReuse(await refresh(app, lost.refreshToken));
+        expect((await listBases(app, retried.accessToken)).json()).toMatchObject({
+            reason: "refresh-reuse",
+        });
+    });
+
+    it("works until 30 seconds after the first use, and not at 30 seconds", async () => {
+        const app = await startApp();
+        const [before, at] = [await createAccount(app), await createAccount(app)];
+        for (const player of [before, at]) {
+            expect((await refresh(app, player.refreshToken)).statusCode).toBe(200);
+        }
+        const firstUse = now;
+
+        now = new Date(firstUse.getTime() + RETRY_SECONDS * 1000 - 1);
+        expect((await refresh(app, before.refreshToken)).statusCode).toBe(200);
+        now = new Date(firstUse.getTime() + RETRY_SECONDS * 1000);
+        expectReuse(await refresh(app, at.refreshToken));
+    });
+
+    it("doesn't move the 30 seconds on", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        await refresh(app, player.refreshToken);
+        now = later(20);
+        expect((await refresh(app, player.refreshToken)).statusCode).toBe(200);
+
+        now = later(RETRY_SECONDS - 20);
+        expectReuse(await refresh(app, player.refreshToken));
+    });
+
+    it("ends the session once a later token was used, also within 30 seconds", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const next = (await refresh(app, player.refreshToken)).json();
+        now = later(5);
+        expect((await refresh(app, next.refreshToken)).statusCode).toBe(200);
+
+        now = later(5);
+        expectReuse(await refresh(app, player.refreshToken));
+    });
+
+    it("never brings back a session that ended", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const next = (await refresh(app, player.refreshToken)).json();
+        await post(app, "/auth/logout", { authorization: `Bearer ${next.accessToken}` });
+
+        expect((await refresh(app, player.refreshToken)).json()).toMatchObject({
+            error: "SESSION_REVOKED",
+            reason: "logout",
+        });
+        expect(await reasonsOf(player.accessToken)).toEqual(["logout"]);
+    });
+
+    it("counts from the first use's saved time on a server whose clock is behind", async () => {
+        const ahead = await startApp();
+        const behind = await startApp({ clock: { now: () => new Date(now.getTime() - 5000) } });
+        const [right, late] = [await createAccount(ahead), await createAccount(ahead)];
+        for (const player of [right, late]) {
+            await refresh(ahead, player.refreshToken);
+        }
+
+        // At once, by its own clock 5 seconds before the first use: still a retry.
+        expect((await refresh(behind, right.refreshToken)).statusCode).toBe(200);
+        // 35 seconds later: 30 by its clock, so no longer.
+        now = later(RETRY_SECONDS + 5);
+        expectReuse(await refresh(behind, late.refreshToken));
+    });
+
+    it("keeps each replaced token with its own time of issue", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        now = later(60);
+        const lost = (await refresh(app, player.refreshToken)).json();
+        const firstUse = now;
+        now = later(10);
+        await refresh(app, player.refreshToken);
+
+        const spent = await database.select().from(schema.spentRefreshTokens);
+        expect(new Map(spent.map(({ tokenHash, issuedAt }) => [tokenHash, issuedAt]))).toEqual(
+            new Map([
+                [hashOf(player.refreshToken), START],
+                [hashOf(lost.refreshToken), firstUse],
+            ])
+        );
+        expect(await sessionOf(player.accessToken)).toMatchObject({
+            lastRefreshedAt: now,
+            retryTokenHash: hashOf(player.refreshToken),
+            retryTokenUsedAt: firstUse,
+        });
+    });
+
+    describe("by a thief with a copy of the token", () => {
+        it("who uses it after its owner: the session ends when the owner refreshes next", async () => {
+            const app = await startApp();
+            const owner = await createAccount(app);
+            const copy = owner.refreshToken;
+            const owners = (await refresh(app, owner.refreshToken)).json();
+            now = later(10);
+
+            const thiefs = await refresh(app, copy);
+            expect(thiefs.statusCode).toBe(200);
+            expect((await listBases(app, thiefs.json().accessToken)).statusCode).toBe(200);
+
+            now = later(10);
+            expectReuse(await refresh(app, owners.refreshToken));
+            expect((await listBases(app, thiefs.json().accessToken)).json()).toMatchObject({
+                reason: "refresh-reuse",
+            });
+        });
+
+        it("who uses it first: the session ends when the thief refreshes next", async () => {
+            const app = await startApp();
+            const owner = await createAccount(app);
+            const thiefs = (await refresh(app, owner.refreshToken)).json();
+            now = later(10);
+
+            const owners = await refresh(app, owner.refreshToken);
+            expect(owners.statusCode).toBe(200);
+
+            now = later(10);
+            expectReuse(await refresh(app, thiefs.refreshToken));
+            expect((await refresh(app, owners.json().refreshToken)).json()).toMatchObject({
+                reason: "refresh-reuse",
+            });
+        });
+
+        it("who uses it after the owner's next refresh: the session ends at once", async () => {
+            const app = await startApp();
+            const owner = await createAccount(app);
+            const copy = owner.refreshToken;
+            const next = (await refresh(app, owner.refreshToken)).json();
+            now = later(5);
+            const owners = (await refresh(app, next.refreshToken)).json();
+
+            now = later(5);
+            expectReuse(await refresh(app, copy));
+            expect((await listBases(app, owners.accessToken)).json()).toMatchObject({
+                reason: "refresh-reuse",
+            });
+        });
+
+        it("who uses it after 30 seconds: the session ends at once", async () => {
+            const app = await startApp();
+            const owner = await createAccount(app);
+            const copy = owner.refreshToken;
+            const owners = (await refresh(app, owner.refreshToken)).json();
+
+            now = later(RETRY_SECONDS);
+            expectReuse(await refresh(app, copy));
+            expect((await listBases(app, owners.accessToken)).json()).toMatchObject({
+                reason: "refresh-reuse",
+            });
         });
     });
 });
@@ -1012,9 +1216,14 @@ describe("the database", () => {
     it("holds no token that works", async () => {
         const app = await startApp();
         const player = await createAccount(app);
+        const lost = (await refresh(app, player.refreshToken)).json();
         const { accessToken, refreshToken } = (await refresh(app, player.refreshToken)).json();
-        const secrets = [refreshToken, player.refreshToken].map((token) => token.split(".")[1]);
-        const signatures = [accessToken, player.accessToken].map((token) => token.split(".")[1]);
+        const secrets = [refreshToken, lost.refreshToken, player.refreshToken].map(
+            (token) => token.split(".")[1]
+        );
+        const signatures = [accessToken, lost.accessToken, player.accessToken].map(
+            (token) => token.split(".")[1]
+        );
 
         const { rows } = await database.execute<{ name: string }>(
             "select tablename as name from pg_tables where schemaname = 'public'"
@@ -1030,14 +1239,14 @@ describe("the database", () => {
             }
         }
         const { rows: hashes } = await database.execute<{ hash: string }>(
-            "select refresh_token_hash as hash from sessions"
+            "select refresh_token_hash as hash from sessions union all select retry_token_hash from sessions"
         );
         const { rows: spent } = await database.execute<{ hash: string }>(
             "select token_hash as hash from spent_refresh_tokens"
         );
-        expect([...hashes, ...spent].map(({ hash }) => hash)).toEqual([
-            expect.stringMatching(/^[0-9a-f]{64}$/),
-            expect.stringMatching(/^[0-9a-f]{64}$/),
-        ]);
+        // The current token, the one a retry may send, and the two spent ones.
+        expect([...hashes, ...spent].map(({ hash }) => hash)).toEqual(
+            Array.from({ length: 4 }, () => expect.stringMatching(/^[0-9a-f]{64}$/))
+        );
     });
 });
