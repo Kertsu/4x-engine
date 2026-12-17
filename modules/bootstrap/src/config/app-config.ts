@@ -18,6 +18,11 @@ export type AppConfig = {
      * (DEV_AUTH). Off by default.
      */
     devAuth?: boolean;
+    /**
+     * Enables the `fake` identity provider, which believes whoever a credential names, for
+     * development and tests (IDENTITY_FAKE). Off by default.
+     */
+    identityFake?: boolean;
     /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */

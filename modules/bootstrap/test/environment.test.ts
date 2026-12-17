@@ -15,6 +15,7 @@ beforeEach(() => {
     vi.stubEnv("CONTENT_PACK", "unused");
     vi.stubEnv("AUTH_SECRET", SECRET);
     vi.stubEnv("DEV_AUTH", undefined);
+    vi.stubEnv("IDENTITY_FAKE", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -218,6 +219,29 @@ it("refuses DEV_AUTH in production", () => {
     vi.stubEnv("DEV_AUTH", "true");
     expect(() => appConfigFromEnvironment()).toThrow(
         'DEV_AUTH must not be "true" with NODE_ENV=production'
+    );
+});
+
+it.each([
+    [undefined, false],
+    ["false", false],
+    ["true", true],
+])("reads IDENTITY_FAKE=%s", (value, identityFake) => {
+    vi.stubEnv("IDENTITY_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ identityFake });
+});
+
+it("refuses IDENTITY_FAKE in production, and anything but true and false", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("IDENTITY_FAKE", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must not be "true" with NODE_ENV=production'
+    );
+
+    vi.stubEnv("IDENTITY_FAKE", "1");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must be "true" or "false"; got "1"'
     );
 });
 

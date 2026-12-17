@@ -7,7 +7,7 @@ import type { RouteContext } from "../shared/route-context.js";
 const MAX_DEVICE_LABEL_LENGTH = 64;
 
 /** What the client calls the device, such as "Pixel 8". No control characters. */
-const DeviceLabelSchema = z
+export const DeviceLabelSchema = z
     .string()
     .trim()
     .min(1)

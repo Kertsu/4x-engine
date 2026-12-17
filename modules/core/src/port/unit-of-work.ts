@@ -9,6 +9,7 @@ import type { BaseRepository } from "../base/base-repository.js";
 import type { ChatRepository } from "../chat/chat-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
+import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
@@ -25,6 +26,7 @@ import type { WorldRepository } from "../world/world-repository.js";
 export type Repositories = {
     accounts: AccountRepository;
     sessions: SessionRepository;
+    identities: IdentityRepository;
     bases: BaseRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;

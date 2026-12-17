@@ -25,6 +25,7 @@ import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
+import { PgIdentityRepository } from "../repository/pg-identity-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
@@ -148,6 +149,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
     return {
         accounts: new PgAccountRepository(executor),
         sessions: new PgSessionRepository(executor),
+        identities: new PgIdentityRepository(executor),
         bases: new PgBaseRepository(executor, analytics),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),

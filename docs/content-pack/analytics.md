@@ -55,7 +55,7 @@ A fact is written once, in the transaction that saves its base, when that transa
 - Whoever saves a base writes its facts: its owner, another player's action that settles and saves it, or maintenance, which settles bases that wait on old marches and refunds.
 - An action that fails, a transaction that is rolled back or tried again (`RetryWork`), and a repeated request with the same [`Idempotency-Key`](../getting-started.md#sending-a-request-twice) write no rows. Two servers that save the same base wait for each other's row lock, and the second settles from the first one's save.
 
-`account.created` is written in the transaction that makes the account and its first session, and `base.founded` in the one that founds the base.
+`account.created` is written in the transaction that makes the account and its first session, by [signing in](accounts.md#signing-in) with a new identity or by `POST /accounts`, and `base.founded` in the one that founds the base. Of two sign-ins at once that would create an account with the same identity, only the one that does writes it.
 
 ## Order
 

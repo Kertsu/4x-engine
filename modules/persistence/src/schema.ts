@@ -97,6 +97,27 @@ export const sessions = pgTable(
 );
 
 /**
+ * The ways each account signs in (see docs/content-pack/accounts.md#signing-in). A provider's
+ * subject belongs to one account, and an account has one identity of each provider. `subject` is
+ * never a credential: for a guest it is the SHA-256 of the device secret. No email is kept.
+ */
+export const accountIdentities = pgTable(
+    "account_identities",
+    {
+        provider: text("provider").notNull(),
+        subject: text("subject").notNull(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        linkedAt: timestamp("linked_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.provider, table.subject] }),
+        unique("account_identities_account_provider_key").on(table.accountId, table.provider),
+    ]
+);
+
+/**
  * The refresh tokens a session has replaced, so that one sent again is told apart from a token
  * that was never issued. Each is kept until it would have expired by itself.
  */

@@ -7,13 +7,63 @@ An account is a player. It signs in on a device with a **session**, and each ses
 
 The access token is signed with `AUTH_SECRET`. Its session is checked on every request, so a session that ends ends its access tokens at once.
 
+A player signs in with an **identity**: a way to prove who they are, such as a secret their device keeps, or later a Google or Apple account. An account can have several, one of each provider, and each one signs in to it.
+
 These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
 ## Creating an account
 
-`POST /accounts { deviceLabel? }` creates an account with its first session and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing, and such a server has no other way yet to create an account. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
+A player gets an account by [signing in](#signing-in) with an identity no account has yet.
 
-`GET /accounts/me` returns the caller's account: `{ id, createdAt }`.
+`POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
+
+`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }] }`, its identities oldest first. It never shows what an identity's provider knows the player by.
+
+## Signing in
+
+`POST /auth/sign-in { provider, credential, deviceLabel? }` takes no access token. `provider` names an [identity provider](#identity-providers) of the server, and `credential` is whatever that provider takes. When the identity belongs to an account, it starts a session of that account and returns `{ accountId, accessToken, refreshToken }` (200). When it belongs to none, it creates an account with that identity, and its first session, and returns the same (201): the account, its identity and its session are saved together or not at all. `deviceLabel` is as for `POST /accounts`. Like any new session, it ends the account's others past the [limit](#one-device-at-a-time): with the default of 1, the device that signed in before gets `SESSION_REVOKED` with `signed-in-elsewhere`, and [`account.sessions-revoked`](#other-features-hear-of-it) names the sessions it ended. A sign-in that ends none, such as a first one, publishes nothing.
+
+| Answer                          | When                                                                                          | The client                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 200                             | The identity's account signed in.                                                             | Keeps the tokens.                                       |
+| 201                             | A new account was created with the identity.                                                  | Keeps the tokens. The player has no base yet.           |
+| 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                      | Has a bug, or the server isn't set up for the provider. |
+| 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes. | Gets a new credential, or for a guest, has a bug.       |
+| 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.      | Has a bug.                                              |
+| 413                             | The body is larger than 16 KiB.                                                               | Has a bug.                                              |
+| 503 `SERVER_BUSY`               | Nothing was changed.                                                                          | Sends the same request again after `Retry-After`.       |
+| 500 `INTERNAL`                  | The connection was lost while saving, so the account and session may or may not exist.        | Sends the same request again.                           |
+
+Neither an answer, a log line nor an analytics row ever repeats a credential, and the database keeps none: an identity is kept as its provider and **subject**, what the provider knows the player by. An email a provider gives is not kept.
+
+**A lost answer.** This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), since its answer is tokens, which are never saved. A client whose answer was lost sends the same request again: the identity now belongs to the account the first one created or signed in to, so the second signs in to that account, with a new session, which ends the first one's as signed in elsewhere. Nobody holds the first one's tokens, so nobody notices. The second answer is 200 even if the first created the account. Two sign-ins at once with an identity no account has, also on two servers, create one account: the second waits for the first's identity, and then signs in to its account. Both get tokens; the second session ends the first, as with any two devices.
+
+What a stranger learns from this route: whether a credential is valid, and nothing about an account they don't hold the credential of. A guest's subject can't be guessed (see below), so answering 201 or 200 tells only the holder whether the account is new.
+
+**Not limited yet.** Until rate limits come (#182), anybody can call this route as often as they like, and each new guest secret creates an account: a script can fill the database with empty accounts. Nothing else is open: a guest's secret can't be guessed, however often one tries.
+
+### Guests
+
+A player starts as a **guest**: the provider `guest`, on every server. Its credential is a secret that the device makes once and keeps:
+
+1. **Make it** on the first start of the app: 32 bytes from the platform's secure random generator (`SecRandomCopyBytes`, `SecureRandom`, `crypto.getRandomValues`), as base64url without padding: 43 characters of `A–Z a–z 0–9 - _`. A longer one, up to 96 bytes (128 characters), works too.
+2. **Keep it** where it outlives an update of the app and isn't backed up to other devices: the Keychain on iOS (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), the Keystore-backed encrypted preferences on Android. Never in plain files, logs or analytics, and never send it anywhere but `/auth/sign-in`.
+3. **Sign in** with `{ "provider": "guest", "credential": "<the secret>" }` whenever the app has no session that works: the first time, after `SESSION_EXPIRED`, and when the player taps "Reconnect" after `signed-in-elsewhere`. The same secret always reaches the same account.
+
+The server refuses with `INVALID_CREDENTIAL` a secret that isn't base64url (with `+`, `/` or `=` it is base64), that has fewer than 32 or more than 96 bytes, that isn't spelled the one way its bytes are (the unused bits of the last character must be 0, as every encoder writes them), and one with fewer than 16 different byte values, which no random generator makes: 32 random bytes have about 30. It keeps only the SHA-256 of the secret, in hex, as the subject, so the database holds nothing to sign in with.
+
+**When the app is deleted**, the secret goes with it on Android. The iOS Keychain may keep it, but Apple doesn't promise that, so a client can't count on it. A guest that has linked nothing else then can't reach its account again: the account and its bases stay, but nobody can sign in to them. So a client asks a guest to link an account of a store before that matters, such as before a purchase or after a few days of play. An account that has linked one signs in with it on a new device.
+
+### Identity providers
+
+Each provider is a small adapter of the `IdentityProvider` port in core, `verify(credential) → { provider, subject, email? }`, which throws `INVALID_CREDENTIAL` for a credential that proves nothing. The server registers each under its name, as it does [receipt providers](receipts.md): core knows none of them, and a new one is a new adapter, not a change of the rules above.
+
+| Provider | On                                     | Credential                                                                                     |
+| -------- | -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `guest`  | every server                           | the device's [secret](#guests).                                                                |
+| `fake`   | `IDENTITY_FAKE=true`, never production | `{ subject, email? }`: whoever it names, believed. For development and tests, like `DEV_AUTH`. |
+
+The boot refuses `IDENTITY_FAKE=true` with `NODE_ENV=production`, as it refuses `DEV_AUTH=true`.
 
 ## When a request is refused
 
@@ -69,7 +119,7 @@ A server whose clock is a little behind another's doesn't move a session's last 
 
 ## One device at a time
 
-An account has at most `MAX_SESSIONS_PER_ACCOUNT` sessions at once (default 1). A new session, for now only that of a new account, revokes the account's other sessions past the limit: with a limit of 1 all of them (`signed-in-elsewhere`), above it the oldest by when they started (`session-cap`), so that the new one and the newest others make up the limit. A session that has expired takes no place: it is revoked whenever another session starts, however new it is. Refreshing never revokes another session.
+An account has at most `MAX_SESSIONS_PER_ACCOUNT` sessions at once (default 1). A new session, of a sign-in or of a new account, revokes the account's other sessions past the limit: with a limit of 1 all of them (`signed-in-elsewhere`), above it the oldest by when they started (`session-cap`), so that the new one and the newest others make up the limit. A session that has expired takes no place: it is revoked whenever another session starts, however new it is. Refreshing never revokes another session.
 
 New sessions of one account take turns: each locks the account's row first, so two at once, also on two servers, never leave more than the limit.
 
@@ -111,6 +161,8 @@ An access token is `<payload>.<signature>`, both base64url without padding. The 
 A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in base64url. The database keeps only the SHA-256 of the secret, so a copy of the database holds no token that works.
 
 ## What is kept
+
+An identity is one row: its provider, its subject, its account and when it was linked. No email, and nothing a client could sign in with.
 
 A session is one row, and each refresh, retries too, adds a row with the hash of the token it spent and when that token was issued. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
 

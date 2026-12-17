@@ -554,6 +554,13 @@
       "when": 1797521532063,
       "tag": "20261217153212_drop_account_names",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797526611266,
+      "tag": "20261217165650_add_account_identities",
+      "breakpoints": true
     }
   ]
 }
