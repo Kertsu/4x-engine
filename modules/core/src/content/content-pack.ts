@@ -22,6 +22,7 @@ import type {
 import {
     BuildingDefSchema,
     BaseSettingsSchema,
+    ChatPackSchema,
     DEFAULT_MAP,
     DropTableSchema,
     EncounterDefSchema,
@@ -65,6 +66,7 @@ export const ContentPackSchema = z
         roles: z.array(RoleDefSchema).default([]),
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
+        chat: ChatPackSchema.optional(),
         base: BaseSettingsSchema.prefault({}),
         time: TimeSettingsSchema,
         profile: ProfileSchema,
@@ -114,6 +116,7 @@ export type BaseEffect = z.infer<typeof BaseEffectSchema>;
 export type TimeSettings = z.infer<typeof TimeSettingsSchema>;
 export type VipPack = z.infer<typeof VipPackSchema>;
 export type SignInPack = z.infer<typeof SignInPackSchema>;
+export type ChatPack = z.infer<typeof ChatPackSchema>;
 export type EncounterLevel = z.infer<typeof EncounterLevelSchema>;
 export type EncounterDef = z.infer<typeof EncounterDefSchema>;
 export type SpawnDef = z.infer<typeof SpawnDefSchema>;
@@ -163,6 +166,8 @@ export type ContentPackFiles = {
     roles?: unknown;
     vip?: unknown;
     signIn?: unknown;
+    /** Optional: a pack without chat.json has no chat. */
+    chat?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */

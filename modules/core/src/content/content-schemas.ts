@@ -650,6 +650,41 @@ export const PurchaseRequirementsSchema = z.strictObject({
     vipLevel: z.number().int().nonnegative().optional(),
 });
 
+/** The most code points a pack may allow in one chat message. */
+export const MAX_CHAT_LENGTH = 2000;
+/** The most messages a pack may keep in one chat channel. */
+export const MAX_CHAT_KEEP = 5000;
+/** Code points in one chat message when the pack doesn't say. */
+export const DEFAULT_CHAT_LENGTH = 500;
+
+/**
+ * The rules of one kind of chat channel: how long a message may be in code points, how many
+ * seconds a base waits between two posts in one channel, how many of the newest messages a
+ * channel keeps, and what a base needs to post (reading needs nothing).
+ */
+function chatKindSchema(defaultKeep: number) {
+    return z.strictObject({
+        maxLength: z.number().int().positive().max(MAX_CHAT_LENGTH).default(DEFAULT_CHAT_LENGTH),
+        postIntervalSeconds: z.number().int().nonnegative().default(0),
+        keep: z.number().int().positive().max(MAX_CHAT_KEEP).default(defaultKeep),
+        requires: PurchaseRequirementsSchema.optional(),
+    });
+}
+
+/** The kept messages of a world channel when chat.json doesn't say. */
+export const DEFAULT_WORLD_CHAT_KEEP = 200;
+/** The kept messages of an alliance channel when chat.json doesn't say. */
+export const DEFAULT_ALLIANCE_CHAT_KEEP = 500;
+
+/**
+ * chat.json: each kind of channel a pack lists is open, the others aren't. Later kinds and
+ * settings (`direct`, `filter`, `match`, an alliance's `systemMessages`) join this object.
+ */
+export const ChatPackSchema = z.strictObject({
+    world: chatKindSchema(DEFAULT_WORLD_CHAT_KEEP).optional(),
+    alliance: chatKindSchema(DEFAULT_ALLIANCE_CHAT_KEEP).optional(),
+});
+
 /** The game period after which a purchase limit starts again; without one it holds for good. */
 export const LimitResetsSchema = z.enum(["daily", "weekly", "monthly"]);
 

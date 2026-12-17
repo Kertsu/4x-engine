@@ -94,6 +94,22 @@ it("counts time.json towards the hash of the pack", async () => {
     });
 });
 
+it("counts chat.json towards the hash of the pack", async () => {
+    const files = { resources: [{ id: "food", defaultStorage: 100 }], buildings: [] };
+    const directory = await createPack({ ...files, chat: { world: {} } });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const before = versionOf(directory);
+    await writeFile(join(directory, "chat.json"), '{ "world": { "keep": 50 } }');
+    const after = versionOf(directory);
+
+    expect(after.hash).not.toBe(before.hash);
+    expect(after.fileHashes).toEqual({
+        ...before.fileHashes,
+        "chat.json": hashOf('{ "world": { "keep": 50 } }'),
+    });
+    expect(after.idManifest).toMatchObject({ "chat.json": [] });
+});
+
 it("gives a pack another hash when only its version changes", async () => {
     const directory = await fixtureCopy();
     await writePackInfo(directory, { version: "1" });
