@@ -13,13 +13,14 @@ import {
     WorldErrors,
     type Clock,
     type ContentPack,
+    type Repositories,
     type UnitOfWork,
     type Viewport,
 } from "@4x-engine/core";
 
 import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
-import type { MapView, NodeView, SpawnView } from "./map-view.js";
+import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
  * Responsible for each world's map. Read-only: each spawn's and node's state on that map is
@@ -32,6 +33,28 @@ export class MapService {
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork
     ) {}
+
+    /**
+     * The static facts of the map of `worldId`, the same for every world: its size, its bases'
+     * size, travel time per tile and the pack's cap on one request, if it sets one.
+     *
+     * Throws `UNKNOWN_WORLD` for a world that doesn't exist.
+     */
+    getInfo(worldId: string): Promise<MapInfoView> {
+        return this.unitOfWork.run(async (repositories) => {
+            await requireWorld(repositories, worldId);
+            const { width, height, baseSize, secondsPerTile, maxViewportArea } = this.pack.map;
+
+            return {
+                worldId,
+                width,
+                height,
+                baseSize,
+                secondsPerTile,
+                maxViewportArea,
+            };
+        });
+    }
 
     /**
      * The map of `worldId` as any signed-in player sees it, whether it has a base there or not:
@@ -51,9 +74,7 @@ export class MapService {
         requireViewportArea(this.pack.map, area);
 
         return this.unitOfWork.run(async (repositories) => {
-            if (!(await repositories.worlds.findById(worldId))) {
-                throw WorldErrors.UNKNOWN_WORLD("world not found");
-            }
+            await requireWorld(repositories, worldId);
             const now = this.clock.now();
             const { width, height, baseSize } = this.pack.map;
             const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
@@ -125,5 +146,12 @@ export class MapService {
                 nodes: nodeViews,
             };
         });
+    }
+}
+
+/** Throws `UNKNOWN_WORLD` when there is no world `worldId`. */
+async function requireWorld(repositories: Repositories, worldId: string): Promise<void> {
+    if (!(await repositories.worlds.findById(worldId))) {
+        throw WorldErrors.UNKNOWN_WORLD("world not found");
     }
 }

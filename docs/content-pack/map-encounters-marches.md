@@ -62,7 +62,7 @@ If another base takes the chosen block of that map first, founding reads the occ
 
 A base is shown when any tile of its `baseSize` × `baseSize` footprint is in the rectangle, so also one whose anchor is left of or above it; a spawn or node when its tile is. What is shown is exactly what the whole map shows for that rectangle at the same moment: a spawn's or node's state comes only from the arrivals at it, and their rallies and alliances (see [Shared spawns, lazily](#shared-spawns-lazily)), so only the arrivals at the spawns and nodes in the rectangle are read. The response keeps the map's `width`, `height` and `baseSize`.
 
-`maxViewportArea` (optional, no cap when absent) is the most tiles one request may show, counted after clamping; more is `VIEWPORT_TOO_LARGE` (400). A request without a rectangle counts the whole map, so a cap smaller than `width` × `height` refuses it: clients of such a pack ask for rectangles.
+`maxViewportArea` (optional, no cap when absent) is the most tiles one request may show, counted after clamping; more is `VIEWPORT_TOO_LARGE` (400). A request without a rectangle counts the whole map, so a cap smaller than `width` × `height` refuses it: clients of such a pack ask for rectangles. `GET /map/info?worldId=` gives a signed-in player what they need to plan them: `{ worldId, width, height, baseSize, secondsPerTile }`, and `maxViewportArea` when the pack sets it. These are the same for every world, but it takes a `worldId` like `/map` and refuses an unknown one the same way (`UNKNOWN_WORLD`, 404), so worlds may have maps of their own later without a new route.
 
 ## Marches
 

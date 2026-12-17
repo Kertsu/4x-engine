@@ -6,6 +6,8 @@ import type { RouteContext } from "../shared/route-context.js";
 /** The world, and maybe a rectangle, read from the rest of the query by viewportOf. */
 const MapQuery = z.looseObject({ worldId: z.uuid() });
 
+const MapInfoQuery = z.object({ worldId: z.uuid() });
+
 const VIEWPORT_KEYS = ["x", "y", "width", "height"] as const;
 
 /** Plain decimal digits only: no sign, fraction, exponent or blank. */
@@ -17,6 +19,13 @@ export function registerMapRoutes({ app, services, callers }: RouteContext) {
         const query = MapQuery.parse(request.query);
 
         return services.map.getMap(query.worldId, viewportOf(query));
+    });
+
+    app.get("/map/info", async (request) => {
+        await callers.accountIdOf(request);
+        const { worldId } = MapInfoQuery.parse(request.query);
+
+        return services.map.getInfo(worldId);
     });
 }
 

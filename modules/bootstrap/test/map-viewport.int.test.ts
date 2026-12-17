@@ -143,6 +143,10 @@ async function viewOf(world: World, worldId: string, rectangle = "") {
     return answer.json<MapAnswer>();
 }
 
+function info({ app, viewer }: World, query: string) {
+    return app.inject({ url: `/map/info${query}`, headers: viewer });
+}
+
 const ids = (items: Array<{ id: string }>) => items.map(({ id }) => id).toSorted();
 
 const errorOf = (response: { statusCode: number; json: () => { error: string } }) => ({
@@ -279,6 +283,40 @@ it("caps the tiles of one request after clamping, the whole map without a rectan
     expect(await status("&x=0&y=0&width=0&height=100")).toEqual({
         status: 400,
         error: "INVALID_VIEWPORT",
+    });
+});
+
+it("tells signed-in players the map's static facts at /map/info, with the cap if there is one", async () => {
+    const capped = await copyFixturePack();
+    onTestFinished(() => rm(capped, { recursive: true, force: true }));
+    await writeFile(join(capped, "map.json"), JSON.stringify({ ...MAP, maxViewportArea: 50 }));
+    const facts = { width: 25, height: 15, baseSize: 2, secondsPerTile: 2 };
+
+    const open = await startWorld();
+    const answer = await info(open, `?worldId=${open.firstWorld}`);
+    expect(answer.statusCode).toBe(200);
+    expect(answer.json()).toStrictEqual({ worldId: open.firstWorld, ...facts });
+    // Any world, the same facts; an unknown one as on /map, and only for a signed-in player.
+    const secondWorld = await openWorld(open.app);
+    expect((await info(open, `?worldId=${secondWorld}`)).json()).toStrictEqual({
+        worldId: secondWorld,
+        ...facts,
+    });
+    expect(errorOf(await info(open, `?worldId=${crypto.randomUUID()}`))).toEqual({
+        status: 404,
+        error: "UNKNOWN_WORLD",
+    });
+    expect(errorOf(await info(open, ""))).toEqual({ status: 400, error: "BAD_REQUEST" });
+    expect(errorOf(await info(open, "?worldId=1"))).toEqual({ status: 400, error: "BAD_REQUEST" });
+    expect(
+        (await open.app.inject({ url: `/map/info?worldId=${open.firstWorld}` })).statusCode
+    ).toBe(401);
+
+    const limited = await startWorld(capped);
+    expect((await info(limited, `?worldId=${limited.firstWorld}`)).json()).toStrictEqual({
+        worldId: limited.firstWorld,
+        ...facts,
+        maxViewportArea: 50,
     });
 });
 

@@ -55,3 +55,14 @@ export type MapView = {
     spawns: Array<SpawnView>;
     nodes: Array<NodeView>;
 };
+
+/** What every world's map has in common, from the pack: what a client needs to plan rectangles. */
+export type MapInfoView = {
+    worldId: string;
+    width: number;
+    height: number;
+    baseSize: number;
+    secondsPerTile: number;
+    /** The most tiles one `GET /map` may show; absent when the pack sets no cap. */
+    maxViewportArea?: number;
+};
