@@ -1,6 +1,11 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
-import { CommonErrors, isAnalyticsKind, type ReceiptProvider } from "@4x-engine/core";
+import {
+    CommonErrors,
+    isAnalyticsKind,
+    MAX_CLOCK_DIFFERENCE_MS,
+    type ReceiptProvider,
+} from "@4x-engine/core";
 import {
     activatePack,
     connect,
@@ -17,6 +22,7 @@ import { oneAtATime } from "./background/one-at-a-time.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
+import { freezeLog } from "./event/freeze-log.js";
 import { cryptoRandom } from "./random/crypto-random.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
@@ -115,6 +121,8 @@ export async function createApp(
             maxSessionsPerAccount: config.maxSessionsPerAccount,
         },
         eventHistoryMs: config.eventHistoryMs,
+        // As long as a request may still save points somewhere for a window that has ended.
+        freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
     };
     const services = createServices(dependencies);
@@ -141,6 +149,19 @@ export async function createApp(
     });
 
     const loops: Array<() => Promise<void>> = [];
+    if (config.eventFreezePollMs) {
+        const schedule = {
+            name: "event freezing",
+            intervalMs: config.eventFreezePollMs,
+            stopping: stopping.signal,
+        };
+        const logPass = freezeLog(app.log);
+        loops.push(
+            startLoop(app.log, schedule, async (signal) =>
+                logPass(await background.freezer.freezeDue({ signal }))
+            )
+        );
+    }
     if (config.pruneIntervalMs) {
         const { log } = app;
         const schedule = {

@@ -810,8 +810,8 @@ export const EventTemplateSchema = z.strictObject({
     /** How long after a window ends its tiers can still be claimed. */
     claimSeconds: z.number().int().nonnegative().default(0),
     /**
-     * How long after a window ends its leaderboard is finalised, giving bases time to settle
-     * the work that landed before the end.
+     * How long after a window ends its rankings freeze, giving bases time to settle the work that
+     * landed before the end, and refunds time to arrive.
      */
     settleSeconds: z.number().int().nonnegative().default(0),
     /** Building or research levels a base needs, when a fact happens, for it to score. */
@@ -823,8 +823,9 @@ export const EventTemplateSchema = z.strictObject({
     /** Reached by the alliance's points; each member claims its own copy. */
     allianceTiers: z.array(EventTierSchema).default([]),
     /**
-     * Paid once a window is finalised, by rank: `personal` to each ranked base, `alliance` to
-     * each member (at `endsAt`) of a ranked alliance. Ranges are listed best rank first.
+     * Won when a window's rankings freeze, by rank: `personal` by each ranked base, `alliance` by
+     * each member (at `endsAt`) of a ranked alliance, as one prize per base. Ranges are listed best
+     * rank first.
      */
     rankRewards: z
         .strictObject({
@@ -832,6 +833,8 @@ export const EventTemplateSchema = z.strictObject({
             alliance: z.array(RankRewardSchema).default([]),
         })
         .default({ personal: [], alliance: [] }),
+    /** How many days after the freeze its prizes can be claimed. Left out, they wait for good. */
+    prizeExpiresDays: z.number().int().positive().optional(),
 });
 
 export const WEEKDAYS = [

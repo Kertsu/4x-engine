@@ -6,7 +6,8 @@ A prize is something a base won that waits until its player collects it, such as
 
 Each prize is a row of `prizes`: `{ id, baseId, kind, sourceId, details, reward, createdAt, expiresAt, claimedAt }`.
 
-- `kind` says what it is for, and `sourceId` what it was won in. A base wins at most one prize of a kind per source.
+- `kind` says what it is for, and `sourceId` what it was won in. A base wins at most one prize of a kind per source. Kinds so far:
+    - `event.ranked`: a place in a window's frozen rankings, `sourceId` the window's id; see [Leaderboards and freezing](events.md#leaderboards-and-freezing) for its `details`. It expires the template's `prizeExpiresDays` after the freeze, or never.
 - `details` is what the player is shown about it, as plain JSON. Each kind says what it holds.
 - `reward` is `{ resources, items }`, copied when the prize is won.
 - `expiresAt` is null for a prize that waits for good. An expired prize can't be claimed or seen, and what it held is lost.

@@ -8,8 +8,10 @@ import type {
     BaseView,
     MarchView,
 } from "@4x-engine/application";
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     claimQuestStep,
+    MS_PER_DAY,
     parseContentPack,
     questStatuses,
     recordFact,
@@ -147,6 +149,13 @@ const markRead = (c: { id: string; headers: object }, payload: object) =>
         headers: c.headers,
         payload,
     });
+/** The prizes the base can claim, newest first. */
+const prizesOf = async (c: { id: string; headers: object }) =>
+    (await app.inject({ method: "GET", url: `/bases/${c.id}/prizes`, headers: c.headers })).json<{
+        prizes: Array<{ id: string; sourceId: string; details: object; reward: object }>;
+    }>().prizes;
+/** Seconds past `endsAt + settleSeconds` before the rankings freeze, by default. */
+const FREEZE_DELAY_SECONDS = DEFAULT_FREEZE_DELAY_MS / 1000;
 const prune = (token = "maintenance") =>
     app.inject({
         method: "POST",
@@ -2429,8 +2438,9 @@ describe("timed events", () => {
             payload: { tier: 0 },
         });
 
-        // Past the end (gather-sprint settles at once), a leaderboard read freezes 60.
-        clock.advance(3600 - 3000);
+        // Past the end (gather-sprint settles at once) and the delay, the freeze saves 60.
+        clock.advance(3600 - 3000 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         const board = await app.inject({
             method: "GET",
             url: `/events/${window.id}/leaderboard?scope=alliance`,
@@ -2506,7 +2516,7 @@ describe("timed events", () => {
         });
     });
 
-    it("ranks provisionally, finalises once after settleSeconds and pays rank rewards", async () => {
+    it("ranks provisionally, freezes once on time and makes prizes of the rank rewards", async () => {
         clock.advance(7200);
         const first = await armedBase();
         const second = await armedBase();
@@ -2559,14 +2569,15 @@ describe("timed events", () => {
         clock.advance(3600 - 1200 - 1800);
         expect((await board()).json().final).toBe(false);
 
-        // Reads and a maintenance pass at once: the window is finalised exactly once, after the
-        // bases whose marches landed before the end were settled.
+        // Due, but within the delay of the freeze: a read still freezes nothing.
         clock.advance(60);
-        const [personal, allianceBoard] = await Promise.all([
-            board(),
-            board("alliance", second),
-            prune(),
-        ]);
+        expect((await board()).json()).toMatchObject({ final: false, entries: [] });
+        expect(await prizesOf(first)).toEqual([]);
+
+        // The freeze settles the bases whose marches landed before the end, then ranks them.
+        clock.advance(FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
+        const [personal, allianceBoard] = await Promise.all([board(), board("alliance", second)]);
         const entries: Array<{ id: string; points: number; rank: number }> =
             personal.json().entries;
         expect(personal.json().final).toBe(true);
@@ -2582,31 +2593,41 @@ describe("timed events", () => {
             entries: [{ id: allianceId, points: 30, rank: 1 }],
         });
 
-        const rankReports = async (c: { id: string; headers: object }) =>
-            (await inbox(c)).filter((r) => r.id === `event-rank:${window.id}`);
-        expect(await rankReports(winner)).toMatchObject([
+        // One prize each, with the personal and alliance rewards together, credited on claim.
+        const rankPrizes = async (c: { id: string; headers: object }) =>
+            (await prizesOf(c)).filter((prize) => prize.sourceId === window.id);
+        expect(await rankPrizes(winner)).toMatchObject([
             {
-                type: "event.rewarded",
-                payload: {
+                details: {
+                    eventId: window.id,
                     rank: 1,
                     points: 20,
                     allianceId,
                     allianceRank: 1,
                     alliancePoints: 30,
-                    reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
                 },
+                reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
             },
         ]);
-        expect(await rankReports(runnerUp)).toMatchObject([
-            { payload: { rank: 2, reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } } } },
+        expect(await rankPrizes(runnerUp)).toMatchObject([
+            { details: { rank: 2 }, reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } } },
         ]);
-        expect((await winner.get()).items["crate-alpha"]).toBe(1);
+        const crates = (await winner.get()).items["crate-alpha"] ?? 0;
+        const [prize] = await rankPrizes(winner);
+        const claimed = await app.inject({
+            method: "POST",
+            url: `/bases/${winner.id}/prizes/${prize.id}/claim`,
+            headers: winner.headers,
+        });
+        expect(claimed.statusCode).toBe(200);
+        expect((await winner.get()).items["crate-alpha"]).toBe(crates + 1);
 
-        // Later points can't change a frozen ranking, and it is never paid twice.
+        // Later points can't change a frozen ranking, and it is never won twice.
         clock.advance(60);
-        expect((await prune()).json().finalizedWindows).toBe(0);
+        expect((await prune()).json().frozenWindows).toBe(0);
         expect((await board()).json().entries).toHaveLength(2);
-        expect(await rankReports(winner)).toHaveLength(1);
+        expect(await rankPrizes(runnerUp)).toHaveLength(1);
+        expect(await rankPrizes(winner)).toEqual([]);
     });
 
     it("ranks equal scores by who reached them first, before the lower id", async () => {
@@ -2689,7 +2710,7 @@ describe("timed events", () => {
         ]);
     });
 
-    it("finalises a scheduled window with rank rewards in the maintenance pass", async () => {
+    it("freezes a scheduled window with rank rewards in the maintenance pass", async () => {
         clock.advance(7200);
         const c = await armedBase();
         const schedule = (
@@ -2703,10 +2724,11 @@ describe("timed events", () => {
         const windowId = `${schedule.id}:${iso(0)}`;
 
         expect((await c.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(201);
-        clock.advance(3600 + 60);
-        expect((await prune()).json().finalizedWindows).toBe(1);
-        expect((await inbox(c)).find((r) => r.id === `event-rank:${windowId}`)).toMatchObject({
-            payload: { eventId: windowId, rank: 1, reward: { resources: { alpha: 100 } } },
+        clock.advance(3600 + 60 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
+        expect((await prizesOf(c)).find((prize) => prize.sourceId === windowId)).toMatchObject({
+            details: { eventId: windowId, rank: 1 },
+            reward: { resources: { alpha: 100 } },
         });
         expect(
             (
@@ -2764,6 +2786,7 @@ describe("worlds and matches", () => {
             201
         );
         clock.advance(1200 + 3600);
+        expect((await prune()).statusCode).toBe(200);
 
         const personal: Array<{ id: string; points: number }> = (await board("personal")).json()
             .entries;
@@ -2839,6 +2862,7 @@ describe("worlds and matches", () => {
             201
         );
         clock.advance(1800);
+        expect((await prune()).statusCode).toBe(200);
         const live = (await standings(match.id)).json();
         expect(live.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, false]);
         expect(live.windows[0]).toMatchObject({ victoryPoints: 1, winnerWorldId: redWorld });
@@ -2850,7 +2874,16 @@ describe("worlds and matches", () => {
         });
         expect(live.windows[2]).toMatchObject({ victoryPoints: 3, winnerWorldId: null });
 
+        // Past the third window's due time a read is still provisional, until the freeze.
         clock.advance(3600);
+        expect((await standings(match.id)).json()).toMatchObject({
+            windows: [{}, {}, { final: false, winnerWorldId: null }],
+            worlds: [
+                { worldId: redWorld, victoryPoints: 1 },
+                { worldId: blueWorld, victoryPoints: 0 },
+            ],
+        });
+        expect((await prune()).statusCode).toBe(200);
         expect((await standings(match.id)).json()).toMatchObject({
             id: match.id,
             windows: [
@@ -2929,11 +2962,27 @@ describe("worlds and matches", () => {
             url: `/seasons/${id}`,
             headers: red.headers,
         });
-        // Red and green tie with nothing: the lower id ranks first.
+        // Red and green tie with nothing: the lower id ranks first. The ranked window is due,
+        // but nothing has frozen it, so blue's win doesn't count yet.
         const [first, second] = [redWorld, greenWorld].toSorted();
+        const blueFirst = [blueWorld, goldWorld].toSorted();
         expect(read.json()).toMatchObject({
             closedAt: null,
             nextTiers: null,
+            standings: [
+                [
+                    { worldId: first, victoryPoints: 0 },
+                    { worldId: second, victoryPoints: 0 },
+                ],
+                blueFirst.map((worldId) => ({ worldId, victoryPoints: 0 })),
+            ],
+        });
+
+        // Closing freezes the due windows first, so it closes on blue's win.
+        const close = () => admin("POST", `/admin/seasons/${id}/close`);
+        const closed = await close();
+        expect(closed.statusCode).toBe(200);
+        expect(closed.json()).toMatchObject({
             standings: [
                 [
                     { worldId: first, victoryPoints: 0 },
@@ -2944,12 +2993,6 @@ describe("worlds and matches", () => {
                     { worldId: goldWorld, victoryPoints: 0 },
                 ],
             ],
-        });
-
-        const close = () => admin("POST", `/admin/seasons/${id}/close`);
-        const closed = await close();
-        expect(closed.statusCode).toBe(200);
-        expect(closed.json()).toMatchObject({
             closedAt: new Date(clock.t).toISOString(),
             nextTiers: [
                 [first, blueWorld],
@@ -2958,7 +3001,7 @@ describe("worlds and matches", () => {
         });
         expect((await close()).json().error).toBe("SEASON_CLOSED");
     });
-    it("runs a competition week: a selective schedule, a match, finalisation and a season", async () => {
+    it("runs a competition week: a selective schedule, a match, a freeze and a season", async () => {
         clock.advance(4 * 7200);
         const day = 86_400;
         // Red only shops; blue gathers.
@@ -3040,7 +3083,8 @@ describe("worlds and matches", () => {
             headers: red.headers,
         });
         expect(bought.statusCode).toBe(200);
-        clock.advance(3600);
+        clock.advance(3600 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).statusCode).toBe(200);
         expect((await standings()).windows).toMatchObject([
             {
                 final: true,
@@ -3052,18 +3096,19 @@ describe("worlds and matches", () => {
             { final: false, winnerWorldId: null },
         ]);
 
-        // Day 3, worth 3: blue gathers; the maintenance pass finalises the race and pays its
-        // winner, after which the match reads the frozen ranking.
+        // Day 3, worth 3: blue gathers; the maintenance pass freezes the race and gives its
+        // winner a prize, after which the match reads the frozen ranking.
         advanceTo(starts[2]);
         expect((await blue.march({ nodeId: "node-1", army: { "unit-a": 2 } })).statusCode).toBe(
             201
         );
-        clock.advance(3600 + 60);
-        expect((await prune()).json().finalizedWindows).toBeGreaterThanOrEqual(1);
-        // Its alpha is at the storage cap by now, so the reward credits what fits.
+        clock.advance(3600 + 60 + FREEZE_DELAY_SECONDS);
+        expect((await prune()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         expect(
-            (await inbox(blue)).find((r) => r.id === `event-rank:${windowIds[2]}`)
-        ).toMatchObject({ payload: { eventId: windowIds[2], rank: 1 } });
+            (await prizesOf(blue)).find((prize) => prize.sourceId === windowIds[2])
+        ).toMatchObject({
+            details: { eventId: windowIds[2], rank: 1 },
+        });
         const week = await standings();
         expect(week.windows.map((w: { final: boolean }) => w.final)).toEqual([true, true, true]);
         expect(week.windows[2].points[blueWorld]).toBeGreaterThan(0);
@@ -3598,6 +3643,7 @@ it("lists and claims quests, opens an activity chest, and auto-delivers at reset
 
 describe("receipts", () => {
     const receiptClock = new FakeClock();
+    let receiptsStartAt: Date;
     const fakeReceipts = new FakeReceiptProvider();
     const productId = "starter.pack";
     const windowSeconds = 120;
@@ -3621,6 +3667,8 @@ describe("receipts", () => {
                 adminToken: "receipts-admin",
                 maintenanceToken: "receipt-maintenance",
                 clock: receiptClock,
+                // The tests freeze rankings through maintenance, not behind their back.
+                eventFreezePollMs: undefined,
                 // The tests go back to the first pack after trying a changed one.
                 allowPackDowngrade: true,
                 logger: false,
@@ -3631,6 +3679,10 @@ describe("receipts", () => {
     }
 
     beforeAll(async () => {
+        // Both apps freeze rankings in one database, so the receipts' time can't be behind. It
+        // starts at a midnight, as the other's did.
+        receiptClock.t = Math.ceil(clock.t / MS_PER_DAY) * MS_PER_DAY;
+        receiptsStartAt = receiptClock.now();
         directory = await largerMapPack();
         const resources = JSON.parse(await readFile(joinPath(directory, "resources.json"), "utf8"));
         const receiptEvent = {
@@ -3866,7 +3918,7 @@ describe("receipts", () => {
                 questProgress: [
                     {
                         questId: "receipt-quest",
-                        periodStart: new Date("2026-01-01T00:00:00Z"),
+                        periodStart: receiptsStartAt,
                         points: { 0: 3 },
                     },
                 ],
@@ -3945,7 +3997,9 @@ describe("receipts", () => {
         receiptClock.advance(1);
         expect((await request(teammate, "POST", "/alliance/leave")).statusCode).toBe(200);
 
-        receiptClock.advance(windowSeconds - 1);
+        // The immediate window freezes once its end and the freeze delay have passed.
+        receiptClock.advance(windowSeconds - 1 + DEFAULT_FREEZE_DELAY_MS / 1000);
+        expect((await reconcile()).json().frozenWindows).toBeGreaterThanOrEqual(1);
         const board = (windowId: string, scope = "personal") =>
             receiptApp.inject({
                 url: `/events/${windowId}/leaderboard?scope=${scope}`,

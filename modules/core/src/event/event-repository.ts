@@ -45,6 +45,8 @@ export type EventRepository = {
     windows(): Promise<Array<EventWindow>>;
     /** Windows that end after `after`, soonest start first. */
     windowsEndingAfter(after: Date): Promise<Array<EventWindow>>;
+    /** One-off windows that end after `after` and by `upTo`. */
+    windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>>;
     deleteWindow(id: string): Promise<void>;
     insertSchedule(schedule: EventSchedule): Promise<void>;
     findSchedule(id: string): Promise<EventSchedule | null>;
@@ -79,13 +81,36 @@ export type EventRepository = {
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;
     /**
+     * Takes the lock of each window until the transaction ends, in one order for all. Freezing a
+     * window and refunding points in it both take it, so one waits for the other. Locks no row.
+     */
+    lockWindows(windowIds: Array<string>): Promise<void>;
+    /**
      * Saves the window's result and freezes its rankings, unless it has a result; returns whether
-     * this call did. Of several transactions finalising one window, exactly one succeeds. `window`
-     * carries its claimEndsAt.
+     * this call did. Of several transactions freezing one window, exactly one succeeds. `window`
+     * carries its claimEndsAt. Locks no base.
      */
     finalize(window: Required<EventWindow>, at: Date): Promise<boolean>;
-    /** Windows with saved progress and no result. */
-    unfinalizedWindowIds(): Promise<Array<string>>;
+    /**
+     * Windows without a result that bases have saved points in, or that a match counts, whatever
+     * their end, with the latest end their points were saved with (null for a one-off window, whose
+     * end is in event_windows, and for one nobody scored in). Reads one index entry per window that
+     * has points, not their rows.
+     */
+    unfrozenWindows(): Promise<Array<{ windowId: string; savedEndsAt: Date | null }>>;
+    /**
+     * Every window that ends by this time and that the pack has has a result, or null before the
+     * first freeze. Only ever moves forward.
+     */
+    frozenThrough(): Promise<Date | null>;
+    /** Moves frozenThrough to `to`, unless it is past that already. */
+    advanceFrozenThrough(to: Date): Promise<void>;
+    /** The bases that failed to settle before the window could freeze, since when. */
+    settleFailures(windowId: string): Promise<Map<string, Date>>;
+    /** Notes that the base failed to settle at `at`, unless it is noted already; returns whether it was new. */
+    recordSettleFailure(windowId: string, baseId: string, at: Date): Promise<boolean>;
+    /** Forgets the failures of these bases, or of every base, for the window. */
+    clearSettleFailures(windowId: string, baseIds?: Array<string>): Promise<void>;
     /**
      * Up to `limit` progresses nothing needs any more: their window is finalised, its claim period
      * ended before `before`, and the base was saved past that end with its tiers delivered. None

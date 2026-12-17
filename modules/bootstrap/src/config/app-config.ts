@@ -37,9 +37,15 @@ export type AppConfig = {
     googlePlay?: GooglePlayConfig;
     /** If set, the server runs maintenance itself this often. */
     pruneIntervalMs?: number;
+    /**
+     * If set, the server looks this often for event rankings that are due and freezes them (see
+     * EventFreezeService). The environment's default is 5 seconds; unset here, tests drive the
+     * freeze through maintenance instead.
+     */
+    eventFreezePollMs?: number;
     /** Kept this long past the point they are unneeded; default 24 h. */
     pruneMarginMs?: number;
-    /** How long leaderboards can be read after their window could be finalised; default 30 days. */
+    /** How long leaderboards can be read after their window is due to freeze; default 30 days. */
     eventHistoryMs?: number;
     /** What goes to `analytics_events`; by default every kind. */
     analytics?: AnalyticsConfig;

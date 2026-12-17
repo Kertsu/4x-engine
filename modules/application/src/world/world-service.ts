@@ -12,6 +12,7 @@ import {
     type Clock,
     type ContentPack,
     type WorldBoard,
+    type EventWindow,
     type Match,
     type MatchRequest,
     type MatchWindowStanding,
@@ -24,6 +25,7 @@ import {
     type World,
 } from "@4x-engine/core";
 
+import { requireFrozen, type EventFreezeService } from "../event/event-freeze-service.js";
 import type { EventService } from "../event/event-service.js";
 
 /** A world as a client (or operator) sees it. */
@@ -76,7 +78,8 @@ export class WorldService {
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly events: EventService
+        private readonly events: EventService,
+        private readonly freezer: EventFreezeService
     ) {}
 
     /**
@@ -118,9 +121,9 @@ export class WorldService {
     }
 
     /**
-     * The match's standings. Reads each window's world ranking, which finalises a window that
-     * is due; a window that no longer exists has an empty, final board. Throws `UNKNOWN_MATCH`
-     * for an unknown match.
+     * The match's standings from each window's world ranking: frozen, or live and provisional
+     * until the freeze, also past the window's due time. A window that no longer exists has an
+     * empty, final board. Throws `UNKNOWN_MATCH` for an unknown match.
      */
     async matchStandings(matchId: string): Promise<MatchStandingsView> {
         const match = await this.getMatch(matchId);
@@ -161,8 +164,8 @@ export class WorldService {
     }
 
     /**
-     * The season and its standings, reading its matches (which finalises their due windows).
-     * Throws `UNKNOWN_SEASON` for an unknown season.
+     * The season and its standings, reading its matches. Throws `UNKNOWN_SEASON` for an unknown
+     * season.
      */
     async seasonStandings(seasonId: string): Promise<SeasonStandingsView> {
         const season = await this.getSeason(seasonId);
@@ -171,11 +174,28 @@ export class WorldService {
     }
 
     /**
-     * Closes the season by its standings now, moving worlds between tiers. Throws
-     * `UNKNOWN_SEASON` for an unknown season and `SEASON_CLOSED` for a closed one.
+     * Closes the season by its standings now, moving worlds between tiers. First it freezes the
+     * windows of its matches that are due, so it never closes on provisional points; windows not
+     * due yet count as they stand. Throws `UNKNOWN_SEASON` for an unknown season, `SEASON_CLOSED`
+     * for a closed one, and `CONFLICT` when a due window can't be frozen yet (see
+     * EventFreezeService.freezeWindows).
      */
     async closeSeason(seasonId: string): Promise<SeasonStandingsView> {
-        const standings = await this.standingsOf(await this.getSeason(seasonId));
+        const open = await this.getSeason(seasonId);
+        if (open.closedAt !== null) {
+            throw WorldErrors.SEASON_CLOSED();
+        }
+        const windows: Array<EventWindow> = [];
+        for (const matchId of open.matchIds) {
+            const match = await this.getMatch(matchId);
+            for (const window of await this.events.findWindows(match.windowIds)) {
+                if (window) {
+                    windows.push(window);
+                }
+            }
+        }
+        requireFrozen(await this.freezer.freezeWindows(windows));
+        const standings = await this.standingsOf(open);
 
         return this.unitOfWork.run(async (repositories) => {
             const season = await repositories.seasons.findForUpdate(seasonId);
