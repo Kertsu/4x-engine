@@ -715,7 +715,73 @@ function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, repo
                 { buildingId: building.id, level: levelIndex + 1 }
             );
         });
+        building.slots?.forEach((slot, slotIndex) => {
+            validateRequirements(
+                slot.requires,
+                known,
+                ["buildings", buildingIndex, "slots", slotIndex, "requires"],
+                report
+            );
+        });
+        validateSlotsReachable(building, ["buildings", buildingIndex, "slots"], report);
     });
+}
+
+/**
+ * A slot whose `requires` names its own building, in every option of an entry, needs another
+ * instance at that level first. Rejects such a slot when no other slot can be built before it, or
+ * when the level is above the building's last one, since it could never be built.
+ */
+function validateSlotsReachable(
+    building: UncheckedPack["buildings"][number],
+    path: IssuePath,
+    report: ReportIssue
+) {
+    const { slots } = building;
+    if (!slots) {
+        return;
+    }
+
+    const ownLevelNeeded = slots.map(({ requires }) =>
+        Math.max(0, ...requires.map((requirement) => ownLevelOf(building.id, requirement)))
+    );
+    const reachable = new Set(
+        slots.flatMap((_, slot) =>
+            ownLevelNeeded[slot] === 0 || (slot === 0 && building.startingLevel > 0) ? [slot] : []
+        )
+    );
+    // Any reachable instance can rise to the last level: a level never needs its own building at
+    // its own level or higher.
+    let added = true;
+    while (added) {
+        added = false;
+        slots.forEach((_, slot) => {
+            const other = [...reachable].some((reached) => reached !== slot);
+            if (!reachable.has(slot) && other && ownLevelNeeded[slot] <= building.levels.length) {
+                reachable.add(slot);
+                added = true;
+            }
+        });
+    }
+
+    slots.forEach((_, slot) => {
+        if (!reachable.has(slot)) {
+            report(
+                [...path, slot, "requires"],
+                `slot can never be built: it needs another ${building.id} at level ${ownLevelNeeded[slot]}`
+            );
+        }
+    });
+}
+
+/** The level of `buildingId` that `requirement` needs when every option names it, else 0. */
+function ownLevelOf(buildingId: string, requirement: Requirement): number {
+    const options = "anyOf" in requirement ? requirement.anyOf : [requirement];
+    const own = options.every(
+        (option) => "buildingId" in option && option.buildingId === buildingId
+    );
+
+    return own ? Math.min(...options.map((option) => option.level)) : 0;
 }
 
 function validateUnits(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {

@@ -1,6 +1,7 @@
 import type { BuildJob, Base } from "../base/base.js";
 import { currentBuildingLevels } from "../base/economy.js";
 import { speedUpQueuedJob } from "../base/queue-speedup.js";
+import { resolveSlot } from "../building/building-slots.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { perkEffects } from "../item/perk.js";
 import { currentResearchLevels } from "../research/research.js";
@@ -12,9 +13,10 @@ export type BuildHelp = {
     helperBaseIds: Array<string>;
 };
 
-export type UpgradeTarget = Pick<BuildJob, "buildingId" | "targetLevel">;
+/** A running upgrade as a request for help names it: `slot` may be left out as for builds. */
+export type UpgradeTarget = Pick<BuildJob, "buildingId" | "targetLevel"> & { slot?: number };
 
-export type BuildHelpRequest = UpgradeTarget & {
+export type BuildHelpRequest = Pick<BuildJob, "buildingId" | "slot" | "targetLevel"> & {
     baseId: string;
     endsAt: Date;
     help: BuildHelp;
@@ -28,15 +30,30 @@ export function requireAllianceBuildHelp(pack: ContentPack) {
     return settings;
 }
 
+/**
+ * Marks the running upgrade of one instance as asking for help.
+ *
+ * Throws `SLOT_REQUIRED` or `UNKNOWN_SLOT` for a slot missing or not in the pack,
+ * `UNKNOWN_ACTIVE_UPGRADE` when no job of the base brings that slot to that level, and
+ * `BUILD_HELP_ALREADY_REQUESTED` when the member asked for it already.
+ */
 export function requestBuildHelp(
+    pack: ContentPack,
     base: Base,
     target: UpgradeTarget,
     request: Pick<BuildHelp, "requestId" | "requesterMembershipId">,
     now: Date
 ): { base: Base; request: BuildHelpRequest } {
+    const building = pack.buildings.find(({ id }) => id === target.buildingId);
+    if (!building) {
+        throw AllianceBuildHelpErrors.UNKNOWN_ACTIVE_UPGRADE();
+    }
+    const slot = resolveSlot(building, target.slot);
+
     const index = base.buildQueue.findIndex(
         (job) =>
             job.buildingId === target.buildingId &&
+            job.slot === slot &&
             job.targetLevel === target.targetLevel &&
             job.endsAt > now
     );
@@ -51,7 +68,14 @@ export function requestBuildHelp(
     const help = { ...request, helperBaseIds: job.help?.helperBaseIds ?? [] };
     return {
         base: { ...base, buildQueue: base.buildQueue.with(index, { ...job, help }) },
-        request: { ...target, baseId: base.id, endsAt: job.endsAt, help },
+        request: {
+            buildingId: job.buildingId,
+            slot,
+            targetLevel: job.targetLevel,
+            baseId: base.id,
+            endsAt: job.endsAt,
+            help,
+        },
     };
 }
 

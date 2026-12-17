@@ -24,7 +24,7 @@ type FactExports = {
 export const FACT_EXPORTS: FactExports = {
     "resource.gathered": { resourceId: "export", amount: "export", nodeLevel: "export" },
     "resource.transferred": { resourceId: "export", amount: "export" },
-    "building.upgraded": { buildingId: "export", level: "export" },
+    "building.upgraded": { buildingId: "export", slot: "export", level: "export" },
     "unit.trained": { unitId: "export", count: "export" },
     "research.completed": { researchId: "export", level: "export" },
     "item.used": { itemId: "export", count: "export" },

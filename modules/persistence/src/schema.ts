@@ -624,11 +624,19 @@ export const queueJobs = pgTable(
         position: integer("position").notNull(),
         target: text("target").notNull(),
         amount: integer("amount").notNull(),
+        /** The instance a build job raises; null for other jobs and builds saved before slots (0). */
+        slot: integer("slot"),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
-    (t) => [index("queue_jobs_base_id_idx").on(t.baseId)]
+    (t) => [
+        index("queue_jobs_base_id_idx").on(t.baseId),
+        check(
+            "queue_jobs_slot",
+            sql`${t.slot} is null or (${t.kind} = 'build' and ${t.slot} >= 0)`
+        ),
+    ]
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";

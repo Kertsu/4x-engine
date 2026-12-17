@@ -1,10 +1,14 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, IdSchema } from "../shared/requests.js";
+import { BaseParams, IdSchema, SlotSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const BuildHelpRequestBody = z.object({ buildingId: IdSchema, targetLevel: z.int().positive() });
+const BuildHelpRequestBody = z.object({
+    buildingId: IdSchema,
+    slot: SlotSchema.optional(),
+    targetLevel: z.int().positive(),
+});
 const BuildHelpParams = BaseParams.extend({ requestId: z.uuid().toLowerCase() });
 
 export function registerAllianceBuildHelpRoutes({ app, services, callers }: RouteContext) {

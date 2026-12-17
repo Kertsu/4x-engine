@@ -393,10 +393,16 @@ export const BaseSettingsSchema = z.object({
         .optional(),
 });
 
+/** One instance a building may have; its `requires` must be met to build it (the 0→1 upgrade). */
+export const BuildingSlotSchema = z.strictObject({ requires });
+
 export const BuildingDefSchema = z.object({
     id,
+    /** Applies to slot 0 only; the other slots start unbuilt. */
     startingLevel: z.number().int().nonnegative().default(0),
     levels: z.array(BuildingLevelSchema).min(1),
+    /** The instances a base may build, numbered from 0. Omitted means one open slot. */
+    slots: z.array(BuildingSlotSchema).min(1).optional(),
 });
 
 export const UnitDefSchema = z.object({

@@ -1,12 +1,19 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ArmySchema, BaseParams, IdSchema, MAX_COUNT_PER_REQUEST } from "../shared/requests.js";
+import {
+    ArmySchema,
+    BaseParams,
+    IdSchema,
+    MAX_COUNT_PER_REQUEST,
+    SlotSchema,
+} from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const FoundBaseRequest = z.object({ worldId: z.uuid().optional() }).optional();
 
-const StartBuildRequest = z.object({ buildingId: IdSchema });
+/** `slot` may be left out for a building with one; core checks that the building has it. */
+const StartBuildRequest = z.object({ buildingId: IdSchema, slot: SlotSchema.optional() });
 
 const StartResearchRequest = z.object({ researchId: IdSchema });
 
@@ -57,12 +64,12 @@ export function registerBaseRoutes({ app, services, callers }: RouteContext) {
 
     app.post("/bases/:baseId/builds", async (request, reply) => {
         const { baseId } = BaseParams.parse(request.params);
-        const { buildingId } = StartBuildRequest.parse(request.body);
+        const order = StartBuildRequest.parse(request.body);
         const accountId = await callers.accountIdOf(request);
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await bases.startUpgrade(accountId, baseId, buildingId));
+            .send(await bases.startUpgrade(accountId, baseId, order));
     });
 
     app.post("/bases/:baseId/research", async (request, reply) => {

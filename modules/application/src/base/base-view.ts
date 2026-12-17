@@ -7,6 +7,8 @@ import {
     marchPhase,
     perkGrants,
     SECONDS_PER_HOUR,
+    slotLevels,
+    slotsUnlocked,
     type Base,
     type ContentPack,
     type DropOpening,
@@ -36,7 +38,7 @@ export type ResourceView = { amount: number; cap: number | null; perHour: number
 /** What every running job shows; a speed-up names the job by its id. */
 type JobView = TimesView & { id: string };
 
-export type BuildJobView = JobView & { buildingId: string; targetLevel: number };
+export type BuildJobView = JobView & { buildingId: string; slot: number; targetLevel: number };
 
 export type UnitJobView = JobView & { unitId: string; count: number };
 
@@ -89,8 +91,16 @@ export type BaseView = {
     role: string | null;
     resources: Record<string, ResourceView>;
     debt: Record<string, number>;
-    /** Every instance's level by building id, in slot order; 0 means not built. */
+    /**
+     * Every instance's level by building id, in slot order: one per slot of the pack, and any the
+     * base built in slots the pack no longer has. 0 means not built.
+     */
     buildings: Record<string, Array<number>>;
+    /**
+     * By building id, one entry per entry of `buildings`: whether that slot is built, or its
+     * requirements for being built are met now.
+     */
+    slotsUnlocked: Record<string, Array<boolean>>;
     /** Running jobs, oldest first; `queueLimits.build` may run at once. */
     buildQueue: Array<BuildJobView>;
     units: Record<string, number>;
@@ -152,10 +162,18 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
                 Math.round((ratePerSecond[resourceId] ?? 0) * SECONDS_PER_HOUR * RATE_PRECISION) /
                 RATE_PRECISION,
         })),
-        buildings: base.buildings,
+        buildings: Object.fromEntries([
+            ...Object.entries(base.buildings),
+            ...pack.buildings.map((building) => [
+                building.id,
+                slotLevels(building, base.buildings),
+            ]),
+        ]),
+        slotsUnlocked: slotsUnlocked(pack, base),
         buildQueue: base.buildQueue.map((job) => ({
             id: job.id,
             buildingId: job.buildingId,
+            slot: job.slot,
             targetLevel: job.targetLevel,
             ...toTimesView(job),
         })),

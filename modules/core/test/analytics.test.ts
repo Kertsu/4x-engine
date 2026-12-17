@@ -112,6 +112,7 @@ describe("the base's facts for analytics", () => {
                 startedAt: t0,
                 endsAt: at(60),
                 buildingId: "alpha-producer",
+                slot: 0,
                 targetLevel: 2,
             },
         ],
@@ -130,7 +131,7 @@ describe("the base's facts for analytics", () => {
                 occurredAt: at(60),
                 allianceId: "then",
                 worldId: "home",
-                attributes: { buildingId: "alpha-producer", level: 2 },
+                attributes: { buildingId: "alpha-producer", slot: 0, level: 2 },
             },
         ]);
     });
