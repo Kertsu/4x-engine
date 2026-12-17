@@ -212,3 +212,69 @@ describe("building slots over HTTP", () => {
         }
     });
 });
+
+/** Two players in one alliance. */
+async function alliance(app: FastifyInstance) {
+    const owner = await player(app);
+    const helper = await player(app);
+    const founded = await owner.alliance("", { name: `Builders ${crypto.randomUUID()}` });
+    expect(founded.statusCode).toBe(201);
+    const allianceId = founded.json().id;
+    expect((await helper.alliance("/request", { allianceId })).statusCode).toBe(200);
+    expect((await owner.alliance("/approve", { baseId: helper.id })).statusCode).toBe(200);
+
+    return { owner, helper };
+}
+
+describe("build help on a slot", () => {
+    it("goes to the slot asked for, of two jobs with the same building and level", async () => {
+        const { owner, helper } = await alliance(await server(await packWith(SLOTS)));
+        for (const slot of [0, 2]) {
+            expect((await owner.build({ buildingId: "barracks", slot })).statusCode).toBe(201);
+        }
+        const target = { buildingId: "barracks", targetLevel: 1 };
+
+        expect((await owner.alliance("/build-help", target)).json()).toMatchObject({
+            error: "SLOT_REQUIRED",
+        });
+        const requested = await owner.alliance("/build-help", { ...target, slot: 2 });
+        expect(requested.statusCode).toBe(201);
+        expect(requested.json()).toMatchObject({ ...target, slot: 2, baseId: owner.id });
+        expect((await helper.helpRequests()).requests).toMatchObject([{ ...target, slot: 2 }]);
+
+        const helped = await helper.alliance(`/build-help/${requested.json().id}/help`);
+        expect(helped.statusCode).toBe(204);
+        expect(
+            (await owner.base()).buildQueue.map(
+                ({ slot, endsAt }: { slot: number; endsAt: string }) => [slot, endsAt]
+            )
+        ).toEqual([
+            [0, addSeconds(start, BUILD_SECONDS).toISOString()],
+            [2, addSeconds(start, BUILD_SECONDS - SECONDS_PER_HELP).toISOString()],
+        ]);
+    });
+
+    it("reads a build saved before slots as slot 0, also with a request saved then", async () => {
+        const { owner, helper } = await alliance(await server(await packWith()));
+        expect((await owner.build({ buildingId: "barracks" })).statusCode).toBe(201);
+        const requested = await owner.alliance("/build-help", {
+            buildingId: "barracks",
+            targetLevel: 1,
+        });
+        expect(requested.statusCode).toBe(201);
+        // As the migration leaves the rows of builds that were running.
+        await database.execute("update queue_jobs set slot = null where kind = 'build'");
+
+        expect((await owner.base()).buildQueue).toMatchObject([
+            { buildingId: "barracks", slot: 0 },
+        ]);
+        expect((await helper.helpRequests()).requests).toMatchObject([
+            { id: requested.json().id, buildingId: "barracks", slot: 0, targetLevel: 1 },
+        ]);
+        expect((await helper.alliance(`/build-help/${requested.json().id}/help`)).statusCode).toBe(
+            204
+        );
+        later(BUILD_SECONDS - SECONDS_PER_HELP);
+        expect((await owner.base()).buildings.barracks).toEqual([1]);
+    });
+});

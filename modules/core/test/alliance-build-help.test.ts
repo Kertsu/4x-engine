@@ -72,7 +72,7 @@ const original = { requestId: "request-1", requesterMembershipId: "membership-1"
 const replacement = { requestId: "request-2", requesterMembershipId: "membership-2" };
 const owner = foundBase(pack, { id: "owner", accountId: "account", homeWorldId: "world" }, at(0));
 const building = startUpgrade(pack, owner, { id: "job", buildingId: target.buildingId }, at(0));
-const requested = requestBuildHelp(building, target, original, at(0)).base;
+const requested = requestBuildHelp(pack, building, target, original, at(0)).base;
 
 describe("alliance build help settings", () => {
     it("is opt-in and accepts positive whole settings", () => {
@@ -178,7 +178,7 @@ describe("alliance build help", () => {
             at(0)
         );
         expect(() =>
-            requestBuildHelp(parallel, { ...target, targetLevel: 3 }, replacement, at(0))
+            requestBuildHelp(pack, parallel, { ...target, targetLevel: 3 }, replacement, at(0))
         ).toThrow(expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" }));
         const helped = helpBuildUpgrade(pack, parallel, original.requestId, "helper", at(0));
         expect(helped.buildQueue).toEqual([
@@ -190,7 +190,7 @@ describe("alliance build help", () => {
             parallel.buildQueue[1],
         ]);
         expect(() =>
-            requestBuildHelp(helped, target, { ...original, requestId: "duplicate" }, at(0))
+            requestBuildHelp(pack, helped, target, { ...original, requestId: "duplicate" }, at(0))
         ).toThrow(expect.objectContaining({ code: "BUILD_HELP_ALREADY_REQUESTED" }));
     });
 
@@ -238,6 +238,7 @@ describe("alliance build help", () => {
             at(0)
         );
         const requestedUpgrade = requestBuildHelp(
+            pack,
             upgrade,
             { buildingId: "storage", targetLevel: 1 },
             original,
@@ -294,6 +295,7 @@ describe("alliance build help", () => {
             at(0)
         );
         const requestedUpgrade = requestBuildHelp(
+            pack,
             upgrade,
             { buildingId: "storage", targetLevel: 1 },
             original,
@@ -324,7 +326,7 @@ describe("alliance build help", () => {
             helpBuildUpgrade(pack, requested, original.requestId, owner.id, at(0))
         ).toThrow(expect.objectContaining({ code: "BUILD_HELP_SELF" }));
         const helped = helpBuildUpgrade(pack, requested, original.requestId, "helper", at(0));
-        const renewed = requestBuildHelp(helped, target, replacement, at(0)).base;
+        const renewed = requestBuildHelp(pack, helped, target, replacement, at(0)).base;
         expect(() => helpBuildUpgrade(pack, renewed, original.requestId, "helper", at(0))).toThrow(
             expect.objectContaining({ code: "UNKNOWN_BUILD_HELP_REQUEST" })
         );
@@ -356,7 +358,7 @@ describe("alliance build help", () => {
                 endsAt: at(60),
             },
         ]);
-        expect(() => requestBuildHelp(successor, target, replacement, at(0))).toThrow(
+        expect(() => requestBuildHelp(pack, successor, target, replacement, at(0))).toThrow(
             expect.objectContaining({ code: "UNKNOWN_ACTIVE_UPGRADE" })
         );
         expect(() =>

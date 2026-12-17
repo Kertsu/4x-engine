@@ -142,7 +142,7 @@ describe("a base with several instances of a building", () => {
             now
         );
         const request = { requestId: "request", requesterMembershipId: "membership" };
-        const requested = requestBuildHelp(building, target, request, now).base;
+        const requested = requestBuildHelp(pack, building, target, request, now).base;
         const helped = helpBuildUpgrade(pack, requested, "request", "helper", now);
 
         // 60 seconds less 10 for the help, 4 for the first mine and 6 for the second.

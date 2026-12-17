@@ -4,8 +4,10 @@ import {
     addSeconds,
     capsFor,
     foundBase,
+    helpBuildUpgrade,
     parseContentPack,
     questStatuses,
+    requestBuildHelp,
     settle,
     slotsUnlocked,
     startUpgrade,
@@ -349,6 +351,74 @@ describe("slots finishing at the same instant", () => {
         expect(inSteps.buildings).toEqual(atOnce.buildings);
         expect(inSteps.questProgress).toEqual(atOnce.questProgress);
         expect(inSteps.analytics).toEqual(atOnce.analytics);
+    });
+});
+
+describe("build help on a slot", () => {
+    const twoJobs = build(
+        build(baseWith({ hall: [2], barracks: [1, 1] }), "barracks", 0),
+        "barracks",
+        1
+    );
+    const member = { requesterMembershipId: "membership" };
+
+    it("finds the job of the slot named, of two with the same building and target level", () => {
+        const { base, request } = requestBuildHelp(
+            pack,
+            twoJobs,
+            { buildingId: "barracks", slot: 1, targetLevel: 2 },
+            { ...member, requestId: "request" },
+            now
+        );
+
+        expect(request).toMatchObject({ buildingId: "barracks", slot: 1, targetLevel: 2 });
+        expect(base.buildQueue.map((job) => job.help?.requestId)).toEqual([undefined, "request"]);
+        const helped = helpBuildUpgrade(pack, base, "request", "helper", now);
+        expect(helped.buildQueue.map((job) => job.endsAt)).toEqual([at(60), at(50)]);
+    });
+
+    const ask = (target: { buildingId: string; slot?: number; targetLevel: number }) => () =>
+        requestBuildHelp(pack, twoJobs, target, { ...member, requestId: "request" }, now);
+
+    it("needs the slot as a build does", () => {
+        expect(ask({ buildingId: "barracks", targetLevel: 2 })).toThrow(code("SLOT_REQUIRED"));
+        expect(ask({ buildingId: "barracks", slot: 3, targetLevel: 2 })).toThrow(
+            code("UNKNOWN_SLOT")
+        );
+        expect(ask({ buildingId: "barracks", slot: 2, targetLevel: 2 })).toThrow(
+            code("UNKNOWN_ACTIVE_UPGRADE")
+        );
+        expect(ask({ buildingId: "tower", targetLevel: 2 })).toThrow(
+            code("UNKNOWN_ACTIVE_UPGRADE")
+        );
+    });
+
+    it("finds a new job of the same slot only by a new request", () => {
+        const { base } = requestBuildHelp(
+            pack,
+            twoJobs,
+            { buildingId: "barracks", slot: 1, targetLevel: 2 },
+            { ...member, requestId: "old" },
+            now
+        );
+        const next = startUpgrade(
+            pack,
+            settle(pack, base, at(60)),
+            { id: "next", buildingId: "barracks", slot: 1 },
+            at(60)
+        );
+
+        expect(() => helpBuildUpgrade(pack, next, "old", "helper", at(60))).toThrow(
+            code("UNKNOWN_BUILD_HELP_REQUEST")
+        );
+        const renewed = requestBuildHelp(
+            pack,
+            next,
+            { buildingId: "barracks", slot: 1, targetLevel: 3 },
+            { ...member, requestId: "new" },
+            at(60)
+        );
+        expect(renewed.request).toMatchObject({ slot: 1, targetLevel: 3 });
     });
 });
 
