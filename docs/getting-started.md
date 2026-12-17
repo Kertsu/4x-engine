@@ -207,6 +207,10 @@ A failed action saves nothing, also not its key. So after a 503, or a 4xx whose 
 
 These take no key: `POST /accounts`, `POST /auth/refresh` (its answer is tokens, which are never saved; a second copy [ends the session](content-pack/accounts.md#refreshing)), `POST /auth/logout` and `POST /auth/sign-out-everywhere` (a second copy finds the [session ended](content-pack/accounts.md#ending-sessions)), `POST /bases/:id/receipts` (the store's transaction id already [counts a receipt once](content-pack/receipts.md#submitting-a-receipt)), and the `/admin` and `/maintenance` routes.
 
+### Requests the server can't read
+
+A request the server refuses before any route runs keeps its status, with the status's name as `error`: a body that isn't valid JSON gets 400 `BAD_REQUEST`, one over 1 MiB 413 `REQUEST_ENTITY_TOO_LARGE`, and one of a type it doesn't read 415 `UNSUPPORTED_MEDIA_TYPE`. Nothing ran, so nothing was saved, also not the key.
+
 ### Busy server
 
 Any route can return `503 SERVER_BUSY` with `Retry-After` (seconds): the work hit a [limit](#setup), or the server couldn't reach the database. Nothing of the stopped work was saved, so the client can send the request again, with the [same key](#sending-a-request-twice). The server never does that itself. The log says which limit was hit (`reason`).

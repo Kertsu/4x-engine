@@ -416,6 +416,39 @@ describe("text", () => {
     });
 });
 
+describe("a body the server can't read", () => {
+    it("gets the status Fastify gives it, not INTERNAL", async () => {
+        const server = await serverWith({ world: {} });
+        const player = await foundPlayer(server);
+        const send = (payload: string, contentType = "application/json") =>
+            server.inject({
+                method: "POST",
+                url: `/bases/${player.id}/chat/world/messages`,
+                headers: {
+                    ...player.headers,
+                    "content-type": contentType,
+                    "idempotency-key": crypto.randomUUID(),
+                },
+                payload,
+            });
+
+        for (const [answer, status, error] of [
+            [
+                await send(JSON.stringify({ text: "x".repeat(1_048_576) })),
+                413,
+                "REQUEST_ENTITY_TOO_LARGE",
+            ],
+            [await send('{ "text": '), 400, "BAD_REQUEST"],
+            [await send("<text/>", "application/xml"), 415, "UNSUPPORTED_MEDIA_TYPE"],
+        ] as const) {
+            expect({ status: answer.statusCode, error: answer.json().error }).toEqual({
+                status,
+                error,
+            });
+        }
+    });
+});
+
 describe("posting as an action", () => {
     it("answers a repeat with the first answer and posts nothing, also once it is trimmed", async () => {
         const server = await serverWith({ world: { keep: 1 } });
