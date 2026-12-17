@@ -38,6 +38,11 @@ export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | 
  */
 export type March = {
     id: string;
+    /**
+     * The world whose map the march walks on: its base's when it was sent, for good. Its spawn,
+     * node or target base is on that map.
+     */
+    worldId: string;
     spawnId: string | null;
     encounterId: string | null;
     level: number | null;
@@ -100,9 +105,10 @@ export function isGathering(march: March, now: Date): boolean {
     return march.nodeId !== null && !march.result && march.arrivesAt <= now;
 }
 
-/** A spawn march's arrival row. */
+/** A spawn march's arrival row, at the spawn on the march's map. */
 export function arrivalOf(march: March): SpawnArrival {
     return {
+        worldId: march.worldId,
         spawnId: march.spawnId!,
         marchId: march.id,
         arrivesAt: march.arrivesAt,
@@ -111,11 +117,12 @@ export function arrivalOf(march: March): SpawnArrival {
     };
 }
 
-/** A node march's arrival row. */
+/** A node march's arrival row, at the node on the march's map. */
 export function nodeArrivalOf(baseId: string, march: March): NodeArrival {
     const { loadPercent, speedPercent, recalledAt } = march.gather!;
 
     return {
+        worldId: march.worldId,
         nodeId: march.nodeId!,
         marchId: march.id,
         baseId,

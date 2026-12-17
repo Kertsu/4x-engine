@@ -55,9 +55,9 @@ export class BaseService {
     ) {}
 
     /**
-     * Founds a base of the account in `worldId`, or the newest world, on a free tile, named after
-     * the account's label when a player rename would accept it, else the fallback name; a taken
-     * name gets the next suffix.
+     * Founds a base of the account in `worldId`, or the newest world, on a free tile of that
+     * world's map, named after the account's label when a player rename would accept it, else the
+     * fallback name; a taken name gets the next suffix.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
      * A repeat gets the base that the first request founded, as it is now.
@@ -109,7 +109,7 @@ export class BaseService {
                     this.pack,
                     { id, accountId, homeWorldId: world.id, name },
                     this.clock.now(),
-                    await repositories.bases.positions()
+                    await repositories.bases.positions(world.id)
                 );
 
                 await repositories.bases.insert(base);

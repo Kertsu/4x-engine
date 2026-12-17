@@ -1,6 +1,6 @@
 # Gathering
 
-A march can gather at a node instead: `POST /bases/:id/marches` with `{ nodeId, army }` (`UNKNOWN_NODE`, 400, for an id the pack doesn't have). Sending works as for a spawn (limits, units leave at once, travel), and the march has `nodeId` and the node's tile as `target`.
+A march can gather at a node instead: `POST /bases/:id/marches` with `{ nodeId, army }` (`UNKNOWN_NODE`, 400, for an id the pack doesn't have). Sending works as for a spawn (limits, units leave at once, travel), and the march has `nodeId` and the node's tile as `target`. It goes to the node on its base's [world's map](worlds.md#maps): every world's nodes have a state of their own.
 
 ## On the node
 
@@ -8,7 +8,7 @@ The first march to arrive takes the node and gathers its resource at `ratePerHou
 
 ## One pool per node
 
-Every march draws on the same `amount`. The pool only loses what marches carry away; once that empties it, the node refills to `amount` `respawnSeconds` after the march left, and until then a march that arrives finds `{ "outcome": "no-target" }` and comes home. A node a march left partly full stays as it is.
+Every march to the node on one world's map draws on the same `amount`; the same node on another world's map has its own. The pool only loses what marches carry away; once that empties it, the node refills to `amount` `respawnSeconds` after the march left, and until then a march that arrives finds `{ "outcome": "no-target" }` and comes home. A node a march left partly full stays as it is.
 
 ## Two marches on one node fight
 
@@ -26,4 +26,4 @@ An outbound march is recalled as usual. A gathering march can also be walked hom
 
 ## Lazily, like spawns
 
-Node state is never stored. Sending a march writes an arrival row `(nodeId, marchId, baseId, arrivesAt, army, modifiers, loadPercent, speedPercent)`, and a node's state at any moment is replayed from its arrivals in `arrivesAt` then march-id order: who holds it, every fight, each march's departure and what it carried, the pool and when it refills. A march's end time is worked out from those rows when it is read, so nothing ticks. Who is allied comes from the membership history of the bases in those rows. Every row and every membership change is written before the moment it affects (an arrival when the march is sent, a recall at the time of the recall, a join or leave just after the moment it is made), so every reader replays the same list and gets the same results, whichever base is read first. Rows no replay can need again are pruned (see [Pruning arrival rows](pruning.md)).
+Node state is never stored. Sending a march writes an arrival row `(worldId, nodeId, marchId, baseId, arrivesAt, army, modifiers, loadPercent, speedPercent)`, with the world whose map the march walks on, and a node's state on that map at any moment is replayed from the arrivals there in `arrivesAt` then march-id order: who holds it, every fight, each march's departure and what it carried, the pool and when it refills. A march's end time is worked out from those rows when it is read, so nothing ticks. Who is allied comes from the membership history of the bases in those rows. Every row and every membership change is written before the moment it affects (an arrival when the march is sent, a recall at the time of the recall, a join or leave just after the moment it is made), so every reader replays the same list and gets the same results, whichever base is read first. Rows no replay can need again are pruned (see [Pruning arrival rows](pruning.md)).

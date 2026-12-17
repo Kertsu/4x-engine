@@ -58,8 +58,8 @@ export class TransferService {
             accountId,
             baseId,
             async (sender, now, repositories) => {
-                const position = await repositories.bases.findPosition(toBaseId);
-                if (!position) {
+                const receiver = await repositories.bases.findLocation(toBaseId);
+                if (!receiver) {
                     throw TransferErrors.NOT_SAME_ALLIANCE();
                 }
                 const allianceId = await repositories.alliances.allianceOf(sender.id);
@@ -72,7 +72,7 @@ export class TransferService {
                     sender,
                     {
                         id: randomUUID(),
-                        receiver: { id: toBaseId, position },
+                        receiver: { id: toBaseId, ...receiver },
                         allied,
                         transfers: outgoing,
                     },

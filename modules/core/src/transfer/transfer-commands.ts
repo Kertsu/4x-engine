@@ -5,6 +5,7 @@ import { baseEffectPercent, baseTravelSpeed, scaledByEffect } from "../base/effe
 import { grantsAt } from "../base/grants.js";
 import { deductResources } from "../base/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
+import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { isEmpty, total, type Amounts } from "../shared/amounts.js";
 import { floorPercentOf, PERCENT } from "../shared/percent.js";
@@ -14,7 +15,7 @@ import { isTransferInFlight, type Transfer } from "./transfer.js";
 
 type TransferOrder = {
     id: string;
-    receiver: Pick<Base, "id" | "position">;
+    receiver: Pick<Base, "id" | "mapWorldId" | "position">;
     allied: boolean;
     transfers: ReadonlyArray<Transfer>;
     extraGrants?: Array<GrantSource>;
@@ -23,7 +24,8 @@ type TransferOrder = {
 /**
  * Dispatches from a sender settled to `now`. The caller supplies current alliance membership
  * (`allied`) and all outgoing shipments. The receiver's state is not read or changed.
- * Throws `CANNOT_TRANSFER_TO_SELF`, `TRANSFERS_NOT_ALLOWED` at zero slots, `NOT_SAME_ALLIANCE`,
+ * Throws `CANNOT_TRANSFER_TO_SELF`, `DIFFERENT_MAP` for a receiver on another world's map,
+ * `TRANSFERS_NOT_ALLOWED` at zero slots, `NOT_SAME_ALLIANCE`,
  * `TOO_MANY_TRANSFERS` at the slot limit, `INVALID_TRANSFER_RESOURCES` for an empty or invalid
  * load, `RESOURCE_NOT_TRANSFERABLE` for an unknown or premium resource, `TRANSFER_TOO_LARGE`
  * above the load cap (the `transferLoad` grant scaled by the sender's `transferLoad` effects),
@@ -40,6 +42,7 @@ export function startTransfer(
     if (sender.id === receiver.id) {
         throw TransferErrors.CANNOT_TRANSFER_TO_SELF();
     }
+    requireSameMap(sender, receiver);
     const grants = grantsAt(pack, sender, now, extraGrants);
     if (grants.transfers === 0) {
         throw TransferErrors.TRANSFERS_NOT_ALLOWED();

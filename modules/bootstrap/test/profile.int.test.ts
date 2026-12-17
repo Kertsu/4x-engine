@@ -172,15 +172,19 @@ it("shows only the public profile to other signed-in players and keeps changes o
 it("shows the current public profile on the base's map marker", async () => {
     const owner = await foundPlayer("Map Base");
     const viewer = await foundPlayer("Map Viewer");
-    const { position } = (await get(owner, "")).json();
+    const { position, mapWorldId } = (await get(owner, "")).json();
     const marker = async () => {
-        const response = await app.inject({ url: "/map", headers: viewer.headers });
+        const response = await app.inject({
+            url: `/map?worldId=${mapWorldId}`,
+            headers: viewer.headers,
+        });
         expect(response.statusCode).toBe(200);
         return response.json().bases.find((base: { id: string }) => base.id === owner.id);
     };
 
     expect(await marker()).toEqual({
         id: owner.id,
+        homeWorldId: mapWorldId,
         ...position,
         profile: {
             baseId: owner.id,

@@ -114,6 +114,10 @@ export const bases = pgTable(
         homeWorldId: uuid("home_world_id")
             .notNull()
             .references(() => worlds.id),
+        /** The world whose map the base stands on; its tile is unique on that map. */
+        mapWorldId: uuid("map_world_id")
+            .notNull()
+            .references(() => worlds.id),
         resources: jsonb("resources").$type<Record<string, number>>().notNull(),
         debt: jsonb("debt").$type<Record<string, number>>().notNull().default({}),
         resourcesAt: timestamp("resources_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -151,9 +155,9 @@ export const bases = pgTable(
         y: integer("y").notNull(),
         version: integer("version").notNull(),
     },
-    // One base per tile; two bases founded at once on the same tile: one fails, retries.
+    // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [
-        unique("bases_position_key").on(t.x, t.y),
+        unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(
             t.homeWorldId,
@@ -269,6 +273,8 @@ export const marches = pgTable(
         baseId: uuid("base_id")
             .notNull()
             .references(() => bases.id),
+        /** The world whose map the march walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id"),
         encounterId: text("encounter_id"),
         level: integer("level"),
@@ -308,6 +314,8 @@ export const rallies = pgTable(
     "rallies",
     {
         id: uuid("id").primaryKey(),
+        /** The world whose map the rally walks on, for good. */
+        worldId: uuid("world_id").notNull(),
         allianceId: uuid("alliance_id").notNull(),
         target: jsonb("target").$type<RallyTarget>().notNull(),
         leaderBaseId: uuid("leader_base_id").notNull(),
@@ -341,13 +349,16 @@ export const rallyJoins = pgTable(
 );
 
 /**
- * Every march sent to a spawn, shared by all bases. A spawn's state is replayed from these in
- * arrival order, so rows are written once when a march is sent and never updated. A row is
- * deleted on ordinary recall or by pruning. Rally arrivals reference their shared deployment.
+ * Every march sent to a spawn, shared by all bases on its map. A spawn's state on one world's map
+ * is replayed from its rows in arrival order, so rows are written once when a march is sent and
+ * never updated. A row is deleted on ordinary recall or by pruning. Rally arrivals reference their
+ * shared deployment.
  */
 export const spawnArrivals = pgTable(
     "spawn_arrivals",
     {
+        /** The world whose map the spawn is on: each world's spawn has a timeline of its own. */
+        worldId: uuid("world_id").notNull(),
         spawnId: text("spawn_id").notNull(),
         marchId: uuid("march_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -359,7 +370,7 @@ export const spawnArrivals = pgTable(
     },
     (t) => [
         primaryKey({ columns: [t.marchId] }),
-        index("spawn_arrivals_spawn_id_arrives_at_idx").on(t.spawnId, t.arrivesAt),
+        index("spawn_arrivals_point_arrives_at_idx").on(t.worldId, t.spawnId, t.arrivesAt),
         check(
             "spawn_arrivals_deployment",
             sql`(${t.rallyId} is null and ${t.army} is not null and ${t.modifiers} is not null) or (${t.rallyId} is not null and ${t.marchId} = ${t.rallyId} and ${t.army} is null and ${t.modifiers} is null)`
@@ -368,15 +379,17 @@ export const spawnArrivals = pgTable(
 );
 
 /**
- * Every march sent to a resource node, shared by all bases, replayed like spawn arrivals.
- * Written once when a march is sent; `recalled_at` is set once if it is recalled while it
- * gathers; deleted when the march is recalled before arriving, or by pruning once no replay
+ * Every march sent to a resource node, shared by all bases on its map, replayed like spawn
+ * arrivals. Written once when a march is sent; `recalled_at` is set once if it is recalled while
+ * it gathers; deleted when the march is recalled before arriving, or by pruning once no replay
  * needs it.
  */
 export const nodeArrivals = pgTable(
     "node_arrivals",
     {
         marchId: uuid("march_id").primaryKey(),
+        /** The world whose map the node is on: each world's node has a timeline of its own. */
+        worldId: uuid("world_id").notNull(),
         nodeId: text("node_id").notNull(),
         baseId: uuid("base_id").notNull(),
         arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
@@ -386,7 +399,7 @@ export const nodeArrivals = pgTable(
         speedPercent: doublePrecision("speed_percent").notNull(),
         recalledAt: timestamp("recalled_at", { withTimezone: true, mode: "date" }),
     },
-    (t) => [index("node_arrivals_node_id_arrives_at_idx").on(t.nodeId, t.arrivesAt)]
+    (t) => [index("node_arrivals_point_arrives_at_idx").on(t.worldId, t.nodeId, t.arrivesAt)]
 );
 
 /**

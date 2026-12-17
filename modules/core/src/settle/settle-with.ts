@@ -16,8 +16,8 @@ import {
     type AlliancePoints,
     type EventWindow,
 } from "../event/event.js";
-import type { NodeArrival } from "../gather/node.js";
-import type { SpawnReplayArrival } from "../map/spawn.js";
+import type { NodeArrival, NodePoint } from "../gather/node.js";
+import type { SpawnPoint, SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
 import type { March } from "../march/march.js";
 import {
@@ -37,12 +37,12 @@ import { settle } from "./settle.js";
 /** Where settleWith reads other bases' state. The application backs it with repositories. */
 export type SettleSources = {
     base(id: string): Promise<Base | null>;
-    /** Arrivals at the given spawns at or before `upTo`. */
-    spawnArrivals(upTo: Date, spawnIds: Array<string>): Promise<Array<SpawnReplayArrival>>;
+    /** Arrivals at the given spawns, each on its world's map, at or before `upTo`. */
+    spawnArrivals(upTo: Date, points: Array<SpawnPoint>): Promise<Array<SpawnReplayArrival>>;
     /** The rallies and their join rows for arrivals or still-outbound deployments. */
     rallies(ids: Array<string>): Promise<Array<Rally>>;
-    /** Arrivals at the given nodes at or before `upTo`. */
-    nodeArrivals(upTo: Date, nodeIds: Array<string>): Promise<Array<NodeArrival>>;
+    /** Arrivals at the given nodes, each on its world's map, at or before `upTo`. */
+    nodeArrivals(upTo: Date, points: Array<NodePoint>): Promise<Array<NodeArrival>>;
     /** A landed attack's result, once its defender has saved it; null before that. */
     attackResult(attackId: string): Promise<AttackResult | null>;
     /** Shipments involving the base with arrival in (`after`, `upTo`], without reading its counterpart. */
@@ -105,8 +105,10 @@ async function replay(
     scope: AttackScope,
     scoutReplay: ScoutReplay
 ): Promise<Base> {
-    const spawnIds = unresolvedTargets(base, (march) => march.spawnId);
-    const spawnArrivals = spawnIds.length > 0 ? await sources.spawnArrivals(now, spawnIds) : [];
+    const spawns = unresolvedTargets(base, (march) =>
+        march.spawnId === null ? null : { worldId: march.worldId, spawnId: march.spawnId }
+    );
+    const spawnArrivals = spawns.length > 0 ? await sources.spawnArrivals(now, spawns) : [];
     const rallyIds = [
         ...unresolvedTargets(base, (march) => march.rally?.id ?? null),
         ...base.incoming.flatMap((attack) =>
@@ -329,15 +331,20 @@ export function alliesAt(
     );
 }
 
-/** Every arrival up to `now` at the nodes where the base has marches without a result. */
+/**
+ * Every arrival up to `now` at the nodes where the base has marches without a result, each on the
+ * map its march walks on.
+ */
 export function nodeArrivalsFor(
     sources: Pick<SettleSources, "nodeArrivals">,
     base: Base,
     now: Date
 ): Promise<Array<NodeArrival>> {
-    const nodeIds = unresolvedTargets(base, (march) => march.nodeId);
+    const nodes = unresolvedTargets(base, (march) =>
+        march.nodeId === null ? null : { worldId: march.worldId, nodeId: march.nodeId }
+    );
 
-    return nodeIds.length > 0 ? sources.nodeArrivals(now, nodeIds) : Promise.resolve([]);
+    return nodes.length > 0 ? sources.nodeArrivals(now, nodes) : Promise.resolve([]);
 }
 
 /** Who is allied among `baseIds`, at any moment: their membership history. */
@@ -350,14 +357,23 @@ async function alliesOf(
     return alliedBy(uniqueIds.length > 1 ? await sources.memberships(uniqueIds) : []);
 }
 
-/** The distinct targets (spawn or node ids) of the base's marches without a result. */
-function unresolvedTargets(base: Base, targetOf: (march: March) => string | null): Array<string> {
-    const targetIds = base.marches.flatMap((march) => {
-        const targetId = targetOf(march);
-        return !march.result && targetId !== null ? [targetId] : [];
-    });
+/**
+ * The distinct targets (rally ids, or spawns and nodes on their maps) of the base's marches without
+ * a result.
+ */
+function unresolvedTargets<Target extends string | object>(
+    base: Base,
+    targetOf: (march: March) => Target | null
+): Array<Target> {
+    const targets = new Map<string, Target>();
+    for (const march of base.marches) {
+        const target = targetOf(march);
+        if (!march.result && target !== null) {
+            targets.set(JSON.stringify(target), target);
+        }
+    }
 
-    return [...new Set(targetIds)];
+    return [...targets.values()];
 }
 
 async function resolveAttack(

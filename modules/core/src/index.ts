@@ -169,7 +169,9 @@ export * from "./garrison/garrison.js";
 export * from "./garrison/garrison-errors.js";
 export * from "./garrison/garrison-commands.js";
 
+export * from "./map/map-errors.js";
 export * from "./map/placement.js";
+export * from "./map/same-map.js";
 export * from "./map/spawn.js";
 export * from "./map/spawn-repository.js";
 export * from "./map/tile.js";

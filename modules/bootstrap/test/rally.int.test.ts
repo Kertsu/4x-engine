@@ -144,10 +144,18 @@ const identity = async (owner: Player) => {
     const { name, avatar, allianceTag } = response.json();
     return { name, avatar, allianceTag };
 };
-const mapSpawn = async (owner: Player, spawnId: string) =>
-    (await app.inject({ method: "GET", url: "/map", headers: owner.headers }))
+const mapSpawn = async (owner: Player, spawnId: string) => {
+    const { mapWorldId } = (await app.inject({ url: owner.url, headers: owner.headers })).json();
+    return (
+        await app.inject({
+            method: "GET",
+            url: `/map?worldId=${mapWorldId}`,
+            headers: owner.headers,
+        })
+    )
         .json()
         .spawns.find(({ id }: { id: string }) => id === spawnId);
+};
 const prune = () =>
     app.inject({
         method: "POST",
@@ -179,8 +187,9 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
         return started.rally;
     });
     await transactions.run(async ({ bases, rallies, spawns }) => {
-        expect(await spawns.arrivals(rally.arrivesAt, [spawnId])).toEqual([
-            { spawnId, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
+        const point = { worldId: rally.worldId, spawnId };
+        expect(await spawns.arrivals(rally.arrivesAt, [point])).toEqual([
+            { ...point, marchId: rallyId, rallyId, arrivesAt: rally.arrivesAt },
         ]);
         const [stored] = await rallies.findByIds([rallyId]);
         const joinerBase = (await bases.findByIdForUpdate(joiner.id))!;
@@ -208,7 +217,9 @@ it("persists and prunes rallies without changing lazy spawn replay", async () =>
     ]);
     await transactions.run(async ({ rallies, spawns }) => {
         expect(await rallies.findByIds([rallyId])).toEqual([]);
-        expect(await spawns.arrivals(clock.now(), [spawnId])).toHaveLength(1);
+        expect(
+            await spawns.arrivals(clock.now(), [{ worldId: rally.worldId, spawnId }])
+        ).toHaveLength(1);
     });
 });
 

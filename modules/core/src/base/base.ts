@@ -61,8 +61,13 @@ export type Base = {
     accountId: string;
     /** The world the base belongs to, for good: its alliance, name and points are of that world. */
     homeWorldId: string;
+    /**
+     * The world whose map the base stands on: where its position is, and the spawns, nodes and
+     * bases its troops can reach. Its home world until it visits another world's map in a war.
+     */
+    mapWorldId: string;
     profile: BaseProfile;
-    /** The base's anchor (top-left) tile, fixed when it is founded. See placeBase. */
+    /** The base's anchor (top-left) tile on its map, fixed when it is founded. See placeBase. */
     position: Tile;
     /** The role (account class) the base picked, or null until it picks one. */
     role: string | null;
@@ -126,8 +131,9 @@ export type Base = {
 };
 
 /**
- * A new base for the account in its home world, with the pack's starting resources and building
- * levels, placed on a tile no base in `occupied` holds (see placeBase).
+ * A new base for the account in its home world, on that world's map, with the pack's starting
+ * resources and building levels, placed on a tile no base in `occupied` holds (see placeBase):
+ * pass the positions of the bases on that map only.
  */
 export function foundBase(
     pack: ContentPack,
@@ -144,6 +150,7 @@ export function foundBase(
         id,
         accountId,
         homeWorldId,
+        mapWorldId: homeWorldId,
         profile: newBaseProfile(name),
         position: placeBase(pack, id, occupied),
         role: null,
