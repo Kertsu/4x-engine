@@ -1,6 +1,6 @@
+import { safeEquals } from "@4x-engine/application";
 import { CommonErrors, MS_PER_HOUR } from "@4x-engine/core";
 
-import { safeEquals } from "../security/dev-authenticator.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Rows are kept this long past the point they are unneeded, unless configured. */

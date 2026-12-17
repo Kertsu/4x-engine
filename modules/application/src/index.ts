@@ -66,6 +66,7 @@ export * from "./reinforcement/reinforcement-view.js";
 export * from "./receipt/receipt-view.js";
 export * from "./report/report-service.js";
 export * from "./report/report-view.js";
+export * from "./shared/safe-equals.js";
 export * from "./shared/service-dependencies.js";
 export * from "./sign-in/sign-in-service.js";
 export * from "./scout/scout-service.js";

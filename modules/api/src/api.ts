@@ -1,4 +1,4 @@
-import type { Services } from "@4x-engine/application";
+import { safeEquals, type Services } from "@4x-engine/application";
 import { CommonErrors } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
@@ -26,7 +26,6 @@ import { registerReinforcementRoutes } from "./reinforcement/reinforcement-route
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
-import { safeEquals } from "./security/dev-authenticator.js";
 import type { RouteContext } from "./shared/route-context.js";
 import { registerSignInRoutes } from "./sign-in/sign-in-routes.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
