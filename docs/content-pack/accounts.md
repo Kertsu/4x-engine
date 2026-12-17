@@ -13,6 +13,8 @@ These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
 `POST /accounts { name, deviceLabel? }` creates an account with its first session and returns `{ accountId, accessToken, refreshToken }` (201). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
 
+`GET /accounts/me` returns the caller's account: `{ id, createdAt }`.
+
 ## When a request is refused
 
 A request that needs a signed-in player and doesn't get one returns 401 with one of these codes. Each tells the client what to do next:

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import type { Clock, UnitOfWork } from "@4x-engine/core";
+import { CommonErrors, type Clock, type UnitOfWork } from "@4x-engine/core";
 
 import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
+import type { AccountView } from "./account-view.js";
 
 /** A new account, signed in with a session of its own. */
 export type CreatedAccount = SessionTokens & { accountId: string };
@@ -25,5 +26,15 @@ export class AccountService {
 
             return { accountId: account.id, ...tokens };
         });
+    }
+
+    /** The caller's own account. Throws `NOT_FOUND` when it doesn't exist. */
+    async getAccount(accountId: string): Promise<AccountView> {
+        const account = await this.unitOfWork.run(({ accounts }) => accounts.findById(accountId));
+        if (!account) {
+            throw CommonErrors.NOT_FOUND("no such account");
+        }
+
+        return { id: account.id, createdAt: account.createdAt.toISOString() };
     }
 }
