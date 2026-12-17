@@ -296,12 +296,16 @@ function validateStore(pack: UncheckedPack, known: KnownIds, report: ReportIssue
     });
 }
 
+/** Product ids are unique, a limit that resets is set, and rewards and prerequisites are known. */
 function validateProducts(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
     const productIds = new Set<string>();
 
     pack.products.forEach((product, productIndex) => {
         const path = ["products", productIndex];
         trackId(productIds, product.id, "product", path, report);
+        if (product.limitResets && product.limit === undefined) {
+            report([...path, "limitResets"], "limitResets needs a limit");
+        }
         validateReward(product.reward, known, [...path, "reward"], report);
         validatePurchaseRequirements(
             product.requires,

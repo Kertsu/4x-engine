@@ -684,13 +684,15 @@ export const RESERVATION_MATCH_SECONDS = 7 * SECONDS_PER_DAY;
 
 /**
  * A real-money product a store sells. `limit` and `requires` gate reservations, never receipts;
- * `reservationSeconds` is how long a reservation holds a slot (DEFAULT_RESERVATION_SECONDS), at
- * most RESERVATION_MATCH_SECONDS.
+ * the limit holds per game period with `limitResets`, which needs one. `reservationSeconds` is
+ * how long a reservation holds a slot (DEFAULT_RESERVATION_SECONDS), at most
+ * RESERVATION_MATCH_SECONDS.
  */
 export const ProductSchema = z.strictObject({
     id: z.string().min(1),
     reward: RewardSchema,
     limit: z.number().int().positive().optional(),
+    limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
     reservationSeconds: z.number().int().positive().max(RESERVATION_MATCH_SECONDS).optional(),
 });
