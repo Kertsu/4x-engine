@@ -14,6 +14,7 @@ import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
+import { registerHealthRoutes } from "./health/health-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -97,6 +98,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
+    registerHealthRoutes(app);
     if (options.pack) {
         registerContentRoutes(context, options.pack);
     }
