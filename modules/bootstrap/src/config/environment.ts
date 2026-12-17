@@ -100,6 +100,27 @@ function developmentSwitchEnv(name: string): boolean {
     return text === "true";
 }
 
+/** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
+function switchEnv(name: string, fallback: boolean): boolean {
+    const text = process.env[name];
+    if (!text) {
+        return fallback;
+    }
+    if (text !== "true" && text !== "false") {
+        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    }
+
+    return text === "true";
+}
+
+/** A comma-separated list, without spaces around entries and without empty ones. */
+function listEnv(name: string): Array<string> {
+    return (process.env[name] ?? "")
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== "");
+}
+
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
 function limitEnv(name: string, fallbackMs: number): number {
     const seconds = numberEnv(name, {
@@ -189,6 +210,10 @@ export function appConfigFromEnvironment(): AppConfig {
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
         eventHistoryMs: eventHistoryDays === undefined ? undefined : eventHistoryDays * MS_PER_DAY,
+        analytics: {
+            enabled: switchEnv("ANALYTICS_ENABLED", true),
+            disabledKinds: listEnv("ANALYTICS_DISABLED_KINDS"),
+        },
     };
 }
 

@@ -52,6 +52,8 @@ A request over a limit returns [`503 SERVER_BUSY`](#busy-server). Postgres enfor
 
 On `SIGTERM` or `SIGINT` the server stops cleanly: it refuses new requests, finishes the ones in progress, lets a maintenance pass finish its current step, lets the after-commit work of domain events finish, closes its database connections and exits with 0. If that takes longer than `SHUTDOWN_TIMEOUT_SECONDS` (default 20), it exits anyway with 1, and Postgres rolls back what was still running. Give it at least that long before you kill it. A server that is still booting exits at once with 0. Signals after the first change nothing.
 
+`ANALYTICS_ENABLED` (default `true`) and `ANALYTICS_DISABLED_KINDS` (a comma-separated list of kinds, default none) say what the server writes to [analytics](content-pack/analytics.md#settings). An unknown kind, or `ANALYTICS_ENABLED` other than `true` or `false`, stops the boot.
+
 `RECEIPTS_FAKE=1` enables the [fake receipt provider](content-pack/receipts.md#fake-provider) for local development and tests. It is off by default. Never enable it in production.
 
 Set both variables to enable [Google Play receipts and refunds](content-pack/receipts.md#google-play):

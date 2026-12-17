@@ -414,6 +414,24 @@ it("never writes text a player entered, a session, a token, or a store's transac
     });
 });
 
+it("writes no kind that is switched off, and nothing at all with analytics off", async () => {
+    const off = await server({ analytics: { enabled: false } });
+    const quiet = await server({ analytics: { disabledKinds: ["building.upgraded"] } });
+
+    const unseen = await player(off);
+    await upgradeFinished(unseen);
+    expect((await touch(unseen, { on: off })).statusCode).toBe(200);
+    expect(await rows(unseen.accountId)).toEqual([]);
+
+    const owner = await player(quiet);
+    await upgradeFinished(owner);
+    expect((await touch(owner, { on: quiet })).statusCode).toBe(200);
+    expect((await rows(owner.accountId)).map(({ kind }) => kind)).toEqual([
+        "account.created",
+        "base.founded",
+    ]);
+});
+
 it("sends no statement for analytics when it is off, or nothing is left to write", async () => {
     const statements = vi.spyOn(database.db, "execute");
     onTestFinished(() => statements.mockRestore());
@@ -449,6 +467,12 @@ it("sends no statement for analytics when it is off, or nothing is left to write
     );
     expect(statements).toHaveBeenCalledTimes(1);
     expect(await rows(base.id)).toHaveLength(1);
+});
+
+it("refuses to boot with a kind it doesn't know switched off", async () => {
+    await expect(
+        server({ analytics: { disabledKinds: ["building.upgraded", "building.upgradeed"] } })
+    ).rejects.toThrow("building.upgradeed");
 });
 
 it("writes thousands of events with one statement, in their order", async () => {
