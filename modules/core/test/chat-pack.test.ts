@@ -11,8 +11,19 @@ it("leaves chat off without chat.json, and each kind off that it doesn't list", 
     expect(parseContentPack(files).chat).toBeUndefined();
     expect(parseContentPack({ ...files, chat: {} }).chat).toEqual({});
     expect(parseContentPack({ ...files, chat: { world: {} } }).chat).toEqual({
-        world: { maxLength: 500, postIntervalSeconds: 0, keep: 200 },
+        world: { maxLength: 500, postIntervalSeconds: 5, keep: 200 },
     });
+});
+
+it("makes a base wait 5 seconds between posts in either kind unless the pack says otherwise", () => {
+    const chat = parseContentPack({ ...files, chat: { world: {}, alliance: {} } }).chat;
+    expect(chat?.world?.postIntervalSeconds).toBe(5);
+    expect(chat?.alliance?.postIntervalSeconds).toBe(5);
+
+    const noWait = { world: { postIntervalSeconds: 0 }, alliance: { postIntervalSeconds: 0 } };
+    const opened = parseContentPack({ ...files, chat: noWait }).chat;
+    expect(opened?.world?.postIntervalSeconds).toBe(0);
+    expect(opened?.alliance?.postIntervalSeconds).toBe(0);
 });
 
 it("keeps 200 world and 500 alliance messages unless the pack says otherwise", () => {
