@@ -8,6 +8,8 @@ import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
+import { listenForChat } from "./chat/chat-listeners.js";
+import { ChatService } from "./chat/chat-service.js";
 import { DropService } from "./drop/drop-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
@@ -46,6 +48,8 @@ export * from "./alliance/alliance-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
+export * from "./chat/chat-service.js";
+export * from "./chat/chat-view.js";
 export * from "./domain-event/domain-event-bus.js";
 export * from "./domain-event/domain-events.js";
 export * from "./drop/drop-service.js";
@@ -109,6 +113,7 @@ export type Services = {
     allianceAnnouncements: AllianceAnnouncementService;
     allianceBuildHelp: AllianceBuildHelpService;
     allianceRewards: AllianceRewardService;
+    chat: ChatService;
     events: EventService;
     quests: QuestService;
     worlds: WorldService;
@@ -137,6 +142,7 @@ export function createServices({
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
     const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
+    listenForChat(domainEvents);
 
     return {
         actions,
@@ -157,6 +163,7 @@ export function createServices({
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
+        chat: new ChatService(pack, clock, unitOfWork, actions),
         events,
         quests: new QuestService(pack, clock, unitOfWork, actions),
         worlds: new WorldService(pack, clock, unitOfWork, events),
