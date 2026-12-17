@@ -260,7 +260,10 @@ export const BuildingLevelSchema = z.object({
     storage: amounts.default({}),
     /** Amounts an attacking base can't take while this is the building's current level. */
     protected: amounts.default({}),
-    /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
+    /**
+     * Most units one training job may hold when a unit trains here; the built instances of the
+     * building add up. A built instance whose level omits it lifts the limit.
+     */
     trainCapacity: z.number().int().positive().optional(),
     /**
      * While this is the building's current level, `woundedPercent` % of the base's combat losses

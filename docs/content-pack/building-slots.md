@@ -34,7 +34,7 @@ A slot may require its own building, which any other instance meets: the second 
 
 [Requirements](README.md#requirements) are met by any instance at the level asked for. Production, consumption, storage, `protected`, grants, modifiers, effects and the build help bonus add up over the built instances, each at its own level.
 
-Until pooled training lands, a unit trains if any instance of its `trainedIn` building is built, and one job may hold as many as the highest built instance's `trainCapacity`; a second barracks adds no capacity and no queue. Hospitals add up the capacity and the `woundedPercent` of every built instance, capped at 100 % as for different hospital buildings.
+Training pools its slots. A unit trains if any instance of its `trainedIn` building is built, and one job may hold the `trainCapacity` of every built instance together (no limit if one of them has none); a second barracks adds capacity but no queue (see [training](README.md)). Hospitals add up the capacity and the `woundedPercent` of every built instance, capped at 100 % as for different hospital buildings.
 
 ## When the pack changes
 

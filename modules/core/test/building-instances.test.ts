@@ -182,9 +182,9 @@ describe("a base with several instances of a building", () => {
         }
     });
 
-    it("trains as many per job as the highest instance allows", () => {
-        expect(trainUnits([1, 2], 2)).not.toThrow();
-        expect(trainUnits([1, 2], 3)).toThrow(
+    it("trains as many per job as its built instances together allow", () => {
+        expect(trainUnits([1, 2], 3)).not.toThrow();
+        expect(trainUnits([1, 2], 4)).toThrow(
             expect.objectContaining({ code: "TRAINING_CAPACITY_EXCEEDED" })
         );
     });
