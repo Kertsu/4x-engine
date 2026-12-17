@@ -210,6 +210,47 @@ export function profileNameCandidate(
         : lettersCandidate(rules, { starts, letters: attemptLetters(attempt), random });
 }
 
+/**
+ * The candidates `profileNameCandidate` gives for `attempt` and, as if each were taken, for
+ * the attempts after it, in that order, so a founding can ask which of them are free at once.
+ * There are at most `count` of them, and the search for the next one stops at `count` numbers
+ * past `attempt`, so that numbers the pack skips cost little work in one list. Random letters
+ * come only in a list of their own: when the numbers run out after some candidates, the list
+ * ends before the letters, so none are drawn while a number may still be free.
+ *
+ * Throws `CONFLICT` as `profileNameCandidate` does.
+ */
+export function profileNameCandidates(
+    rules: NameRules,
+    {
+        name,
+        baseId,
+        attempt,
+        random,
+        count,
+    }: { name: string; baseId: string; attempt: NameAttempt; random: RandomSource; count: number }
+): Array<ProfileNameCandidate> {
+    const starts = nameStarts(name, defaultBaseName(rules, baseId));
+    if (!("number" in attempt)) {
+        return [lettersCandidate(rules, { starts, letters: attempt.letters, random })];
+    }
+    const candidates: Array<NumberCandidate> = [];
+    for (let next = attempt.number; candidates.length < count && next < attempt.number + count;) {
+        const candidate = numberCandidate(rules, starts, next);
+        if (candidate === null) {
+            break;
+        }
+        candidates.push(candidate);
+        next = candidate.number + 1;
+    }
+    return candidates.length > 0
+        ? candidates.map((candidate) => ({
+              name: candidate.name,
+              attempt: { number: candidate.number },
+          }))
+        : [lettersCandidate(rules, { starts, letters: 0, random })];
+}
+
 function attemptLetters(attempt: NameAttempt): number {
     return "letters" in attempt ? attempt.letters : 0;
 }

@@ -104,7 +104,10 @@ export class BaseService {
                 if (!world) {
                     throw WorldErrors.UNKNOWN_WORLD("world not found");
                 }
-                const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
+                const name = await pickName(
+                    foundingProfileName(this.pack.profile, id, account.name),
+                    { homeWorldId: world.id, bases: repositories.bases }
+                );
                 const base = foundBase(
                     this.pack,
                     { id, accountId, homeWorldId: world.id, name },

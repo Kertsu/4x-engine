@@ -83,7 +83,10 @@ export class ProfileService {
                 }
                 const now = this.clock.now();
                 const settled = await settleBase(this.pack, repositories, found, now);
-                const name = pick(defaultBaseName(this.pack.profile, found.id));
+                const name = await pick(defaultBaseName(this.pack.profile, found.id), {
+                    homeWorldId: found.homeWorldId,
+                    bases: repositories.bases,
+                });
                 const base = resetBaseProfile(settled, now, { reportId, name });
 
                 await this.recordReplacement(repositories.bases, settled, base, now);
