@@ -622,6 +622,8 @@ describe("the header", () => {
 /** The changing routes that take no key: not a player's, or safe to repeat without one. */
 const ROUTES_WITHOUT_KEY = [
     "POST /accounts",
+    "POST /auth/logout",
+    "POST /auth/sign-out-everywhere",
     "POST /bases/:baseId/receipts",
     "POST /admin/event-windows",
     "DELETE /admin/event-windows/:windowId",
@@ -658,7 +660,6 @@ async function routesOf(app: FastifyInstance): Promise<Array<string>> {
 
 it("takes a key on every changing route, but for the ones listed", async () => {
     const app = await startApp();
-    const { headers } = await createAccount(app, "player");
     const routes = await routesOf(app);
     expect(routes).toContain("GET /bases/:baseId/quests");
     expect(routes).toContain("POST /bases/:baseId/quests/:questId/claim");
@@ -666,12 +667,14 @@ it("takes a key on every changing route, but for the ones listed", async () => {
     const withoutKey: Array<string> = [];
     for (const method of CHANGING_METHODS) {
         for (const route of routes.filter((name) => name.startsWith(`${method} `))) {
+            // An account of its own, as a route without a key may end its session.
+            const { headers } = await createAccount(app, "player");
             const answer = await app.inject({
                 method,
                 url: route.slice(method.length + 1).replaceAll(/:\w+/g, crypto.randomUUID()),
                 headers,
             });
-            if (answer.json().error !== "IDEMPOTENCY_KEY_REQUIRED") {
+            if (answer.body === "" || answer.json().error !== "IDEMPOTENCY_KEY_REQUIRED") {
                 withoutKey.push(route);
             }
         }

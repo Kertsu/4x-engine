@@ -1,5 +1,6 @@
 import {
     SessionErrors,
+    SessionRevoked,
     type Authenticator,
     type Clock,
     type UnitOfWork,
@@ -22,8 +23,8 @@ export class SessionAuthenticator implements Authenticator {
 
     /**
      * Throws `ACCESS_TOKEN_EXPIRED` for a token this server signed whose time is up, without
-     * reading the session. Returns null for any other token that isn't good, and throws
-     * `SERVER_BUSY` when the session can't be read.
+     * reading the session, and `SESSION_REVOKED` when its session was revoked. Returns null for
+     * any other token that isn't good, and throws `SERVER_BUSY` when the session can't be read.
      */
     async verify(accessToken: string): Promise<VerifiedAccess | null> {
         const claims = this.tokens.read(accessToken);
@@ -38,6 +39,13 @@ export class SessionAuthenticator implements Authenticator {
             sessions.findById(claims.sessionId)
         );
 
-        return session?.accountId === claims.accountId ? claims : null;
+        if (session?.accountId !== claims.accountId) {
+            return null;
+        }
+        if (session.revokeReason) {
+            throw new SessionRevoked(session.revokeReason);
+        }
+
+        return claims;
     }
 }

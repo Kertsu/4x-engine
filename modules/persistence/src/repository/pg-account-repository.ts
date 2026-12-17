@@ -20,6 +20,17 @@ export class PgAccountRepository implements AccountRepository {
         return row ?? null;
     }
 
+    async lockForSessions(id: string): Promise<boolean> {
+        // "No key update" lets a base or a session that refers to the account be added meanwhile.
+        const rows = await this.db
+            .select({ id: schema.accounts.id })
+            .from(schema.accounts)
+            .where(eq(schema.accounts.id, id))
+            .for("no key update");
+
+        return rows.length === 1;
+    }
+
     async recordRefund(id: string): Promise<void> {
         await this.db
             .update(schema.accounts)

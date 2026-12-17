@@ -26,6 +26,7 @@ import { registerReinforcementRoutes } from "./reinforcement/reinforcement-route
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
 import { CallerResolver } from "./security/caller-resolver.js";
+import { registerSessionRoutes } from "./session/session-routes.js";
 import type { RouteContext } from "./shared/route-context.js";
 import { registerSignInRoutes } from "./sign-in/sign-in-routes.js";
 import { registerStoreRoutes } from "./store/store-routes.js";
@@ -61,6 +62,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);
+    registerSessionRoutes(context);
     registerBaseRoutes(context);
     registerProfileRoutes(context);
     registerMarchRoutes(context);

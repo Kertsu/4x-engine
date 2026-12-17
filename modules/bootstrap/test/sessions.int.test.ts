@@ -283,23 +283,124 @@ describe("an access token", () => {
     });
 });
 
-/** Services of a server of the test's own, whose authenticator counts its checks. */
-function startCountingServer() {
-    const services = createServices({
+/** The services of a server of the test's own, on the test's database and clock. */
+function startServices() {
+    return createServices({
         pack: loadContentPack(contentPackDir),
         packIdentity: unbootedPack,
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(database),
         domainEvents: new DomainEventBus(() => {}),
-        auth: TEST_AUTH,
+        auth: { ...TEST_AUTH, accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS },
     });
+}
+
+/** A server of the test's own, whose authenticator counts its checks. */
+function startCountingServer() {
+    const services = startServices();
     const verify = vi.spyOn(services.authenticator, "verify");
     const app = withActionKeys(buildApi(services));
     onTestFinished(() => app.close());
 
     return { app, verify };
 }
+
+/** Another session of the account, as signing in on another device starts one. */
+async function startSession(accountId: string) {
+    const { accessToken, refreshToken } = await startServices().sessions.start(accountId);
+
+    return { accessToken, refreshToken, headers: { authorization: `Bearer ${accessToken}` } };
+}
+
+const post = (app: FastifyInstance, url: string, headers: object) =>
+    app.inject({ method: "POST", url, headers });
+
+/** Why each of these sessions was revoked, in the same order: null for one that wasn't. */
+async function reasonsOf(...accessTokens: Array<string>) {
+    const reasons = new Map(
+        (await database.select().from(schema.sessions)).map((row) => [row.id, row.revokeReason])
+    );
+    return accessTokens.map((accessToken) => reasons.get(payloadOf(accessToken).sessionId));
+}
+
+describe("logging out", () => {
+    it("ends the caller's session at once, and no other", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const otherDevice = await startSession(player.accountId);
+
+        const answer = await post(app, "/auth/logout", player.headers);
+
+        expect(answer.statusCode).toBe(204);
+        for (const send of [
+            () => listBases(app, player.accessToken),
+            () => app.inject({ method: "POST", url: "/bases", headers: player.headers }),
+        ]) {
+            const refused = await send();
+            expect(refused.statusCode).toBe(401);
+            expect(refused.json()).toEqual({
+                error: "SESSION_REVOKED",
+                reason: "logout",
+                message: expect.any(String),
+            });
+        }
+        expect((await listBases(app, otherDevice.accessToken)).statusCode).toBe(200);
+    });
+
+    it("sent again, as when its answer was lost, changes nothing", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        await post(app, "/auth/logout", player.headers);
+        const before = await database.execute("select revoked_at::text from sessions");
+        now = new Date(now.getTime() + 60_000);
+
+        const again = await post(app, "/auth/logout", player.headers);
+
+        expect(again.statusCode).toBe(401);
+        expect(again.json()).toMatchObject({ error: "SESSION_REVOKED", reason: "logout" });
+        expect((await database.execute("select revoked_at::text from sessions")).rows).toEqual(
+            before.rows
+        );
+    });
+});
+
+describe("signing out everywhere", () => {
+    it("ends every session of the account at once, its own too, and no other account's", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const otherDevice = await startSession(player.accountId);
+        const stranger = await createAccount(app);
+
+        const answer = await post(app, "/auth/sign-out-everywhere", otherDevice.headers);
+
+        expect(answer.statusCode).toBe(204);
+        for (const { accessToken } of [player, otherDevice]) {
+            expect((await listBases(app, accessToken)).json()).toMatchObject({
+                error: "SESSION_REVOKED",
+                reason: "sign-out-everywhere",
+            });
+        }
+        expect((await listBases(app, stranger.accessToken)).statusCode).toBe(200);
+        expect(
+            await reasonsOf(player.accessToken, otherDevice.accessToken, stranger.accessToken)
+        ).toEqual(["sign-out-everywhere", "sign-out-everywhere", null]);
+    });
+
+    it("leaves a session that was revoked before with its first reason", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const otherDevice = await startSession(player.accountId);
+        await post(app, "/auth/logout", player.headers);
+
+        await post(app, "/auth/sign-out-everywhere", otherDevice.headers);
+
+        expect(await reasonsOf(player.accessToken, otherDevice.accessToken)).toEqual([
+            "logout",
+            "sign-out-everywhere",
+        ]);
+    });
+});
 
 describe("the session of a request", () => {
     it("is read once, also by a route that changes something", async () => {
