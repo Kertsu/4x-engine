@@ -67,7 +67,7 @@ async function writesOf(work: () => Promise<unknown>): Promise<Array<string>> {
 }
 
 async function player() {
-    const { headers } = await createAccount(app, "player");
+    const { headers } = await createAccount(app);
     const request = async (method: "GET" | "POST", path: string, payload?: object) => {
         const answer = await app.inject({ method, url: `/bases${path}`, headers, payload });
         expect(answer.statusCode).toBeLessThan(300);

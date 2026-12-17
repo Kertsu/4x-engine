@@ -159,7 +159,7 @@ export function createServices({
         actions,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
-        accounts: new AccountService(clock, unitOfWork, sessions),
+        accounts: new AccountService(clock, unitOfWork, sessions, auth.devAuth ?? false),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

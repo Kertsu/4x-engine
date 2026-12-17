@@ -44,6 +44,7 @@ export * from "./action/action-key-repository.js";
 export * from "./action/player-action.js";
 
 export * from "./account/account.js";
+export * from "./account/account-errors.js";
 export * from "./account/account-repository.js";
 
 export * from "./session/session.js";

@@ -1,7 +1,6 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { NameSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Longest device label. */
@@ -16,17 +15,18 @@ const DeviceLabelSchema = z
     .regex(/^\P{Cc}*$/u, "a device label has no control characters");
 
 const CreateAccountRequest = z.object({
-    name: NameSchema,
     deviceLabel: DeviceLabelSchema.optional(),
 });
 
 export function registerAccountRoutes({ app, services, callers }: RouteContext) {
     app.post("/accounts", async (request, reply) => {
-        const { name, deviceLabel } = CreateAccountRequest.parse(request.body);
+        // Off is the answer whatever the body, so a client learns that first.
+        services.accounts.requireDevAuth();
+        const { deviceLabel } = CreateAccountRequest.parse(request.body ?? {});
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.accounts.createAccount(name, { deviceLabel }));
+            .send(await services.accounts.createAccount({ deviceLabel }));
     });
 
     app.get("/accounts/me", async (request) =>

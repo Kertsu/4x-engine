@@ -547,6 +547,13 @@
       "when": 1797516886757,
       "tag": "20261217141446_add_refresh_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797521532063,
+      "tag": "20261217153212_drop_account_names",
+      "breakpoints": true
     }
   ]
 }

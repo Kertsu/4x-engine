@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { CommonErrors, type Clock, type UnitOfWork } from "@4x-engine/core";
+import { AccountErrors, CommonErrors, type Clock, type UnitOfWork } from "@4x-engine/core";
 
 import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
 import type { AccountView } from "./account-view.js";
@@ -13,12 +13,18 @@ export class AccountService {
     constructor(
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly sessions: SessionService
+        private readonly sessions: SessionService,
+        /** Whether `createAccount` works (DEV_AUTH). */
+        private readonly devAuth: boolean
     ) {}
 
-    /** Creates an account and its first session together: neither is saved without the other. */
-    async createAccount(name: string, session: SessionStart = {}): Promise<CreatedAccount> {
-        const account = { id: randomUUID(), name, createdAt: this.clock.now() };
+    /**
+     * Creates an account and its first session together: neither is saved without the other.
+     * Throws `DEV_AUTH_OFF`, and changes nothing, unless the server runs with DEV_AUTH.
+     */
+    async createAccount(session: SessionStart = {}): Promise<CreatedAccount> {
+        this.requireDevAuth();
+        const account = { id: randomUUID(), createdAt: this.clock.now() };
 
         return this.unitOfWork.run(async (repositories) => {
             await repositories.accounts.create(account);
@@ -37,6 +43,15 @@ export class AccountService {
 
             return { accountId: account.id, ...tokens };
         });
+    }
+
+    /** Throws `DEV_AUTH_OFF` unless the server runs with DEV_AUTH, so `createAccount` works. */
+    requireDevAuth(): void {
+        if (!this.devAuth) {
+            throw AccountErrors.DEV_AUTH_OFF(
+                "this server creates no accounts here: it runs without DEV_AUTH=true"
+            );
+        }
     }
 
     /** The caller's own account. Throws `NOT_FOUND` when it doesn't exist. */
