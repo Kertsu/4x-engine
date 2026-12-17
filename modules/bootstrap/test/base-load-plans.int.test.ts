@@ -77,6 +77,8 @@ const FILLER_ROWS = {
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
     event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
         select other_id, 'alliance', 1, alliance_id, 1, at`,
+    prizes: `(id, base_id, kind, source_id, details, reward, created_at, expires_at)
+        select other_id, id, 'event.ranked', other_id, '{}', '{}', at, at`,
 };
 
 /** The tables a base load reads in full, with or without an index. */
@@ -88,9 +90,10 @@ const READ_IN_FULL = [
 
 /**
  * Indexes a load may read a stretch of. Events that haven't ended count for every base, so it needs
- * every row it finds there; finished ones, which only ever grow in number, come before them.
+ * every row it finds there; finished ones, which only ever grow in number, come before them. The
+ * same goes for the results of windows that ended within the longest claim period.
  */
-const READ_BY_TIME = ["event_windows_ends_at_idx"];
+const READ_BY_TIME = ["event_windows_ends_at_idx", "event_results_ends_at_idx"];
 
 type PlanNode = {
     "Node Type": string;

@@ -14,6 +14,11 @@ export async function readBase(
     { accountId, baseId }: { accountId: string; baseId: string }
 ): Promise<BaseView> {
     const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
+    const now = clock.now();
 
-    return toBaseView(pack, await settleBase(pack, repositories, base, clock.now()));
+    return toBaseView(
+        pack,
+        await settleBase(pack, repositories, base, now),
+        await repositories.prizes.countClaimable(base.id, now)
+    );
 }

@@ -125,7 +125,8 @@ export class BaseService {
                     },
                 ]);
 
-                return { answer: toBaseView(this.pack, base), saved: { baseId: id } };
+                // A new base has won nothing yet.
+                return { answer: toBaseView(this.pack, base, 0), saved: { baseId: id } };
             },
             (repositories, { baseId }) =>
                 readBase(this.pack, this.clock, repositories, { accountId, baseId })

@@ -520,6 +520,32 @@ function randomFrom(seed: number) {
     };
 }
 
+it("writes the facts of a base that a background loop settles, once", async () => {
+    const owner = await player();
+    const created = await app.inject({
+        method: "POST",
+        url: "/admin/event-windows",
+        headers: { authorization: "Bearer admin" },
+        payload: { templateId: "gather-race", startsAt: addSeconds(now, 1).toISOString() },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    advance(2);
+    expect(
+        (await send(owner, "POST", "/builds", { buildingId: "alpha-producer" })).statusCode
+    ).toBe(201);
+    // The build ends in the window, and nobody loads the base again: the freeze settles it.
+    advance(2 * 3600);
+
+    const looping = await server({ eventFreezePollMs: 20 });
+    await expect
+        .poll(() => rows(owner.id, "building.upgraded"), { timeout: 20_000, interval: 20 })
+        .toHaveLength(1);
+    await looping.close();
+
+    expect((await touch(owner)).statusCode).toBe(200);
+    expect(await rows(owner.id, "building.upgraded")).toHaveLength(1);
+});
+
 it("writes every fact that events count, once, over a long random run", async () => {
     const seed = Number(process.env.ANALYTICS_RUN_SEED ?? Date.now() % 1_000_000);
     const random = randomFrom(seed);

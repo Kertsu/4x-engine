@@ -13,6 +13,7 @@ import type {
 } from "@4x-engine/core";
 import { and, asc, eq, gt, gte, inArray, lt, lte, ne, sql, sum, type SQL } from "drizzle-orm";
 
+import { EVENT_WINDOW_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
 
@@ -20,6 +21,8 @@ const {
     bases,
     eventAlliancePoints,
     eventClaims,
+    eventFreezeCursor,
+    eventSettleFailures,
     eventWorldPoints,
     eventProgress,
     eventRankings,
@@ -27,6 +30,9 @@ const {
     eventWindows,
     matches,
 } = schema;
+
+/** The cursor's one row. */
+const CURSOR_ROW = 1;
 
 /** A window in the result of a hand-written query, which returns times as text. */
 type WindowRow = {
@@ -150,6 +156,13 @@ export class PgEventRepository implements EventRepository {
             .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id));
     }
 
+    windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>> {
+        return this.db
+            .select()
+            .from(eventWindows)
+            .where(and(gt(eventWindows.endsAt, after), lte(eventWindows.endsAt, upTo)));
+    }
+
     async deleteWindow(id: string): Promise<void> {
         await this.db.delete(schema.eventWindows).where(eq(schema.eventWindows.id, id));
     }
@@ -266,9 +279,12 @@ export class PgEventRepository implements EventRepository {
                 where ${eventAlliancePoints.allianceId} = any(${sql.param(allianceIds)}::uuid[])
                     and ${eventAlliancePoints.windowEndsAt} >= ${endedSince.toISOString()}
                     and ${eventAlliancePoints.baseId} <> ${exceptBaseId}
+                    -- A window's result ends with it, so only the recent results can match:
+                    -- Postgres finds those by index instead of reading them all.
                     and not exists (
                         select 1 from ${eventResults}
                         where ${eventResults.windowId} = ${eventAlliancePoints.windowId}
+                            and ${eventResults.endsAt} >= ${endedSince.toISOString()}
                     )
                 group by ${eventAlliancePoints.windowId}, ${eventAlliancePoints.allianceId}
             )
@@ -281,14 +297,23 @@ export class PgEventRepository implements EventRepository {
                 and ${eventRankings.claimEndsAt} >= ${claimableSince.toISOString()}
             union all
             select live.window_id,
-                coalesce(${eventWindows.templateId}, scheduled.template_id),
-                coalesce(${eventWindows.startsAt}, scheduled.starts_at),
-                coalesce(${eventWindows.endsAt}, scheduled.ends_at),
-                coalesce(${eventWindows.createdAt}, scheduled.created_at),
+                coalesce(one_off.template_id, scheduled.template_id),
+                coalesce(one_off.starts_at, scheduled.starts_at),
+                coalesce(one_off.ends_at, scheduled.ends_at),
+                coalesce(one_off.created_at, scheduled.created_at),
                 null, live.alliance_id::text, live.points, false
             from live
-            left join ${eventWindows} on ${eventWindows.id} =
-                case when position(':' in live.window_id) = 0 then live.window_id::uuid end
+            -- Looked up by id for each of the few live windows, never by reading them all.
+            left join lateral (
+                select ${eventWindows.templateId} as template_id,
+                    ${eventWindows.startsAt} as starts_at, ${eventWindows.endsAt} as ends_at,
+                    ${eventWindows.createdAt} as created_at
+                from ${eventWindows}
+                where ${eventWindows.id} = case
+                    when position(':' in live.window_id) = 0 then live.window_id::uuid
+                end
+                limit 1
+            ) as one_off on true
             left join lateral (${progressWindow(sql`live.window_id`)}) as scheduled on true
         `);
 
@@ -412,6 +437,19 @@ export class PgEventRepository implements EventRepository {
         return rows.map((row) => row.windowId);
     }
 
+    async lockWindows(windowIds: Array<string>): Promise<void> {
+        // One window at a time in the order of their keys, so two lockers never wait in a circle.
+        const { rows } = await this.db.execute<{ key: number }>(sql`
+            select distinct hashtext(id) as "key" from unnest(${sql.param(windowIds)}::text[]) as id
+            order by 1
+        `);
+        for (const { key } of rows) {
+            await this.db.execute(
+                sql`select pg_advisory_xact_lock(${EVENT_WINDOW_LOCK_CLASS}, ${key})`
+            );
+        }
+    }
+
     async finalize(window: Required<EventWindow>, at: Date): Promise<boolean> {
         const { id: windowId, ...times } = window;
         const saved = await this.db
@@ -440,16 +478,92 @@ export class PgEventRepository implements EventRepository {
         return true;
     }
 
-    async unfinalizedWindowIds(): Promise<Array<string>> {
-        const { rows } = await this.db.execute<{ id: string }>(sql`
-            select distinct ${eventProgress.windowId} as "id" from ${eventProgress}
-            where not exists (
-                select 1 from ${eventResults}
-                where ${eventResults.windowId} = ${eventProgress.windowId}
+    async unfrozenWindows(): Promise<Array<{ windowId: string; savedEndsAt: Date | null }>> {
+        // Walks the window index from one window to the next instead of reading its rows, so it
+        // reads one entry per window that has progress, and then looks each one's result up.
+        const { rows } = await this.db.execute<{ windowId: string; savedEndsAt: string | null }>(
+            sql`
+            with recursive scored(window_id) as (
+                (select ${eventProgress.windowId} from ${eventProgress}
+                    order by ${eventProgress.windowId} limit 1)
+                union all
+                select (
+                    select ${eventProgress.windowId} from ${eventProgress}
+                    where ${eventProgress.windowId} > scored.window_id
+                    order by ${eventProgress.windowId} limit 1
+                ) from scored where scored.window_id is not null
+            ), wanted(window_id) as (
+                select window_id from scored where window_id is not null
+                union
+                select jsonb_array_elements_text(${matches.windowIds}) from ${matches}
             )
-        `);
+            select wanted.window_id as "windowId", (
+                select max(${eventProgress.windowEndsAt}) from ${eventProgress}
+                where ${eventProgress.windowId} = wanted.window_id
+            ) as "savedEndsAt"
+            from wanted
+            where not exists (
+                select 1 from ${eventResults} where ${eventResults.windowId} = wanted.window_id
+            )
+        `
+        );
 
-        return rows.map((row) => row.id);
+        return rows.map(({ windowId, savedEndsAt }) => ({
+            windowId,
+            savedEndsAt: savedEndsAt === null ? null : new Date(savedEndsAt),
+        }));
+    }
+
+    async frozenThrough(): Promise<Date | null> {
+        const [row] = await this.db.select().from(eventFreezeCursor);
+
+        return row?.frozenThrough ?? null;
+    }
+
+    async advanceFrozenThrough(to: Date): Promise<void> {
+        await this.db
+            .insert(eventFreezeCursor)
+            .values({ id: CURSOR_ROW, frozenThrough: to })
+            .onConflictDoUpdate({
+                target: eventFreezeCursor.id,
+                set: {
+                    frozenThrough: sql`greatest(${eventFreezeCursor.frozenThrough}, excluded.frozen_through)`,
+                },
+            });
+    }
+
+    async settleFailures(windowId: string): Promise<Map<string, Date>> {
+        const rows = await this.db
+            .select()
+            .from(eventSettleFailures)
+            .where(eq(eventSettleFailures.windowId, windowId));
+
+        return new Map(rows.map(({ baseId, failedSince }) => [baseId, failedSince]));
+    }
+
+    async recordSettleFailure(windowId: string, baseId: string, at: Date): Promise<boolean> {
+        const recorded = await this.db
+            .insert(eventSettleFailures)
+            .values({ windowId, baseId, failedSince: at })
+            .onConflictDoNothing()
+            .returning({ baseId: eventSettleFailures.baseId });
+
+        return recorded.length > 0;
+    }
+
+    async clearSettleFailures(windowId: string, baseIds?: Array<string>): Promise<void> {
+        if (baseIds?.length === 0) {
+            return;
+        }
+
+        await this.db
+            .delete(eventSettleFailures)
+            .where(
+                and(
+                    eq(eventSettleFailures.windowId, windowId),
+                    baseIds && inArray(eventSettleFailures.baseId, baseIds)
+                )
+            );
     }
 
     finishedProgress(before: Date, limit: number): Promise<Array<ProgressKey>> {

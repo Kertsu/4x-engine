@@ -11,12 +11,14 @@ import { BaseService } from "./base/base-service.js";
 import { listenForChat } from "./chat/chat-listeners.js";
 import { ChatService } from "./chat/chat-service.js";
 import { DropService } from "./drop/drop-service.js";
+import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
+import { PrizeService } from "./prize/prize-service.js";
 import { ProfileService } from "./profile/profile-service.js";
 import { QuestService } from "./quest/quest-service.js";
 import { RallyService } from "./rally/rally-service.js";
@@ -29,6 +31,7 @@ import { AccessTokens } from "./session/access-token.js";
 import { DEFAULT_REFRESH_TOKEN_TTL_DAYS } from "./session/auth-settings.js";
 import { SessionAuthenticator } from "./session/session-authenticator.js";
 import { SessionService } from "./session/session-service.js";
+import { DEFAULT_FREEZE_DELAY_MS } from "./shared/service-dependencies.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
 import { SignInService } from "./sign-in/sign-in-service.js";
 import { StoreService } from "./store/store-service.js";
@@ -54,6 +57,7 @@ export * from "./domain-event/domain-event-bus.js";
 export * from "./domain-event/domain-events.js";
 export * from "./drop/drop-service.js";
 export * from "./drop/drop-view.js";
+export * from "./event/event-freeze-service.js";
 export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
@@ -61,6 +65,8 @@ export * from "./game-time/game-time-view.js";
 export * from "./world/world-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
+export * from "./prize/prize-service.js";
+export * from "./prize/prize-view.js";
 export * from "./profile/profile-service.js";
 export * from "./profile/profile-view.js";
 export * from "./map/map-service.js";
@@ -115,6 +121,8 @@ export type Services = {
     allianceRewards: AllianceRewardService;
     chat: ChatService;
     events: EventService;
+    freezer: EventFreezeService;
+    prizes: PrizeService;
     quests: QuestService;
     worlds: WorldService;
     store: StoreService;
@@ -134,6 +142,7 @@ export function createServices({
     domainEvents,
     auth,
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
+    freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
 }: ServiceDependencies): Services {
     const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
@@ -143,6 +152,8 @@ export function createServices({
     const accessTokens = new AccessTokens(auth.secret);
     const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
     listenForChat(domainEvents);
+    const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
+    const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
 
     return {
         actions,
@@ -165,16 +176,18 @@ export function createServices({
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         chat: new ChatService(pack, clock, unitOfWork, actions),
         events,
+        freezer,
+        prizes: new PrizeService(pack, clock, unitOfWork, actions),
         quests: new QuestService(pack, clock, unitOfWork, actions),
-        worlds: new WorldService(pack, clock, unitOfWork, events),
+        worlds: new WorldService(pack, clock, unitOfWork, events, freezer),
         store: new StoreService(pack, clock, unitOfWork, commands),
         drops: new DropService(pack, unitOfWork),
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
         maintenance: new MaintenanceService(
-            new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
-            events,
+            refunds,
+            freezer,
             new PruneService(
                 pack,
                 clock,

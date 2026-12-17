@@ -88,13 +88,13 @@ Configure the [Google Play provider](../getting-started.md#setup). Sell consumab
 
 ## Refunds
 
-Maintenance polls each enabled provider's `listVoided(since)` before finalising event windows. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A failed poll or refund does not advance that provider's cursor, so a refund that stopped at a [time limit](../getting-started.md#busy-server) is polled again by the next pass. Voids are idempotent, including when several passes run at once. There are no webhooks.
+Maintenance polls each enabled provider's `listVoided(since)` before it [freezes event rankings](events.md#when-rankings-freeze), and the freeze loop polls before it freezes a window whose template scores `receipt.granted`; a failed poll makes such a window wait for the next pass. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A failed poll or refund does not advance that provider's cursor, so a refund that stopped at a [time limit](../getting-started.md#busy-server) is polled again by the next pass. Voids are idempotent, including when several passes run at once. There are no webhooks.
 
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 
 Reconciliation marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
 
-The same transaction subtracts the receipt's saved event and quest contributions from [unfinalised windows](events.md#leaderboards-and-finalisation) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Finalised event scores and rewards are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
+The same transaction takes the lock of each window the receipt scored in, which a freeze takes too, so a refund lands wholly before a window's rankings freeze or after. It subtracts the receipt's saved event and quest contributions from [windows not frozen yet](events.md#leaderboards-and-freezing) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Frozen rankings and their [prizes](prizes.md) are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
 
 ## Fake provider
 

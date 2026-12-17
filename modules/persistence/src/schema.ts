@@ -9,11 +9,14 @@ import type {
     CombatModifier,
     DropCount,
     ProfileUnlocks,
+    Reward,
     EventContribution,
     EventClaim,
     EventScope,
     MarchResult,
     PackVersion,
+    PrizeDetails,
+    PrizeKind,
     QuestContribution,
     QuestProgress,
     RallyDeployment,
@@ -1024,9 +1027,9 @@ export const seasons = pgTable("seasons", {
 });
 
 /**
- * A finalised window: the primary key lets exactly one finalisation save it, and that one freezes
- * the rankings and pays the rank rewards in the same transaction. The row is never deleted, so a
- * window is never finalised again after cleanup took its progress.
+ * A window whose rankings are frozen: the primary key lets exactly one freeze save it, and that one
+ * saves the rankings and the winners' prizes in the same transaction. The row is never deleted, so
+ * a window is never frozen again after cleanup took its progress.
  *
  * It keeps the window as it was then, also one from `event_windows`, and when claiming ends.
  */
@@ -1053,6 +1056,8 @@ export const eventResults = pgTable(
         index("event_results_rankings_idx")
             .on(t.rankings, t.endsAt)
             .where(sql`${t.rankings} <> 'deleted'`),
+        // Finds the results of windows that ended recently, those a settle can still see live.
+        index("event_results_ends_at_idx").on(t.endsAt),
     ]
 );
 
@@ -1079,6 +1084,66 @@ export const eventRankings = pgTable(
         index("event_rankings_alliance_idx")
             .on(t.id, t.claimEndsAt)
             .where(sql`${t.scope} = 'alliance'`),
+    ]
+);
+
+/**
+ * How far event rankings are frozen: every window that ends by `frozen_through` has a result. One
+ * row, added by the first freeze; the freeze loop looks for due windows only after it.
+ */
+export const eventFreezeCursor = pgTable(
+    "event_freeze_cursor",
+    {
+        id: integer("id").primaryKey(),
+        frozenThrough: timestamp("frozen_through", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [check("event_freeze_cursor_one_row", sql`${t.id} = 1`)]
+);
+
+/**
+ * Bases that failed to settle before a window's rankings could freeze, since when, so that every
+ * server counts the same time, also after a restart. Gone when the window freezes.
+ */
+export const eventSettleFailures = pgTable(
+    "event_settle_failures",
+    {
+        windowId: text("window_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        failedSince: timestamp("failed_since", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.windowId, t.baseId] })]
+);
+
+/**
+ * Prizes waiting for their base to collect them (see core's Prize), one per base, kind and
+ * source. `base_id` has no foreign key: adding a prize must not wait for the base's lock, and bases
+ * are never deleted.
+ */
+export const prizes = pgTable(
+    "prizes",
+    {
+        id: uuid("id").primaryKey(),
+        baseId: uuid("base_id").notNull(),
+        kind: text("kind").$type<PrizeKind>().notNull(),
+        sourceId: text("source_id").notNull(),
+        details: jsonb("details").$type<PrizeDetails>().notNull(),
+        reward: jsonb("reward").$type<Reward>().notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
+        claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
+    },
+    (t) => [
+        uniqueIndex("prizes_source_key").on(t.baseId, t.kind, t.sourceId),
+        // A base's prizes to collect, newest first.
+        index("prizes_unclaimed_idx")
+            .on(t.baseId, t.createdAt.desc(), t.id.desc())
+            .where(sql`${t.claimedAt} is null`),
+        index("prizes_claimed_at_idx")
+            .on(t.claimedAt)
+            .where(sql`${t.claimedAt} is not null`),
+        index("prizes_expires_at_idx")
+            .on(t.expiresAt)
+            .where(sql`${t.expiresAt} is not null`),
     ]
 );
 

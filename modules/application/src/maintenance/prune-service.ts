@@ -7,6 +7,7 @@ import {
     membershipPruneBefore,
     nodePruneBefore,
     rallyReplaysFor,
+    scheduleIdOf,
     reservationMatchSince,
     spawnPruneBefore,
     type Clock,
@@ -34,6 +35,9 @@ const RESERVATION_BATCH_SIZE = 1000;
 /** How many sessions, or spent refresh tokens, one unit of work deletes, for the same reason. */
 const SESSION_BATCH_SIZE = 1000;
 
+/** How many prizes one unit of work deletes, for the same reason. */
+const PRIZE_BATCH_SIZE = 1000;
+
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
@@ -48,7 +52,7 @@ export type PruneCounts = {
     memberships: number;
     roleStints: number;
     questProgress: number;
-    /** Bases' progress in finalised windows, each with its points and claims. */
+    /** Bases' progress in frozen windows, each with its points and claims. */
     eventProgress: number;
     /** Ranks of leaderboards past the event history. */
     eventRankings: number;
@@ -59,6 +63,8 @@ export type PruneCounts = {
     sessions: number;
     /** Spent refresh tokens that would have expired by themselves. */
     spentRefreshTokens: number;
+    /** Prizes claimed or expired before the margin. */
+    prizes: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -135,6 +141,7 @@ export class PruneService {
             pass,
             ({ sessions: repository }, before) => repository.pruneSpent(before, SESSION_BATCH_SIZE)
         );
+        const prizes = await this.prunePrizes(pass);
 
         return {
             settledBases,
@@ -153,6 +160,7 @@ export class PruneService {
             productReservations,
             sessions,
             spentRefreshTokens,
+            prizes,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -258,6 +266,7 @@ export class PruneService {
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
                 earliestUnsettledScout: await repositories.scouts.earliestUnsettled(),
+                frozenThrough: await this.frozenThrough(repositories),
             });
 
             return repositories.alliances.pruneMemberships(before);
@@ -407,6 +416,50 @@ export class PruneService {
                 return removedCount;
             }
         }
+    }
+
+    /**
+     * Deletes the prizes claimed or expired before the horizon; one without an end waits until it
+     * is claimed. A claim only reads prizes it can still credit, so this runs beside requests, a
+     * batch at a time.
+     */
+    private async prunePrizes({ horizon, signal }: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ prizes }) =>
+                prizes.prune(horizon, PRIZE_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < PRIZE_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * The time by which every window with points has frozen, for the stints a freeze still asks
+     * about: the freeze cursor, or earlier for a window it has passed that has points and no
+     * result yet (say its template is missing). Null before the first freeze.
+     */
+    private async frozenThrough({ events }: Repositories): Promise<Date | null> {
+        const cursor = await events.frozenThrough();
+        if (cursor === null) {
+            return null;
+        }
+        const unfrozen = await events.unfrozenWindows();
+        const windows = await events.windowsByIds(
+            unfrozen.flatMap(({ windowId, savedEndsAt }) =>
+                savedEndsAt === null && scheduleIdOf(windowId) === null ? [windowId] : []
+            )
+        );
+        const ends = [
+            ...unfrozen.flatMap(({ savedEndsAt }) => (savedEndsAt ? [savedEndsAt] : [])),
+            ...windows.map((window) => window.endsAt),
+        ];
+
+        return new Date(Math.min(cursor.getTime(), ...ends.map((end) => end.getTime() - 1)));
     }
 
     /**

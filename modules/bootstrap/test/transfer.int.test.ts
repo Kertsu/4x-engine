@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     addMilliseconds,
     addSeconds,
@@ -17,6 +18,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
+import { eventFreezer } from "./event-freezer.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
 
@@ -214,7 +216,7 @@ it("saves each side once at arrival and retains unsaved landings for replay", as
     ]);
 });
 
-it("counts an unsaved sender's transfer when finalizing a ranked event", async () => {
+it("counts an unsaved sender's transfer when freezing an event's rankings", async () => {
     const sender = await player("carrier");
     const receiver = await player();
     const created = await app.inject({
@@ -227,8 +229,10 @@ it("counts an unsaved sender's transfer when finalizing a ranked event", async (
     const window = created.json<{ id: string; endsAt: string }>();
     const sent = await seedTransfer(sender, receiver);
     expect(sent.arrivesAt.getTime()).toBeLessThan(Date.parse(window.endsAt));
-    now = addSeconds(new Date(window.endsAt), 60);
+    now = addMilliseconds(new Date(window.endsAt), DEFAULT_FREEZE_DELAY_MS);
 
+    const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
+    expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
         url: `/events/${window.id}/leaderboard`,
         headers: sender.headers,

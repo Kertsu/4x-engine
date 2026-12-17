@@ -106,6 +106,9 @@ export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";
 export * from "./event/event-repository.js";
+export * from "./prize/prize.js";
+export * from "./prize/prize-errors.js";
+export * from "./prize/prize-repository.js";
 
 export {
     questStatuses,

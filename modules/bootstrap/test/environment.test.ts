@@ -27,6 +27,7 @@ it("uses the defaults for what is unset or empty", () => {
         accessTokenTtlSeconds: undefined,
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
+        eventFreezePollMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -46,6 +47,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
+    vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -63,7 +65,14 @@ it("reads each limit in seconds", () => {
         accessTokenTtlSeconds: 60,
         refreshTokenTtlDays: 30,
         maxSessionsPerAccount: 3,
+        eventFreezePollMs: 500,
     });
+});
+
+it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
+    vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0");
+
+    expect(appConfigFromEnvironment().eventFreezePollMs).toBeUndefined();
 });
 
 it.each([
@@ -99,6 +108,8 @@ it.each([
     ["MAX_SESSIONS_PER_ACCOUNT", "1.5"],
     ["MAX_SESSIONS_PER_ACCOUNT", "101"],
     ["MAX_SESSIONS_PER_ACCOUNT", "one"],
+    ["EVENT_FREEZE_POLL_SECONDS", "-1"],
+    ["EVENT_FREEZE_POLL_SECONDS", "often"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

@@ -45,6 +45,7 @@ Each file covers one topic, so read only the one you need.
 | Worlds and matches                                     | [docs/content-pack/worlds.md](docs/content-pack/worlds.md)                                 |
 | Pruning                                                | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |
+| Prizes and claiming them                               | [docs/content-pack/prizes.md](docs/content-pack/prizes.md)                                 |
 | Quests                                                 | [docs/content-pack/quests.md](docs/content-pack/quests.md)                                 |
 | Store and purchases                                    | [docs/content-pack/store.md](docs/content-pack/store.md)                                   |
 | Real-money receipts                                    | [docs/content-pack/receipts.md](docs/content-pack/receipts.md)                             |

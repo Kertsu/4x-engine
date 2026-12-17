@@ -6,11 +6,13 @@ import {
     claimEventTier,
     emptyProgress,
     finalizesAt,
+    freezesAt,
+    frozenClaimEndsAt,
+    isFreezeDue,
     historyEndsAt,
-    isFinalizable,
     lastRewardedRank,
+    rankPrizes,
     rankRewardOf,
-    rewardRanking,
     eventState,
     eventStatus,
     foundBase,
@@ -577,17 +579,26 @@ describe("rankings", () => {
         );
     });
 
-    it("defaults settleSeconds to 0 and finalises that long after the end", () => {
+    it("defaults settleSeconds to 0 and freezes that long after the end, and the delay", () => {
         expect(pack.events.find((e) => e.id === "gather-sprint")?.settleSeconds).toBe(0);
         expect(finalizesAt(race, w)).toEqual(at(3660));
-        expect(isFinalizable(pack, w, at(3659))).toBe(false);
-        expect(isFinalizable(pack, w, at(3660))).toBe(true);
-        expect(isFinalizable(pack, { ...w, templateId: "gone" }, at(9999))).toBe(false);
+        expect(freezesAt(pack, w, 5000)).toEqual(at(3665));
+        expect(isFreezeDue(pack, w, at(3664), 5000)).toBe(false);
+        expect(isFreezeDue(pack, w, at(3665), 5000)).toBe(true);
+        // Without its template, a window waits for it, however long.
+        const gone = { ...w, templateId: "gone" };
+        expect(freezesAt(pack, gone, 0)).toBeNull();
+        expect(isFreezeDue(pack, gone, at(100 * 86_400), 0)).toBe(false);
     });
 
-    it("ends the history that long after the window can be finalised", () => {
+    it("keeps the claim period a window has", () => {
+        expect(frozenClaimEndsAt(race, w)).toEqual(at(3600));
+        expect(frozenClaimEndsAt(race, { ...w, claimEndsAt: at(3700) })).toEqual(at(3700));
+    });
+
+    it("ends the history that long after the window is due to freeze", () => {
         expect(historyEndsAt(pack, w, 10_000)).toEqual(at(3670));
-        // Without its template, the window can't be finalised.
+        // Without its template, the window has no settle time.
         expect(historyEndsAt(pack, { ...w, templateId: "gone" }, 10_000)).toEqual(at(3610));
     });
 
@@ -600,37 +611,77 @@ describe("rankings", () => {
         expect(lastRewardedRank([])).toBe(0);
     });
 
-    it("credits personal and alliance rank rewards with one report", () => {
-        const c = base();
-        const rewarded = rewardRanking(
-            pack,
-            c,
-            w,
+    it("makes one prize per winner, with its personal and alliance rewards together", () => {
+        let ids = 0;
+        const newId = () => `prize-${++ids}`;
+        const places = {
+            personal: [
+                { id: "a", points: 30, rank: 2 },
+                { id: "b", points: 1, rank: 4 },
+            ],
+            alliance: [{ id: "x", points: 90, rank: 1 }],
+            members: [
+                { baseId: "a", allianceId: "x" },
+                { baseId: "c", allianceId: "x" },
+            ],
+        };
+
+        const prizes = rankPrizes(pack, w, places, at(3660), newId);
+
+        const won = { kind: "event.ranked", sourceId: "w", createdAt: at(3660), expiresAt: null };
+        expect(prizes).toEqual([
             {
-                personal: { id: "a", points: 30, rank: 2 },
-                alliance: { id: "x", points: 90, rank: 1 },
+                ...won,
+                id: "prize-1",
+                baseId: "a",
+                details: {
+                    eventId: "w",
+                    templateId: "gather-race",
+                    rank: 2,
+                    points: 30,
+                    allianceId: "x",
+                    allianceRank: 1,
+                    alliancePoints: 90,
+                },
+                reward: { resources: {}, items: { "speedup-1m": 1, "crate-alpha": 1 } },
+                claimedAt: null,
             },
-            at(3660)
-        );
+            {
+                ...won,
+                id: "prize-2",
+                baseId: "c",
+                details: {
+                    eventId: "w",
+                    templateId: "gather-race",
+                    rank: null,
+                    points: 0,
+                    allianceId: "x",
+                    allianceRank: 1,
+                    alliancePoints: 90,
+                },
+                reward: { resources: {}, items: { "crate-alpha": 1 } },
+                claimedAt: null,
+            },
+        ]);
+        expect(rankPrizes(pack, { ...w, templateId: "gone" }, places, at(3660), newId)).toEqual([]);
+    });
 
-        expect(rewarded.items).toMatchObject({ "speedup-1m": 1, "crate-alpha": 1 });
-        expect(rewarded.reports.at(-1)).toMatchObject({
-            id: "event-rank:w",
-            type: "event.rewarded",
-            at: at(3660),
-            payload: {
-                eventId: "w",
-                rank: 2,
-                points: 30,
-                allianceId: "x",
-                allianceRank: 1,
-                alliancePoints: 90,
-                reward: { items: { "speedup-1m": 1, "crate-alpha": 1 } },
-            },
+    it("lets a pack's prizes expire some days after the freeze", () => {
+        const expiring = parseContentPack({
+            ...files,
+            events: [{ ...race, prizeExpiresDays: 2 }],
         });
+        const places = { personal: [{ id: "a", points: 3, rank: 1 }], alliance: [], members: [] };
 
-        const unranked = { personal: { id: "a", points: 1, rank: 4 }, alliance: null };
-        expect(rewardRanking(pack, c, w, unranked, at(3660))).toBe(c);
+        const [prize] = rankPrizes(expiring, w, places, at(3660), () => "prize");
+
+        expect(prize).toMatchObject({ reward: { resources: { alpha: 100 } } });
+        expect(prize.expiresAt).toEqual(new Date(at(3660).getTime() + 2 * 86_400_000));
+        for (const days of [0, 1.5]) {
+            expect(() =>
+                parseContentPack({ ...files, events: [{ ...race, prizeExpiresDays: days }] })
+            ).toThrow("prizeExpiresDays");
+        }
     });
 });
 
