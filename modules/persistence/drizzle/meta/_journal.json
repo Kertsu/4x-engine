@@ -505,6 +505,13 @@
       "when": 1797482906282,
       "tag": "20261217044826_add_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797484353855,
+      "tag": "20261217051233_analytics_events",
+      "breakpoints": true
     }
   ]
 }

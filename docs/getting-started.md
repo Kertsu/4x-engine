@@ -2,7 +2,7 @@
 
 ## Stack
 
-TypeScript (Node 24), Fastify, Postgres 17 via Drizzle, Zod. Tests run against a real Postgres in a container.
+TypeScript (Node 24.16 or later, for `crypto.randomUUIDv7`), Fastify, Postgres 17 via Drizzle, Zod. Tests run against a real Postgres in a container.
 
 ## Setup
 

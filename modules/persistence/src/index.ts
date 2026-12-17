@@ -6,6 +6,7 @@ export * from "./config/database.js";
 export * from "./pack/activate-pack.js";
 export * from "./repository/pg-account-repository.js";
 export * from "./repository/pg-alliance-repository.js";
+export * from "./repository/pg-analytics-repository.js";
 export * from "./repository/pg-attack-repository.js";
 export * from "./repository/pg-base-repository.js";
 export * from "./repository/pg-event-repository.js";

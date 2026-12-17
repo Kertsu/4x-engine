@@ -81,7 +81,11 @@ export async function createApp(
         packIdentity: { packId, version, hash },
         clock,
         random: config.random ?? cryptoRandom,
-        unitOfWork: new PgUnitOfWork(db, limits),
+        unitOfWork: new PgUnitOfWork(db, limits, {
+            enabled: true,
+            packVersion: version,
+            disabledKinds: new Set(),
+        }),
         domainEvents,
         auth: {
             secret: config.authSecret,
