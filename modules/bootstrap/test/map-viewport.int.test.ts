@@ -118,9 +118,14 @@ async function player({ app, transactions }: World, worldId: string, units = 10)
 
 type Player = Awaited<ReturnType<typeof player>>;
 
-/** Puts the base's anchor on `tile` of its map. */
-async function moveTo({ database }: World, baseId: string, tile: { x: number; y: number }) {
-    await database.execute(`update bases set x = ${tile.x}, y = ${tile.y} where id = '${baseId}'`);
+/**
+ * A base in `worldId`, moved to `tile` at once. Founding picks a free spot by chance, so a base
+ * founded before the others are on their tiles could stand on one of them.
+ */
+async function playerAt(world: World, worldId: string, { x, y }: { x: number; y: number }) {
+    const founded = await player(world, worldId);
+    await world.database.execute(`update bases set x = ${x}, y = ${y} where id = '${founded.id}'`);
+    return founded;
 }
 
 type Marker = { id: string; x: number; y: number };
@@ -158,17 +163,11 @@ it("shows only the bases, spawns and nodes of the rectangle, on the requested wo
     const world = await startWorld();
     const { firstWorld } = world;
     const secondWorld = await openWorld(world.app);
-    const [corner, middle, edge] = [
-        await player(world, firstWorld),
-        await player(world, firstWorld),
-        await player(world, firstWorld),
-    ];
-    const elsewhere = await player(world, secondWorld);
     // A 2 × 2 base anchored at (4, 2) covers x 4–5 and y 2–3.
-    await moveTo(world, corner.id, { x: 4, y: 2 });
-    await moveTo(world, middle.id, { x: 8, y: 8 });
-    await moveTo(world, edge.id, { x: 22, y: 12 });
-    await moveTo(world, elsewhere.id, { x: 4, y: 2 });
+    const corner = await playerAt(world, firstWorld, { x: 4, y: 2 });
+    const middle = await playerAt(world, firstWorld, { x: 8, y: 8 });
+    const edge = await playerAt(world, firstWorld, { x: 22, y: 12 });
+    const elsewhere = await playerAt(world, secondWorld, { x: 4, y: 2 });
     const inside = (rectangle: string) => viewOf(world, firstWorld, rectangle);
 
     // Only its lower right tile in the rectangle: the base starts left of and above it.
