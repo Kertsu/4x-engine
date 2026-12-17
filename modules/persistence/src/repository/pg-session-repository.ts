@@ -1,8 +1,14 @@
-import type { Session, SessionRepository, SessionRevocation } from "@4x-engine/core";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import type {
+    RefreshableSession,
+    RefreshTokenRotation,
+    Session,
+    SessionRepository,
+    SessionRevocation,
+} from "@4x-engine/core";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { sessions } from "../schema.js";
+import { sessions, spentRefreshTokens } from "../schema.js";
 
 /** What a session row holds besides the hash of its refresh token. */
 const SESSION_COLUMNS = {
@@ -29,6 +35,50 @@ export class PgSessionRepository implements SessionRepository {
             .where(eq(sessions.id, id));
 
         return row ?? null;
+    }
+
+    async lockForRefresh(id: string): Promise<RefreshableSession | null> {
+        const [row] = await this.db
+            .select({ ...SESSION_COLUMNS, refreshTokenHash: sessions.refreshTokenHash })
+            .from(sessions)
+            .where(eq(sessions.id, id))
+            .for("update");
+        if (!row) {
+            return null;
+        }
+
+        const { refreshTokenHash, ...session } = row;
+        return { session, refreshTokenHash };
+    }
+
+    async hasSpent(sessionId: string, hash: string, issuedAfter: Date): Promise<boolean> {
+        const rows = await this.db
+            .select({ sessionId: spentRefreshTokens.sessionId })
+            .from(spentRefreshTokens)
+            .where(
+                and(
+                    eq(spentRefreshTokens.sessionId, sessionId),
+                    eq(spentRefreshTokens.tokenHash, hash),
+                    gt(spentRefreshTokens.issuedAt, issuedAfter)
+                )
+            );
+
+        return rows.length > 0;
+    }
+
+    async rotate({
+        sessionId,
+        refreshTokenHash,
+        refreshedAt,
+        spent,
+    }: RefreshTokenRotation): Promise<void> {
+        await this.db
+            .update(sessions)
+            .set({ refreshTokenHash, lastRefreshedAt: refreshedAt })
+            .where(eq(sessions.id, sessionId));
+        await this.db
+            .insert(spentRefreshTokens)
+            .values({ sessionId, tokenHash: spent.hash, issuedAt: spent.issuedAt });
     }
 
     async revoke(

@@ -83,7 +83,11 @@ export async function createApp(
         random: config.random ?? cryptoRandom,
         unitOfWork: new PgUnitOfWork(db, limits),
         domainEvents,
-        auth: { secret: config.authSecret, accessTokenTtlSeconds: config.accessTokenTtlSeconds },
+        auth: {
+            secret: config.authSecret,
+            accessTokenTtlSeconds: config.accessTokenTtlSeconds,
+            refreshTokenTtlDays: config.refreshTokenTtlDays,
+        },
         eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
     });

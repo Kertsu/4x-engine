@@ -25,6 +25,7 @@ it("uses the defaults for what is unset or empty", () => {
         eventHistoryMs: undefined,
         authSecret: "dev-secret",
         accessTokenTtlSeconds: undefined,
+        refreshTokenTtlDays: undefined,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -42,6 +43,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("PRUNE_MARGIN_HOURS", "0");
     vi.stubEnv("EVENT_HISTORY_DAYS", "1.5");
     vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
+    vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -57,6 +59,7 @@ it("reads each limit in seconds", () => {
         pruneMarginMs: 0,
         eventHistoryMs: 129_600_000,
         accessTokenTtlSeconds: 60,
+        refreshTokenTtlDays: 30,
     });
 });
 
@@ -84,6 +87,10 @@ it.each([
     ["ACCESS_TOKEN_TTL_SECONDS", "90.5"],
     ["ACCESS_TOKEN_TTL_SECONDS", "86401"],
     ["ACCESS_TOKEN_TTL_SECONDS", "15m"],
+    ["REFRESH_TOKEN_TTL_DAYS", "0"],
+    ["REFRESH_TOKEN_TTL_DAYS", "1.5"],
+    ["REFRESH_TOKEN_TTL_DAYS", "3651"],
+    ["REFRESH_TOKEN_TTL_DAYS", "60d"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

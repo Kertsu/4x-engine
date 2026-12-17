@@ -7,6 +7,10 @@ import type { SessionRevokeReason } from "./session.js";
  */
 export const SessionErrors = defineErrors({
     ACCESS_TOKEN_EXPIRED: "unauthorized",
+    /** Not a refresh token this server issued, or one that would have expired by now. */
+    INVALID_REFRESH_TOKEN: "unauthorized",
+    /** The session wasn't refreshed for a refresh token lifetime. */
+    SESSION_EXPIRED: "unauthorized",
 });
 
 /**

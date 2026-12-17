@@ -3,7 +3,7 @@
 An account is a player. It signs in on a device with a **session**, and each session has two tokens:
 
 - an **access token**, sent as `Authorization: Bearer <access token>` on every request. It works for `ACCESS_TOKEN_TTL_SECONDS` (default 900, 15 minutes).
-- a **refresh token**, which the client keeps to itself.
+- a **refresh token**, which the client keeps to itself and sends only to get new tokens. The session lasts `REFRESH_TOKEN_TTL_DAYS` (default 60) after its last refresh.
 
 The access token is signed with `AUTH_SECRET`. Its session is checked on every request, so a session that ends ends its access tokens at once.
 
@@ -15,15 +15,37 @@ These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
 ## When a request is refused
 
-A request that needs a signed-in player and doesn't get one returns 401 with one of these codes:
+A request that needs a signed-in player and doesn't get one returns 401 with one of these codes. Each tells the client what to do next:
 
-| Code                   | When                                                                                                                                               |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ACCESS_TOKEN_EXPIRED` | The access token is genuine, but its time is up.                                                                                                   |
-| `UNAUTHORIZED`         | No token, or one this server didn't sign: changed, cut short, signed with another secret, or of another kind. Also when its session doesn't exist. |
-| `SESSION_REVOKED`      | The session was [ended](#ending-sessions). `reason` says why.                                                                                      |
+| Code                   | When                                                                                                                                               | The client                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `ACCESS_TOKEN_EXPIRED` | The access token is genuine, but its time is up.                                                                                                   | [Refreshes](#refreshing), then sends the request again.                                        |
+| `UNAUTHORIZED`         | No token, or one this server didn't sign: changed, cut short, signed with another secret, or of another kind. Also when its session doesn't exist. | Refreshes once, as the server may have a new `AUTH_SECRET`. If that fails too, signs in again. |
+| `SESSION_REVOKED`      | The session was [ended](#ending-sessions). `reason` says why.                                                                                      | Doesn't refresh. Signs in again, but see `signed-in-elsewhere`.                                |
 
 A token is checked in this order, and the first failure answers: its shape, its signature (in constant time), its time, then whether its session exists and isn't revoked. Only a token with a good signature and time costs a read of the database.
+
+## Refreshing
+
+`POST /auth/refresh { refreshToken }` takes no access token, since the client's may have run out. It returns `{ accessToken, refreshToken }`: a new access token, and a new refresh token in place of the one sent, which is now **spent**. The session then lasts `REFRESH_TOKEN_TTL_DAYS` from now. Refreshing never ends another session.
+
+| Answer                      | When                                                                                                                    | The client                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 200                         | The token is the session's current one.                                                                                 | Keeps both new tokens, and forgets the old.                       |
+| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                       | Signs in again.                                                   |
+| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly. | Signs in again.                                                   |
+| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent.            | Signs in again.                                                   |
+| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                          | Has a bug.                                                        |
+| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                 | Sends the same token again after `Retry-After`.                   |
+| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                             | Sends the same token once more: it works, or it ends the session. |
+
+**A spent token ends its session.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart, so either way it revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. That means: if the answer to a refresh doesn't arrive, the session is lost, and so is it when two refreshes with the same token race. A client sends one refresh at a time and saves the new tokens before it uses them. After a lost answer it may send the old token once more: that works if the first refresh wasn't saved, and if it was, the session is lost either way and the client signs in again. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
+
+Only a token the session really had counts as spent. A refresh token is `<session id>.<secret>`, and the server keeps the SHA-256 of each secret a session has spent (`spent_refresh_tokens`) until that token would have expired on its own: `REFRESH_TOKEN_TTL_DAYS` after it was issued. A made-up token, also one that names a real session, matches nothing and changes nothing. So does a spent token that old: it would be refused as expired anyway. Each refresh adds one such row.
+
+Refreshes of one session take turns: each locks the session's row (`for update`) before it looks at the token, so two at once can't both win, and a refresh and a logout at once leave the session ended. A refresh locks nothing else, and never the account.
+
+A server whose clock is a little behind another's doesn't move a session's last refresh back: the later of the two times counts.
 
 ## Ending sessions
 
@@ -44,7 +66,11 @@ An access token is `<payload>.<signature>`, both base64url without padding. The 
 
 A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in base64url. The database keeps only the SHA-256 of the secret, so a copy of the database holds no token that works.
 
-A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it. A shorter `ACCESS_TOKEN_TTL_SECONDS` applies to the tokens issued from then on.
+## Changing the settings
+
+- A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once.
+- A shorter `ACCESS_TOKEN_TTL_SECONDS` applies to the access tokens issued from then on.
+- `REFRESH_TOKEN_TTL_DAYS` counts from each session's last refresh whenever it is read, so a lower one expires at once every session that wasn't refreshed for that long, and a higher one gives every session more time.
 
 ## Cost
 
