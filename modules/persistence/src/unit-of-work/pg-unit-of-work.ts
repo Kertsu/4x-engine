@@ -18,6 +18,7 @@ import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-h
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
+import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
@@ -148,6 +149,7 @@ function repositoriesOf(executor: Executor): Repositories {
         alliances: new PgAllianceRepository(executor),
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
+        chat: new PgChatRepository(executor),
         events: new PgEventRepository(executor),
         worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
