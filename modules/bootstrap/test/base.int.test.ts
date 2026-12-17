@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
 import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
@@ -93,13 +94,7 @@ afterAll(async () => {
 });
 
 async function signUp(api = app) {
-    const res = await api.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: `tester-${crypto.randomUUID()}` },
-    });
-    expect(res.statusCode).toBe(201);
-    return { authorization: `Bearer ${res.json().token}` };
+    return (await createAccount(api, `tester-${crypto.randomUUID()}`)).headers;
 }
 
 /** A new base with 3 unit-a and a storehouse (marchSize 3), ready to march. */
@@ -3167,15 +3162,9 @@ describe("worlds and matches", () => {
 
 describe("receipt persistence", () => {
     it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
-        const { accountId, token } = (
-            await app.inject({ method: "POST", url: "/accounts", payload: { name: "buyer" } })
-        ).json();
+        const { accountId, headers } = await createAccount(app, "buyer");
         const { id: baseId } = (
-            await app.inject({
-                method: "POST",
-                url: "/bases",
-                headers: { authorization: `Bearer ${token}` },
-            })
+            await app.inject({ method: "POST", url: "/bases", headers })
         ).json();
         const receipt: Receipt = {
             provider: "fake",
@@ -3713,14 +3702,7 @@ describe("receipts", () => {
     });
 
     async function buyer(api = receiptApp) {
-        const account = await api.inject({
-            method: "POST",
-            url: "/accounts",
-            payload: { name: "buyer" },
-        });
-        expect(account.statusCode).toBe(201);
-        const { accountId, token } = account.json<{ accountId: string; token: string }>();
-        const headers = { authorization: `Bearer ${token}` };
+        const { accountId, headers } = await createAccount(api, "buyer");
         const founded = await api.inject({ method: "POST", url: "/bases", headers });
         expect(founded.statusCode).toBe(201);
         const { id } = founded.json<{ id: string }>();

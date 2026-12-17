@@ -4,6 +4,7 @@ import type { Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
+import { createAccount } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
@@ -90,13 +91,7 @@ afterAll(async () => {
 
 /** A new player's new base on `app`. */
 async function found(app = api) {
-    const signUp = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    expect(signUp.statusCode).toBe(201);
-    const headers = { authorization: `Bearer ${signUp.json().token}` };
+    const { headers } = await createAccount(app);
     const response = await app.inject({ method: "POST", url: "/bases", headers });
     expect(response.statusCode).toBe(201);
 

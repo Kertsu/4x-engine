@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createApp, cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
+import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
@@ -96,20 +97,9 @@ type Answer = Awaited<ReturnType<typeof send>>;
 
 const isRepeat = ({ headers }: Answer) => headers["idempotent-replayed"] === "true";
 
-async function signUp(app: FastifyInstance) {
-    const answer = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "player" },
-    });
-    const { accountId, token } = answer.json();
-
-    return { accountId: String(accountId), headers: { authorization: `Bearer ${token}` } };
-}
-
 /** A player whose base can do each thing in ACTIONS right away. */
 async function player(app: FastifyInstance) {
-    const { accountId, headers } = await signUp(app);
+    const { accountId, headers } = await createAccount(app, "player");
     const founded = await send(app, headers, { path: "/bases" });
     const id = String(founded.json().id);
     await unitOfWork.run(async ({ bases }) => {
@@ -175,7 +165,9 @@ const ACTIONS: Array<{
 ];
 
 async function actionOf({ request, newAccount }: (typeof ACTIONS)[number], app: FastifyInstance) {
-    const owner = newAccount ? { id: "", ...(await signUp(app)) } : await player(app);
+    const owner = newAccount
+        ? { id: "", ...(await createAccount(app, "player")) }
+        : await player(app);
 
     return { headers: owner.headers, request: request(owner) };
 }
@@ -288,7 +280,7 @@ describe("an action sent again", () => {
 
     it("gets the base it founded as it is now", async () => {
         const app = await startApp();
-        const { headers } = await signUp(app);
+        const { headers } = await createAccount(app, "player");
         const key = crypto.randomUUID();
         const first = await send(app, headers, { path: "/bases" }, key);
         const { id } = first.json();
@@ -346,7 +338,7 @@ describe("an action sent again", () => {
     ])("still needs the account to own the base: $name", async ({ request }) => {
         const app = await startApp();
         const owner = await player(app);
-        const { accountId } = await signUp(app);
+        const { accountId } = await createAccount(app, "player");
         const key = crypto.randomUUID();
         await send(app, owner.headers, request(owner), key);
         await database.execute(
@@ -665,7 +657,7 @@ async function routesOf(app: FastifyInstance): Promise<Array<string>> {
 
 it("takes a key on every changing route, but for the ones listed", async () => {
     const app = await startApp();
-    const { headers } = await signUp(app);
+    const { headers } = await createAccount(app, "player");
     const routes = await routesOf(app);
     expect(routes).toContain("GET /bases/:baseId/quests");
     expect(routes).toContain("POST /bases/:baseId/quests/:questId/claim");
@@ -777,7 +769,7 @@ describe("maintenance", () => {
 
     it("deletes in batches, beside a request in progress and past a key in use", async () => {
         const app = await startApp({ databaseLimits: { lockMs: 200 } });
-        const { accountId } = await signUp(app);
+        const { accountId } = await createAccount(app, "player");
         await database.execute(`
             insert into action_keys (account_id, key, request_hash, created_at)
             select '${accountId}', gen_random_uuid(), '', timestamptz '2025-12-01' + n * interval '1 s'

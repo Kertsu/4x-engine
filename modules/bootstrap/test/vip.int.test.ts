@@ -7,6 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { createAccount } from "./accounts.js";
 import { createPack, fixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
@@ -119,13 +120,7 @@ afterAll(async () => {
 });
 
 async function signUp(app: FastifyInstance) {
-    const response = await app.inject({
-        method: "POST",
-        url: "/accounts",
-        payload: { name: "tester" },
-    });
-    expect(response.statusCode).toBe(201);
-    return { authorization: `Bearer ${response.json().token}` };
+    return (await createAccount(app)).headers;
 }
 
 async function found(app = api) {
