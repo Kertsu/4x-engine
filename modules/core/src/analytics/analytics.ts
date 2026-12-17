@@ -42,7 +42,15 @@ export const FACT_EXPORTS: FactExports = {
     "quest.claimed": { questId: "export", step: "export", activity: "export" },
 };
 
-export type AnalyticsKind = FactKind;
+/** Kinds only analytics records: no event or quest can score them. */
+const LIFECYCLE_KINDS = {
+    /** An account was created. */
+    "account.created": {},
+    /** A base was founded in its home world. */
+    "base.founded": {},
+} as const satisfies Record<string, Record<string, FactAttributeType>>;
+
+export type AnalyticsKind = FactKind | keyof typeof LIFECYCLE_KINDS;
 
 function isFactKind(kind: string): kind is FactKind {
     return Object.hasOwn(FACT_EXPORTS, kind);
@@ -62,13 +70,18 @@ function exportedOf(kind: FactKind): Record<string, FactAttributeType> {
 
 /**
  * Every kind the engine writes to analytics, with the attributes its events carry: each fact kind
- * with its exported attributes. Packs can't add kinds.
+ * with its exported attributes, and the lifecycle kinds. Packs can't add kinds.
  */
 export const ANALYTICS_KINDS: Readonly<
     Record<string, Readonly<Record<string, FactAttributeType>>>
-> = Object.fromEntries(
-    Object.keys(FACT_KINDS).flatMap((kind) => (isFactKind(kind) ? [[kind, exportedOf(kind)]] : []))
-);
+> = {
+    ...Object.fromEntries(
+        Object.keys(FACT_KINDS).flatMap((kind) =>
+            isFactKind(kind) ? [[kind, exportedOf(kind)]] : []
+        )
+    ),
+    ...LIFECYCLE_KINDS,
+};
 
 export function isAnalyticsKind(kind: string): kind is AnalyticsKind {
     return Object.hasOwn(ANALYTICS_KINDS, kind);
@@ -82,7 +95,7 @@ export type AnalyticsAttributes = Record<string, string | number | Amounts>;
  */
 export type NewAnalyticsEvent = {
     kind: AnalyticsKind;
-    /** In game time: when the fact landed. */
+    /** In game time: when a fact landed, or when an account or base was made. */
     occurredAt: Date;
     accountId: string;
     baseId: string | null;
