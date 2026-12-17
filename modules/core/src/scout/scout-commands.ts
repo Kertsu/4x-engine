@@ -4,6 +4,7 @@ import { grantsAt } from "../base/grants.js";
 import { deductResources } from "../base/inventory.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { endShieldPerks } from "../item/perk.js";
+import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
 import { addMilliseconds, addSeconds, SECONDS_PER_HOUR } from "../shared/time.js";
 import { ScoutErrors } from "./scout-errors.js";
@@ -21,7 +22,8 @@ type ScoutOrder = {
 /**
  * Dispatches once both bases are settled to `now`. The caller supplies current alliance
  * membership and outgoing scouts, and saves the changed sender and the scout together.
- * Throws `UNKNOWN_BASE` for a missing target or self, `SCOUTING_NOT_ALLOWED` at zero slots,
+ * Throws `UNKNOWN_BASE` for a missing target or self, `DIFFERENT_MAP` for a target on another
+ * world's map, `SCOUTING_NOT_ALLOWED` at zero slots,
  * `ALLIED_TARGET` for an ally, `TARGET_SHIELDED` under a shield, `SCOUT_LIMIT_REACHED` at the slot
  * limit, `INSUFFICIENT_RESOURCES` if cost cannot be paid, or `INVALID_CONTENT_PACK` if runtime
  * grants enable scouts without a default speed.
@@ -35,6 +37,7 @@ export function startScout(
     if (!target || target.id === sender.id) {
         throw ScoutErrors.UNKNOWN_BASE();
     }
+    requireSameMap(sender, target);
     const slots = grantsAt(pack, sender, now, senderExtraGrants).scouts;
     if (slots === 0) {
         throw ScoutErrors.SCOUTING_NOT_ALLOWED();

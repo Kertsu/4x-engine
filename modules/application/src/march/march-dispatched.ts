@@ -12,6 +12,7 @@ export function publishMarchDispatched(
     domainEvents.publish("march.dispatched", {
         marchId: march.id,
         baseId,
+        worldId: march.worldId,
         target: targetOf(march),
         // A rally has the id of its leader's march.
         rally: march.rally

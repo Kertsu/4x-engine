@@ -127,8 +127,13 @@ async function armedBase() {
         (await app.inject({ method: "GET", url: `/bases/${id}`, headers })).json();
     return { headers, id, position: founded.position, march, get };
 }
-const getMap = async (headers: object) =>
-    (await app.inject({ method: "GET", url: "/map", headers })).json();
+/** The map of the world of the caller's first base. */
+const getMap = async (headers: object) => {
+    const [base] = (await app.inject({ url: "/accounts/me/bases", headers })).json().bases;
+    return (
+        await app.inject({ method: "GET", url: `/map?worldId=${base.world.id}`, headers })
+    ).json();
+};
 const spawn1 = async (headers: object) =>
     (await getMap(headers)).spawns.find((s: { id: string }) => s.id === "spawn-1");
 type ReportJson = { id: string; type: string; at: string; read: boolean; payload: object };

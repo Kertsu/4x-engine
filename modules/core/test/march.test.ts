@@ -405,12 +405,18 @@ describe("the map", () => {
     it("depletes a spawn on a win and brings it back after respawnSeconds", () => {
         const sent = march(withUnits({ "unit-a": 5 }), 1, { "unit-a": 5 }, t0);
         const arrivals = sent.marches.map((m) => ({ ...m, spawnId: m.spawnId, marchId: m.id }));
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(59)).up).toBe(true);
-        const gone = replaySpawn(pack, "spawn-1", arrivals, at(60));
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(59)).up
+        ).toBe(true);
+        const gone = replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(60));
         expect(gone.up).toBe(false);
         expect(gone.respawnsAt).toEqual(at(360));
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(359)).up).toBe(false);
-        expect(replaySpawn(pack, "spawn-1", arrivals, at(360))).toMatchObject({
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(359)).up
+        ).toBe(false);
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-1" }, arrivals, at(360))
+        ).toMatchObject({
             up: true,
             respawnsAt: null,
         });
@@ -419,12 +425,15 @@ describe("the map", () => {
     it("does not deplete on a loss", () => {
         const sent = march(withUnits({ "unit-a": 1 }), 3, { "unit-a": 1 }, t0);
         const arrivals = sent.marches.map((m) => ({ ...m, marchId: m.id }));
-        expect(replaySpawn(pack, "spawn-3", arrivals, at(600)).up).toBe(true);
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-3" }, arrivals, at(600)).up
+        ).toBe(true);
     });
 
     it("sends a march that finds its spawn gone home without a fight", () => {
         // Another base's march, closer by, depletes spawn-1 at 50 s.
         const rival = {
+            worldId: "world",
             spawnId: "spawn-1",
             marchId: "r",
             arrivesAt: at(50),
@@ -645,6 +654,7 @@ describe("reports", () => {
         expect(recalled.reports[0]).toMatchObject({ type: "march.recalled", at: at(20) });
 
         const rival = {
+            worldId: "world",
             spawnId: "spawn-1",
             marchId: "r",
             arrivesAt: at(50),

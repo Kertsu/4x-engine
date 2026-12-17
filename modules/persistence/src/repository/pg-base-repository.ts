@@ -4,14 +4,15 @@ import {
     CommonErrors,
     ProfileErrors,
     RetryWork,
-    type ArrivalTarget,
     type Base,
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
+    type SpawnPoint,
     type EventProgress,
     type QuestProgress,
 } from "@4x-engine/core";
@@ -23,7 +24,6 @@ import {
     gt,
     gte,
     inArray,
-    isNotNull,
     isNull,
     lt,
     lte,
@@ -62,7 +62,7 @@ import {
 } from "./pg-scout-repository.js";
 import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
-/** Two bases may not share a tile; see the bases table. */
+/** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
 
 const profileColumns = {
@@ -265,15 +265,18 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    async pendingSince(target: ArrivalTarget): Promise<Map<string, Date>> {
-        const targetId = target === "spawn" ? schema.marches.spawnId : schema.marches.nodeId;
-        const rows = await this.db
-            .select({ targetId, earliest: min(schema.marches.arrivesAt) })
-            .from(schema.marches)
-            .where(and(isNotNull(targetId), isNull(schema.marches.result)))
-            .groupBy(targetId);
+    async pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null> {
+        const { marches } = schema;
+        const atTarget =
+            "spawnId" in point
+                ? eq(marches.spawnId, point.spawnId)
+                : eq(marches.nodeId, point.nodeId);
+        const [row] = await this.db
+            .select({ earliest: min(marches.arrivesAt) })
+            .from(marches)
+            .where(and(eq(marches.worldId, point.worldId), atTarget, isNull(marches.result)));
 
-        return new Map(rows.map((row) => [row.targetId!, row.earliest!]));
+        return row?.earliest ?? null;
     }
 
     async staleIds(before: Date): Promise<Array<string>> {
@@ -389,17 +392,20 @@ export class PgBaseRepository implements BaseRepository {
         return rows.map((row) => row.id);
     }
 
-    positions(): Promise<Array<BasePosition>> {
+    positions(mapWorldId: string): Promise<Array<BasePosition>> {
+        const { bases } = schema;
         return this.db
-            .select({ id: schema.bases.id, x: schema.bases.x, y: schema.bases.y })
-            .from(schema.bases);
+            .select({ id: bases.id, x: bases.x, y: bases.y })
+            .from(bases)
+            .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    mapBases(): ReturnType<BaseRepository["mapBases"]> {
+    mapBases(mapWorldId: string): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
         return this.db
             .select({
                 id: bases.id,
+                homeWorldId: bases.homeWorldId,
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
@@ -410,16 +416,17 @@ export class PgBaseRepository implements BaseRepository {
                 memberships,
                 and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
             )
-            .leftJoin(alliances, eq(alliances.id, memberships.allianceId));
+            .leftJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    async findPosition(id: string): Promise<Base["position"] | null> {
+    async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
         const { bases } = schema;
-        const [position] = await this.db
-            .select({ x: bases.x, y: bases.y })
+        const [location] = await this.db
+            .select({ mapWorldId: bases.mapWorldId, x: bases.x, y: bases.y })
             .from(bases)
             .where(eq(bases.id, id));
-        return position ?? null;
+        return location ? { mapWorldId: location.mapWorldId, position: location } : null;
     }
 
     async pruneQuestProgress(before: Date): Promise<number> {

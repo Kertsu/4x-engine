@@ -218,7 +218,12 @@ describe("research modifiers in march combat", () => {
         const ba = Object.fromEntries(results([strong, weak]));
         expect(ab).toEqual(ba);
         expect(ab).toEqual({ c1: "defender", c2: "attacker" });
-        const state = replaySpawn(pack, "spawn-2", arrivals, at(200));
+        const state = replaySpawn(
+            pack,
+            { worldId: "world", spawnId: "spawn-2" },
+            arrivals,
+            at(200)
+        );
         expect(state.up).toBe(false);
     });
 });

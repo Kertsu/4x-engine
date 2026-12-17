@@ -288,11 +288,21 @@ describe("gatherSpeed for one resource", () => {
         // 2.5 per second at alpha fills 100 in 40 s; 1.5 per second at beta takes 66.667 s.
         const alphaRows = [nodeArrivalOf(atAlpha.id, atAlpha.marches[0])];
         expect(
-            replayNode(gatherPack, "alpha-node", alphaRows, at(1000)).visits.get("m-alpha-node")
+            replayNode(
+                gatherPack,
+                { worldId: "world", nodeId: "alpha-node" },
+                alphaRows,
+                at(1000)
+            ).visits.get("m-alpha-node")
         ).toMatchObject({ departsAt: at(60 + 40) });
         const betaRows = [nodeArrivalOf(atBeta.id, atBeta.marches[0])];
         expect(
-            replayNode(gatherPack, "beta-node", betaRows, at(1000)).visits.get("m-beta-node")
+            replayNode(
+                gatherPack,
+                { worldId: "world", nodeId: "beta-node" },
+                betaRows,
+                at(1000)
+            ).visits.get("m-beta-node")
         ).toMatchObject({ departsAt: at(60 + 66.667) });
     });
 

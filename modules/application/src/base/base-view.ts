@@ -77,8 +77,12 @@ export type IncomingAttackView =
 /** The base as a client sees it, settled to `now`. */
 export type BaseView = {
     id: string;
+    /** The world the base belongs to, for good. */
+    homeWorldId: string;
+    /** The world whose map the base stands on: its home world unless it visits another. */
+    mapWorldId: string;
     asOf: string;
-    /** The base's anchor (top-left) tile; it covers `size` × `size` tiles from there. */
+    /** The base's anchor (top-left) tile on its map; it covers `size` × `size` tiles from it. */
     position: Tile;
     size: number;
     /** The role (account class) picked, or null. */
@@ -130,6 +134,8 @@ export function toBaseView(pack: ContentPack, base: Base): BaseView {
 
     return {
         id: base.id,
+        homeWorldId: base.homeWorldId,
+        mapWorldId: base.mapWorldId,
         asOf: asOf.toISOString(),
         position: base.position,
         size: pack.map.baseSize,

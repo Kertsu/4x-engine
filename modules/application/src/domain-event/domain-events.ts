@@ -27,6 +27,8 @@ export type MarchDispatched = {
     marchId: string;
     /** The base that sent it. */
     baseId: string;
+    /** The world whose map it walks on: a spawn or node id names one in every world. */
+    worldId: string;
     target: { spawnId: string } | { nodeId: string } | { baseId: string };
     /** The rally the march is part of, when it leaves the leader, and whether it leads it. */
     rally: { id: string; launchAt: Date; leads: boolean } | null;

@@ -119,6 +119,7 @@ async function insertPlayers(count: number, homeWorldId?: string): Promise<Array
     await database.insert(schema.bases).values(
         players.map((player, index) => ({
             ...player,
+            mapWorldId: player.homeWorldId,
             name: `base ${placed + index}`,
             resources: {},
             resourcesAt: start,
@@ -948,6 +949,7 @@ describe("the leaderboard", () => {
         const away = { ...home, id: randomUUID(), homeWorldId: await insertWorld() };
         await database.insert(schema.bases).values({
             ...away,
+            mapWorldId: away.homeWorldId,
             name: "away",
             resources: {},
             resourcesAt: start,

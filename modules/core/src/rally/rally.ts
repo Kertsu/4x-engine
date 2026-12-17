@@ -28,6 +28,8 @@ export function rallyTargetCentre(pack: ContentPack, target: RallyTarget): Tile 
 /** The leader's recall is the whole rally's recall; each join can also turn back independently. */
 export type Rally = {
     id: string;
+    /** The world whose map the rally walks on: its leader's when it started, for good. */
+    worldId: string;
     allianceId: string;
     target: RallyTarget;
     launchAt: Date;

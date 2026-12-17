@@ -325,7 +325,9 @@ describe("perk modifiers in march combat", () => {
         const ab = Object.fromEntries(results([weak, strong]));
         expect(ab).toEqual(Object.fromEntries(results([strong, weak])));
         expect(ab).toEqual({ c1: "defender", c2: "attacker" });
-        expect(replaySpawn(pack, "spawn-2", arrivals, at(200)).up).toBe(false);
+        expect(
+            replaySpawn(pack, { worldId: "world", spawnId: "spawn-2" }, arrivals, at(200)).up
+        ).toBe(false);
     });
 });
 
