@@ -63,6 +63,13 @@ A fact is written once, in the transaction that saves its base, when that transa
 
 `seq` doesn't follow `occurred_at` either: a fact lands at its game time and is written when its base is next saved, which can be weeks later.
 
+## Settings
+
+| Variable                   | Default | Effect                                                                                                                                                                                    |
+| -------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ANALYTICS_ENABLED`        | `true`  | `false` writes no rows and sends no statement for them. Anything but `true` or `false` stops the boot.                                                                                    |
+| `ANALYTICS_DISABLED_KINDS` | none    | Kinds never written, separated by commas. Spaces around a kind and empty entries are ignored. A kind the engine doesn't record stops the boot, so a typo never leaves a kind switched on. |
+
 ## Size
 
 Nothing is deleted yet. A row takes about 440 bytes with its indexes. An active player records about 50 to 150 facts a day: finished jobs, marches coming home (one row per resource gathered), uses, purchases and claims. At 100 rows that is about 44 KB a player a day, or about 440 MB a day and 13 GB a month for 10,000 daily players.

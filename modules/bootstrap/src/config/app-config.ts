@@ -41,4 +41,13 @@ export type AppConfig = {
     pruneMarginMs?: number;
     /** How long leaderboards can be read after their window could be finalised; default 30 days. */
     eventHistoryMs?: number;
+    /** What goes to `analytics_events`; by default every kind. */
+    analytics?: AnalyticsConfig;
+};
+
+export type AnalyticsConfig = {
+    /** False writes no analytics at all; default true. */
+    enabled?: boolean;
+    /** Kinds never written. A kind the engine doesn't know stops the boot. */
+    disabledKinds?: ReadonlyArray<string>;
 };

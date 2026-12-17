@@ -148,3 +148,23 @@ it("refuses a pack downgrade in production", () => {
         'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
     );
 });
+
+it("writes every analytics kind unless told otherwise", () => {
+    expect(appConfigFromEnvironment().analytics).toEqual({ enabled: true, disabledKinds: [] });
+});
+
+it("reads the analytics switch and the kinds it leaves out, without spaces or empty entries", () => {
+    vi.stubEnv("ANALYTICS_ENABLED", "false");
+    vi.stubEnv("ANALYTICS_DISABLED_KINDS", " building.upgraded,, unit.trained ,");
+
+    expect(appConfigFromEnvironment().analytics).toEqual({
+        enabled: false,
+        disabledKinds: ["building.upgraded", "unit.trained"],
+    });
+});
+
+it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => {
+    vi.stubEnv("ANALYTICS_ENABLED", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
+});
