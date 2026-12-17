@@ -1,4 +1,4 @@
-import { buildApi, DEFAULT_PRUNE_MARGIN_MS, DevAuthenticator } from "@4x-engine/api";
+import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import { CommonErrors, type ReceiptProvider } from "@4x-engine/core";
 import {
@@ -83,7 +83,7 @@ export async function createApp(
         random: config.random ?? cryptoRandom,
         unitOfWork: new PgUnitOfWork(db, limits),
         domainEvents,
-        authenticator: new DevAuthenticator(config.authSecret),
+        auth: { secret: config.authSecret, accessTokenTtlSeconds: config.accessTokenTtlSeconds },
         eventHistoryMs: config.eventHistoryMs,
         receiptProviders,
     });

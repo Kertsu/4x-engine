@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { buildApi, DevAuthenticator } from "@4x-engine/api";
+import { buildApi } from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
@@ -36,6 +36,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack, fixturePack, unbootedPack } from "./content-packs.js";
+import { TEST_AUTH } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -76,7 +77,7 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
         domainEvents: new DomainEventBus(() => {}),
-        authenticator: new DevAuthenticator("test"),
+        auth: TEST_AUTH,
         eventHistoryMs: HISTORY_MS,
         ...changes,
     });
@@ -806,13 +807,14 @@ type Page = LeaderboardView & { error?: string };
 
 /** A page of the leaderboard as the player's client asks for it. */
 async function getPage(player: Player, window: EventWindow, request: Record<string, string>) {
-    const api = buildApi(startServer());
-    const token = await new DevAuthenticator("test").issueToken(player.accountId);
+    const server = startServer();
+    const api = buildApi(server);
+    const { accessToken } = await server.sessions.start(player.accountId);
     const answer = await api.inject({
         method: "GET",
         url: `/events/${window.id}/leaderboard`,
         query: { baseId: player.id, ...request },
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${accessToken}` },
     });
     await api.close();
 

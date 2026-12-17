@@ -54,7 +54,7 @@ export type ApiOptions = {
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
     const app = Fastify({ logger: options.logger ?? false });
-    const callers = new CallerResolver(services.accounts);
+    const callers = new CallerResolver(services.authenticator);
     const context: RouteContext = { app, services, callers };
 
     registerErrorHandler(app);

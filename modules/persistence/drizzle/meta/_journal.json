@@ -491,6 +491,13 @@
       "when": 1797468273655,
       "tag": "20261217004433_spawns_and_nodes_per_world",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797469274688,
+      "tag": "20261217010114_add_sessions",
+      "breakpoints": true
     }
   ]
 }

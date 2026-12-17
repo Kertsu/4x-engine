@@ -1,28 +1,29 @@
 import { randomUUID } from "node:crypto";
 
-import type { Authenticator, Clock, UnitOfWork } from "@4x-engine/core";
+import type { Clock, UnitOfWork } from "@4x-engine/core";
 
-/** A new account and the token it signs in with. */
-export type CreatedAccount = { accountId: string; token: string };
+import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
 
-/** Responsible for player accounts and their sign-in tokens. */
+/** A new account, signed in with a session of its own. */
+export type CreatedAccount = SessionTokens & { accountId: string };
+
+/** Responsible for player accounts. */
 export class AccountService {
     constructor(
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly authenticator: Authenticator
+        private readonly sessions: SessionService
     ) {}
 
-    async createAccount(name: string): Promise<CreatedAccount> {
+    /** Creates an account and its first session together: neither is saved without the other. */
+    async createAccount(name: string, session: SessionStart = {}): Promise<CreatedAccount> {
         const account = { id: randomUUID(), name, createdAt: this.clock.now() };
 
-        await this.unitOfWork.run((repositories) => repositories.accounts.create(account));
+        return this.unitOfWork.run(async (repositories) => {
+            await repositories.accounts.create(account);
+            const tokens = await this.sessions.startIn(repositories, account.id, session);
 
-        return { accountId: account.id, token: await this.authenticator.issueToken(account.id) };
-    }
-
-    /** The account a token signs in, or null if the token is not valid. */
-    authenticate(token: string): Promise<string | null> {
-        return this.authenticator.verify(token);
+            return { accountId: account.id, ...tokens };
+        });
     }
 }
