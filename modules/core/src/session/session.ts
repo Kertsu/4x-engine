@@ -6,7 +6,9 @@ export type SessionRevokeReason =
     | "sign-out-everywhere"
     | "signed-in-elsewhere"
     | "session-cap"
-    | "refresh-reuse";
+    | "refresh-reuse"
+    | "ban"
+    | "deletion";
 
 /**
  * One signed-in device of an account. Its access tokens name it, so revoking it ends them at

@@ -84,6 +84,8 @@ New sessions of one account take turns: each locks the account's row first, so t
 | `signed-in-elsewhere` | the account signed in on another device, with a [limit](#one-device-at-a-time) of 1.     |
 | `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
 | `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
+| `ban`                 | the account was banned. Nothing bans yet.                                                |
+| `deletion`            | the account is to be deleted. Nothing deletes yet.                                       |
 
 After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
 
