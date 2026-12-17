@@ -60,7 +60,13 @@ jobs:
                   # A pull request is checked as GitHub's merge commit, whose first parent is the
                   # exact base it was merged with. The event's base.sha can be older.
                   MIGRATION_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-              run: pnpm check:migrations "$MIGRATION_BASE"
+              shell: bash
+              run: |
+                  # The push that creates a branch has no commit before it.
+                  if [[ "$MIGRATION_BASE" == 0000000000000000000000000000000000000000 ]]; then
+                    MIGRATION_BASE=origin/main
+                  fi
+                  pnpm check:migrations "$MIGRATION_BASE"
 
             # Docker Hub limits downloads per address, and GitHub's runners share theirs. Google's
             # mirror of Docker Hub has no such limit, so it comes first; Docker Hub is the fallback.
