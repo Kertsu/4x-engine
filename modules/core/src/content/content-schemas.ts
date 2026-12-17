@@ -632,6 +632,11 @@ export const MapDefSchema = z.object({
     secondsPerTile: z.number().positive(),
     /** A base covers baseSize × baseSize tiles, on blocks aligned to multiples of it. */
     baseSize: z.number().int().positive().default(2),
+    /**
+     * The most tiles one map request may cover, counted after the rectangle is clamped to the map.
+     * Absent: no cap. A request for the whole map counts the whole map.
+     */
+    maxViewportArea: z.number().int().positive().optional(),
     spawns: z.array(SpawnDefSchema).default([]),
     nodes: z.array(NodeDefSchema).default([]),
 });

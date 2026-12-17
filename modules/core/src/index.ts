@@ -184,6 +184,7 @@ export * from "./map/same-map.js";
 export * from "./map/spawn.js";
 export * from "./map/spawn-repository.js";
 export * from "./map/tile.js";
+export * from "./map/viewport.js";
 
 export * from "./march/march.js";
 export * from "./march/march-result.js";

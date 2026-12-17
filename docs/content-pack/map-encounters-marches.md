@@ -18,6 +18,7 @@
     "height": 20,
     "secondsPerTile": 10,
     "baseSize": 2,
+    "maxViewportArea": 1600,
     "spawns": [
         {
             "id": "spawn-1",
@@ -54,6 +55,14 @@ Every [world](worlds.md#maps) has a map of its own, all of them laid out by the 
 A base covers `baseSize` × `baseSize` tiles (default 2 × 2); a spawn covers one tile. The map is cut into blocks of that size, aligned to multiples of `baseSize`, and each base fills one block, so bases never partly overlap. If `width` or `height` isn't a multiple of `baseSize`, the leftover strip at the right or bottom edge holds no base (spawns may still go there). A base gets its block on its world's map when it is founded, and the bases of other worlds don't count: two bases of two worlds can have the same `position`. A hash (FNV-1a) of the base's id picks a start block in the edge band (the outer 2 rings of blocks, in row-major order); if that block is taken, the base gets the next free block along the band, and once the band is full, the first free inner block in row-major order. Blocks that hold a spawn, a node or another base of that map are never used. The same id and occupied blocks give the same placement, and no random state is stored. A base's `position` is its block's top-left tile. A full map refuses new bases (`MAP_FULL`, 409), while the other worlds' maps still take them.
 
 If another base takes the chosen block of that map first, founding reads the occupied blocks again in a new transaction and places the same base ID. It returns `CONFLICT` (409) after ten lost blocks. Lost blocks do not advance the [profile name](profiles.md) suffix, and name clashes do not use up block attempts.
+
+## Viewing the map
+
+`GET /map` shows one world's map: all of it, or only a rectangle of it. A rectangle is `x`, `y`, `width` and `height`, all four or none: it holds every tile with `x ≤ tile.x < x + width` and `y ≤ tile.y < y + height`, so tiles count from 0 like the map's and its right and bottom edges are outside. `x` and `y` are whole numbers from 0, `width` and `height` whole numbers from 1, each written once as plain digits (no sign, decimal point or exponent) and no larger than 2^53 − 1; anything else, or only some of the four, is `INVALID_VIEWPORT` (400). The rectangle is clamped to the map: a part past the right or bottom edge is dropped, and one that lies wholly past it is empty and shows nothing, without an error.
+
+A base is shown when any tile of its `baseSize` × `baseSize` footprint is in the rectangle, so also one whose anchor is left of or above it; a spawn or node when its tile is. What is shown is exactly what the whole map shows for that rectangle at the same moment: a spawn's or node's state comes only from the arrivals at it, and their rallies and alliances (see [Shared spawns, lazily](#shared-spawns-lazily)), so only the arrivals at the spawns and nodes in the rectangle are read. The response keeps the map's `width`, `height` and `baseSize`.
+
+`maxViewportArea` (optional, no cap when absent) is the most tiles one request may show, counted after clamping; more is `VIEWPORT_TOO_LARGE` (400). A request without a rectangle counts the whole map, so a cap smaller than `width` × `height` refuses it: clients of such a pack ask for rectangles.
 
 ## Marches
 
