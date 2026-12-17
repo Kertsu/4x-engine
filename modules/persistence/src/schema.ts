@@ -4,6 +4,7 @@ import type {
     Amounts,
     Base,
     BuildHelp,
+    ChatAuthor,
     CombatModifier,
     DropCount,
     ProfileUnlocks,
@@ -686,6 +687,56 @@ export const allianceAnnouncements = pgTable(
     (table) => [
         index("alliance_announcements_feed_idx").on(table.allianceId, table.postedAt, table.id),
     ]
+);
+
+/**
+ * A chat channel, made by its first post: `world:<worldId>` or `alliance:<allianceId>`. Its row is
+ * the lock every post of the channel takes, and `last_seq` the seq of its newest message.
+ */
+export const chatChannels = pgTable("chat_channels", {
+    key: text("key").primaryKey(),
+    kind: text("kind").notNull(),
+    lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
+    lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+});
+
+/**
+ * The messages a channel keeps, by seq. `author` is the author as they were when they posted.
+ * `removed_at` is for messages an operator removes.
+ */
+export const chatMessages = pgTable(
+    "chat_messages",
+    {
+        channelKey: text("channel_key")
+            .notNull()
+            .references(() => chatChannels.key, { onDelete: "cascade" }),
+        seq: bigint("seq", { mode: "number" }).notNull(),
+        id: uuid("id").notNull().unique(),
+        kind: text("kind").notNull(),
+        authorBaseId: uuid("author_base_id")
+            .notNull()
+            .references(() => bases.id),
+        author: jsonb("author").$type<ChatAuthor>().notNull(),
+        text: text("text").notNull(),
+        postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
+        removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+);
+
+/** When each base last posted in each channel: the wait between posts outlives trimmed messages. */
+export const chatPosters = pgTable(
+    "chat_posters",
+    {
+        channelKey: text("channel_key")
+            .notNull()
+            .references(() => chatChannels.key, { onDelete: "cascade" }),
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.channelKey, table.baseId] })]
 );
 
 /** A base's one pending request to join an alliance (see JoinRequest). */

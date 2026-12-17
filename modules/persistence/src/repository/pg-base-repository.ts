@@ -222,6 +222,11 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
+    async shareLockById(id: string): Promise<void> {
+        const { bases } = schema;
+        await this.db.select({ id: bases.id }).from(bases).where(eq(bases.id, id)).for("share");
+    }
+
     async findByIdForUpdate(
         id: string,
         includeEventWindows: Array<string> = []
