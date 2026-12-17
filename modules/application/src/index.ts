@@ -63,6 +63,8 @@ export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
 export * from "./game-time/game-time-view.js";
 export * from "./world/world-service.js";
+export * from "./live/live-publisher.js";
+export * from "./live/live-topics.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
 export * from "./prize/prize-service.js";

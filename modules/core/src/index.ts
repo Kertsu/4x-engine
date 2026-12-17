@@ -36,6 +36,7 @@ export * from "./content/pack-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
+export * from "./port/live-relay.js";
 export * from "./port/random-source.js";
 export * from "./port/unit-of-work.js";
 
