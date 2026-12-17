@@ -1,4 +1,4 @@
-import type { Authenticator } from "@4x-engine/core";
+import { MS_PER_DAY, type Authenticator } from "@4x-engine/core";
 
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
@@ -24,6 +24,7 @@ import { ReinforcementService } from "./reinforcement/reinforcement-service.js";
 import { ReportService } from "./report/report-service.js";
 import { ScoutService } from "./scout/scout-service.js";
 import { AccessTokens } from "./session/access-token.js";
+import { DEFAULT_REFRESH_TOKEN_TTL_DAYS } from "./session/auth-settings.js";
 import { SessionAuthenticator } from "./session/session-authenticator.js";
 import { SessionService } from "./session/session-service.js";
 import type { ServiceDependencies } from "./shared/service-dependencies.js";
@@ -167,7 +168,13 @@ export function createServices({
         maintenance: new MaintenanceService(
             new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders),
             events,
-            new PruneService(pack, clock, unitOfWork, eventHistoryMs)
+            new PruneService(
+                pack,
+                clock,
+                unitOfWork,
+                eventHistoryMs,
+                (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY
+            )
         ),
     };
 }

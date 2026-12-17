@@ -5,7 +5,7 @@ import type {
     SessionRepository,
     SessionRevocation,
 } from "@4x-engine/core";
-import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { sessions, spentRefreshTokens } from "../schema.js";
@@ -110,5 +110,34 @@ export class PgSessionRepository implements SessionRepository {
             .returning({ id: sessions.id });
 
         return revoked.map(({ id }) => id);
+    }
+
+    async pruneExpired(refreshedBefore: Date, limit: number): Promise<number> {
+        const old = this.db
+            .select({ ctid: sql`ctid` })
+            .from(sessions)
+            .where(lt(sessions.lastRefreshedAt, refreshedBefore))
+            .orderBy(asc(sessions.lastRefreshedAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        // As an array the query runs once. After `in` it could run again, and pass the limit.
+        const { rowCount } = await this.db.delete(sessions).where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
+    }
+
+    async pruneSpent(issuedBefore: Date, limit: number): Promise<number> {
+        const old = this.db
+            .select({ ctid: sql`ctid` })
+            .from(spentRefreshTokens)
+            .where(lt(spentRefreshTokens.issuedAt, issuedBefore))
+            .orderBy(asc(spentRefreshTokens.issuedAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        const { rowCount } = await this.db
+            .delete(spentRefreshTokens)
+            .where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
     }
 }

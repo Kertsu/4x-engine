@@ -42,4 +42,11 @@ export type SessionRepository = {
      * and returns their ids. A revoked session keeps its first reason.
      */
     revoke(revocation: SessionRevocation, at: Date): Promise<ReadonlyArray<string>>;
+    /**
+     * Deletes at most `limit` sessions last refreshed before `refreshedBefore`, revoked or not,
+     * with their spent tokens. Passes over those another unit of work holds. Returns how many.
+     */
+    pruneExpired(refreshedBefore: Date, limit: number): Promise<number>;
+    /** Deletes at most `limit` spent tokens issued before `issuedBefore`. Returns how many. */
+    pruneSpent(issuedBefore: Date, limit: number): Promise<number>;
 };
