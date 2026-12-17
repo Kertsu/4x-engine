@@ -25,6 +25,30 @@ const PackInfoSchema = z.strictObject({
 /** What `pack.json` says about the pack itself. */
 export type PackInfo = z.infer<typeof PackInfoSchema>;
 
+/** What clients may read of `pack.json`: not which files they don't get. */
+export type ClientPackInfo = Pick<PackInfo, "id" | "version" | "minClientVersion">;
+
+/**
+ * Kinds whose files clients never get, as one file or a folder, whether `serverOnly` names them or
+ * not: they can hold chances a pack hides. `shops` is kept for rotating shops.
+ */
+const ALWAYS_SERVER_ONLY_KINDS: ReadonlyArray<string> = ["drops", "shops"];
+
+/** Whether clients must not see the pack file at `path`, such as `drops/eggs.json`. */
+export function isServerOnly(info: PackInfo, path: string): boolean {
+    return (
+        info.serverOnly.includes(path) ||
+        ALWAYS_SERVER_ONLY_KINDS.some(
+            (kind) => path === `${kind}.json` || path.startsWith(`${kind}/`)
+        )
+    );
+}
+
+/** The part of `pack.json` clients get. Only named fields, so a new field stays on the server. */
+export function clientPackInfo(info: PackInfo): ClientPackInfo {
+    return { id: info.id, version: info.version, minClientVersion: info.minClientVersion };
+}
+
 /**
  * Validates an already-parsed `pack.json`. `contentFiles` are the paths of the pack's other files,
  * which `serverOnly` may name.

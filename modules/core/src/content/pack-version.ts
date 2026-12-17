@@ -8,3 +8,18 @@ export type PackVersion = PackIdentity & {
     /** The ids every content file defines, by its path. */
     idManifest: Record<string, Array<string>>;
 };
+
+/**
+ * What a client learns of the pack a server runs. `files` holds the key of every file clients get,
+ * by its path: the SHA-256 of its bytes. `hash` is the hash of those keys and paths only, so it changes
+ * exactly when something a client can download changes, and tells nothing about what it can't.
+ */
+export type PackManifest = {
+    id: string;
+    version: string;
+    hash: string;
+    files: Record<string, string>;
+};
+
+/** The pack as clients see it: its manifest, and the JSON text of each file by its key. */
+export type ClientPack = { manifest: PackManifest; files: ReadonlyMap<string, string> };
