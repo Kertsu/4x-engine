@@ -5,7 +5,10 @@ import { recordEventFact } from "../event/event.js";
 import { recordQuestFact } from "../quest/quest.js";
 import type { Fact, FactKind } from "./fact.js";
 
-/** Scores one fact into the base's events and quests at the point in settle when it lands. */
+/**
+ * Scores one fact into the base's events and quests at the point in settle when it lands, and keeps
+ * it on the base for analytics.
+ */
 export function recordFact(pack: ContentPack, base: Base, fact: Fact): Base {
     return applyFact(pack, base, fact).base;
 }
@@ -31,7 +34,7 @@ function applyFact(pack: ContentPack, base: Base, fact: Fact) {
     const quests = recordQuestFact(pack, events.base, fact);
 
     return {
-        base: quests.base,
+        base: { ...quests.base, analytics: [...quests.base.analytics, fact] },
         eventPoints: events.contributions,
         questProgress: quests.contributions,
     };

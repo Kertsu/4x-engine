@@ -46,7 +46,7 @@ beforeEach(async () => {
             return null;
         end $$;
     `);
-    for (const table of ["bases", "marches", "queue_jobs", "reports"]) {
+    for (const table of ["bases", "marches", "queue_jobs", "reports", "analytics_events"]) {
         // After the write, so a row an insert leaves alone because it exists doesn't count.
         await database.execute(`
             create trigger record_write after insert or update or delete on ${table}
@@ -169,7 +169,7 @@ it("writes one job row and no report row when a build starts with a full inbox",
     expect(await base.inbox()).toHaveLength(KEPT_REPORTS);
 });
 
-it("writes no march, job or report row when a save changes none", async () => {
+it("writes no march, job, report or analytics row when a save changes none", async () => {
     const base = await player();
     await addReports(base.id, reports(3));
     await change(base.id, (loaded) => ({
@@ -506,7 +506,8 @@ it("speeds up the job asked for, and writes only that one", async () => {
         base.post("/items/speedup-1m/use", { target: { queue: "training", jobId: second.id } })
     );
 
-    expect(writes).toEqual(["bases update", "queue_jobs update"]);
+    // The use is an item.used fact, so analytics gets its row too.
+    expect(writes).toEqual(["analytics_events insert", "bases update", "queue_jobs update"]);
     expect((await load(base.id)).trainingQueue).toEqual([
         first,
         { ...second, endsAt: addSeconds(start, 240) },

@@ -22,6 +22,17 @@ export class AccountService {
 
         return this.unitOfWork.run(async (repositories) => {
             await repositories.accounts.create(account);
+            await repositories.analytics.append([
+                {
+                    kind: "account.created",
+                    occurredAt: account.createdAt,
+                    accountId: account.id,
+                    baseId: null,
+                    worldId: null,
+                    allianceId: null,
+                    attributes: {},
+                },
+            ]);
             const tokens = await this.sessions.startIn(repositories, account.id, session);
 
             return { accountId: account.id, ...tokens };

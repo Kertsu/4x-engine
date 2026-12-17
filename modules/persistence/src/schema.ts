@@ -1,5 +1,6 @@
 import type {
     AllianceRewardClaims,
+    AnalyticsAttributes,
     AttackResult,
     Amounts,
     Base,
@@ -27,6 +28,7 @@ import type {
 import { sql } from "drizzle-orm";
 import {
     bigint,
+    bigserial,
     boolean,
     check,
     doublePrecision,
@@ -1099,5 +1101,37 @@ export const packVersions = pgTable(
         uniqueIndex("pack_versions_active_key")
             .on(t.active)
             .where(sql`${t.active}`),
+    ]
+);
+
+/**
+ * The analytics stream: one row per fact a saved base recorded, and per lifecycle event, written in
+ * the transaction of the change (see docs/content-pack/analytics.md). Rows are only ever added.
+ *
+ * No foreign keys: a row must never lock or wait for an account, base or alliance row, and it
+ * outlives them. `seq` rises in the order rows are inserted, not the order they commit.
+ */
+export const analyticsEvents = pgTable(
+    "analytics_events",
+    {
+        id: uuid("id").primaryKey(),
+        seq: bigserial("seq", { mode: "bigint" }).notNull(),
+        kind: text("kind").notNull(),
+        occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" }).notNull(),
+        recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" })
+            .notNull()
+            .defaultNow(),
+        accountId: uuid("account_id").notNull(),
+        baseId: uuid("base_id"),
+        worldId: uuid("world_id"),
+        allianceId: uuid("alliance_id"),
+        packVersion: text("pack_version").notNull(),
+        playSessionId: uuid("play_session_id"),
+        attributes: jsonb("attributes").$type<AnalyticsAttributes>().notNull(),
+    },
+    (t) => [
+        index("analytics_events_kind_occurred_at_idx").on(t.kind, t.occurredAt),
+        index("analytics_events_account_id_occurred_at_idx").on(t.accountId, t.occurredAt),
+        uniqueIndex("analytics_events_seq_key").on(t.seq),
     ]
 );
