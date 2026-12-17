@@ -8,5 +8,11 @@ export type AccountRepository = {
      * goes one at a time. Returns whether it exists. Rows that refer to it can still be added.
      */
     lockForSessions(id: string): Promise<boolean>;
+    /**
+     * Takes the same lock as `lockForSessions`, for work on the account's set of identities, so
+     * that linking, unlinking and signing in to the account go one at a time. Returns whether it
+     * exists.
+     */
+    lockForIdentities(id: string): Promise<boolean>;
     recordRefund(id: string): Promise<void>;
 };

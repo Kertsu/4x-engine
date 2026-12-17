@@ -2,7 +2,8 @@ import type { Identity } from "./identity.js";
 
 /**
  * The identities of accounts. A provider's subject belongs to one account at most, and an account
- * has one identity of each provider at most.
+ * has one identity of each provider at most. Linking and unlinking hold the account's lock
+ * (`AccountRepository.lockForIdentities`).
  */
 export type IdentityRepository = {
     /** The account the provider's subject belongs to, or null. Takes no lock. */
@@ -15,4 +16,6 @@ export type IdentityRepository = {
     add(identity: Identity): Promise<boolean>;
     /** The account's identities, oldest first. */
     listByAccount(accountId: string): Promise<ReadonlyArray<Identity>>;
+    /** Removes the account's identity of the provider, and returns whether it had one. */
+    remove(accountId: string, provider: string): Promise<boolean>;
 };

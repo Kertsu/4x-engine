@@ -16,3 +16,15 @@ export type Identity = {
     /** When it was linked to the account, or the account created with it. */
     linkedAt: Date;
 };
+
+/** What a player may learn about an account that holds an identity they tried to link. */
+export type PublicAccountSummary = {
+    /** In ISO 8601. */
+    createdAt: string;
+    bases: ReadonlyArray<{
+        world: { id: string; number: number; name: string };
+        name: string;
+        /** The level of the pack's `profile.levelBuildingId`, or null without one. */
+        level: number | null;
+    }>;
+};

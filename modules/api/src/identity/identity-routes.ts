@@ -5,7 +5,7 @@ import { DeviceLabelSchema } from "../account/account-routes.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /**
- * The largest body of a sign-in. Far more than any credential needs (an ID token has a
+ * The largest body of a sign-in or a link. Far more than any credential needs (an ID token has a
  * few kilobytes), and a stranger can't make the server parse megabytes.
  */
 const MAX_CREDENTIAL_BODY_BYTES = 16 * 1024;
@@ -27,8 +27,17 @@ const SignInRequest = z.object({
     deviceLabel: DeviceLabelSchema.optional(),
 });
 
-/** Signing in with an identity. It takes no Idempotency-Key and no access token (see action-keys.ts). */
-export function registerIdentityRoutes({ app, services }: RouteContext) {
+const LinkRequest = z.object({ provider: ProviderSchema, credential: z.unknown() });
+
+const IdentityParams = z.object({ provider: ProviderSchema });
+
+const UnlinkQuery = z.object({ confirm: z.enum(["true", "false"]).optional() });
+
+/**
+ * Signing in, linking and unlinking identities. Sign-in takes no Idempotency-Key and no access
+ * token (see action-keys.ts); linking and unlinking take both.
+ */
+export function registerIdentityRoutes({ app, services, callers }: RouteContext) {
     app.post("/auth/sign-in", { bodyLimit: MAX_CREDENTIAL_BODY_BYTES }, async (request, reply) => {
         const { provider, credential, deviceLabel } = SignInRequest.parse(request.body);
         const { created, ...signedIn } = await services.identities.signIn(provider, credential, {
@@ -36,5 +45,20 @@ export function registerIdentityRoutes({ app, services }: RouteContext) {
         });
 
         return reply.status(created ? StatusCodes.CREATED : StatusCodes.OK).send(signedIn);
+    });
+
+    app.post("/auth/link", { bodyLimit: MAX_CREDENTIAL_BODY_BYTES }, async (request) => {
+        const accountId = await callers.accountIdOf(request);
+        const { provider, credential } = LinkRequest.parse(request.body);
+
+        return services.identities.link(accountId, provider, credential);
+    });
+
+    app.delete("/auth/identities/:provider", async (request) => {
+        const accountId = await callers.accountIdOf(request);
+        const { provider } = IdentityParams.parse(request.params);
+        const { confirm } = UnlinkQuery.parse(request.query);
+
+        return services.identities.unlink(accountId, provider, confirm === "true");
     });
 }

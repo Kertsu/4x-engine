@@ -165,9 +165,11 @@ export function createServices({
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
         identities: new IdentityService(
+            pack,
             clock,
             unitOfWork,
             domainEvents,
+            actions,
             sessions,
             identityProviders
         ),

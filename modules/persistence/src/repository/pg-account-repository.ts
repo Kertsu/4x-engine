@@ -20,6 +20,10 @@ export class PgAccountRepository implements AccountRepository {
         return row ?? null;
     }
 
+    lockForIdentities(id: string): Promise<boolean> {
+        return this.lockForSessions(id);
+    }
+
     async lockForSessions(id: string): Promise<boolean> {
         // "No key update" lets a base or a session that refers to the account be added meanwhile.
         const rows = await this.db

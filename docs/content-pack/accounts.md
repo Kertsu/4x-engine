@@ -47,12 +47,34 @@ What a stranger learns from this route: whether a credential is valid, and nothi
 A player starts as a **guest**: the provider `guest`, on every server. Its credential is a secret that the device makes once and keeps:
 
 1. **Make it** on the first start of the app: 32 bytes from the platform's secure random generator (`SecRandomCopyBytes`, `SecureRandom`, `crypto.getRandomValues`), as base64url without padding: 43 characters of `A–Z a–z 0–9 - _`. A longer one, up to 96 bytes (128 characters), works too.
-2. **Keep it** where it outlives an update of the app and isn't backed up to other devices: the Keychain on iOS (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), the Keystore-backed encrypted preferences on Android. Never in plain files, logs or analytics, and never send it anywhere but `/auth/sign-in`.
+2. **Keep it** where it outlives an update of the app and isn't backed up to other devices: the Keychain on iOS (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), the Keystore-backed encrypted preferences on Android. Never in plain files, logs or analytics, and never send it anywhere but `/auth/sign-in` and `/auth/link`.
 3. **Sign in** with `{ "provider": "guest", "credential": "<the secret>" }` whenever the app has no session that works: the first time, after `SESSION_EXPIRED`, and when the player taps "Reconnect" after `signed-in-elsewhere`. The same secret always reaches the same account.
 
 The server refuses with `INVALID_CREDENTIAL` a secret that isn't base64url (with `+`, `/` or `=` it is base64), that has fewer than 32 or more than 96 bytes, that isn't spelled the one way its bytes are (the unused bits of the last character must be 0, as every encoder writes them), and one with fewer than 16 different byte values, which no random generator makes: 32 random bytes have about 30. It keeps only the SHA-256 of the secret, in hex, as the subject, so the database holds nothing to sign in with.
 
-**When the app is deleted**, the secret goes with it on Android. The iOS Keychain may keep it, but Apple doesn't promise that, so a client can't count on it. A guest that has linked nothing else then can't reach its account again: the account and its bases stay, but nobody can sign in to them. So a client asks a guest to link an account of a store before that matters, such as before a purchase or after a few days of play. An account that has linked one signs in with it on a new device.
+**When the app is deleted**, the secret goes with it on Android. The iOS Keychain may keep it, but Apple doesn't promise that, so a client can't count on it. A guest that has linked nothing else then can't reach its account again: the account and its bases stay, but nobody can sign in to them. So a client asks a guest to link an account of a store before that matters, such as before a purchase or after a few days of play. An account that has linked one signs in with it on a new device, and makes and keeps a new guest secret there, which it may link too, in place of the old one (unlink `guest`, then link the new one).
+
+### Linking and switching
+
+`POST /auth/link { provider, credential }` links another identity to the caller's account: then it signs in to that account too. It takes an access token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), and returns the account's identities, `{ identities: [{ provider, linkedAt }] }`; a repeat with the same key gets them as they are then. An account has one identity of each provider:
+
+| Answer                          | When                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 200                             | Linked, or the account had this identity already, which changes nothing.                               |
+| 409 `IDENTITY_IN_USE`           | The identity belongs to another account. With `account`, what anybody could see of it in game (below). |
+| 409 `PROVIDER_ALREADY_LINKED`   | The account has another identity of this provider. Unlink that one first.                              |
+| 400 `UNKNOWN_IDENTITY_PROVIDER` | As for sign-in.                                                                                        |
+| 401 `INVALID_CREDENTIAL`        | As for sign-in. Nothing changes.                                                                       |
+
+Accounts are never merged. When the player links an identity that already has an account, as when they played on another phone before, `IDENTITY_IN_USE` carries `account: { createdAt, bases: [{ world: { id, number, name }, name, level }] }`, so the client can show "This Google account already has a base, Rivertown, level 12 in World 3. Switch to it?" That is all it tells: when the account was created, and each base's world, name and level, which other players see in game too. Never an account or base id, an email, or the account's other identities. `level` is the level of the building the pack names as [`profile.levelBuildingId`](profiles.md), as last saved, or null without one. To **switch**, the client signs in with the same credential, keeps the new tokens and logs out of the session it had. From then on it signs in with that identity: the device's guest secret still reaches the account it left, which keeps its identities and stays as it is.
+
+Two links of one identity to two accounts at once, also on two servers, link it once: the second waits for the first, and gets `IDENTITY_IN_USE`.
+
+### Unlinking
+
+`DELETE /auth/identities/:provider` removes the caller's identity of that provider. It takes an access token and an `Idempotency-Key`, and returns the identities left, as linking does. Without the account's identity of that provider it returns 404 `IDENTITY_NOT_LINKED`. The account's last identity returns 409 `LAST_IDENTITY` unless the request says `?confirm=true`: without an identity, nobody can sign in to the account once its sessions end. The client warns the player, and sends `confirm=true` only when they choose to go on. The sessions of the account go on either way. The identity can then sign in again, to a new account of its own.
+
+Linking, unlinking and signing in to an account take turns: each locks the account's row first. So two unlinks at once can't both see an identity left and remove the last two, and a sign-in that read an identity being unlinked reads it again once the unlink is done.
 
 ### Identity providers
 
