@@ -7,6 +7,7 @@ import {
     foundingProfileName,
     parseContentPack,
     MAX_LETTER_NAME_TRIES,
+    MAX_SKIPPED_NAME_ATTEMPTS,
     nextNameAttempt,
     profileNameCandidate,
     profileUnlocks,
@@ -361,6 +362,30 @@ it("gives the 1000th base and more with one name a free name in a few tries with
     }
     expect(taken.size).toBe(1009);
 });
+
+it.each([64, 1000])(
+    "picks past a thousand banned numbers with each cut of the name checked once per number at nameMaxLength %i",
+    (nameMaxLength) => {
+        const fourDigits = /\d{4}/iu;
+        let checks = 0;
+        const check = fourDigits.test.bind(fourDigits);
+        fourDigits.test = (text) => {
+            checks += 1;
+            return check(text);
+        };
+        const rules = { ...rulesOf({ nameMaxLength }), bannedNamePatterns: [fourDigits] };
+
+        expect(from(rules, "Player", { number: 1000 }, [0, 1, 2, 3])).toEqual({
+            name: "Player bcdf",
+            attempt: { letters: 0 },
+        });
+        // `Player` has 6 cuts and its fallback name `Base-012`, as `\d{4}` bans `0123`, has 8.
+        // Each is checked once per number; the letters take a few checks more.
+        const cuts = 6 + 8;
+        expect(checks).toBeGreaterThan(MAX_SKIPPED_NAME_ATTEMPTS * cuts);
+        expect(checks).toBeLessThan(MAX_SKIPPED_NAME_ATTEMPTS * cuts + 200);
+    }
+);
 
 /** The first name with letters for `profile`, with `values` as the letters drawn. */
 const lettersIn = (profile: object, name: string, values: Array<number>) =>
