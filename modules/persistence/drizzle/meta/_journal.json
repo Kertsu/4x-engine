@@ -470,6 +470,13 @@
       "when": 1797453244465,
       "tag": "20261216203404_add_drop_counts",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797465085024,
+      "tag": "20261216235125_product_limit_resets",
+      "breakpoints": true
     }
   ]
 }

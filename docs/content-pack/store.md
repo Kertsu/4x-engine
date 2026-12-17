@@ -58,12 +58,12 @@ With `"limitResets": "daily"`, `"weekly"` or `"monthly"`, the `limit` holds per 
 
 A [pack update](versioning.md) that adds, changes or removes `limitResets` takes effect at once. The count in the new kind of period is what the base bought since that period began, as far as it is known, and otherwise 0:
 
-| Change                              | Count in the current period                                                                               |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Added (for life to `"daily"`)       | All purchases if the first one was in this period, otherwise 1 if the last one was, otherwise 0.          |
-| Removed (`"daily"` to for life)     | Every purchase ever, as for a limit without a reset.                                                      |
-| Longer, such as daily to weekly     | The last day's purchases if that day is in this week, otherwise 0. Earlier days of the week aren't known. |
-| Shorter, such as weekly to daily    | The week's purchases if the week began today, otherwise 1 if the last purchase was today, otherwise 0.    |
-| An offer that leaves and comes back | Its counts stay with the base while it's gone; when it's back, the same rules apply.                      |
+| Change                              | Count in the current period                                                                                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Added (for life to `"daily"`)       | All purchases if the first one was in this period, otherwise 1 if the last one was, otherwise 0.                                                            |
+| Removed (`"daily"` to for life)     | Every purchase ever, as for a limit without a reset.                                                                                                        |
+| Longer, such as daily to weekly     | The last day's or week's purchases if it began in this period, otherwise 1 if the last purchase was in this period, otherwise 0. Earlier ones aren't known. |
+| Shorter, such as weekly to daily    | The week's purchases if the week began today, otherwise 1 if the last purchase was today, otherwise 0.                                                      |
+| An offer that leaves and comes back | Its counts stay with the base while it's gone; when it's back, the same rules apply.                                                                        |
 
 The report ids go on from the count for life in every case.

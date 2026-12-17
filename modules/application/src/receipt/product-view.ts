@@ -1,8 +1,13 @@
-import type { ProductEntry, PurchaseRequirements } from "@4x-engine/core";
+import type { GamePeriodKind, ProductEntry, PurchaseRequirements } from "@4x-engine/core";
 
-type ProductView = Omit<ProductEntry, "requires" | "limit" | "reservedUntil"> & {
+type ProductView = Omit<
+    ProductEntry,
+    "requires" | "limit" | "limitResets" | "limitResetsAt" | "reservedUntil"
+> & {
     requires: PurchaseRequirements | null;
     limit: number | null;
+    limitResets: GamePeriodKind | null;
+    limitResetsAt: string | null;
     reservedUntil: string | null;
 };
 
@@ -17,6 +22,8 @@ export function toProductCatalogView(entries: Array<ProductEntry>): ProductCatal
             ...entry,
             requires: entry.requires ?? null,
             limit: entry.limit ?? null,
+            limitResets: entry.limitResets ?? null,
+            limitResetsAt: entry.limitResetsAt?.toISOString() ?? null,
             reservedUntil: entry.reservedUntil?.toISOString() ?? null,
         })),
     };
