@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    clientFloorOf,
     compareClientVersions,
     parseClientPlatform,
     parseClientVersion,
+    requireClientFloor,
     type ClientVersion,
+    type PackInfo,
 } from "../src/index.js";
 
 function version(text: string): ClientVersion {
@@ -81,5 +84,53 @@ describe("a client platform", () => {
 
     it.each(["", "windows", "ios ", "i os", "ios,ios"])("isn't %j", (text) => {
         expect(parseClientPlatform(text)).toBeNull();
+    });
+});
+
+const info = (minClientVersion: PackInfo["minClientVersion"]): PackInfo => ({
+    id: "game",
+    version: "1",
+    serverOnly: [],
+    minClientVersion,
+});
+
+describe("the floor", () => {
+    const floor = clientFloorOf(info({ ios: "1.4.0", android: "2.0+7" }));
+    const check = (platform: "ios" | "android" | "web" | "other", text: string) => () =>
+        requireClientFloor(floor, platform, version(text));
+
+    it("refuses an older app with the floor as the pack wrote it", () => {
+        expect(check("ios", "1.3.99")).toThrow(
+            expect.objectContaining({
+                code: "CLIENT_UPDATE_REQUIRED",
+                kind: "update_required",
+                details: { platform: "ios", minVersion: "1.4.0" },
+            })
+        );
+        expect(check("android", "1.99")).toThrow(
+            expect.objectContaining({ details: { platform: "android", minVersion: "2.0+7" } })
+        );
+    });
+
+    it("lets the floor itself and newer apps through", () => {
+        for (const text of ["1.4", "1.4.0", "1.4.0+1", "1.4.1", "1.10", "2"]) {
+            expect(check("ios", text), text).not.toThrow();
+        }
+        expect(check("android", "2")).not.toThrow();
+    });
+
+    it("lets every version through on a platform without one", () => {
+        expect(check("web", "0")).not.toThrow();
+        expect(check("other", "0")).not.toThrow();
+    });
+
+    it("is empty without minClientVersion", () => {
+        expect(clientFloorOf(info({}))).toEqual({});
+    });
+
+    it("refuses a version pack.json validation wouldn't let through", () => {
+        expect(() => clientFloorOf(info({ ios: "v1" }))).toThrow(
+            expect.objectContaining({ code: "INVALID_CONTENT_PACK" })
+        );
     });
 });

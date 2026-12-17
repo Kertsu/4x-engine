@@ -11,6 +11,8 @@ export type ErrorKind =
     | "not_found"
     | "conflict"
     | "rate_limited"
+    /** The app is too old for the server: the player has to update it first. */
+    | "update_required"
     | "unavailable"
     | "internal";
 

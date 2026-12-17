@@ -1,5 +1,5 @@
 import { safeEquals, type Services } from "@4x-engine/application";
-import { CommonErrors, type ClientPack } from "@4x-engine/core";
+import { CommonErrors, type ClientFloor, type ClientPack } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
@@ -9,6 +9,7 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
+import { refuseOldClients } from "./client/client-floor.js";
 import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
@@ -67,6 +68,11 @@ export type ApiOptions = {
      * new request but `GET /health` then gets that error.
      */
     refusal?: () => Error | undefined;
+    /**
+     * The oldest app version of each platform, from the pack this server runs: an older app gets
+     * `CLIENT_UPDATE_REQUIRED` on most routes. Without it any app may use every route.
+     */
+    clientFloor?: ClientFloor;
 };
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
@@ -81,6 +87,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerErrorHandler(app);
     if (options.refusal) {
         refuseRequests(app, options.refusal);
+    }
+    if (options.clientFloor) {
+        refuseOldClients(app, options.clientFloor);
     }
     requireActionKeys(app, services, callers);
 

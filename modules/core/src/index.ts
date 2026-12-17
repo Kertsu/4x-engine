@@ -34,6 +34,8 @@ export * from "./content/pack-history.js";
 export * from "./content/pack-info.js";
 export * from "./content/pack-version.js";
 
+export * from "./client/client-errors.js";
+export * from "./client/client-floor.js";
 export * from "./client/client-version.js";
 
 export * from "./port/authenticator.js";
