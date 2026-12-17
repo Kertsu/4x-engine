@@ -11,6 +11,8 @@ export type AuthSettings = {
      * past it.
      */
     maxSessionsPerAccount?: number;
+    /** Lets anyone create an account without signing in, for development and tests; default off. */
+    devAuth?: boolean;
 };
 
 /** Fifteen minutes. */

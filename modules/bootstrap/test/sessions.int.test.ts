@@ -154,6 +154,26 @@ describe("a new account", () => {
         expect(answer.statusCode).toBe(400);
         expect((await database.execute("select id from accounts")).rows).toEqual([]);
     });
+
+    it.each([
+        ["a valid one", { name: "player" }],
+        ["an invalid one", { deviceLabel: 5 }],
+        ["a list", []],
+        ["none", undefined],
+    ])(
+        "is refused without DEV_AUTH whatever the body, %s, and nothing is saved",
+        async (_case, payload) => {
+            const app = await startApp({ devAuth: false });
+
+            const answer = await app.inject({ method: "POST", url: "/accounts", payload });
+
+            expect(answer.statusCode).toBe(403);
+            expect(answer.json()).toEqual({ error: "DEV_AUTH_OFF", message: expect.any(String) });
+            expect((await database.execute("select id from accounts")).rows).toEqual([]);
+            expect((await database.execute("select id from sessions")).rows).toEqual([]);
+            expect((await database.execute("select id from analytics_events")).rows).toEqual([]);
+        }
+    );
 });
 
 describe("an access token", () => {
@@ -317,6 +337,7 @@ function startServices(auth: Partial<AuthSettings> = {}) {
         domainEvents: new DomainEventBus(() => {}),
         auth: {
             secret: TEST_AUTH.secret,
+            devAuth: TEST_AUTH.devAuth,
             accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS,
             refreshTokenTtlDays: REFRESH_TOKEN_TTL_DAYS,
             ...auth,

@@ -3657,6 +3657,7 @@ describe("receipts", () => {
     ) {
         vi.stubEnv("DATABASE_URL", databaseUrl);
         vi.stubEnv("CONTENT_PACK", directory);
+        vi.stubEnv("DEV_AUTH", "true");
         vi.stubEnv("RECEIPTS_FAKE", fake);
         vi.stubEnv("GOOGLE_PLAY_PACKAGE_NAME", play?.packageName);
         vi.stubEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_KEY", play?.serviceAccountKeyPath);

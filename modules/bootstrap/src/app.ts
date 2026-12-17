@@ -119,6 +119,7 @@ export async function createApp(
             accessTokenTtlSeconds: config.accessTokenTtlSeconds,
             refreshTokenTtlDays: config.refreshTokenTtlDays,
             maxSessionsPerAccount: config.maxSessionsPerAccount,
+            devAuth: config.devAuth,
         },
         eventHistoryMs: config.eventHistoryMs,
         // As long as a request may still save points somewhere for a window that has ended.

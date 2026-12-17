@@ -22,6 +22,8 @@ const CreateAccountRequest = z.object({
 
 export function registerAccountRoutes({ app, services, callers }: RouteContext) {
     app.post("/accounts", async (request, reply) => {
+        // Off is the answer whatever the body, so a client learns that first.
+        services.accounts.requireDevAuth();
         const { name, deviceLabel } = CreateAccountRequest.parse(request.body);
 
         return reply
