@@ -84,6 +84,7 @@ Each server sends clients the pack it runs, so a patch reaches players without a
 
 - `GET /content/manifest`, for a signed-in player, describes the pack: `{ id, version, hash, files }`. `files` gives the key of each file a client gets, by its path: `{ "pack.json": "<key>", "buildings/hall.json": "<key>" }`.
 - `GET /content/files/<key>` is that file. Anyone may read it, without a session: every player gets it anyway, and so caches and CDNs in between can keep it. The same key always gets the same bytes, so the answer may be kept for good (`Cache-Control: public, max-age=31536000, immutable`). A key this server doesn't serve gets `404 UNKNOWN_PACK_FILE`, which no cache keeps.
+- Every answer of the API that no cache may keep has the header `X-Pack-Hash`, the manifest's `hash`, and `Cache-Control: no-store`: an error, an unknown route and a server that stops too. A file has neither, since caches keep it, and an old one would carry the hash of an older pack. Answers Node gives before the server sees a request also have neither: to one that isn't HTTP or has an unknown method (400), and to headers over 16 KB (431).
 
 A file's key is the SHA-256, in hex, of the bytes a client gets once it has decompressed them. These are the file's JSON as the [hash](#hashes) sees it: no whitespace, keys sorted, and numbers and characters written one way. So the key of a file is also its hash in `pack_versions` (but for `pack.json`, below), and a client can check what it downloaded. Text keeps every character as written: `é` stays `é`, also where the file wrote `\u00e9`. A number is written the shortest way: `1.0e2` becomes `100`.
 
@@ -92,3 +93,14 @@ Clients get `pack.json` with only `id`, `version` and `minClientVersion`, so the
 The `hash` clients see covers only the files they get, by their paths and keys. It changes exactly when one of those changes, and a patch that changes only hidden files leaves it as it was. The pack's own hash covers hidden files too, so a player could use it to try every likely weight of a drop table until the hash matched. That is why clients never see it.
 
 Each file is sent compressed with Brotli or gzip, whichever the client's `Accept-Encoding` prefers, and as it is to a client that accepts neither. The server compresses every file once when it boots.
+
+### How a client updates
+
+1. Keep the manifest of the pack you have, and its files, by key.
+2. Compare `X-Pack-Hash` with the manifest's `hash`, on every answer with `Cache-Control: no-store`: only those have it, and only there is it the hash of the server that answered. Never on a file's answer, which may come from a cache. Go on while they are the same.
+3. When they differ, get `GET /content/manifest`.
+4. Download every file whose key isn't one you have. Check that the SHA-256 of what you got is its key; if not, download it again. Files whose key you have are the same, whatever their path.
+5. Once you have all of them, use the new manifest and its files together, all at once, and keep them. Drop the files no manifest you keep names.
+6. If something failed on the way, keep the pack you had and try again later; never use a mix.
+
+During a deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack: its header, its manifest and its files. So a client may get the header from one server, the manifest from another, and a `404 UNKNOWN_PACK_FILE` for a file the server it asks doesn't run. That isn't an error. Keep the pack you have, wait a second, and start again at step 3. The manifest you then get can be older than the header you saw; use it anyway, since it is a whole pack. The next header from a server with another pack starts the update again, until the deploy is over.

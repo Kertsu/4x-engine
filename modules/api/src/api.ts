@@ -9,7 +9,7 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
-import { registerContentRoutes } from "./content/content-routes.js";
+import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
@@ -53,7 +53,7 @@ export type ApiOptions = {
     adminToken?: string;
     /**
      * The pack this server runs, as clients see it: serves its manifest and files under
-     * `/content`. Without it those routes don't exist.
+     * `/content`, and names its hash in `X-Pack-Hash` on every answer. Without it neither exists.
      */
     pack?: ClientPack;
     /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
@@ -66,6 +66,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     const callers = new CallerResolver(services.authenticator);
     const context: RouteContext = { app, services, callers };
 
+    if (options.pack) {
+        sendPackHash(app, options.pack.manifest.hash);
+    }
     registerErrorHandler(app);
     requireActionKeys(app, services, callers);
 

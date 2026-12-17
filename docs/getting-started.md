@@ -215,6 +215,10 @@ A failed action saves nothing, also not its key. So after a 503, or a 4xx whose 
 
 These take no key: `POST /accounts`, `POST /auth/refresh` (its answer is tokens, which are never saved; a second copy [ends the session](content-pack/accounts.md#refreshing)), `POST /auth/logout` and `POST /auth/sign-out-everywhere` (a second copy finds the [session ended](content-pack/accounts.md#ending-sessions)), `POST /bases/:id/receipts` (the store's transaction id already [counts a receipt once](content-pack/receipts.md#submitting-a-receipt)), and the `/admin` and `/maintenance` routes.
 
+### Pack hash
+
+Every answer that no cache may keep, an error or a 404 too, has the header `X-Pack-Hash` and `Cache-Control: no-store`. `X-Pack-Hash` is the `hash` of the [pack this server runs](content-pack/versioning.md#serving-the-pack-to-clients), as `GET /content/manifest` gives it. A client that has another one updates its pack, as [described there](content-pack/versioning.md#how-a-client-updates). A file of the pack (`GET /content/files/:hash`) has neither, since caches keep it. Neither do the answers Node gives before the server sees a request: 400 to a request that isn't HTTP or has an unknown method, and 431 to headers over 16 KB.
+
 ### Requests the server can't read
 
 A request the server refuses before any route runs keeps its status, with the status's name as `error`: a body that isn't valid JSON gets 400 `BAD_REQUEST`, one over 1 MiB 413 `REQUEST_ENTITY_TOO_LARGE`, and one of a type it doesn't read 415 `UNSUPPORTED_MEDIA_TYPE`. Nothing ran, so nothing was saved, also not the key.

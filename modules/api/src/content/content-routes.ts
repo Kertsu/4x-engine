@@ -1,4 +1,5 @@
 import { PackErrors, type ClientPack } from "@4x-engine/core";
+import type { FastifyInstance } from "fastify";
 
 import type { RouteContext } from "../shared/route-context.js";
 import { chooseEncoding, compressPackFiles } from "./pack-file-bodies.js";
@@ -8,6 +9,9 @@ export const CONTENT_ROUTES = {
     manifest: "/content/manifest",
     file: "/content/files/:hash",
 } as const;
+
+/** The header that names the pack, by its manifest's hash, on every answer. */
+export const PACK_HASH_HEADER = "x-pack-hash";
 
 /** A file's key is the hash of its bytes, so the same URL always gets the same answer. */
 const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -46,5 +50,29 @@ export function registerContentRoutes({ app, callers }: RouteContext, pack: Clie
             .header("cache-control", IMMUTABLE)
             .type("application/json; charset=utf-8")
             .send(file[encoding]);
+    });
+}
+
+/**
+ * Puts `X-Pack-Hash: <hash>` and `Cache-Control: no-store` on every answer, also an error, an
+ * unknown route and one without a body, but for those a route lets caches keep, such as a file:
+ * a cache would hand out the header of an older pack with it. On the connection's own answer,
+ * because Fastify answers some requests before any hook runs (while it stops, or for a URL it can't
+ * read); and in a hook as well, for requests that `app.inject` sends past the server. Node's own
+ * answers to requests it can't parse at all get neither.
+ */
+export function sendPackHash(app: FastifyInstance, hash: string) {
+    app.server.prependListener("request", (_request, response) => {
+        response.setHeader(PACK_HASH_HEADER, hash);
+        response.setHeader("cache-control", NOT_STORED);
+    });
+    app.addHook("onSend", async (_request, reply) => {
+        const cacheControl = reply.getHeader("cache-control");
+        if (cacheControl === undefined || cacheControl === NOT_STORED) {
+            reply.header(PACK_HASH_HEADER, hash).header("cache-control", NOT_STORED);
+        } else {
+            // Also from the connection's answer.
+            reply.removeHeader(PACK_HASH_HEADER);
+        }
     });
 }

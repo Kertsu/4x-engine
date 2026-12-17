@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
+import { connect as openSocket, type Socket } from "node:net";
 import { join } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
@@ -11,7 +12,7 @@ import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, writePackInfo } from "./content-packs.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, startPostgres } from "./test-database.js";
+import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -239,6 +240,158 @@ function expectUnknownFile(response: LightMyRequestResponse) {
     expect(response.headers["cache-control"]).toBe("no-store");
 }
 
+describe("X-Pack-Hash", () => {
+    it("is on every answer no cache may keep, which says so", async () => {
+        const app = await startApp(await packFolder(), { databaseLimits: { lockMs: 200 } });
+        const { hash } = await manifestOf(app);
+        const { headers } = await createAccount(app);
+        const json = { "content-type": "application/json" };
+
+        const answers = {
+            ok: await app.inject({ method: "GET", url: "/time", headers }),
+            created: await app.inject({ method: "POST", url: "/accounts", payload: { name: "a" } }),
+            head: await app.inject({ method: "HEAD", url: "/content/manifest", headers }),
+            unauthorized: await app.inject({ method: "GET", url: "/accounts/me" }),
+            "unknown route": await app.inject({ method: "GET", url: "/nothing-here" }),
+            "unreadable body": await app.inject({
+                method: "POST",
+                url: "/accounts",
+                headers: json,
+                payload: "{",
+            }),
+            "unknown file": await getFile(app, "0".repeat(64)),
+            "no body": await app.inject({ method: "POST", url: "/auth/logout", headers }),
+        };
+        const statuses = Object.fromEntries(
+            Object.entries(answers).map(([name, answer]) => [name, answer.statusCode])
+        );
+
+        expect(statuses).toEqual({
+            ok: 200,
+            created: 201,
+            head: 200,
+            unauthorized: 401,
+            "unknown route": 404,
+            "unreadable body": 400,
+            "unknown file": 404,
+            "no body": 204,
+        });
+        for (const [name, answer] of Object.entries(answers)) {
+            expect(answer.headers["x-pack-hash"], name).toBe(hash);
+            expect(answer.headers["cache-control"], name).toBe("no-store");
+        }
+    });
+
+    it("is not on a file, which caches keep, so that they never hand out an old one", async () => {
+        const app = await startApp(await packFolder());
+        const { headers } = await createAccount(app);
+        const { hash, files } = await manifestOf(app);
+        const url = `/content/files/${files["units.json"]}`;
+
+        const manifest = await app.inject({ method: "GET", url: "/content/manifest", headers });
+        const answers = [
+            await app.inject({ method: "GET", url }),
+            await app.inject({ method: "GET", url, headers: { "accept-encoding": "gzip" } }),
+            await app.inject({ method: "HEAD", url }),
+        ];
+
+        expect(manifest.headers).toMatchObject({
+            "x-pack-hash": hash,
+            "cache-control": "no-store",
+        });
+        for (const answer of answers) {
+            expect(answer.statusCode).toBe(200);
+            expect(answer.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+            expect(answer.headers).not.toHaveProperty("x-pack-hash");
+        }
+    });
+
+    it("is not on a file over a real connection either", async () => {
+        const app = await startApp(await packFolder());
+        const { hash, files } = await manifestOf(app);
+        const target = await listen(app);
+
+        const file = await rawRequest(
+            await openConnection(target),
+            `GET /content/files/${files["units.json"]} HTTP/1.1`
+        );
+        const unknown = await rawRequest(
+            await openConnection(target),
+            `GET /content/files/${"0".repeat(64)} HTTP/1.1`
+        );
+
+        expect(file).toMatch(/^HTTP\/1.1 200/);
+        expect(file.toLowerCase()).not.toContain("x-pack-hash");
+        expect(file).toContain("cache-control: public, max-age=31536000, immutable");
+        expect(unknown).toMatch(/^HTTP\/1.1 404/);
+        expect(unknown).toContain(`x-pack-hash: ${hash}`);
+        expect(unknown).toContain("cache-control: no-store");
+    });
+
+    it("is on a busy server's 503", async () => {
+        const app = await startApp(await packFolder(), { databaseLimits: { lockMs: 200 } });
+        const { hash } = await manifestOf(app);
+        const unlock = await lockTable("accounts");
+        onTestFinished(unlock);
+
+        const response = await app.inject({
+            method: "POST",
+            url: "/accounts",
+            payload: { name: "late" },
+        });
+
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toMatchObject({ error: "SERVER_BUSY" });
+        expect(response.headers["x-pack-hash"]).toBe(hash);
+    });
+
+    it("is on a 500", async () => {
+        const app = await startApp(await packFolder());
+        const { hash } = await manifestOf(app);
+        const { headers } = await createAccount(app);
+        await database.execute("alter table accounts rename to gone");
+
+        const response = await app.inject({ method: "GET", url: "/accounts/me", headers });
+
+        expect(response.statusCode).toBe(500);
+        expect(response.headers["x-pack-hash"]).toBe(hash);
+    });
+
+    it("is on the answers Fastify gives before any hook: a URL it can't read, and while it stops", async () => {
+        const app = await startApp(await packFolder(), { logger: false });
+        const { hash } = await manifestOf(app);
+        const target = await listen(app);
+
+        const badUrl = await rawRequest(await openConnection(target), "GET /%zz HTTP/1.1");
+        expect(badUrl).toMatch(/^HTTP\/1.1 400/);
+        expect(badUrl).toContain(`x-pack-hash: ${hash}`);
+        expect(badUrl).toContain("cache-control: no-store");
+
+        // A request in progress keeps the server from closing; a connection that sent nothing
+        // yet stays open meanwhile, and its first request comes too late.
+        const silent = await openConnection(target);
+        const unlock = await lockTable("accounts");
+        onTestFinished(unlock);
+        const inProgress = rawRequest(
+            await openConnection(target),
+            "POST /accounts HTTP/1.1",
+            JSON.stringify({ name: "slow" })
+        );
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        const closed = app.close();
+        await expect.poll(() => isRefused(target), WAIT).toBe(true);
+
+        const stopping = await rawRequest(silent, "GET /accounts/me HTTP/1.1");
+        expect(stopping).toMatch(/^HTTP\/1.1 503/);
+        expect(stopping).toContain(`x-pack-hash: ${hash}`);
+        expect(stopping).toContain("cache-control: no-store");
+
+        await unlock();
+        expect(await inProgress).toContain(`x-pack-hash: ${hash}`);
+        await closed;
+    });
+});
+
 describe("two servers of one game", () => {
     it("each serve the pack they run, also after the other has made a newer one active", async () => {
         const oldDirectory = await packFolder();
@@ -256,6 +409,9 @@ describe("two servers of one game", () => {
         expect(oldManifest.hash).not.toBe(newManifest.hash);
         expect(oldManifest.files["units.json"]).not.toBe(newUnits);
         expect(oldManifest.files["buildings.json"]).toBe(newManifest.files["buildings.json"]);
+        expect((await older.inject({ method: "GET", url: "/time" })).headers["x-pack-hash"]).toBe(
+            oldManifest.hash
+        );
         expectUnknownFile(await getFile(older, newUnits));
         expect((await getFile(newer, newUnits)).statusCode).toBe(200);
         expect((await getFile(older, oldManifest.files["units.json"] ?? "")).statusCode).toBe(200);
@@ -264,3 +420,69 @@ describe("two servers of one game", () => {
         ).toEqual(expect.arrayContaining([true, false]));
     });
 });
+
+/** Locks `table` until the returned function is called; calling it again does nothing. */
+async function lockTable(table: string): Promise<() => Promise<void>> {
+    const blocker = await database.$client.connect();
+    await blocker.query(`begin; lock table ${table} in access exclusive mode`);
+    let locked = true;
+
+    return async () => {
+        if (locked) {
+            locked = false;
+            await blocker.query("rollback");
+            blocker.release();
+        }
+    };
+}
+
+type Target = { host: string; port: number };
+
+async function listen(app: FastifyInstance): Promise<Target> {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    if (address === null || typeof address === "string") {
+        throw new Error(`not listening on a port: ${address}`);
+    }
+
+    return { host: "127.0.0.1", port: address.port };
+}
+
+async function openConnection(target: Target): Promise<Socket> {
+    const socket = openSocket(target);
+    onTestFinished(() => socket.destroy());
+    await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", reject));
+
+    return socket;
+}
+
+/** Sends one request on `socket` and gives the whole answer as text, once the server closes it. */
+function rawRequest(socket: Socket, requestLine: string, body?: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        let answer = "";
+        socket.on("data", (chunk: Buffer) => (answer += chunk.toString()));
+        socket.once("end", () => resolve(answer));
+        socket.once("error", reject);
+        const headers = [
+            requestLine,
+            "Host: localhost",
+            "Connection: close",
+            ...(body === undefined
+                ? []
+                : [
+                      "Content-Type: application/json",
+                      `Content-Length: ${Buffer.byteLength(body)}`,
+                      `Idempotency-Key: ${crypto.randomUUID()}`,
+                  ]),
+        ];
+        socket.write(`${headers.join("\r\n")}\r\n\r\n${body ?? ""}`);
+    });
+}
+
+function isRefused(target: Target): Promise<boolean> {
+    return new Promise((resolve) => {
+        const socket = openSocket(target);
+        socket.once("connect", () => resolve(false)).once("error", () => resolve(true));
+        socket.once("connect", () => socket.destroy());
+    });
+}
