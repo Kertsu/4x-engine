@@ -37,6 +37,11 @@ export type AppConfig = {
      * (AUTH_REQUESTS_PER_MINUTE_PER_IP); default 30, 0 for no limit.
      */
     authRequestsPerMinutePerIp?: number;
+    /**
+     * Accounts an address may create per hour (AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP); default 20, 0
+     * for no limit.
+     */
+    authNewAccountsPerHourPerIp?: number;
     /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
     trustProxy?: TrustProxy;
     clock?: Clock;

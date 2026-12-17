@@ -157,6 +157,7 @@ export async function createApp(
         clock,
         authRateLimits: {
             requestsPerMinute: config.authRequestsPerMinutePerIp,
+            newAccountsPerHour: config.authNewAccountsPerHourPerIp,
         },
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,

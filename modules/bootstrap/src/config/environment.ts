@@ -405,6 +405,11 @@ export function appConfigFromEnvironment(): AppConfig {
             unit: "requests",
             integer: true,
         }),
+        authNewAccountsPerHourPerIp: numberEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", {
+            max: MAX_AUTH_RATE_LIMIT,
+            unit: "accounts",
+            integer: true,
+        }),
         trustProxy: trustProxyEnv(),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,

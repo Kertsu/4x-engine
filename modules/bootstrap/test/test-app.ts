@@ -41,6 +41,7 @@ export function createAppAsSent(
             refreshTokenTtlDays,
             devAuth,
             authRequestsPerMinutePerIp: 0,
+            authNewAccountsPerHourPerIp: 0,
             ...config,
         },
         ...options

@@ -361,22 +361,25 @@ describe("the limits on signing in", () => {
     it("keep their defaults when unset, and trust no proxy", () => {
         expect(appConfigFromEnvironment()).toMatchObject({
             authRequestsPerMinutePerIp: undefined,
+            authNewAccountsPerHourPerIp: undefined,
             trustProxy: undefined,
         });
     });
 
     it("are read as whole numbers, 0 turning one off", () => {
         vi.stubEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", "0");
+        vi.stubEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", "500");
 
         expect(appConfigFromEnvironment()).toMatchObject({
             authRequestsPerMinutePerIp: 0,
+            authNewAccountsPerHourPerIp: 500,
         });
     });
 
     it.each([
         ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "-1"],
         ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "2.5"],
-        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "lots"],
+        ["AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", "lots"],
     ])("stop the boot for %s=%s", (name, value) => {
         vi.stubEnv(name, value);
 

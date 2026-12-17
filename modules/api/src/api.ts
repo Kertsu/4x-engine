@@ -95,11 +95,11 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         trustProxy: trustProxyOption(trustProxy),
     });
     const callers = new CallerResolver(services.authenticator);
-    registerAuthRateLimits(app, {
+    const rateLimits = registerAuthRateLimits(app, {
         clock: options.clock ?? SYSTEM_CLOCK,
         ...options.authRateLimits,
     });
-    const context: RouteContext = { app, services, callers };
+    const context: RouteContext = { app, services, callers, rateLimits };
 
     registerErrorHandler(app);
     requireActionKeys(app, services, callers);

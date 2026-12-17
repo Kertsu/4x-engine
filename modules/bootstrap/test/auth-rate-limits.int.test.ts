@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import type { AppConfig } from "../src/app.js";
 import { fixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, startPostgres } from "./test-database.js";
+import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -91,6 +91,26 @@ async function whileDatabaseHeld<T>(tables: string, send: () => Promise<T>): Pro
         await transaction.execute(`lock table ${tables} in access exclusive mode`);
         return send();
     });
+}
+
+/**
+ * Starts the requests while a transaction of the test holds what `hold` locks, waits until
+ * `waiting` of them wait for a lock, runs `meanwhile`, and lets them go.
+ */
+async function behindLock<T>(
+    hold: string,
+    waiting: number,
+    start: () => Array<Promise<Answer>>,
+    meanwhile: () => Promise<T>
+): Promise<[Array<Answer>, T]> {
+    const [started, during] = await database.transaction(async (transaction) => {
+        await transaction.execute(hold);
+        const requests = start();
+        await expectSessions(database, "wait_event_type = 'Lock'", waiting);
+        return [requests, await meanwhile()] as const;
+    });
+
+    return [await Promise.all(started), during];
 }
 
 describe("requests per address per minute", () => {
@@ -201,6 +221,144 @@ describe("requests per address per minute", () => {
             }),
             60
         );
+    });
+});
+
+/** A server's config with this limit of new accounts. */
+const limited = (newAccounts: number): Partial<AppConfig> => ({
+    authNewAccountsPerHourPerIp: newAccounts,
+});
+
+describe("new accounts per address per hour", () => {
+    it("are used up only by sign-ins that create an account: known ones, and a lost answer sent again, still sign in", async () => {
+        const app = await startApp(limited(2));
+        expect(await statuses([await signIn(app, "one"), await signIn(app, "one")])).toEqual([
+            201, 200,
+        ]);
+        expect((await signIn(app, "two")).statusCode).toBe(201);
+
+        later(600);
+        expectRateLimited(await signIn(app, "three"), 3000);
+        expectRateLimited(
+            await app.inject({
+                method: "POST",
+                url: "/accounts",
+                payload: {},
+                remoteAddress: PLAYER,
+            }),
+            3000
+        );
+        expect(await statuses([await signIn(app, "one"), await signIn(app, "two")])).toEqual([
+            200, 200,
+        ]);
+        expect((await signIn(app, "three", NEIGHBOUR)).statusCode).toBe(201);
+        expect(await countAccounts()).toBe(3);
+
+        later(2999);
+        expectRateLimited(await signIn(app, "four"), 1);
+        later(1);
+        expect((await signIn(app, "four")).statusCode).toBe(201);
+    });
+
+    it("are refused without a lock or a write", async () => {
+        const app = await startApp({ ...limited(1), databaseLimits: { lockMs: 2000 } });
+        expect((await signIn(app, "one")).statusCode).toBe(201);
+
+        const refused = await whileDatabaseHeld("accounts, sessions", () => signIn(app, "two"));
+
+        expectRateLimited(refused, 3600);
+        expect(await countAccounts()).toBe(1);
+    });
+
+    it("refuse an identity known when read first and unlinked before the sign-in's transaction", async () => {
+        const app = await startApp(limited(1));
+        expect((await signIn(app, "one")).statusCode).toBe(201);
+
+        // It reads the identity without a lock and waits for the work lock, while the identity is
+        // removed.
+        const [refused] = await database.transaction(async (transaction) => {
+            await transaction.execute(`select pg_advisory_xact_lock(${WORK_LOCK})`);
+            const answer = signIn(app, "one");
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            await transaction.execute("delete from account_identities where subject = 'one'");
+            // In an array, so the transaction doesn't wait for it.
+            return [answer];
+        });
+
+        expectRateLimited(await refused, 3600);
+        expect(await countAccounts()).toBe(1);
+    });
+
+    it("are given back by a sign-in or a POST /accounts that fails", async () => {
+        const app = await startApp({ ...limited(1), databaseLimits: { lockMs: 300 } });
+        const invalid = await app.inject({
+            method: "POST",
+            url: "/auth/sign-in",
+            payload: { provider: "fake", credential: { name: "nobody" } },
+            remoteAddress: PLAYER,
+        });
+        expect(invalid.statusCode).toBe(401);
+
+        // Their accounts wait for the test's lock until their time is up.
+        const busy = await database.transaction(async (transaction) => {
+            await transaction.execute("lock table accounts in access exclusive mode");
+            return [
+                await signIn(app, "busy"),
+                await app.inject({
+                    method: "POST",
+                    url: "/accounts",
+                    payload: {},
+                    remoteAddress: PLAYER,
+                }),
+            ];
+        });
+        expect(busy.map((answer) => answer.json().error)).toEqual(["SERVER_BUSY", "SERVER_BUSY"]);
+
+        expect((await signIn(app, "one")).statusCode).toBe(201);
+        expect(await countAccounts()).toBe(1);
+    });
+
+    it("are used once by two sign-ins at once with one new identity, of which one runs again", async () => {
+        const app = await startApp(limited(2));
+
+        // One adds the identity and waits to save its session; the other waits for the identity,
+        // then runs again and signs in to the account the first created.
+        const [answers] = await behindLock(
+            "lock table sessions in share mode",
+            2,
+            () => [signIn(app, "same"), signIn(app, "same")],
+            async () => {}
+        );
+
+        expect((await statuses(answers)).toSorted((a, b) => a - b)).toEqual([200, 201]);
+        expect((await signIn(app, "other")).statusCode).toBe(201);
+        expectRateLimited(await signIn(app, "third"), 3600);
+        expect(await countAccounts()).toBe(2);
+    });
+
+    it("never let two sign-ins at once both take the last place", async () => {
+        const app = await startApp(limited(1));
+
+        // The first has created its account and waits to save its session when the second comes.
+        const [[first], second] = await behindLock(
+            "lock table sessions in share mode",
+            1,
+            () => [signIn(app, "first")],
+            () => signIn(app, "second")
+        );
+
+        expect(first.statusCode).toBe(201);
+        expectRateLimited(second, 3600);
+        expect(await countAccounts()).toBe(1);
+    });
+
+    it("are counted by each server for itself", async () => {
+        const [one, other] = [await startApp(limited(1)), await startApp(limited(1))];
+
+        expect((await signIn(one, "a")).statusCode).toBe(201);
+        expectRateLimited(await signIn(one, "b"), 3600);
+        expect((await signIn(other, "b")).statusCode).toBe(201);
+        expect(await countAccounts()).toBe(2);
     });
 });
 
