@@ -8,6 +8,7 @@
  */
 export type DomainEvents = {
     "march.dispatched": MarchDispatched;
+    "alliance.disbanded": AllianceDisbanded;
 };
 
 export type DomainEventType = keyof DomainEvents;
@@ -36,4 +37,15 @@ export type MarchDispatched = {
     arrivesAt: Date;
     /** When it is home again, unless it is recalled. For a march to a node, an estimate. */
     returnsAt: Date;
+};
+
+/**
+ * An alliance is gone: its leader disbanded it, or its last member left. Published by
+ * `POST /bases/:id/alliance/disband` and `POST /bases/:id/alliance/leave`, while the alliance's
+ * row is still locked, so nobody can post in its name or join it meanwhile.
+ */
+export type AllianceDisbanded = {
+    allianceId: string;
+    /** When every stint ended. */
+    at: Date;
 };
