@@ -1,5 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 
+import { safeEquals } from "@4x-engine/application";
 import type { Authenticator } from "@4x-engine/core";
 
 const TOKEN_SEPARATOR = ".";
@@ -27,12 +28,4 @@ export class DevAuthenticator implements Authenticator {
     private sign(accountId: string): string {
         return createHmac("sha256", this.secret).update(accountId).digest("base64url");
     }
-}
-
-/** Compares two secrets in constant time, so a wrong guess leaks nothing about the right one. */
-export function safeEquals(expected: string, given: string): boolean {
-    const expectedBytes = Buffer.from(expected);
-    const givenBytes = Buffer.from(given);
-
-    return expectedBytes.length === givenBytes.length && timingSafeEqual(expectedBytes, givenBytes);
 }
