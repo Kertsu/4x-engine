@@ -79,6 +79,10 @@ An access token is `<payload>.<signature>`, both base64url without padding. The 
 
 A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in base64url. The database keeps only the SHA-256 of the secret, so a copy of the database holds no token that works.
 
+## What is kept
+
+A session is one row, and each refresh adds a row with the hash of the token it spent. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
+
 ## Changing the settings
 
 - A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once.

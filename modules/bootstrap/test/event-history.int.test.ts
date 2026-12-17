@@ -534,7 +534,8 @@ describe("cleanup", () => {
             pack,
             { now: () => now },
             new PgUnitOfWork(database),
-            HISTORY_MS
+            HISTORY_MS,
+            60 * DAY
         );
         expect(await cleanup.prune(0)).toMatchObject({ eventProgress: 0, eventRankings: 0 });
         expect(await progressRows(window.id)).toEqual(before);

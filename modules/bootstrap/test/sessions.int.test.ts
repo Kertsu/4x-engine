@@ -24,8 +24,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const daysAfterStart = (days: number) => new Date(START.getTime() + days * DAY_MS);
 
-/** The lifetime of access tokens in production, which these tests use. */
+/** The lifetimes of production, which these tests use. */
 const ACCESS_TOKEN_TTL_SECONDS = 900;
+const REFRESH_TOKEN_TTL_DAYS = 60;
 
 /** The work lock of every unit of work (see advisory-locks.ts in persistence). */
 const WORK_LOCK = 4_000_000_001;
@@ -55,6 +56,7 @@ async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstanc
         authSecret: "test",
         clock: { now: () => now },
         accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS,
+        refreshTokenTtlDays: REFRESH_TOKEN_TTL_DAYS,
         ...config,
     });
     onTestFinished(() => app.close());
@@ -311,7 +313,12 @@ function startServices(auth: Partial<AuthSettings> = {}) {
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl)),
         domainEvents: new DomainEventBus(() => {}),
-        auth: { ...TEST_AUTH, accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS, ...auth },
+        auth: {
+            secret: TEST_AUTH.secret,
+            accessTokenTtlSeconds: ACCESS_TOKEN_TTL_SECONDS,
+            refreshTokenTtlDays: REFRESH_TOKEN_TTL_DAYS,
+            ...auth,
+        },
     });
 }
 
@@ -945,6 +952,59 @@ describe("the session of a request", () => {
 
         await Promise.all(stuck);
         expect((await whoAmI(app, accessToken)).statusCode).toBe(200);
+    });
+});
+
+async function prune(app: FastifyInstance) {
+    const answer = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(answer.statusCode).toBe(200);
+    return answer.json();
+}
+
+describe("maintenance", () => {
+    it("deletes sessions and spent tokens a lifetime and the margin after their time", async () => {
+        const app = await startApp({ maintenanceToken: "maintenance" });
+        const unused = await createAccount(app);
+        const renewed = await createAccount(app);
+        now = daysAfterStart(10);
+        const loggedOut = await createAccount(app);
+        await post(app, "/auth/logout", loggedOut.headers);
+        now = daysAfterStart(50);
+        const { refreshToken } = (await refresh(app, renewed.refreshToken)).json();
+
+        // 60 days and the 24 hours of the margin after the start, to the millisecond.
+        now = daysAfterStart(61);
+        expect(await prune(app)).toMatchObject({ sessions: 0, spentRefreshTokens: 0 });
+        now = new Date(now.getTime() + 1);
+        expect(await prune(app)).toMatchObject({ sessions: 1, spentRefreshTokens: 1 });
+
+        expect(await database.$count(schema.sessions)).toBe(2);
+        expect(await database.$count(schema.spentRefreshTokens)).toBe(0);
+        expect((await refresh(app, unused.refreshToken)).json()).toMatchObject({
+            error: "INVALID_REFRESH_TOKEN",
+        });
+        expect((await refresh(app, loggedOut.refreshToken)).json()).toMatchObject({
+            error: "SESSION_REVOKED",
+            reason: "logout",
+        });
+        expect((await refresh(app, refreshToken)).statusCode).toBe(200);
+    });
+
+    it("deletes a session's spent tokens with it", async () => {
+        const app = await startApp({ maintenanceToken: "maintenance" });
+        const player = await createAccount(app);
+        now = daysAfterStart(1);
+        await refresh(app, player.refreshToken);
+        now = daysAfterStart(70);
+
+        // The sessions go first, and the spent token with its session.
+        expect(await prune(app)).toMatchObject({ sessions: 1, spentRefreshTokens: 0 });
+
+        expect(await database.$count(schema.spentRefreshTokens)).toBe(0);
     });
 });
 

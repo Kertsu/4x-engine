@@ -31,6 +31,9 @@ const ACTION_KEY_BATCH_SIZE = 1000;
 /** How many product reservations one unit of work deletes, for the same reason. */
 const RESERVATION_BATCH_SIZE = 1000;
 
+/** How many sessions, or spent refresh tokens, one unit of work deletes, for the same reason. */
+const SESSION_BATCH_SIZE = 1000;
+
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
@@ -52,6 +55,10 @@ export type PruneCounts = {
     actionKeys: number;
     /** Product reservations that no receipt can use any more. */
     productReservations: number;
+    /** Sessions that expired, revoked or not, with their spent refresh tokens. */
+    sessions: number;
+    /** Spent refresh tokens that would have expired by themselves. */
+    spentRefreshTokens: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -65,22 +72,24 @@ type PrunePass = {
 };
 
 /**
- * Responsible for deleting rows no settle or read can need again, and keys of old actions (see
- * docs/content-pack/pruning.md). A spawn's rows on one world's map are cut at spawnPruneBefore
- * and a node's at nodePruneBefore, each limited to `margin` before now and to the earliest arrival
- * of any saved march there that has no result yet; an attack goes once both sides have saved past
- * it. Each step (one target on one map, or the attacks) runs alone (see UnitOfWork.tryAlone), so
- * no request is part-way through a read when rows it loads go: one that loaded a march without a
- * result, just before another saved it, finishes first. Requests wait only for one short step,
- * and a step that can't start within about a second is skipped. Safe to run at any time and from
- * several servers.
+ * Responsible for deleting rows no settle or read can need again, keys of old actions, and
+ * sessions past their time (see docs/content-pack/pruning.md). A spawn's rows on one world's map
+ * are cut at spawnPruneBefore and a node's at nodePruneBefore, each limited to `margin` before now
+ * and to the earliest arrival of any saved march there that has no result yet; an attack goes once
+ * both sides have saved past it. Each step (one target on one map, or the attacks) runs alone (see
+ * UnitOfWork.tryAlone), so no request is part-way through a read when rows it loads go: one that
+ * loaded a march without a result, just before another saved it, finishes first. Requests wait
+ * only for one short step, and a step that can't start within about a second is skipped. Safe to
+ * run at any time and from several servers.
  */
 export class PruneService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
         private readonly unitOfWork: UnitOfWork,
-        private readonly eventHistoryMs: number
+        private readonly eventHistoryMs: number,
+        /** How long a refresh token works, and a session after its last refresh. */
+        private readonly sessionLifetimeMs: number
     ) {}
 
     /** Throws the reason of `signal` before the next step once that is aborted. */
@@ -119,6 +128,13 @@ export class PruneService {
         await this.pruneReports(pass);
         const actionKeys = await this.pruneActionKeys(pass);
         const productReservations = await this.pruneProductReservations(pass);
+        const sessions = await this.pruneBatches(pass, ({ sessions: repository }, before) =>
+            repository.pruneExpired(before, SESSION_BATCH_SIZE)
+        );
+        const spentRefreshTokens = await this.pruneBatches(
+            pass,
+            ({ sessions: repository }, before) => repository.pruneSpent(before, SESSION_BATCH_SIZE)
+        );
 
         return {
             settledBases,
@@ -135,6 +151,8 @@ export class PruneService {
             eventRankings,
             actionKeys,
             productReservations,
+            sessions,
+            spentRefreshTokens,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -361,6 +379,31 @@ export class PruneService {
             );
             removedCount += removed;
             if (removed < RESERVATION_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes, a batch at a time, what has had a session lifetime and the margin since it was
+     * last refreshed or issued: a refresh with it would fail by then anyway, and an access token
+     * of it ran out long before. The margin covers servers whose clocks differ. No replay reads
+     * a session, so this runs beside requests, and passes over a session a refresh holds.
+     */
+    private async pruneBatches(
+        { horizon, signal }: PrunePass,
+        deleteBatch: (repositories: Repositories, before: Date) => Promise<number>
+    ): Promise<number> {
+        const before = addMilliseconds(horizon, -this.sessionLifetimeMs);
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong((repositories) =>
+                deleteBatch(repositories, before)
+            );
+            removedCount += removed;
+            if (removed < SESSION_BATCH_SIZE) {
                 return removedCount;
             }
         }
