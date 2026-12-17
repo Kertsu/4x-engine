@@ -11,3 +11,10 @@ export const PACK_LOCK = 4_000_000_003;
 
 /** Held while a booting server opens the first world of a new database. */
 export const WORLD_LOCK = 4_000_000_004;
+
+/**
+ * The class of a window's lock: `pg_advisory_xact_lock(EVENT_WINDOW_LOCK_CLASS, hashtext(windowId))`.
+ * Postgres keeps keys of two numbers apart from those of one, above. Two windows whose ids share a
+ * hash share a lock, which only makes one wait for the other.
+ */
+export const EVENT_WINDOW_LOCK_CLASS = 1;

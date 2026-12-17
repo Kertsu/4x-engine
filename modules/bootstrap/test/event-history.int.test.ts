@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { buildApi } from "@4x-engine/api";
 import {
     createServices,
+    DEFAULT_FREEZE_DELAY_MS,
     DomainEventBus,
     PruneService,
     type EventClaimView,
@@ -48,6 +49,8 @@ const at = (seconds: number) => addSeconds(start, seconds);
 const DAY = 86_400;
 const HISTORY_MS = 30 * MS_PER_DAY;
 const MARGIN_MS = 24 * MS_PER_HOUR;
+/** When an hour-long window from `start` that settles at once freezes, with the default delay. */
+const FROZEN_AT = 3600 + DEFAULT_FREEZE_DELAY_MS / 1000;
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
@@ -237,6 +240,13 @@ async function claim(
 const query = async <Row extends Record<string, unknown>>(text: string) =>
     (await database.execute<Row>(text)).rows;
 
+/** The base's prizes, oldest first. */
+const prizesOf = ({ id }: Player) =>
+    query<{ sourceId: string; details: object; reward: object }>(`
+        select source_id as "sourceId", details, reward from prizes where base_id = '${id}'
+        order by created_at, id
+    `);
+
 /** The event rewards in the base's inbox, oldest first. */
 const rewardsOf = ({ id }: Player) =>
     query<{ id: string; payload: object }>(`
@@ -278,6 +288,11 @@ const leaderboardOf = (
     window: EventWindow,
     scope: "personal" | "alliance" | "world" = "personal"
 ) => server.events.leaderboard(player.accountId, window.id, { scope, baseId: player.id });
+
+/** The statement that takes the lock a freeze and a refund of points in the window take. */
+const windowLock = ({ id }: EventWindow) =>
+    // 1 is EVENT_WINDOW_LOCK_CLASS.
+    `select pg_advisory_xact_lock(1, hashtext('${id}'))`;
 
 /** Holds a lock in a transaction of its own until `release`. */
 async function holdLock(statement: string) {
@@ -389,12 +404,12 @@ describe("a player who was away", () => {
         now = at(2 * DAY);
         await visit(server, mate);
         expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
-            finalizedWindows: 1,
+            frozenWindows: 1,
             eventProgress: 1,
         });
         now = at(200 * DAY);
         expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
-            finalizedWindows: 0,
+            frozenWindows: 0,
             eventProgress: 0,
             eventRankings: 2,
         });
@@ -448,7 +463,7 @@ describe("a player who was away", () => {
         expect(await rewardsOf(joiner)).toMatchObject([{ payload: { allianceTiers: [0, 1] } }]);
     });
 
-    it("has its rank rewards, also when no pass ran for longer than the history", async () => {
+    it("has its rank prizes, also when no pass ran for longer than the history", async () => {
         const server = startServer();
         const [first, second] = await insertPlayers(2);
         const window = await insertWindow("gather-race");
@@ -456,12 +471,12 @@ describe("a player who was away", () => {
         await score(second, window, { points: 10 });
 
         now = at(100 * DAY);
-        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ finalizedWindows: 1 });
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ frozenWindows: 1 });
 
-        expect(await rewardsOf(first)).toMatchObject([
-            { id: `event-rank:${window.id}`, payload: { rank: 1 } },
+        expect(await prizesOf(first)).toMatchObject([
+            { sourceId: window.id, details: { rank: 1 }, reward: { resources: { alpha: 100 } } },
         ]);
-        expect(await rewardsOf(second)).toMatchObject([{ payload: { rank: 2 } }]);
+        expect(await prizesOf(second)).toMatchObject([{ details: { rank: 2 } }]);
     });
 });
 
@@ -542,7 +557,7 @@ describe("cleanup", () => {
 
         // A pass finalises first, from all of it, and then deletes.
         expect(await server.maintenance.run(0)).toMatchObject({
-            finalizedWindows: 1,
+            frozenWindows: 1,
             eventProgress: 1,
         });
         expect(await progressRows(window.id)).toEqual(NO_PROGRESS);
@@ -555,8 +570,8 @@ describe("cleanup", () => {
         const [player] = await insertPlayers(1);
         const window = await insertWindow();
         await score(player, window, { points: 30 });
-        now = at(3600);
-        await leaderboardOf(server, player, window);
+        now = at(FROZEN_AT);
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
 
         // The event is final and the player paid. Claiming ended ten minutes after it.
         now = addMilliseconds(at(4200), MARGIN_MS);
@@ -579,7 +594,7 @@ describe("cleanup", () => {
         now = at(100 * DAY);
         await visit(without, player);
         expect(await without.maintenance.run(0)).toMatchObject({
-            finalizedWindows: 0,
+            frozenWindows: 0,
             eventProgress: 0,
         });
 
@@ -609,7 +624,7 @@ describe("cleanup", () => {
         const request = await holdLock("select pg_advisory_xact_lock_shared(4000000001)");
 
         expect(await server.maintenance.run(0)).toMatchObject({
-            finalizedWindows: 1,
+            frozenWindows: 1,
             eventProgress: 0,
             eventRankings: 0,
         });
@@ -638,8 +653,8 @@ describe("cleanup", () => {
             }))
         );
         await database.execute("update bases set resources_at = resources_at + interval '1 day'");
-        now = at(3600);
-        await leaderboardOf(one, players[0], window);
+        now = at(FROZEN_AT);
+        expect(await one.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
         now = at(100 * DAY);
 
         // The other server has deleted 1,000 ranks but not committed yet.
@@ -663,8 +678,291 @@ describe("cleanup", () => {
     });
 });
 
-describe("finalising", () => {
-    it("freezes a window and pays its ranks once, with two servers at it at once", async () => {
+/** The fixture pack without a template, as a pack that left it out by mistake. */
+const without = (templateId: string): ContentPack => ({
+    ...pack,
+    events: pack.events.filter(({ id }) => id !== templateId),
+});
+
+/** Where the freeze cursor stands. */
+const freezeCursor = async () => {
+    const [row] = await query<{ at: string }>(
+        "select frozen_through as at from event_freeze_cursor"
+    );
+
+    return row ? new Date(row.at) : null;
+};
+
+/** A daily schedule of `templateId` from `start`, and its first window. */
+async function dailyWindow(server: Server, templateId: string): Promise<EventWindow> {
+    const schedule = await server.events.createSchedule({
+        templateId,
+        anchorAt: start,
+        periodSeconds: DAY,
+        slots: [{ offsetSeconds: 0 }],
+    });
+
+    return {
+        id: `${schedule.id}:${start.toISOString()}`,
+        templateId,
+        startsAt: start,
+        endsAt: at(3600),
+        createdAt: start,
+    };
+}
+
+describe("windows the cursor has passed", () => {
+    it("are frozen by their saved end when a new pack shortens them (a)", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        const window = await dailyWindow(server, "gather-race");
+        await score(player, window, { points: 5 });
+        now = at(1800);
+        await server.freezer.freezeDue();
+        expect(await freezeCursor()).toEqual(addMilliseconds(at(1800), -DEFAULT_FREEZE_DELAY_MS));
+
+        // The pack now ends it at 00:20, before the cursor.
+        const shorter = startServer({ pack: withEvents({ durationSeconds: 1200 }) });
+        now = at(FROZEN_AT + 60);
+        expect(await shorter.freezer.freezeDue()).toMatchObject({ failedWindows: [] });
+
+        expect(await resultsOf(window.id)).toMatchObject([{ endsAt: at(3600) }]);
+        expect(await prizesOf(player)).toMatchObject([
+            { sourceId: window.id, details: { rank: 1 } },
+        ]);
+    });
+
+    it("wait for a template that leaves while they run, and are paid once it is back (b)", async () => {
+        const server = startServer();
+        const [player, leaver] = await insertPlayers(2);
+        const allianceId = await insertAlliance([player, leaver]);
+        const window = await dailyWindow(server, "gather-race");
+        await score(player, window, { points: 5, alliance: { id: allianceId, points: 5 } });
+        now = at(1800);
+        await server.freezer.freezeDue();
+        await query(`
+            update alliance_memberships set left_at = '${at(3700).toISOString()}'
+            where base_id = '${leaver.id}'
+        `);
+
+        // A pack without it runs on for 3 days, past the alliance cooldown, with cleanup and no
+        // margin.
+        const missing = startServer({ pack: without("gather-race") });
+        for (const seconds of [2000, 7200, 3 * DAY]) {
+            now = at(seconds);
+            const pass = await missing.freezer.freezeDue({ sweep: true });
+            expect(pass).toMatchObject({ frozenWindows: 0 });
+            if (seconds > 3600) {
+                expect(pass.missingTemplates).toEqual([
+                    { windowId: window.id, templateId: "gather-race" },
+                ]);
+            }
+        }
+        await visit(missing, leaver);
+        await missing.maintenance.run(0);
+        expect(await resultsOf(window.id)).toEqual([]);
+        expect(
+            await query(`select 1 from alliance_memberships where base_id = '${leaver.id}'`)
+        ).toHaveLength(1);
+
+        // Back 3 days later.
+        now = at(3 * DAY + 60);
+        expect(await startServer().freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+        expect(await prizesOf(player)).toMatchObject([{ details: { rank: 1, allianceRank: 1 } }]);
+        expect(await prizesOf(leaver)).toMatchObject([
+            { details: { rank: null, allianceRank: 1 } },
+        ]);
+    });
+
+    it("are frozen after a server a day ahead moved the cursor, also without points in a match (c)", async () => {
+        const server = startServer();
+        const [red] = await insertPlayers(1);
+        const [blue] = await insertPlayers(1, await insertWorld());
+        const early = await insertWindow("gather-race");
+        await score(red, early, { points: 1 });
+
+        // A day ahead, it freezes the running window early, and moves the cursor a day on.
+        const ahead = startServer({ clock: { now: () => addSeconds(now, DAY) } });
+        now = at(1800);
+        expect(await ahead.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+
+        // Its clock is fixed. Later windows end before the cursor.
+        const later = [
+            await insertWindow("gather-race", at(7200)),
+            await insertWindow("gather-race", at(7200)),
+            await insertWindow("gather-race", at(7200)),
+        ];
+        await score(red, later[0], { points: 9, world: { id: red.homeWorldId, points: 9 } });
+        const { id: matchId } = await server.worlds.createMatch({
+            formatId: "weekly",
+            worldIds: [red.homeWorldId, blue.homeWorldId],
+            windowIds: later.map(({ id }) => id),
+        });
+
+        now = at(7200 + FROZEN_AT + 60);
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 3 });
+        expect(await prizesOf(red)).toHaveLength(2);
+        const { windows } = await server.worlds.matchStandings(matchId);
+        expect(windows.map(({ final }) => final)).toEqual([true, true, true]);
+        expect(windows[0]).toMatchObject({ winnerWorldId: red.homeWorldId });
+    });
+
+    it("are looked for once a minute, and idle passes write the cursor only once a minute", async () => {
+        const server = startServer();
+        now = at(600);
+        expect(await server.freezer.freezeDue()).toMatchObject({ swept: true });
+        const first = await freezeCursor();
+        for (const seconds of [5, 10, 15, 59]) {
+            now = at(600 + seconds);
+            expect(await server.freezer.freezeDue()).toMatchObject({ swept: false });
+            expect(await freezeCursor()).toEqual(first);
+        }
+        now = at(660);
+        expect(await server.freezer.freezeDue()).toMatchObject({ swept: true });
+        expect(await freezeCursor()).toEqual(addMilliseconds(at(660), -DEFAULT_FREEZE_DELAY_MS));
+    });
+});
+
+describe("a window whose template is missing", () => {
+    it("isn't frozen when it starts on a server without it, and is paid after it is back", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        const window = await dailyWindow(server, "gather-race");
+
+        now = at(60);
+        const missing = startServer({ pack: without("gather-race") });
+        expect(await missing.freezer.freezeDue()).toMatchObject({ frozenWindows: 0 });
+        expect(await resultsOf(window.id)).toEqual([]);
+
+        now = at(600);
+        await score(player, window, { points: 5 });
+        now = at(FROZEN_AT + 60);
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+        expect(await leaderboardOf(server, player, window)).toMatchObject({
+            final: true,
+            entries: [{ id: player.id, points: 5 }],
+        });
+        expect(await prizesOf(player)).toHaveLength(1);
+    });
+
+    it("waits when it is missing at the end, without holding up other windows", async () => {
+        const [player] = await insertPlayers(1);
+        const race = await insertWindow("gather-race");
+        const sprint = await insertWindow("gather-sprint");
+        await score(player, race, { points: 5 });
+        await score(player, sprint, { points: 5 });
+
+        now = at(FROZEN_AT + 60);
+        const missing = startServer({ pack: without("gather-race") });
+        expect(await missing.freezer.freezeDue()).toMatchObject({
+            frozenWindows: 1,
+            missingTemplates: [{ windowId: race.id, templateId: "gather-race" }],
+        });
+        expect(await resultsOf(sprint.id)).toHaveLength(1);
+        expect(await resultsOf(race.id)).toEqual([]);
+
+        now = at(2 * DAY);
+        expect(await startServer().freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+        expect(await prizesOf(player)).toMatchObject([{ sourceId: race.id }]);
+    });
+
+    it("is frozen once in a rolling deploy, by the server whose pack has it", async () => {
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow("gather-race");
+        await score(player, window, { points: 5 });
+        const [missing, server] = [startServer({ pack: without("gather-race") }), startServer()];
+
+        now = at(FROZEN_AT + 60);
+        const passes = await Promise.all([missing.freezer.freezeDue(), server.freezer.freezeDue()]);
+
+        expect(passes.map((pass) => pass.frozenWindows)).toEqual([0, 1]);
+        expect(await savedRanks(window.id)).toEqual({ personal: 1 });
+        expect(await prizesOf(player)).toHaveLength(1);
+    });
+
+    it("keeps the stints of an alliance whose first points in it come at the freeze", async () => {
+        const [rival, worker, leaver] = await insertPlayers(3);
+        const other = await insertAlliance([rival]);
+        await insertAlliance([worker, leaver]);
+        const window = await insertWindow("gather-race");
+        await score(rival, window, { points: 5, alliance: { id: other, points: 5 } });
+        // A build that finished before the end, in a base nobody has loaded since it began.
+        await database.insert(schema.queueJobs).values({
+            baseId: worker.id,
+            kind: "build",
+            position: 0,
+            target: "storehouse",
+            amount: 1,
+            startedAt: at(60),
+            endsAt: at(3599),
+        });
+        await query(`
+            update alliance_memberships set left_at = '${at(3700).toISOString()}'
+            where base_id = '${leaver.id}'
+        `);
+
+        // Past the alliance cooldown, without the template, with cleanup and no margin.
+        const missing = startServer({ pack: without("gather-race") });
+        now = at(3 * DAY);
+        await visit(missing, leaver);
+        expect(await missing.maintenance.run(0)).toMatchObject({
+            frozenWindows: 0,
+            memberships: 0,
+        });
+
+        // Back, scoring the build: the worker's alliance gets its first points at the freeze.
+        const scoring = withEvents({
+            rules: [{ on: "building.upgraded", where: {}, points: 7, scopes: {} }],
+        });
+        now = at(3 * DAY + 60);
+        expect(await startServer({ pack: scoring }).freezer.freezeDue()).toMatchObject({
+            frozenWindows: 1,
+        });
+        expect(await prizesOf(leaver)).toMatchObject([
+            { details: { rank: null, allianceRank: 1, alliancePoints: 7 } },
+        ]);
+    });
+
+    it("keeps a season that counts it from closing until it is back", async () => {
+        const [red] = await insertPlayers(1);
+        const [blue] = await insertPlayers(1, await insertWorld());
+        const windows = [
+            await insertWindow("gather-race"),
+            await insertWindow("gather-sprint"),
+            await insertWindow("gather-sprint"),
+        ];
+        await score(red, windows[0], { points: 1, world: { id: red.homeWorldId, points: 1 } });
+        const server = startServer();
+        const match = await server.worlds.createMatch({
+            formatId: "weekly",
+            worldIds: [red.homeWorldId, blue.homeWorldId],
+            windowIds: windows.map(({ id }) => id),
+        });
+        const season = await server.worlds.createSeason({
+            tiers: [[red.homeWorldId, blue.homeWorldId]],
+            promote: 0,
+            demote: 0,
+            matchIds: [match.id],
+            phases: [{ name: "ranked", startsAt: start, endsAt: at(DAY), ranked: true }],
+        });
+
+        now = at(2 * DAY);
+        const missing = startServer({ pack: without("gather-race") });
+        await expect(missing.worlds.closeSeason(season.id)).rejects.toMatchObject({
+            code: "CONFLICT",
+        });
+        const closed = await server.worlds.closeSeason(season.id);
+        expect(closed.standings).toEqual([
+            [
+                { worldId: red.homeWorldId, victoryPoints: 1 },
+                { worldId: blue.homeWorldId, victoryPoints: 0 },
+            ],
+        ]);
+    });
+});
+
+describe("freezing", () => {
+    it("freezes a window once and makes its prizes once, with two servers at it at once", async () => {
         const [one, other] = [startServer(), startServer()];
         const [first, second] = await insertPlayers(2);
         const window = await insertWindow("gather-race");
@@ -672,20 +970,322 @@ describe("finalising", () => {
         await score(second, window, { points: 10 });
         now = at(3 * DAY);
 
-        // The first server has saved the result and waits to pay; the second waits for its result.
-        const payment = await holdLock(`select * from bases where id = '${first.id}' for update`);
-        const passes = [one.maintenance.run(MARGIN_MS)];
-        await expectSessions(database, "wait_event_type = 'Lock'", 1);
-        passes.push(other.maintenance.run(MARGIN_MS));
+        // Both wait for the window's lock, as they would behind a refund of points in it.
+        const refund = await holdLock(windowLock(window));
+        const passes = [one.freezer.freezeDue(), other.freezer.freezeDue()];
         await expectSessions(database, "wait_event_type = 'Lock'", 2);
         expect(await resultsOf(window.id)).toEqual([]);
-        await payment.release();
+        await refund.release();
 
-        const finalized = (await Promise.all(passes)).map((counts) => counts.finalizedWindows);
-        expect(finalized).toEqual([1, 0]);
+        const frozen = (await Promise.all(passes)).map((pass) => pass.frozenWindows);
+        expect(frozen.toSorted((left, right) => left - right)).toEqual([0, 1]);
         expect(await savedRanks(window.id)).toEqual({ personal: 2 });
-        expect(await rewardsOf(first)).toHaveLength(1);
-        expect(await rewardsOf(second)).toHaveLength(1);
+        expect(await prizesOf(first)).toHaveLength(1);
+        expect(await prizesOf(second)).toHaveLength(1);
+    });
+
+    it("freezes 1,000 winners while every base is locked, and locks none", async () => {
+        const ranked = withEvents({
+            rankRewards: {
+                personal: [{ from: 1, to: 1000, reward: { resources: { alpha: 1 }, items: {} } }],
+                alliance: [],
+            },
+        });
+        const server = startServer({ pack: ranked });
+        const players = await insertPlayers(1000);
+        const window = await insertWindow("gather-race");
+        await database.insert(schema.eventProgress).values(
+            players.map(({ id }, index) => ({
+                baseId: id,
+                windowId: window.id,
+                points: index + 1,
+                reachedAt: at(60),
+                delivered: false,
+            }))
+        );
+        now = at(3 * DAY);
+
+        // Every player is in the middle of a request.
+        const requests = await holdLock("select id from bases for update");
+        expect(requests.rowCount).toBe(1000);
+        const started = performance.now();
+        const pass = await server.freezer.freezeDue();
+        const seconds = (performance.now() - started) / 1000;
+        await requests.release();
+
+        expect(pass).toMatchObject({ frozenWindows: 1, failedWindows: [] });
+        expect(await savedRanks(window.id)).toEqual({ personal: 1000 });
+        const [{ count }] = await query<{ count: number }>(
+            `select count(*)::int as count from prizes where source_id = '${window.id}'`
+        );
+        expect(count).toBe(1000);
+        // Well under the ordinary limit of a transaction; the pass took about 0.1 s here.
+        expect(seconds).toBeLessThan(10);
+    });
+
+    it("freezes on time with nobody reading, also windows that ended while it was down", async () => {
+        const server = startServer();
+        const [player] = await insertPlayers(1);
+        await server.events.createSchedule({
+            templateId: "gather-race",
+            anchorAt: start,
+            periodSeconds: 3600,
+            slots: [{ offsetSeconds: 0 }],
+        });
+        // The first pass: nothing has ended yet.
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 0 });
+        const lastId = `${(await server.events.listSchedules())[0].id}:${at(0).toISOString()}`;
+        await score(
+            player,
+            {
+                id: lastId,
+                templateId: "gather-race",
+                startsAt: start,
+                endsAt: at(3600),
+                createdAt: start,
+            },
+            { points: 5 }
+        );
+
+        // Down for 8 days, longer than any limit there was.
+        now = at(8 * DAY + 3600);
+        const pass = await server.freezer.freezeDue();
+
+        // gather-race settles for a minute, so the last window isn't due yet.
+        expect(pass).toMatchObject({ frozenWindows: 8 * 24, failedWindows: [] });
+        expect(await prizesOf(player)).toMatchObject([{ sourceId: lastId, details: { rank: 1 } }]);
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 0 });
+        now = at(8 * DAY + 2 * 3600);
+        expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+    });
+
+    it("counts work that lands before the end for a player who is away", async () => {
+        const server = startServer();
+        const [away, rival] = await insertPlayers(2);
+        const window = await insertWindow("gather-race");
+        await score(rival, window, { points: 1 });
+        // A build finished just before the end; nobody has loaded the base since it began.
+        await database.insert(schema.queueJobs).values({
+            baseId: away.id,
+            kind: "build",
+            position: 0,
+            target: "storehouse",
+            amount: 1,
+            startedAt: at(60),
+            endsAt: at(3599),
+        });
+        const scoring = withEvents({
+            rules: [{ on: "building.upgraded", where: {}, points: 5, scopes: {} }],
+        });
+
+        now = at(3 * DAY);
+        expect(await startServer({ pack: scoring }).freezer.freezeDue()).toMatchObject({
+            frozenWindows: 1,
+        });
+
+        expect(await leaderboardOf(server, away, window)).toMatchObject({
+            final: true,
+            entries: [
+                { id: away.id, points: 5 },
+                { id: rival.id, points: 1 },
+            ],
+        });
+        expect(await prizesOf(away)).toMatchObject([{ details: { rank: 1, points: 5 } }]);
+    });
+
+    it("waits for a base that can't be settled, alone, and goes on without it after the limit", async () => {
+        const quick = { connectionMs: 5000, queryMs: 10_000, lockMs: 200, transactionMs: 15_000 };
+        const limits = { ...quick, longTransactionMs: 60_000, idleTransactionMs: 10_000 };
+        const server = startServer({
+            unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), limits),
+        });
+        const [stuck, busy, rival] = await insertPlayers(3);
+        const late = await insertWindow("gather-race");
+        const early = await insertWindow("gather-race", at(-1800));
+        for (const window of [late, early]) {
+            await score(rival, window, { points: 1 });
+        }
+        // Both have a build that finished before the late window's end; only the busy base's
+        // began before the early window's.
+        const build = { kind: "build", position: 0, target: "storehouse", amount: 1 } as const;
+        await database.insert(schema.queueJobs).values([
+            { ...build, baseId: stuck.id, startedAt: at(1900), endsAt: at(2000) },
+            { ...build, baseId: busy.id, startedAt: at(60), endsAt: at(2000) },
+        ]);
+        const scoring = withEvents({
+            rules: [{ on: "building.upgraded", where: {}, points: 5, scopes: {} }],
+        });
+        const freezer = startServer({
+            pack: scoring,
+            unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), limits),
+        }).freezer;
+        now = at(3 * DAY);
+
+        const held = await holdLock(`select id from bases where id = '${stuck.id}' for update`);
+        const first = await freezer.freezeDue();
+        expect(first).toMatchObject({
+            frozenWindows: 1,
+            waitingWindows: 1,
+            newFailures: [{ windowId: late.id, baseId: stuck.id }],
+            skippedBases: [],
+        });
+        expect(await resultsOf(early.id)).toHaveLength(1);
+        expect(await resultsOf(late.id)).toEqual([]);
+        // A failure is reported when it starts, not on every pass.
+        now = addSeconds(now, 599);
+        expect(await freezer.freezeDue()).toMatchObject({ waitingWindows: 1, newFailures: [] });
+
+        now = addSeconds(now, 1);
+        expect(await freezer.freezeDue()).toMatchObject({
+            frozenWindows: 1,
+            skippedBases: [{ windowId: late.id, baseIds: [stuck.id] }],
+        });
+        await held.release();
+        // The busy base was settled and counted; the stuck one with what it had saved.
+        expect(await leaderboardOf(server, rival, late)).toMatchObject({
+            final: true,
+            entries: [
+                { id: busy.id, points: 5 },
+                { id: rival.id, points: 1 },
+            ],
+        });
+        expect(await query("select * from event_settle_failures")).toEqual([]);
+    });
+
+    it("makes one prize of personal and alliance rewards, for the members at the end", async () => {
+        // Refunds may come for a month, so the freeze waits that long.
+        const server = startServer({ pack: withEvents({ settleSeconds: 30 * DAY }) });
+        const [scorer, leaver, joiner] = await insertPlayers(3);
+        const allianceId = await insertAlliance([scorer, leaver]);
+        const window = await insertWindow("gather-race");
+        await score(scorer, window, { points: 20, alliance: { id: allianceId, points: 20 } });
+        await query(`
+            update alliance_memberships set left_at = '${at(3700).toISOString()}'
+            where base_id = '${leaver.id}'
+        `);
+        await database
+            .insert(schema.allianceMemberships)
+            .values({ baseId: joiner.id, allianceId, joinedAt: at(3700) });
+        const stints = async () =>
+            (await query(`select 1 from alliance_memberships where base_id = '${leaver.id}'`))
+                .length;
+
+        // Cleanup keeps the leaver's stint for the freeze, however old it gets.
+        now = at(20 * DAY);
+        await visit(server, leaver);
+        expect(await server.maintenance.run(0)).toMatchObject({ frozenWindows: 0 });
+        expect(await stints()).toBe(1);
+
+        now = at(31 * DAY);
+        expect(await server.maintenance.run(0)).toMatchObject({ frozenWindows: 1, memberships: 1 });
+        expect(await stints()).toBe(0);
+        expect(await prizesOf(scorer)).toMatchObject([
+            {
+                details: { rank: 1, allianceId, allianceRank: 1, alliancePoints: 20 },
+                reward: { resources: { alpha: 100 }, items: { "crate-alpha": 1 } },
+            },
+        ]);
+        expect(await prizesOf(leaver)).toMatchObject([
+            { details: { rank: null, allianceRank: 1 }, reward: { items: { "crate-alpha": 1 } } },
+        ]);
+        expect(await prizesOf(joiner)).toEqual([]);
+    });
+
+    it("keeps a prize as it was won when the pack changes, and lets it expire as the pack said", async () => {
+        const expiring = startServer({ pack: withEvents({ prizeExpiresDays: 2 }) });
+        const [player] = await insertPlayers(1);
+        const window = await insertWindow("gather-race");
+        await score(player, window, { points: 20 });
+        now = at(DAY);
+        await expiring.freezer.freezeDue();
+
+        const changed = startServer({
+            pack: withEvents({ rankRewards: { personal: [], alliance: [] }, prizeExpiresDays: 1 }),
+        });
+        const listed = await changed.prizes.listPrizes(player.accountId, player.id);
+        expect(listed.prizes).toMatchObject([
+            {
+                reward: { resources: { alpha: 100 }, items: {} },
+                expiresAt: at(3 * DAY).toISOString(),
+            },
+        ]);
+        now = at(3 * DAY);
+        expect(await changed.prizes.listPrizes(player.accountId, player.id)).toMatchObject({
+            prizes: [],
+            unclaimed: 0,
+        });
+    });
+
+    it("lets a refund and a freeze of the same window come one after the other", async () => {
+        const packDir = await copyFixturePack();
+        onTestFinished(() => rm(packDir, { recursive: true, force: true }));
+        await writeFile(
+            join(packDir, "products.json"),
+            JSON.stringify([{ id: "pack", reward: { resources: { alpha: 5 } } }])
+        );
+        await writeFile(
+            join(packDir, "events.json"),
+            JSON.stringify([
+                {
+                    id: "gather-sprint",
+                    durationSeconds: 3600,
+                    rules: [{ on: "receipt.granted", points: 20 }],
+                    rankRewards: {
+                        personal: [{ from: 1, to: 1, reward: { resources: { beta: 1 } } }],
+                    },
+                },
+            ])
+        );
+        const receipts = new FakeReceiptProvider();
+        const dependencies = {
+            pack: loadContentPack(packDir),
+            receiptProviders: new Map([["fake", receipts]]),
+        };
+        const refunder = startServer(dependencies);
+        // Another server, which hasn't heard of the refund: it can freeze before it.
+        const freezer = startServer({ pack: dependencies.pack });
+
+        for (const refundFirst of [true, false]) {
+            const [player] = await insertPlayers(1);
+            const window = await insertWindow("gather-sprint", at(refundFirst ? 0 : 7200));
+            now = addSeconds(window.startsAt, 60);
+            await refunder.receipts.grant(player.accountId, player.id, {
+                provider: "fake",
+                receipt: { transactionId: window.id, productId: "pack" },
+            });
+            now = addSeconds(window.endsAt, 60);
+            receipts.void(window.id, now);
+
+            // Whichever gets the work lock first takes the window's lock after it.
+            const held = await holdLock(windowLock(window));
+            const first = refundFirst
+                ? refunder.maintenance.run(MARGIN_MS)
+                : freezer.freezer.freezeDue();
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            const statusOf = async () =>
+                (
+                    await query<{ status: string }>(
+                        `select status from receipts where transaction_id = '${window.id}'`
+                    )
+                )[0].status;
+            // The refund waits for the window, not only the freeze.
+            expect(await statusOf()).toBe("granted");
+            const second = refundFirst
+                ? freezer.freezer.freezeDue()
+                : refunder.maintenance.run(MARGIN_MS);
+            await expectSessions(database, "wait_event_type = 'Lock'", 2);
+            await held.release();
+            await Promise.all([first, second]);
+
+            const board = await leaderboardOf(freezer, player, window);
+            expect(board.final).toBe(true);
+            // A refund first takes the points away; a freeze first keeps them, and the prize.
+            expect(board.entries).toEqual(
+                refundFirst ? [] : [{ rank: 1, id: player.id, points: 20 }]
+            );
+            expect(await prizesOf(player)).toHaveLength(refundFirst ? 0 : 1);
+            expect(await statusOf()).toBe("voided");
+        }
     });
 
     it("keeps a scheduled window's end for every base when a new pack makes it longer", async () => {
@@ -712,7 +1312,10 @@ describe("finalising", () => {
         expect(await endFor(other)).toBe(at(3600).toISOString());
         expect(await endFor(scorer)).toBe(at(3600).toISOString());
 
-        now = at(3601);
+        // Frozen by the end its points were saved with, not the pack's later one.
+        now = at(FROZEN_AT);
+        // With the one-off window the test made its id from.
+        expect(await changed.freezer.freezeDue()).toMatchObject({ frozenWindows: 2 });
         expect(await leaderboardOf(changed, other, window)).toMatchObject({ final: true });
         expect(await resultsOf(id)).toMatchObject([
             { templateId: "gather-sprint", startsAt: start, endsAt: at(3600) },
@@ -740,7 +1343,7 @@ describe("finalising", () => {
 });
 
 describe("a refund", () => {
-    it("takes points and tiers back until the window is finalised, then cleanup takes the rest", async () => {
+    it("takes points and tiers back until the window is frozen, then cleanup takes the rest", async () => {
         const packDir = await copyFixturePack();
         onTestFinished(() => rm(packDir, { recursive: true, force: true }));
         await writeFile(
@@ -754,6 +1357,8 @@ describe("a refund", () => {
                     id: "gather-sprint",
                     durationSeconds: 3600,
                     claimSeconds: 600,
+                    // As for any ranking of spending: refunds have time to arrive.
+                    settleSeconds: 2 * 3600,
                     rules: [{ on: "receipt.granted", points: 20 }],
                     tiers: [{ points: 10, reward: { resources: { beta: 7 } } }],
                 },
@@ -788,7 +1393,7 @@ describe("a refund", () => {
         await visit(server, early);
         await visit(server, player);
         expect(await rewardsOf(player)).toMatchObject([{ payload: { points: 20, tiers: [0] } }]);
-        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ finalizedWindows: 0 });
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ frozenWindows: 0 });
         expect(await beta()).toBe(7);
         receipts.void("order", now);
         expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ refundedReceipts: 1 });
@@ -796,7 +1401,7 @@ describe("a refund", () => {
 
         now = at(2 * DAY);
         expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
-            finalizedWindows: 1,
+            frozenWindows: 1,
             eventProgress: 2,
         });
         const board = await leaderboardOf(server, player, window);
@@ -878,7 +1483,10 @@ describe("the leaderboard", () => {
         }
 
         for (const final of [false, true]) {
-            now = at(final ? 3600 : 1800);
+            now = at(final ? FROZEN_AT : 1800);
+            if (final) {
+                await server.freezer.freezeDue();
+            }
             expect(await leaderboardOf(server, players[0], window)).toMatchObject({
                 final,
                 entries: players.slice(0, 6).map(({ id }, index) => ({
@@ -901,7 +1509,10 @@ describe("the leaderboard", () => {
         }));
 
         for (const final of [false, true]) {
-            now = at(final ? 3600 : 1800);
+            now = at(final ? FROZEN_AT : 1800);
+            if (final) {
+                await startServer().freezer.freezeDue();
+            }
             const pages = await readPages(players[110], window);
             expect(pages.map((page) => page.entries.length)).toEqual([50, 50, 20]);
             expect(pages.flatMap((page) => page.entries)).toEqual(ranks);
@@ -931,7 +1542,8 @@ describe("the leaderboard", () => {
             }
             if (page === 2) {
                 // The ranking is frozen before the last page.
-                now = at(3600);
+                now = at(FROZEN_AT);
+                await startServer().freezer.freezeDue();
             }
         });
 
@@ -1045,7 +1657,7 @@ describe("the leaderboard", () => {
 describe("a leaderboard past the event history", () => {
     const historyEnd = addMilliseconds(at(3600), HISTORY_MS);
 
-    it("is gone, and reading it never finalises the window", async () => {
+    it("is gone, and reading it never freezes the window", async () => {
         const server = startServer();
         const [player] = await insertPlayers(1);
         const window = await insertWindow();
@@ -1060,8 +1672,10 @@ describe("a leaderboard past the event history", () => {
         expect(await resultsOf(window.id)).toEqual([]);
         expect(await savedRanks(window.id)).toEqual({});
 
-        // Nothing was lost: with a longer history, all of it is finalised.
+        // Nothing was lost: with a longer history, the freeze has all of it.
         const longer = startServer({ eventHistoryMs: 2 * HISTORY_MS });
+        expect(await leaderboardOf(longer, player, window)).toMatchObject({ final: false });
+        expect(await longer.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
         expect(await leaderboardOf(longer, player, window)).toMatchObject({
             final: true,
             entries: [{ rank: 1, id: player.id, points: 30 }],
@@ -1095,7 +1709,7 @@ describe("a leaderboard past the event history", () => {
                 "UNKNOWN_EVENT"
             );
         }
-        expect(await longer.maintenance.run(0)).toMatchObject({ finalizedWindows: 0 });
+        expect(await longer.maintenance.run(0)).toMatchObject({ frozenWindows: 0 });
     });
 
     it("leaves a match its worlds' points, and no new match can count the window", async () => {
@@ -1119,6 +1733,9 @@ describe("a leaderboard past the event history", () => {
             return { played, worlds };
         };
         now = at(2 * DAY);
+        // A read freezes nothing: the match is undecided until the freeze.
+        expect((await standings()).worlds[0]).toMatchObject({ victoryPoints: 0 });
+        await server.freezer.freezeDue();
         const before = await standings();
         expect(before.worlds[0]).toEqual({ worldId: red.homeWorldId, victoryPoints: 5 });
 

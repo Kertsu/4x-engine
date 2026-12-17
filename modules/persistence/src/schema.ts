@@ -1027,9 +1027,9 @@ export const seasons = pgTable("seasons", {
 });
 
 /**
- * A finalised window: the primary key lets exactly one finalisation save it, and that one freezes
- * the rankings and pays the rank rewards in the same transaction. The row is never deleted, so a
- * window is never finalised again after cleanup took its progress.
+ * A window whose rankings are frozen: the primary key lets exactly one freeze save it, and that one
+ * saves the rankings and the winners' prizes in the same transaction. The row is never deleted, so
+ * a window is never frozen again after cleanup took its progress.
  *
  * It keeps the window as it was then, also one from `event_windows`, and when claiming ends.
  */
@@ -1085,6 +1085,33 @@ export const eventRankings = pgTable(
             .on(t.id, t.claimEndsAt)
             .where(sql`${t.scope} = 'alliance'`),
     ]
+);
+
+/**
+ * How far event rankings are frozen: every window that ends by `frozen_through` has a result. One
+ * row, added by the first freeze; the freeze loop looks for due windows only after it.
+ */
+export const eventFreezeCursor = pgTable(
+    "event_freeze_cursor",
+    {
+        id: integer("id").primaryKey(),
+        frozenThrough: timestamp("frozen_through", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [check("event_freeze_cursor_one_row", sql`${t.id} = 1`)]
+);
+
+/**
+ * Bases that failed to settle before a window's rankings could freeze, since when, so that every
+ * server counts the same time, also after a restart. Gone when the window freezes.
+ */
+export const eventSettleFailures = pgTable(
+    "event_settle_failures",
+    {
+        windowId: text("window_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        failedSince: timestamp("failed_since", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [primaryKey({ columns: [t.windowId, t.baseId] })]
 );
 
 /**

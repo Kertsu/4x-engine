@@ -77,7 +77,7 @@ export type UnitOfWork = {
     runWithoutWorkLock<T>(work: Work<T>): Promise<T>;
     /**
      * Like run, with the longer transaction limit, which one query may use up. For maintenance and
-     * for finalising an event, whoever starts them.
+     * for freezing an event's rankings, whoever starts them.
      */
     runLong<T>(work: Work<T>): Promise<T>;
     /**

@@ -243,11 +243,15 @@ describe("long work", () => {
         await new PgUnitOfWork(connectForTest(databaseUrl), limits).runLong(sleep);
     });
 
-    it("includes a leaderboard read that finalises its window", async () => {
+    it("includes freezing an event's rankings", async () => {
         let now = Date.parse("2026-01-01T00:00:00Z");
         const app = await startApp(
             { transactionMs: 2000 },
-            { adminToken: "admin", clock: { now: () => new Date(now) } }
+            {
+                adminToken: "admin",
+                maintenanceToken: "maintenance",
+                clock: { now: () => new Date(now) },
+            }
         );
         const { headers } = await createAccount(app, "reader");
         const window = await app.inject({
@@ -265,6 +269,12 @@ describe("long work", () => {
         `);
         now += 2 * 60 * 60 * 1000;
 
+        const pass = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        expect(pass.json()).toMatchObject({ frozenWindows: 1 });
         const board = await app.inject({
             method: "GET",
             url: `/events/${window.json().id}/leaderboard`,

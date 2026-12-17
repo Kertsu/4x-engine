@@ -9,10 +9,20 @@ export const START_LIMIT = { timeout: 60_000, interval: 20 };
 const entryPoint = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
-/** The built server in a process of its own, killed when the test ends if it still runs. */
+/**
+ * The built server in a process of its own, killed when the test ends if it still runs. Its event
+ * freeze loop is off unless `environment` sets EVENT_FREEZE_POLL_SECONDS, so that it opens no
+ * transaction a test doesn't expect.
+ */
 export function spawnServer(databaseUrl: string, environment: Record<string, string> = {}) {
     const child = spawn(process.execPath, [entryPoint], {
-        env: { DATABASE_URL: databaseUrl, CONTENT_PACK: contentPackDir, PORT: "0", ...environment },
+        env: {
+            DATABASE_URL: databaseUrl,
+            CONTENT_PACK: contentPackDir,
+            PORT: "0",
+            EVENT_FREEZE_POLL_SECONDS: "0",
+            ...environment,
+        },
         stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";

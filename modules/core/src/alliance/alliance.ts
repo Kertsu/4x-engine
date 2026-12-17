@@ -138,7 +138,9 @@ export function requireCooldownOver(
  * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
  * was allied at retained node arrivals, rally launches, unsaved attacks and scout landings. A
  * cooldown only reads stints that ended within it (from `now` minus `allianceCooldownSeconds`).
- * The cut is the earliest of those and `horizon`.
+ * A freeze asks who was in a ranked alliance at a window's end, so no stint goes that ended after
+ * `frozenThrough` (null: before any freeze, so none goes). The cut is the earliest of those and
+ * `horizon`.
  */
 export function membershipPruneBefore(
     pack: ContentPack,
@@ -149,6 +151,7 @@ export function membershipPruneBefore(
         earliestPendingAttack: Date | null;
         earliestRallyLaunch: Date | null;
         earliestUnsettledScout: Date | null;
+        frozenThrough: Date | null;
     }
 ): Date {
     const cooldownStart = addSeconds(now, -(pack.base.allianceCooldownSeconds ?? 0));
@@ -158,6 +161,7 @@ export function membershipPruneBefore(
         limits.earliestPendingAttack,
         limits.earliestRallyLaunch,
         limits.earliestUnsettledScout,
+        limits.frozenThrough ?? new Date(0),
         cooldownStart,
     ];
 

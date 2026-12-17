@@ -59,7 +59,7 @@ export class ReceiptRefundService {
     }
 
     /**
-     * Serialises retractions with finalisation and late grants without locking on provider I/O.
+     * Serialises retractions with freezes and late grants without locking on provider I/O.
      *
      * Unlike pruning, it waits for the work in progress as long as any lock may take: refunds are
      * rare, and giving way each time would leave the points in a ranking that is about to freeze.
@@ -79,6 +79,8 @@ export class ReceiptRefundService {
             }
 
             const windowIds = receipt.eventPoints.map(({ windowId }) => windowId);
+            // A freeze takes the same locks: it comes wholly before this refund or after it.
+            await events.lockWindows(windowIds);
             const finalizedWindowIds = new Set(await events.finalizedWindowIds(windowIds));
             const unfinalizedEventPoints = receipt.eventPoints.filter(
                 ({ windowId }) => !finalizedWindowIds.has(windowId)

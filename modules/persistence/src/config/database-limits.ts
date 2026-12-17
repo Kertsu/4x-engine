@@ -4,12 +4,12 @@ import { MS_PER_SECOND } from "@4x-engine/core";
 export type DatabaseLimits = {
     /** Waiting for a connection from the pool, or for a new one to open. */
     connectionMs: number;
-    /** One query. In maintenance and event finalisation it may take the whole transaction. */
+    /** One query. In maintenance and freezing event rankings it may take the whole transaction. */
     queryMs: number;
     /** Waiting for one lock. */
     lockMs: number;
     transactionMs: number;
-    /** A transaction of maintenance or event finalisation. */
+    /** A transaction of maintenance or of freezing event rankings. */
     longTransactionMs: number;
     /** A transaction that is open but has no query running. */
     idleTransactionMs: number;

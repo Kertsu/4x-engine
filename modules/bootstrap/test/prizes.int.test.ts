@@ -426,7 +426,9 @@ it("deletes claimed and expired prizes after the margin, never one that waits fo
     expect(await kept()).toEqual([claimed, waiting, expiring].toSorted());
 
     now = new Date(claimedAt + MS_PER_HOUR + MARGIN_MS + 1);
-    expect((await prune()).json().prizes).toBeGreaterThanOrEqual(2);
+    const pruned = (await prune()).json();
+    expect(pruned, JSON.stringify(pruned)).toHaveProperty("prizes");
+    expect(pruned.prizes).toBeGreaterThanOrEqual(2);
     expect(await kept()).toEqual([waiting]);
 
     now = new Date(now.getTime() + 365 * MS_PER_DAY);

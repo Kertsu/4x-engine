@@ -180,6 +180,7 @@ describe("alliances", () => {
             earliestPendingAttack: null,
             earliestRallyLaunch: null,
             earliestUnsettledScout: null,
+            frozenThrough: at(5000),
         };
 
         it("keeps every stint that ended within the cooldown", () => {
@@ -205,6 +206,14 @@ describe("alliances", () => {
                     earliestUnsettledScout: at(600),
                 })
             ).toEqual(at(600));
+        });
+
+        it("keeps the stints a freeze may still ask about", () => {
+            const freezing = { ...limits, frozenThrough: at(400) };
+            expect(membershipPruneBefore(pack, at(2000), freezing)).toEqual(at(400));
+            // Before any freeze, every stint may matter to one.
+            const unfrozen = { ...limits, frozenThrough: null };
+            expect(membershipPruneBefore(pack, at(2000), unfrozen)).toEqual(new Date(0));
         });
     });
 });

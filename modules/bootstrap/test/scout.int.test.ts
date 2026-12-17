@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
+import { eventFreezer } from "./event-freezer.js";
 import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
 
@@ -463,7 +465,9 @@ it("ranks an unsaved scout arrival and keeps the row until both sides save", asy
     expect((await send(sender, target.id)).statusCode).toBe(201);
     const [scout] = await outgoing(sender);
     expect(Date.parse(scout.returnsAt)).toBeLessThan(Date.parse(window.endsAt));
-    now = new Date(window.endsAt);
+    now = addMilliseconds(new Date(window.endsAt), DEFAULT_FREEZE_DELAY_MS);
+    const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
+    expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
         url: `/events/${window.id}/leaderboard`,
         headers: sender.headers,

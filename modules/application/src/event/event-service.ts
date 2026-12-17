@@ -1,27 +1,19 @@
 import { randomUUID } from "node:crypto";
 
 import {
-    addMilliseconds,
     addSeconds,
     allianceAt,
     claimEndsAt,
     chooseSlotTemplate,
     createSchedule,
-    findScheduledWindow,
     historyEndsAt,
     scheduledWindows,
-    scheduleIdOf,
     stopSchedule,
     SECONDS_PER_HOUR,
     claimEventTier,
     eventState,
     eventStatus,
     EventErrors,
-    hasRankRewards,
-    isFinalizable,
-    lastRewardedRank,
-    rankRewardOf,
-    rewardRanking,
     type EventResult,
     type WorldBoard,
     type RankedStanding,
@@ -56,19 +48,14 @@ import {
     type EventView,
     type EventWindowView,
 } from "./event-view.js";
+import { windowsIn } from "./event-windows.js";
 
 /** How far ahead the event lists show a schedule's upcoming windows. */
 const SCHEDULE_LOOKAHEAD_SECONDS = 24 * SECONDS_PER_HOUR;
 
-/**
- * How long after a window ends maintenance still finalises it when nobody scored in it. One with
- * points is finalised at any age.
- */
-export const FINALIZE_LOOKBACK_SECONDS = 7 * 24 * SECONDS_PER_HOUR;
-
 const LEADERBOARD_PAGE_SIZE = 50;
 
-/** How long leaderboards can be read after their window could be finalised, unless configured. */
+/** How long leaderboards can be read after their window is due to freeze, unless configured. */
 export const DEFAULT_EVENT_HISTORY_MS = 30 * MS_PER_DAY;
 
 /**
@@ -79,7 +66,7 @@ export type LeaderboardRequest = { scope: EventScope; after?: RankingCursor; bas
 
 /**
  * A page of a window's leaderboard in one scope: ranked base, alliance or world ids and points.
- * Provisional (`final: false`) until the window is finalised.
+ * Provisional (`final: false`) until the window's rankings are frozen.
  */
 export type LeaderboardView = {
     eventId: string;
@@ -182,37 +169,29 @@ export class EventService {
     }
 
     /**
-     * A page of the window's leaderboard. Once the window can be finalised (`settleSeconds` after
-     * it ends), finalises it if nothing has yet and reads the frozen ranking; before that, the
-     * live ranking of what bases have saved.
+     * A page of the window's leaderboard: the frozen ranking once the freeze has saved it (see
+     * EventFreezeService), the live one of what bases have saved before. Reading freezes nothing,
+     * so it stays live and provisional past `endsAt + settleSeconds` until the freeze comes.
      *
      * An entry keeps its place in the order while its points stay the same, so a client that
-     * follows `next` gets each such entry exactly once, even while others score or the window is
-     * finalised. One that scores meanwhile can move to a page the client already has. Ranks are
+     * follows `next` gets each such entry exactly once, even while others score or the window
+     * freezes. One that scores meanwhile can move to a page the client already has. Ranks are
      * those at each read.
      *
      * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt), which it never finalises; `NOT_FOUND` for a `baseId` the account doesn't
-     * own.
+     * (historyEndsAt); `NOT_FOUND` for a `baseId` the account doesn't own.
      */
-    async leaderboard(
+    leaderboard(
         accountId: string,
         eventId: string,
         { scope, after, baseId }: LeaderboardRequest
     ): Promise<LeaderboardView> {
-        const { window, result } = await this.unitOfWork.run((repositories) =>
-            this.getReadableWindow(repositories, eventId)
-        );
-        if (!result && isFinalizable(this.pack, window, this.clock.now())) {
-            await this.finalizeWindow(window);
-        }
-
         return this.unitOfWork.run(async (repositories) => {
-            const { result: saved } = await this.getReadableWindow(repositories, eventId);
+            const { result } = await this.getReadableWindow(repositories, eventId);
             const { entries, own } = await repositories.events.ranking({
                 windowId: eventId,
                 scope,
-                final: saved !== null,
+                final: result !== null,
                 after,
                 // One more, to know whether another page follows.
                 limit: LEADERBOARD_PAGE_SIZE + 1,
@@ -223,8 +202,8 @@ export class EventService {
             return {
                 eventId,
                 scope,
-                final: saved !== null,
-                finalizedAt: saved?.finalizedAt.toISOString() ?? null,
+                final: result !== null,
+                finalizedAt: result?.finalizedAt.toISOString() ?? null,
                 entries: page.map(({ rank, id, points }) => ({ rank, id, points })),
                 next: entries.length > page.length ? toRankingCursor(page.at(-1)!) : null,
                 me: own,
@@ -233,14 +212,11 @@ export class EventService {
     }
 
     /**
-     * The window's whole world ranking, for a match, after finalising the window if it is due.
-     * Unlike a leaderboard it has no end: the worlds' points of a match's windows are kept.
+     * The window's whole world ranking, for a match: frozen once the freeze has saved it, live
+     * before. Unlike a leaderboard it has no end: the worlds' points of a match's windows are
+     * kept.
      */
-    async worldBoard(window: EventWindow): Promise<WorldBoard> {
-        if (isFinalizable(this.pack, window, this.clock.now())) {
-            await this.finalizeWindow(window);
-        }
-
+    worldBoard(window: EventWindow): Promise<WorldBoard> {
         return this.unitOfWork.run(async ({ events }) => {
             const final = (await events.findResult(window.id)) !== null;
             const { entries } = await events.ranking({
@@ -251,174 +227,6 @@ export class EventService {
 
             return { final, entries };
         });
-    }
-
-    /**
-     * Maintenance: finalises every window that could be finalised and has not been, if it has
-     * rank rewards and ended within FINALIZE_LOOKBACK_SECONDS, or if bases have points in it and
-     * its claim period ended `marginMs` ago, so cleanup can delete those. Returns how many it
-     * finalised. Safe to run at any time and from several servers. Throws the reason of `signal`
-     * before the next transaction once that is aborted.
-     */
-    async finalizeDueWindows(marginMs: number, signal?: AbortSignal): Promise<number> {
-        signal?.throwIfAborted();
-        const now = this.clock.now();
-        const due = await this.unitOfWork.runLong(async (repositories) => {
-            const windows = [
-                ...(await this.recentRewardedWindows(repositories, now)),
-                ...(await this.unfinalizedWindows(repositories, addMilliseconds(now, -marginMs))),
-            ].filter((window) => isFinalizable(this.pack, window, now));
-            const byId = new Map(windows.map((window) => [window.id, window]));
-            for (const id of await repositories.events.finalizedWindowIds([...byId.keys()])) {
-                byId.delete(id);
-            }
-
-            return [...byId.values()];
-        });
-
-        let finalizedCount = 0;
-        for (const window of due) {
-            finalizedCount += (await this.finalizeWindow(window, signal)) ? 1 : 0;
-        }
-
-        return finalizedCount;
-    }
-
-    /** Windows with rank rewards that ended within FINALIZE_LOOKBACK_SECONDS. */
-    private async recentRewardedWindows(
-        repositories: Repositories,
-        now: Date
-    ): Promise<Array<EventWindow>> {
-        const since = addSeconds(now, -FINALIZE_LOOKBACK_SECONDS);
-
-        return (await this.windowsBetween(repositories, since, now)).filter((window) => {
-            const template = templateOf(this.pack, window);
-            return template !== undefined && hasRankRewards(template);
-        });
-    }
-
-    /** Windows with points and no result whose claim period ended before `before`. */
-    private async unfinalizedWindows(
-        repositories: Repositories,
-        before: Date
-    ): Promise<Array<EventWindow>> {
-        const ids = await repositories.events.unfinalizedWindowIds();
-
-        return [...(await this.windowsIn(repositories, ids)).values()].filter((window) => {
-            const template = templateOf(this.pack, window);
-            return template !== undefined && claimEndsAt(template, window) < before;
-        });
-    }
-
-    /**
-     * Finalises a window once: settles every base whose work may still score in it, freezes
-     * every ranking and pays the rank rewards. Returns whether this call did: of several
-     * concurrent calls (on any server), only the one that saves the result pays. Runs under the
-     * longer transaction limit, also when a leaderboard read starts it.
-     */
-    private async finalizeWindow(window: EventWindow, signal?: AbortSignal): Promise<boolean> {
-        signal?.throwIfAborted();
-        const existing = await this.unitOfWork.run((repositories) =>
-            repositories.events.findResult(window.id)
-        );
-        if (existing) {
-            return false;
-        }
-
-        await this.settleUnsettled(window.endsAt, signal);
-        signal?.throwIfAborted();
-
-        return this.unitOfWork.runLong(async (repositories) => {
-            const now = this.clock.now();
-            const finalized = await repositories.events.finalize(
-                { ...window, claimEndsAt: claimEndsAt(templateOf(this.pack, window)!, window) },
-                now
-            );
-            if (finalized) {
-                await this.payRankRewards(repositories, window, now);
-            }
-
-            return finalized;
-        });
-    }
-
-    /**
-     * Settles and saves every base last settled before `endsAt` with work that may land by
-     * then, as its player's next request would, so its facts are counted before the ranking is
-     * frozen. Each base in its own transaction, as pruning does.
-     */
-    private async settleUnsettled(endsAt: Date, signal?: AbortSignal) {
-        const baseIds = await this.unitOfWork.runLong((repositories) =>
-            repositories.bases.unsettledIds(endsAt)
-        );
-
-        for (const baseId of baseIds) {
-            signal?.throwIfAborted();
-            await this.unitOfWork.runLong(async (repositories) => {
-                const base = await repositories.bases.findByIdForUpdate(baseId);
-                if (base) {
-                    await repositories.bases.update(
-                        await settleBase(this.pack, repositories, base, this.clock.now())
-                    );
-                }
-            });
-        }
-    }
-
-    /**
-     * Pays each ranked base its personal rank reward, and each member of a ranked alliance (at
-     * the window's end) the alliance's, settling each base first. Bases are locked in id
-     * order.
-     */
-    private async payRankRewards(
-        repositories: Repositories,
-        window: EventWindow,
-        finalizedAt: Date
-    ) {
-        const { rankRewards } = templateOf(this.pack, window)!;
-        const paidIn = async (scope: TierScope): Promise<Array<RankedStanding>> => {
-            const ranges = rankRewards[scope];
-            const { entries } = await repositories.events.ranking({
-                windowId: window.id,
-                scope,
-                final: true,
-                limit: lastRewardedRank(ranges),
-            });
-
-            return entries.filter((standing) => rankRewardOf(ranges, standing.rank) !== null);
-        };
-        const personal = new Map(
-            (await paidIn("personal")).map((standing) => [standing.id, standing])
-        );
-        const alliances = await paidIn("alliance");
-        const members = await repositories.alliances.membersAt(
-            alliances.map((alliance) => alliance.id),
-            window.endsAt
-        );
-        const allianceOf = new Map(
-            members.map((member) => [
-                member.baseId,
-                alliances.find((alliance) => alliance.id === member.allianceId)!,
-            ])
-        );
-
-        const baseIds = [...new Set([...personal.keys(), ...allianceOf.keys()])];
-        await repositories.bases.lockByIds(baseIds);
-        for (const baseId of baseIds) {
-            const base = await repositories.bases.findById(baseId);
-            if (!base) {
-                continue;
-            }
-
-            const settled = await settleBase(this.pack, repositories, base, finalizedAt);
-            const placing = {
-                personal: personal.get(baseId) ?? null,
-                alliance: allianceOf.get(baseId) ?? null,
-            };
-            await repositories.bases.update(
-                rewardRanking(this.pack, settled, window, placing, finalizedAt)
-            );
-        }
     }
 
     /**
@@ -440,7 +248,7 @@ export class EventService {
      */
     findWindows(ids: Array<string>): Promise<Array<EventWindow | null>> {
         return this.unitOfWork.run(async (repositories) => {
-            const windows = await this.windowsIn(repositories, ids);
+            const windows = await windowsIn(this.pack, repositories, ids);
 
             return ids.map((id) => windows.get(id) ?? null);
         });
@@ -573,7 +381,7 @@ export class EventService {
 
     /** Throws `UNKNOWN_EVENT` for an unknown window. */
     private async getWindow(repositories: Repositories, id: string): Promise<EventWindow> {
-        const window = (await this.windowsIn(repositories, [id])).get(id);
+        const window = (await windowsIn(this.pack, repositories, [id])).get(id);
         if (!window) {
             throw EventErrors.UNKNOWN_EVENT();
         }
@@ -600,32 +408,6 @@ export class EventService {
         }
 
         return { window, result };
-    }
-
-    /**
-     * The windows among `ids` that exist, by id: a one-off window's, or a schedule's as
-     * `<scheduleId>:<startsAt>`. One with fixed times (see core's SavedWindows) has those.
-     */
-    private async windowsIn(
-        { events }: Repositories,
-        ids: Array<string>
-    ): Promise<Map<string, EventWindow>> {
-        const windows = [...(await events.savedWindows(ids))];
-        const saved = new Set(windows.map((window) => window.id));
-        const others = ids.filter((id) => !saved.has(id));
-        windows.push(
-            ...(await events.windowsByIds(others.filter((id) => scheduleIdOf(id) === null)))
-        );
-        for (const id of others) {
-            const scheduleId = scheduleIdOf(id);
-            const schedule = scheduleId && (await events.findSchedule(scheduleId));
-            const window = schedule && findScheduledWindow(this.pack, schedule, id);
-            if (window) {
-                windows.push(window);
-            }
-        }
-
-        return new Map(windows.map((window) => [window.id, window]));
     }
 
     /** Windows that end after `from` and, if a schedule's, start by `to`, with fixed times. */

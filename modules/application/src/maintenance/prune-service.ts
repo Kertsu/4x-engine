@@ -7,6 +7,7 @@ import {
     membershipPruneBefore,
     nodePruneBefore,
     rallyReplaysFor,
+    scheduleIdOf,
     reservationMatchSince,
     spawnPruneBefore,
     type Clock,
@@ -51,7 +52,7 @@ export type PruneCounts = {
     memberships: number;
     roleStints: number;
     questProgress: number;
-    /** Bases' progress in finalised windows, each with its points and claims. */
+    /** Bases' progress in frozen windows, each with its points and claims. */
     eventProgress: number;
     /** Ranks of leaderboards past the event history. */
     eventRankings: number;
@@ -265,6 +266,7 @@ export class PruneService {
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
                 earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
                 earliestUnsettledScout: await repositories.scouts.earliestUnsettled(),
+                frozenThrough: await this.frozenThrough(repositories),
             });
 
             return repositories.alliances.pruneMemberships(before);
@@ -434,6 +436,30 @@ export class PruneService {
                 return removedCount;
             }
         }
+    }
+
+    /**
+     * The time by which every window with points has frozen, for the stints a freeze still asks
+     * about: the freeze cursor, or earlier for a window it has passed that has points and no
+     * result yet (say its template is missing). Null before the first freeze.
+     */
+    private async frozenThrough({ events }: Repositories): Promise<Date | null> {
+        const cursor = await events.frozenThrough();
+        if (cursor === null) {
+            return null;
+        }
+        const unfrozen = await events.unfrozenWindows();
+        const windows = await events.windowsByIds(
+            unfrozen.flatMap(({ windowId, savedEndsAt }) =>
+                savedEndsAt === null && scheduleIdOf(windowId) === null ? [windowId] : []
+            )
+        );
+        const ends = [
+            ...unfrozen.flatMap(({ savedEndsAt }) => (savedEndsAt ? [savedEndsAt] : [])),
+            ...windows.map((window) => window.endsAt),
+        ];
+
+        return new Date(Math.min(cursor.getTime(), ...ends.map((end) => end.getTime() - 1)));
     }
 
     /**

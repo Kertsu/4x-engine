@@ -26,6 +26,9 @@ const MAX_MARGIN_HOURS = 876_000;
 /** As long as MAX_MARGIN_HOURS. */
 const MAX_HISTORY_DAYS = 36_500;
 
+/** How often a server looks for event rankings to freeze, unless configured. */
+const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
+
 const DEFAULT_AUTH_SECRET = "dev-secret";
 
 /** A day. A longer one lets a token taken from a device work for days. */
@@ -163,6 +166,9 @@ export function appConfigFromEnvironment(): AppConfig {
         max: MAX_MARGIN_HOURS,
         unit: "hours",
     });
+    const eventFreezePollSeconds =
+        numberEnv("EVENT_FREEZE_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
+        DEFAULT_EVENT_FREEZE_POLL_SECONDS;
     const eventHistoryDays = numberEnv("EVENT_HISTORY_DAYS", {
         min: 1,
         max: MAX_HISTORY_DAYS,
@@ -214,6 +220,8 @@ export function appConfigFromEnvironment(): AppConfig {
             enabled: switchEnv("ANALYTICS_ENABLED", true),
             disabledKinds: listEnv("ANALYTICS_DISABLED_KINDS"),
         },
+        // 0 turns the loop off, for a server that must not freeze.
+        eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
     };
 }
 
