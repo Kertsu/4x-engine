@@ -69,7 +69,7 @@ export class BaseService {
     foundBase(accountId: string, worldId?: string): Promise<BaseView> {
         const id = randomUUID();
         let lostBlocks = 0;
-        return withAvailableProfileName(this.pack.profile, id, async (pickName) => {
+        return withAvailableProfileName(this.pack.profile, id, this.random, async (pickName) => {
             for (;;) {
                 try {
                     return await this.foundBaseOnce(accountId, worldId, id, pickName);

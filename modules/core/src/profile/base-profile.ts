@@ -1,4 +1,5 @@
 import type { ContentPack } from "../content/content-pack.js";
+import type { RandomSource } from "../port/random-source.js";
 import { CommonErrors } from "../shared/domain-error.js";
 import { ProfileErrors } from "./profile-errors.js";
 
@@ -33,7 +34,7 @@ export const SHORTEST_FALLBACK_LENGTH = FALLBACK_NAME_PREFIX.length + 1;
 const SHORT_ID_LENGTH = 8;
 /** Every character a base id can start with: ids are lowercase UUIDs from `randomUUID`. */
 const BASE_ID_CHARACTERS = "0123456789abcdef";
-/** Attempts in a row without a name a rename accepts before a founding or reset gives up. */
+/** Numbered attempts in a row without a name a rename accepts before letters take over. */
 export const MAX_SKIPPED_NAME_ATTEMPTS = 1000;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -142,34 +143,138 @@ export function foundingProfileName(rules: NameRules, baseId: string, accountNam
     return isValidProfileName(rules, name) ? name : defaultBaseName(rules, baseId);
 }
 
-export type ProfileNameCandidate = { name: string; attempt: number };
+/**
+ * Where a founding or reset is in its tries for a name: `{ number: n }` is attempt n of the
+ * numbers (attempt 1 is the wanted name itself), `{ letters: n }` the try after n tries with
+ * letters were taken.
+ */
+export type NameAttempt = { number: number } | { letters: number };
+
+export const FIRST_NAME_ATTEMPT: NameAttempt = { number: 1 };
+
+export type ProfileNameCandidate = { name: string; attempt: NameAttempt };
+
+/** Letters a clash name may end in: consonants, so that they spell no words. */
+const SUFFIX_LETTERS = "bcdfghjklmnpqrstvwxz";
+/**
+ * Letters in the first try once the numbers have run out. 20^4 is 160 000 endings, so even
+ * thousands of bases with the same name clash rarely; each clash adds one letter.
+ */
+const FIRST_SUFFIX_LETTER_COUNT = 4;
+/** Tries with letters before a founding or reset gives up. */
+export const MAX_LETTER_NAME_TRIES = 10;
+/** Endings drawn with one number of letters before a try takes one letter fewer. */
+const MAX_LETTER_DRAWS = 20;
+
+/** The attempt after one whose name was taken. */
+export function nextNameAttempt(attempt: NameAttempt): NameAttempt {
+    return "number" in attempt ? { number: attempt.number + 1 } : { letters: attempt.letters + 1 };
+}
 
 /**
  * The name of the first attempt, from `attempt` on, that has one a player rename would
- * accept, with that attempt; the next try after a clash starts after it. Attempt 1 is `name`
- * itself, which a rename must accept; attempt n is `<name> n`, the name cut so the whole fits
- * `nameMaxLength`, never inside a visible character and without a trailing space. If that is
- * rejected (too short, or banned), shorter cuts are tried, then cuts of the base's fallback
- * name, and when none passes the attempt is skipped. Every suffixed candidate ends in a space
- * and its number, so candidates differ from each other, case ignored. Throws `CONFLICT` after
- * `MAX_SKIPPED_NAME_ATTEMPTS` skipped attempts in a row, or when the suffix leaves no room for
- * a character.
+ * accept, with that attempt; the next try after a clash starts with `nextNameAttempt` of it.
+ *
+ * Numbers come first. Attempt 1 is `name` itself, which a rename must accept; attempt n is
+ * `<name> n`, the name cut so the whole fits `nameMaxLength`, never inside a visible character
+ * and without a trailing space. If that is rejected (too short, or banned), shorter cuts are
+ * tried, then cuts of the base's fallback name, and when none passes the attempt is skipped.
+ *
+ * The numbers run out after `MAX_SKIPPED_NAME_ATTEMPTS` skipped attempts in a row, or when the
+ * number leaves no room for a character. Then each try ends the name in a space and random
+ * consonants from `random`, four in the first try and one more after each clash, as far as
+ * `nameMaxLength` leaves room for one character of the name. The name is cut as for numbers.
+ * Each consonant is drawn from those with which the name so far is one a rename accepts, so a
+ * pack that bans most of them still gets the few it leaves. When `MAX_LETTER_DRAWS` endings
+ * of that many letters find no such name, the try takes one letter fewer, down to one. Every
+ * suffixed candidate ends in a space and its number or letters, so candidates differ from
+ * each other, case ignored.
+ *
+ * Throws `CONFLICT` after `MAX_LETTER_NAME_TRIES` tries with letters, or when the pack refuses
+ * every ending it draws in one try, of every number of letters.
  */
 export function profileNameCandidate(
     rules: NameRules,
-    { name, baseId, attempt }: { name: string; baseId: string; attempt: number }
+    {
+        name,
+        baseId,
+        attempt,
+        random,
+    }: { name: string; baseId: string; attempt: NameAttempt; random: RandomSource }
 ): ProfileNameCandidate {
     const fallback = defaultBaseName(rules, baseId);
-    for (let next = attempt; next < attempt + MAX_SKIPPED_NAME_ATTEMPTS; next += 1) {
-        const candidate = attemptName(rules, { name, fallback, attempt: next });
-        if (candidate !== null) {
-            return { name: candidate, attempt: next };
+    if ("number" in attempt) {
+        const last = attempt.number + MAX_SKIPPED_NAME_ATTEMPTS;
+        for (
+            let next = attempt.number;
+            next < last && hasSuffixRoom(rules, ` ${next}`);
+            next += 1
+        ) {
+            const candidate = attemptName(rules, { name, fallback, attempt: next });
+            if (candidate !== null) {
+                return { name: candidate, attempt: { number: next } };
+            }
+        }
+        return lettersCandidate(rules, { name, fallback, letters: 0, random });
+    }
+    return lettersCandidate(rules, { name, fallback, letters: attempt.letters, random });
+}
+
+function lettersCandidate(
+    rules: NameRules,
+    {
+        name,
+        fallback,
+        letters,
+        random,
+    }: { name: string; fallback: string; letters: number; random: RandomSource }
+): ProfileNameCandidate {
+    if (letters >= MAX_LETTER_NAME_TRIES) {
+        throw CommonErrors.CONFLICT("no free name left for this base");
+    }
+    // One character of the name, a space and the letters fill `nameMaxLength` at most.
+    const longest = Math.min(FIRST_SUFFIX_LETTER_COUNT + letters, rules.nameMaxLength - 2);
+    for (let count = longest; count >= 1; count -= 1) {
+        for (let draw = 0; draw < MAX_LETTER_DRAWS; draw += 1) {
+            const candidate = drawLetters(rules, { name, fallback, count, random });
+            if (candidate !== null) {
+                return { name: candidate, attempt: { letters } };
+            }
         }
     }
     throw CommonErrors.CONFLICT("no free name left for this base");
 }
 
-/** The name of one attempt that a rename would accept, or null. */
+/**
+ * A name ending in `count` random consonants, drawn one after the other, each from those with
+ * which the name so far is one a rename accepts; null when none passes in some place.
+ */
+function drawLetters(
+    rules: NameRules,
+    {
+        name,
+        fallback,
+        count,
+        random,
+    }: { name: string; fallback: string; count: number; random: RandomSource }
+): string | null {
+    let ending = "";
+    let candidate: string | null = null;
+    for (let place = 0; place < count; place += 1) {
+        const passing = Array.from(SUFFIX_LETTERS).filter(
+            (letter) =>
+                suffixedName(rules, { name, fallback, suffix: ` ${ending}${letter}` }) !== null
+        );
+        if (passing.length === 0) {
+            return null;
+        }
+        ending += passing[random.below(passing.length)];
+        candidate = suffixedName(rules, { name, fallback, suffix: ` ${ending}` });
+    }
+    return candidate;
+}
+
+/** The name of one numbered attempt that a rename would accept, or null. */
 function attemptName(
     rules: NameRules,
     { name, fallback, attempt }: { name: string; fallback: string; attempt: number }
@@ -178,10 +283,22 @@ function attemptName(
         return name;
     }
     const suffix = ` ${attempt}`;
-    const room = rules.nameMaxLength - nameLength(suffix);
-    if (room < 1) {
+    if (!hasSuffixRoom(rules, suffix)) {
         throw CommonErrors.CONFLICT("no free name left for this base");
     }
+    return suffixedName(rules, { name, fallback, suffix });
+}
+
+function hasSuffixRoom(rules: NameRules, suffix: string): boolean {
+    return rules.nameMaxLength - nameLength(suffix) >= 1;
+}
+
+/** The longest cut of `name`, then of `fallback`, that a rename accepts with `suffix`, or null. */
+function suffixedName(
+    rules: NameRules,
+    { name, fallback, suffix }: { name: string; fallback: string; suffix: string }
+): string | null {
+    const room = rules.nameMaxLength - nameLength(suffix);
     for (const start of [name, fallback]) {
         for (let length = room; length >= 1; length -= 1) {
             const cut = cutName(start, length).trimEnd();
