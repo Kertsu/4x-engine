@@ -207,7 +207,12 @@ const effects = z.array(BaseEffectSchema).default([]);
 
 export const LevelRequirementSchema = z.union(
     [
-        z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+        /** `count` instances at `level` or higher, 1 when omitted (kept omitted, as written). */
+        z.strictObject({
+            buildingId: id,
+            level: z.number().int().positive(),
+            count: z.number().int().positive().optional(),
+        }),
         z.strictObject({ researchId: id, level: z.number().int().positive() }),
     ],
     { error: "expected { buildingId, level } or { researchId, level }" }

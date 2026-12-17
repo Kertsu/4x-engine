@@ -78,11 +78,12 @@ A unit trains in `trainedIn`, of which at least one slot must be at level 1 or h
 
 ## Requirements
 
-Every list of requirements in a pack has the same shape: `requires` of building levels, units, [research](research.md) levels, [events](events.md) and [quests](quests.md), a quest step's `reach`, and `requires.levels` of [store offers](store.md) and [products](receipts.md).
+Every list of requirements in a pack has the same shape: `requires` of building levels, [building slots](building-slots.md), units, [research](research.md) levels, [events](events.md) and [quests](quests.md), a quest step's `reach`, and `requires.levels` of [store offers](store.md), [products](receipts.md) and [chat](chat.md) channels.
 
 ```json
 [
     { "buildingId": "hall", "level": 5 },
+    { "buildingId": "mine", "level": 3, "count": 2 },
     {
         "anyOf": [
             { "buildingId": "barracks", "level": 3 },
@@ -92,10 +93,11 @@ Every list of requirements in a pack has the same shape: `requires` of building 
 ]
 ```
 
-- `{ buildingId, level }` and `{ researchId, level }` are met when the base has that building or research at `level` or higher. Only finished levels count, not ones being built or researched.
+- `{ buildingId, level }` and `{ researchId, level }` are met when the base has that building or research at `level` or higher. Only finished levels count, not ones being built or researched. Any [instance](building-slots.md) of the building can meet it.
+- `count` (a whole number from 1, 1 when left out) asks for that many instances of the building at `level` or higher, in any slots: the example needs two mines at level 3 or higher, such as one at 3 and one at 5. It is only for buildings, also inside `anyOf`.
 - `{ "anyOf": [...] }` is met when at least one of its options is. It needs at least two options, each a building or research level; an `anyOf` can't contain another.
-- Every entry in the list must be met. The example needs the hall, and either the barracks or the research.
+- Every entry in the list must be met. The example needs the hall, two mines, and either the barracks or the research.
 
-Boot rejects unknown ids and unknown keys, also inside `anyOf`. A building or research level can't require itself or a higher level of the same building or research; an `anyOf` is rejected for this only when every option does. Boot doesn't look for circles through other entries (A needs B, and B needs A) or for levels above the maximum, so check that a requirement can be reached.
+Boot rejects unknown ids and unknown keys, also inside `anyOf`, and a `count` above the building's number of slots (1 for a building without `slots`). It also rejects every slot and level that no base could ever build. Boot starts from a new base (slot 0 of each building at its `startingLevel`, everything else at 0), makes every upgrade whose requirements are met, by requirements alone, until none is left, and reports every slot that stays below its building's last level and every research that stays below its last one, at each entry of its next upgrade's `requires` that is still unmet. Every slot is checked on its own: slot 0 starting past a level through `startingLevel` doesn't show that the other slots can reach it. So a level can't need itself or a higher level of its own building or research, two levels can't wait for each other (A needs B, and B needs A), an entry can't ask for a level above a building's last one, and a level can't need more instances than could ever be built before it. An `anyOf` needs one option that can be reached. Requirements of units, events, quests, offers, products and chat aren't checked this way: check that they can be met.
 
-Where the API lists `unmet` requirements, it returns the entries as the pack wrote them, so an unmet `anyOf` comes back whole.
+Where the API lists `unmet` requirements, it returns the entries as the pack wrote them, so an unmet `anyOf` comes back whole, and an entry keeps its `count` if it has one. An entry without `count` comes back without it.
