@@ -28,7 +28,7 @@ import {
     type Base,
 } from "@4x-engine/core";
 
-import type { PlayerActions } from "../action/player-actions.js";
+import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyBaseIds } from "../rally/rally-locks.js";
@@ -413,11 +413,11 @@ export class AllianceService {
     }
 
     /**
-     * Saves the alliance that `change` leaves, or removes it for null, and sends the departed
-     * members' reinforcements home.
+     * Saves the alliance that `change` leaves, or removes it for null and publishes
+     * `alliance.disbanded`, and sends the departed members' reinforcements home.
      */
     private async removeMembers<Remaining extends Alliance | null>(
-        repositories: Repositories,
+        repositories: ActionRepositories,
         accountId: string,
         baseId: string,
         change: (alliance: Alliance) => Remaining
@@ -461,6 +461,10 @@ export class AllianceService {
             await alliances.update(remaining, now);
         } else {
             await alliances.remove(alliance.id, now);
+            repositories.domainEvents.publish("alliance.disbanded", {
+                allianceId: alliance.id,
+                at: now,
+            });
         }
         return remaining;
     }
