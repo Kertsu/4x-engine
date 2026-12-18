@@ -5,6 +5,7 @@ import {
     chooseRole,
     CommonErrors,
     foundBase,
+    foundingBlocks,
     foundingProfileName,
     setFormation,
     startHeal,
@@ -22,6 +23,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
+import { claimBlock } from "../map/claim-block.js";
 import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
 import { toProfileView, type ProfileView } from "../profile/profile-view.js";
 import type { BaseCommandRunner } from "./base-commands.js";
@@ -57,7 +59,10 @@ export class BaseService {
     /**
      * Founds a base of the account in `worldId`, or the newest world, on a free tile of that
      * world's map, named after the account's label when a player rename would accept it, else the
-     * fallback name; a taken name gets the next suffix.
+     * fallback name; a taken name gets the next suffix. The block is the first free one of its
+     * `foundingBlocks`, claimed with `claimBlock` after the name: foundings at the same moment
+     * take different blocks, and one whose only free blocks other foundings have claimed waits
+     * for them and tries again.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
      * A repeat gets the base that the first request founded, as it is now.
@@ -108,11 +113,15 @@ export class BaseService {
                     foundingProfileName(this.pack.profile, id, account.name),
                     { homeWorldId: world.id, bases: repositories.bases }
                 );
+                const position = await claimBlock(
+                    repositories.bases,
+                    world.id,
+                    foundingBlocks(this.pack, id)
+                );
                 const base = foundBase(
                     this.pack,
-                    { id, accountId, homeWorldId: world.id, name },
-                    this.clock.now(),
-                    await repositories.bases.positions(world.id)
+                    { id, accountId, homeWorldId: world.id, name, position },
+                    this.clock.now()
                 );
 
                 await repositories.bases.insert(base);

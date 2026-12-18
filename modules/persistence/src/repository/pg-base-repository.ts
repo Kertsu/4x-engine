@@ -14,6 +14,7 @@ import {
     type ProfileMoment,
     scheduleIdOf,
     type SpawnPoint,
+    type Tile,
     type EventProgress,
     type QuestProgress,
 } from "@4x-engine/core";
@@ -33,9 +34,10 @@ import {
     not,
     or,
     sql,
+    type SQL,
 } from "drizzle-orm";
 
-import { BASE_NAME_LOCK_CLASS } from "../config/advisory-locks.js";
+import { BASE_BLOCK_LOCK_CLASS, BASE_NAME_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
 import {
@@ -77,6 +79,11 @@ const profileColumns = {
     unlocks: schema.bases.unlocks,
     renamedAt: schema.bases.renamedAt,
 };
+
+/** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
+function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
+    return sql`hashtext(${mapWorldId}::text || ' ' || ${x}::int || ' ' || ${y}::int)`;
+}
 
 /** Reached times by id, leaving out rows saved before they were kept. */
 function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
@@ -434,6 +441,44 @@ export class PgBaseRepository implements BaseRepository {
             );
 
         return rows.map((row) => row.id);
+    }
+
+    async freeBlocks(mapWorldId: string, blocks: ReadonlyArray<Tile>): Promise<Array<Tile>> {
+        // One probe of the position index per block, in the order asked: a lateral subquery with a
+        // limit is never turned into a join that reads the map's bases, however few they are.
+        const { rows } = await this.db.execute<{ x: number; y: number }>(sql`
+            select block.x, block.y
+            from unnest(
+                ${sql.param(blocks.map(({ x }) => x))}::int[],
+                ${sql.param(blocks.map(({ y }) => y))}::int[]
+            ) with ordinality as block(x, y, number)
+            left join lateral (
+                select true as taken from ${schema.bases}
+                where ${schema.bases.mapWorldId} = ${mapWorldId}
+                    and ${schema.bases.x} = block.x
+                    and ${schema.bases.y} = block.y
+                limit 1
+            ) as base on true
+            where base.taken is null
+            order by block.number
+        `);
+        return rows.map(({ x, y }) => ({ x, y }));
+    }
+
+    async tryLockBlock(mapWorldId: string, block: Tile): Promise<boolean> {
+        const {
+            rows: [{ locked }],
+        } = await this.db.execute<{ locked: boolean }>(sql`
+            select pg_try_advisory_xact_lock(${BASE_BLOCK_LOCK_CLASS}, ${blockLockKey(mapWorldId, block)})
+                as locked
+        `);
+        return locked;
+    }
+
+    async lockBlock(mapWorldId: string, block: Tile): Promise<void> {
+        await this.db.execute(sql`
+            select pg_advisory_xact_lock(${BASE_BLOCK_LOCK_CLASS}, ${blockLockKey(mapWorldId, block)})
+        `);
     }
 
     positions(mapWorldId: string): Promise<Array<BasePosition>> {
