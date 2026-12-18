@@ -14,6 +14,7 @@ import { DropService } from "./drop/drop-service.js";
 import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
+import { LiveService } from "./live/live-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
@@ -63,6 +64,10 @@ export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
 export * from "./game-time/game-time-view.js";
 export * from "./world/world-service.js";
+export * from "./live/live-publisher.js";
+export * from "./live/live-service.js";
+export * from "./live/live-topics.js";
+export * from "./live/live-view.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
 export * from "./prize/prize-service.js";
@@ -105,6 +110,8 @@ export type Services = {
     authenticator: Authenticator;
     sessions: SessionService;
     accounts: AccountService;
+    /** Who may open the live socket, and its hello. */
+    live: LiveService;
     bases: BaseService;
     profiles: ProfileService;
     marches: MarchService;
@@ -160,6 +167,7 @@ export function createServices({
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
         accounts: new AccountService(clock, unitOfWork, sessions),
+        live: new LiveService(clock, unitOfWork),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

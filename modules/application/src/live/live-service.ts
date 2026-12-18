@@ -1,0 +1,114 @@
+import {
+    CommonErrors,
+    liveTicketExpiresAt,
+    SessionRevoked,
+    type Clock,
+    type LiveTicket,
+    type UnitOfWork,
+    type VerifiedAccess,
+} from "@4x-engine/core";
+
+import { requireOwnedBase } from "../base/base-settlement.js";
+import { hashOfLiveTicket, newLiveTicket } from "./live-ticket-secret.js";
+import { toLiveHello, type LiveHello } from "./live-view.js";
+
+/** What a client opens the live socket with when it can't send a bearer header. */
+export type LiveTicketView = { ticket: string; expiresAt: Date };
+
+/**
+ * Responsible for who may open the live socket, for which base, and what it says first. The
+ * sockets themselves belong to the API.
+ */
+export class LiveService {
+    constructor(
+        private readonly clock: Clock,
+        private readonly unitOfWork: UnitOfWork
+    ) {}
+
+    /**
+     * A single-use ticket for the caller's account and session, which works for 30 seconds and
+     * never past the caller's access token. Any server of the same database takes it.
+     */
+    async issueTicket(caller: VerifiedAccess): Promise<LiveTicketView> {
+        const { ticket, hash } = newLiveTicket();
+        const expiresAt = liveTicketExpiresAt(this.clock.now(), caller.expiresAt);
+
+        await this.unitOfWork.run(({ liveTickets }) =>
+            liveTickets.create({
+                hash,
+                accountId: caller.accountId,
+                sessionId: caller.sessionId,
+                expiresAt,
+                accessExpiresAt: caller.expiresAt,
+            })
+        );
+
+        return { ticket, expiresAt };
+    }
+
+    /**
+     * Spends every ticket of `tickets` that exists, expired or not, in one statement, so a ticket
+     * opens one socket at most, also when two servers get it at once. Returns the ticket that
+     * still worked when `tickets` is exactly one such, and null otherwise.
+     */
+    async spendTickets(tickets: ReadonlyArray<string>): Promise<LiveTicket | null> {
+        const now = this.clock.now();
+        const working = await this.unitOfWork.run(({ liveTickets }) =>
+            liveTickets.redeem(tickets.map(hashOfLiveTicket), now)
+        );
+
+        return tickets.length === 1 && working.length === 1 ? working[0] : null;
+    }
+
+    /**
+     * Who a ticket that `spendTickets` returned was issued to, with the expiry of their access
+     * token. Throws `UNAUTHORIZED` for null, and `SESSION_REVOKED` when its session has ended
+     * since: the session is read again.
+     */
+    async accessOf(ticket: LiveTicket | null): Promise<VerifiedAccess> {
+        const session =
+            ticket &&
+            (await this.unitOfWork.run(({ sessions }) => sessions.findById(ticket.sessionId)));
+
+        if (!ticket || session?.accountId !== ticket.accountId) {
+            throw CommonErrors.UNAUTHORIZED("send one ticket that is unspent and unexpired");
+        }
+        if (session.revokeReason) {
+            throw new SessionRevoked(session.revokeReason);
+        }
+
+        return {
+            accountId: ticket.accountId,
+            sessionId: ticket.sessionId,
+            expiresAt: ticket.accessExpiresAt,
+        };
+    }
+
+    /** Throws `NOT_FOUND` unless the base exists and belongs to the account. */
+    async requireOwnBase(accountId: string, baseId: string): Promise<void> {
+        requireOwnedBase(
+            await this.unitOfWork.run(({ bases }) => bases.findIdentity(baseId)),
+            accountId
+        );
+    }
+
+    /**
+     * Where the topics of a base's socket stand now. Read after the socket subscribed, so that
+     * nothing falls between the two. Throws `NOT_FOUND` when the base is gone.
+     */
+    hello(baseId: string): Promise<LiveHello> {
+        return this.unitOfWork.run(async ({ bases, reports }) => {
+            const base = await bases.findVersion(baseId);
+            if (!base) {
+                throw CommonErrors.NOT_FOUND("base not found");
+            }
+
+            return toLiveHello(base, await reports.inbox(baseId));
+        });
+    }
+
+    /** How long until `at` by the server's clock; 0 when it has passed. */
+    millisecondsUntil(at: Date): number {
+        return Math.max(0, at.getTime() - this.clock.now().getTime());
+    }
+}

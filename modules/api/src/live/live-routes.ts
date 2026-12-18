@@ -1,0 +1,133 @@
+import { liveTopicsOf } from "@4x-engine/application";
+import { LiveErrors, type LiveRelay, type VerifiedAccess } from "@4x-engine/core";
+import websocket from "@fastify/websocket";
+import type { FastifyRequest } from "fastify";
+import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
+
+import { bearerTokenOf } from "../security/caller-resolver.js";
+import type { RouteContext } from "../shared/route-context.js";
+import { LiveCloseCodes } from "./live-close-codes.js";
+import { LiveConnection } from "./live-connection.js";
+import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
+
+/** The client has nothing to say on the socket, so the largest message it may send is tiny. */
+const MAX_CLIENT_MESSAGE_BYTES = 1024;
+
+const LiveQuery = z.object({ baseId: z.uuid() });
+
+/** The name of a ticket's parameter; Fastify takes it in any case. */
+const TICKET = "ticket";
+
+/**
+ * Every ticket a request sent, under any spelling of its key and however often. The URL's size
+ * caps how many.
+ */
+function ticketsIn(query: unknown): Array<string> {
+    if (typeof query !== "object" || query === null) {
+        return [];
+    }
+
+    return Object.entries(query)
+        .filter(([key]) => key.toLowerCase() === TICKET)
+        .flatMap(([, value]: [string, unknown]) => [value].flat())
+        .filter((value): value is string => typeof value === "string" && value.length > 0);
+}
+
+export type LiveOptions = LiveConnectionLimits & {
+    /** Carries live messages between the servers. */
+    relay: LiveRelay;
+};
+
+/** Who opened a socket, for which base: settled before the upgrade, used after it. */
+type Admission = { caller: VerifiedAccess; baseId: string };
+
+/**
+ * `POST /live/ticket` and the live socket, `GET /live` (see docs/live-updates.md). The socket is
+ * checked before the upgrade, so a refusal is an ordinary HTTP error. Once open it subscribes to
+ * its base's topics, then sends the hello, then what the topics get.
+ */
+export function registerLiveRoutes({ app, services, callers }: RouteContext, options: LiveOptions) {
+    const connections = new LiveConnections(options);
+    const admissions = new WeakMap<FastifyRequest, Admission>();
+    const stopListening = options.relay.onMissed(() => connections.broadcast({ type: "resync" }));
+
+    app.register(websocket, {
+        options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
+        // Instead of the plugin's own, which closes without a code and waits for no client.
+        preClose: async () => {
+            stopListening();
+            await connections.closeAll();
+        },
+    });
+
+    app.register(async (live) => {
+        // Takes no Idempotency-Key: a second ticket changes nothing (see action-keys.ts).
+        live.post("/live/ticket", async (request, reply) => {
+            const ticket = await services.live.issueTicket(await callers.callerOf(request));
+
+            return reply.status(StatusCodes.CREATED).send(ticket);
+        });
+
+        live.get(
+            "/live",
+            {
+                websocket: true,
+                preHandler: async (request) => {
+                    // Spent first, whatever comes of this request: a ticket in a URL may have
+                    // been seen on its way, so it opens nothing later.
+                    const tickets = ticketsIn(request.query);
+                    const ticket =
+                        tickets.length > 0 ? await services.live.spendTickets(tickets) : null;
+                    const { baseId } = LiveQuery.parse(request.query);
+                    // A header is used when there is one.
+                    const useHeader = bearerTokenOf(request) !== null || tickets.length === 0;
+                    if (!useHeader && tickets.length > 1) {
+                        throw LiveErrors.TOO_MANY_TICKETS("send one ticket");
+                    }
+                    const caller = useHeader
+                        ? await callers.callerOf(request)
+                        : await services.live.accessOf(ticket);
+                    await services.live.requireOwnBase(caller.accountId, baseId);
+                    admissions.set(request, { caller, baseId });
+                },
+            },
+            async (socket, request) => {
+                const admission = admissions.get(request);
+                if (!admission) {
+                    socket.close(LiveCloseCodes.TRY_AGAIN_LATER, "not admitted");
+                    return;
+                }
+                const { caller, baseId } = admission;
+                const connection = new LiveConnection(socket, caller.sessionId);
+                connections.add(connection);
+                if (connection.isEnding) {
+                    return;
+                }
+
+                socket.on("message", () =>
+                    connection.close(LiveCloseCodes.POLICY_VIOLATION, "send nothing")
+                );
+                connection.after(services.live.millisecondsUntil(caller.expiresAt), () =>
+                    connection.close(LiveCloseCodes.EXPIRED, "access token expired")
+                );
+                // Once sessions can be revoked (#183), the socket also subscribes to a topic of its
+                // session here, which closes it when a listener of `account.sessions-revoked`
+                // publishes there.
+                // Before the hello is read, so that nothing falls between the two.
+                for (const topic of liveTopicsOf(baseId)) {
+                    connection.onClose(
+                        options.relay.subscribe(topic, (envelope) => connection.send(envelope))
+                    );
+                }
+
+                try {
+                    connection.open(await services.live.hello(baseId));
+                } catch (error) {
+                    request.log.warn({ err: error }, "couldn't say hello on a live socket");
+                    connection.close(LiveCloseCodes.TRY_AGAIN_LATER, "try again later");
+                }
+            }
+        );
+    });
+}

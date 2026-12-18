@@ -21,6 +21,7 @@ const ROUTES_WITHOUT_KEY = new Map([
         "a second copy finds the session revoked, and changes nothing",
     ],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
+    ["POST /live/ticket", "a second ticket changes nothing, and the unused one expires"],
 ]);
 
 /** Routes that aren't a player's: they take a token of their own instead of an account's. */

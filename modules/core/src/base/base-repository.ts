@@ -32,6 +32,8 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
+    /** The base's version as saved, without loading the base and without a lock. */
+    findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null>;
     /** The account's bases with their home worlds, lowest world number first. */
     listByAccount(
         accountId: string
