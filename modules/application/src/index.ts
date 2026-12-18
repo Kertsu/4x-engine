@@ -1,5 +1,6 @@
 import { MS_PER_DAY, type Authenticator } from "@4x-engine/core";
 
+import { AccountAdminService } from "./account/account-admin-service.js";
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
@@ -40,6 +41,9 @@ import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
 import { WorldService } from "./world/world-service.js";
 
+export * from "./account/account-admin-service.js";
+export * from "./account/account-admin-view.js";
+export * from "./account/account-ban-view.js";
 export * from "./account/account-service.js";
 export * from "./account/account-view.js";
 export * from "./account/new-account-limit.js";
@@ -110,6 +114,8 @@ export type Services = {
     sessions: SessionService;
     identities: IdentityService;
     accounts: AccountService;
+    /** What operators do to accounts, under ADMIN_TOKEN. */
+    accountAdmin: AccountAdminService;
     bases: BaseService;
     profiles: ProfileService;
     marches: MarchService;
@@ -181,6 +187,7 @@ export function createServices({
             sessions,
             auth.devAuth ?? false
         ),
+        accountAdmin: new AccountAdminService(clock, unitOfWork, domainEvents, sessions),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

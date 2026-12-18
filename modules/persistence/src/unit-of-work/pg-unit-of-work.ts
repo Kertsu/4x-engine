@@ -11,6 +11,7 @@ import { WORK_LOCK } from "../config/advisory-locks.js";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "../config/database-limits.js";
 import type { Db, Executor } from "../config/database.js";
 import { limitReached } from "../error/postgres-errors.js";
+import { PgAccountBanRepository } from "../repository/pg-account-ban-repository.js";
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
 import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
@@ -148,6 +149,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
 
     return {
         accounts: new PgAccountRepository(executor),
+        accountBans: new PgAccountBanRepository(executor),
         sessions: new PgSessionRepository(executor),
         identities: new PgIdentityRepository(executor),
         bases: new PgBaseRepository(executor, analytics),

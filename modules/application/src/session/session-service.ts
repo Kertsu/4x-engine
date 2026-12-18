@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+    AccountBanned,
     addMilliseconds,
     addSeconds,
     capReason,
@@ -39,6 +40,7 @@ export type SessionTokens = { accessToken: string; refreshToken: string };
 type RefreshOutcome =
     | { tokens: SessionTokens }
     | { revoked: SessionRevokeReason }
+    | { banned: AccountBanned }
     | { refused: "INVALID_REFRESH_TOKEN" | "SESSION_EXPIRED" };
 
 /** How a session starts. */
@@ -78,9 +80,11 @@ export class SessionService {
      * its first tokens. Under the limit of sessions per account, it revokes the oldest of the
      * account's other sessions past it (`session-cap`), or with a limit of 1 all of them
      * (`signed-in-elsewhere`), and every expired one with them. It locks the account first, so
-     * sessions that start at once take turns and never leave more than the limit.
+     * sessions that start at once take turns and never leave more than the limit, and a ban, which
+     * takes the same lock, either comes first and refuses it or comes after and ends it.
      *
-     * Throws `NOT_FOUND` for an account that doesn't exist.
+     * Throws `NOT_FOUND` for an account that doesn't exist, and `ACCOUNT_BANNED` for one that is
+     * banned, before it changes anything.
      */
     async startIn(
         repositories: PublishingRepositories,
@@ -91,6 +95,11 @@ export class SessionService {
             throw CommonErrors.NOT_FOUND("no such account");
         }
         const now = this.clock.now();
+        const ban = await repositories.accountBans.findActive(accountId, now);
+        if (ban) {
+            throw new AccountBanned(ban.until, ban.reasonCode);
+        }
+
         const pastCap = sessionsPastCap(await repositories.sessions.listUnrevoked(accountId), {
             now,
             maxSessions: this.maxSessions,
@@ -134,7 +143,8 @@ export class SessionService {
      *
      * Throws `INVALID_REFRESH_TOKEN` for those, `SESSION_EXPIRED` for a current token of a session
      * that wasn't refreshed for a refresh token lifetime, and `SESSION_REVOKED` for one of a
-     * revoked session, or one this refresh revoked.
+     * revoked session, or one this refresh revoked. When the session's account is banned, its
+     * sessions are all revoked, and `ACCOUNT_BANNED` takes the place of `SESSION_REVOKED`.
      */
     async refresh(refreshToken: string): Promise<SessionTokens> {
         const presented = readRefreshToken(refreshToken);
@@ -150,18 +160,15 @@ export class SessionService {
                 if (!refreshable) {
                     return { refused: "INVALID_REFRESH_TOKEN" };
                 }
-                if (safeEquals(refreshable.refreshTokenHash, presented.hash)) {
-                    return this.rotate(repositories, refreshable, "current");
-                }
-                if (this.isRetry(refreshable, presented.hash)) {
-                    return this.rotate(repositories, refreshable, "retry");
-                }
 
-                return this.answerSpent(
+                const renewed = await this.renew(
                     { ...repositories, domainEvents },
-                    refreshable.session,
+                    refreshable,
                     presented.hash
                 );
+                return "revoked" in renewed
+                    ? this.bannedOr(repositories, refreshable.session.accountId, renewed)
+                    : renewed;
             }
         );
 
@@ -170,6 +177,9 @@ export class SessionService {
         }
         if ("revoked" in outcome) {
             throw new SessionRevoked(outcome.revoked);
+        }
+        if ("banned" in outcome) {
+            throw outcome.banned;
         }
         throw SessionErrors[outcome.refused]();
     }
@@ -233,6 +243,40 @@ export class SessionService {
             });
         }
         return revoked;
+    }
+
+    /**
+     * What a token of a session that `lockForRefresh` locked comes to: the current one and a
+     * retry renew it, and any other is spent.
+     */
+    private renew(
+        repositories: PublishingRepositories,
+        refreshable: RefreshableSession,
+        hash: string
+    ): Promise<RefreshOutcome> {
+        if (safeEquals(refreshable.refreshTokenHash, hash)) {
+            return this.rotate(repositories, refreshable, "current");
+        }
+        if (this.isRetry(refreshable, hash)) {
+            return this.rotate(repositories, refreshable, "retry");
+        }
+
+        return this.answerSpent(repositories, refreshable.session, hash);
+    }
+
+    /**
+     * `ACCOUNT_BANNED` in place of a revoked session's answer while its account is banned: a ban
+     * revokes every session, so a refresh of a banned account always comes here. It reads the ban
+     * without a lock: one that commits meanwhile revokes this session after the refresh commits.
+     */
+    private async bannedOr(
+        { accountBans }: Pick<Repositories, "accountBans">,
+        accountId: string,
+        outcome: RefreshOutcome
+    ): Promise<RefreshOutcome> {
+        const ban = await accountBans.findActive(accountId, this.clock.now());
+
+        return ban ? { banned: new AccountBanned(ban.until, ban.reasonCode) } : outcome;
     }
 
     /**
