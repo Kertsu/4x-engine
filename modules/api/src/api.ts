@@ -1,5 +1,5 @@
 import { safeEquals, type Services } from "@4x-engine/application";
-import { CommonErrors } from "@4x-engine/core";
+import { CommonErrors, type ClientPack } from "@4x-engine/core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
@@ -9,6 +9,7 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
+import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
@@ -50,6 +51,11 @@ export type ApiOptions = {
      * as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
+    /**
+     * The pack this server runs, as clients see it: serves its manifest and files under
+     * `/content`, and names its hash in `X-Pack-Hash` on every answer. Without it neither exists.
+     */
+    pack?: ClientPack;
     /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
     stopping?: AbortSignal;
 };
@@ -60,6 +66,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     const callers = new CallerResolver(services.authenticator);
     const context: RouteContext = { app, services, callers };
 
+    if (options.pack) {
+        sendPackHash(app, options.pack.manifest.hash);
+    }
     registerErrorHandler(app);
     requireActionKeys(app, services, callers);
 
@@ -88,6 +97,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
+    if (options.pack) {
+        registerContentRoutes(context, options.pack);
+    }
 
     const { adminToken } = options;
     if (adminToken) {

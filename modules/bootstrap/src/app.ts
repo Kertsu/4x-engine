@@ -145,6 +145,7 @@ export async function createApp(
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,
+        pack: pack.client,
         stopping: stopping.signal,
     });
 
