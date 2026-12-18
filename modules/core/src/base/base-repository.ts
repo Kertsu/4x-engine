@@ -98,7 +98,7 @@ export type BaseRepository = {
      * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
      * and the tag of each one's alliance now (null in none or in one without a tag), without
      * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
-     * on the map's tile index.
+     * on the map's tile index. In order of `x`, then `y`.
      */
     mapBases(
         mapWorldId: string,

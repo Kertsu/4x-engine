@@ -491,6 +491,14 @@ export class PgBaseRepository implements BaseRepository {
 
     mapBases(mapWorldId: string, anchors?: AnchorRange): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
+        // Asked of each base on its own, so only the memberships of this map's bases are read,
+        // one probe of the current membership's index each, however many other worlds there are.
+        // Drizzle leaves a select's columns unqualified, so the subquery names its own.
+        const allianceTag = sql<string | null>`(
+            select alliance.tag from ${memberships} as membership
+            join ${alliances} as alliance on alliance.id = membership.alliance_id
+            where membership.base_id = ${bases}.id and membership.left_at is null
+        )`;
         return this.db
             .select({
                 id: bases.id,
@@ -498,21 +506,17 @@ export class PgBaseRepository implements BaseRepository {
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
-                allianceTag: alliances.tag,
+                allianceTag,
             })
             .from(bases)
-            .leftJoin(
-                memberships,
-                and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
-            )
-            .leftJoin(alliances, eq(alliances.id, memberships.allianceId))
             .where(
                 and(
                     eq(bases.mapWorldId, mapWorldId),
                     anchors && between(bases.x, anchors.minX, anchors.maxX),
                     anchors && between(bases.y, anchors.minY, anchors.maxY)
                 )
-            );
+            )
+            .orderBy(asc(bases.x), asc(bases.y));
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
