@@ -1,3 +1,6 @@
+import { isIP } from "node:net";
+
+import type { TrustProxy } from "@4x-engine/api";
 import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
@@ -47,6 +50,31 @@ const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 
 /** Far more devices than a player has; every new session reads them all. */
 const MAX_SESSIONS_PER_ACCOUNT = 100;
+
+/** Far above any limit per address that still holds a stranger back. */
+const MAX_AUTH_RATE_LIMIT = 1_000_000;
+
+/** More proxies than any request passes. */
+const MAX_TRUSTED_PROXIES = 10;
+
+/** The ranges proxy-addr knows by name: 127.0.0.1/8 and ::1, link-local, and private ranges. */
+const TRUSTED_RANGE_NAMES = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+/** The bits of an IPv4 and an IPv6 address, by isIP's answer. */
+const ADDRESS_BITS: Record<number, number> = { 4: 32, 6: 128 };
+
+/** The IPv6 bits that come before an IPv4 address in `::ffff:a.b.c.d`, and their value. */
+const IPV4_IN_IPV6_BITS = 96n;
+const IPV4_MAPPED_PREFIX = 0xff_ffn;
+
+/** Every public IPv6 address: 2000::/3. */
+const PUBLIC_IPV6: Interval = [0x2n << 124n, (0x4n << 124n) - 1n];
+
+/** Every IPv4 address. */
+const ALL_IPV4: Interval = [0n, (1n << 32n) - 1n];
+
+/** The first and the last address of a range, as numbers. */
+type Interval = [bigint, bigint];
 
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
@@ -177,6 +205,129 @@ function limitEnv(name: string, fallbackMs: number): number {
     return seconds === undefined ? fallbackMs : Math.round(seconds * MS_PER_SECOND);
 }
 
+/**
+ * TRUST_PROXY: unset, empty or 0 for no proxy; a whole number of proxies; or a comma-separated
+ * list of their addresses, ranges (`10.0.0.0/8`) and range names. Throws for anything else, and
+ * for a value that would believe every address, such as `true` or `0.0.0.0/0`: then any client
+ * could name its own address, and get past the limits per address.
+ */
+function trustProxyEnv(): TrustProxy | undefined {
+    const text = process.env.TRUST_PROXY?.trim();
+    if (!text || text === "0") {
+        return undefined;
+    }
+    if (/^\d+$/.test(text)) {
+        return numberEnv("TRUST_PROXY", {
+            max: MAX_TRUSTED_PROXIES,
+            unit: "proxies",
+            integer: true,
+        });
+    }
+
+    const entries = listEnv("TRUST_PROXY");
+    const everyone = entries.find(
+        (entry) => entry === "true" || entry === "*" || /\/0+$/.test(entry)
+    );
+    if (everyone !== undefined) {
+        throw new Error(
+            `TRUST_PROXY must not believe every address ("${everyone}"): any client could then name its own; give the number of proxies or their addresses`
+        );
+    }
+    const ipv4: Array<Interval> = [];
+    const ipv6: Array<Interval> = [];
+    for (const entry of entries) {
+        if (TRUSTED_RANGE_NAMES.has(entry)) {
+            continue;
+        }
+        const [address, bits, ...rest] = entry.split("/");
+        const maxBits = ADDRESS_BITS[isIP(address)];
+        const validBits = bits === undefined || (/^\d+$/.test(bits) && Number(bits) <= maxBits);
+        if (!maxBits || !validBits || rest.length > 0) {
+            throw new Error(
+                `TRUST_PROXY must be a number of proxies, or their addresses, ranges, loopback, linklocal or uniquelocal; got "${entry}"`
+            );
+        }
+        addRange(ipv4, ipv6, address, BigInt(bits ?? maxBits));
+    }
+    if (covers(ipv4, ALL_IPV4) || covers(ipv6, PUBLIC_IPV6)) {
+        throw new Error(
+            `TRUST_PROXY must not believe every address ("${entries.join(",")}"): together its ranges hold every IPv4 or every public IPv6 address`
+        );
+    }
+
+    return entries;
+}
+
+/**
+ * Adds the range `address/bits` to the IPv4 or the IPv6 ranges, as proxy-addr reads it: a range
+ * of `::ffff:a.b.c.d` addresses of at least 96 bits is an IPv4 range, and believes IPv4 clients;
+ * a shorter one believes nobody.
+ */
+function addRange(
+    ipv4: Array<Interval>,
+    ipv6: Array<Interval>,
+    address: string,
+    bits: bigint
+): void {
+    if (isIP(address) === 4) {
+        ipv4.push(intervalOf(ipv4Number(address), bits, 32n));
+        return;
+    }
+
+    const number = ipv6Number(address);
+    if (number >> 32n !== IPV4_MAPPED_PREFIX) {
+        ipv6.push(intervalOf(number, bits, 128n));
+    } else if (bits >= IPV4_IN_IPV6_BITS) {
+        ipv4.push(intervalOf(number & ALL_IPV4[1], bits - IPV4_IN_IPV6_BITS, 32n));
+    }
+}
+
+/** The first and the last address of `number/bits` in a space of `size` bits. */
+function intervalOf(number: bigint, bits: bigint, size: bigint): Interval {
+    const hostSize = 1n << (size - bits);
+    const first = number - (number % hostSize);
+
+    return [first, first + hostSize - 1n];
+}
+
+/** Whether the ranges together hold every address of `whole`. */
+function covers(ranges: ReadonlyArray<Interval>, [first, last]: Interval): boolean {
+    let next = first;
+    for (const [start, end] of ranges.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        if (start > next) {
+            break;
+        }
+        if (end >= next) {
+            next = end + 1n;
+        }
+    }
+
+    return next > last;
+}
+
+/** A valid IPv4 address as a number. */
+function ipv4Number(address: string): bigint {
+    return address.split(".").reduce((number, byte) => (number << 8n) | BigInt(byte), 0n);
+}
+
+/** A valid IPv6 address as a number, with `::` filled in and an IPv4 tail as its last 32 bits. */
+function ipv6Number(address: string): bigint {
+    const [plain] = address.split("%");
+    const tailStart = plain.lastIndexOf(":") + 1;
+    const tail = plain.slice(tailStart);
+    const ipv4Tail = isIP(tail) === 4;
+    const text = ipv4Tail ? `${plain.slice(0, tailStart)}0:0` : plain;
+
+    const [head, rest = ""] = text.split("::");
+    const headGroups = head === "" ? [] : head.split(":");
+    const restGroups = rest === "" ? [] : rest.split(":");
+    const missing = 8 - headGroups.length - restGroups.length;
+    const groups = [...headGroups, ...Array<string>(missing).fill("0"), ...restGroups];
+    const number = groups.reduce((sum, group) => (sum << 16n) | BigInt(`0x${group}`), 0n);
+
+    return ipv4Tail ? number | ipv4Number(tail) : number;
+}
+
 function databaseLimitsFromEnvironment(): DatabaseLimits {
     const defaults = DEFAULT_DATABASE_LIMITS;
 
@@ -249,6 +400,17 @@ export function appConfigFromEnvironment(): AppConfig {
             unit: "sessions",
             integer: true,
         }),
+        authRequestsPerMinutePerIp: numberEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", {
+            max: MAX_AUTH_RATE_LIMIT,
+            unit: "requests",
+            integer: true,
+        }),
+        authNewAccountsPerHourPerIp: numberEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", {
+            max: MAX_AUTH_RATE_LIMIT,
+            unit: "accounts",
+            integer: true,
+        }),
+        trustProxy: trustProxyEnv(),
         logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,

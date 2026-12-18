@@ -153,6 +153,12 @@ export async function createApp(
     const stopping = new AbortController();
     app = buildApi(services, {
         logger: config.logger,
+        trustProxy: config.trustProxy,
+        clock,
+        authRateLimits: {
+            requestsPerMinute: config.authRequestsPerMinutePerIp,
+            newAccountsPerHour: config.authNewAccountsPerHourPerIp,
+        },
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,

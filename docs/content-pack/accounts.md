@@ -15,7 +15,7 @@ These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
 A player gets an account by [signing in](#signing-in) with an identity no account has yet.
 
-`POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
+`POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts. Each one uses up a place of its address's [new accounts](#limits-per-address), and 429 `RATE_LIMITED` refuses it when none is left.
 
 `GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }] }`, its identities oldest first. It never shows what an identity's provider knows the player by.
 
@@ -23,16 +23,17 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 
 `POST /auth/sign-in { provider, credential, deviceLabel? }` takes no access token. `provider` names an [identity provider](#identity-providers) of the server, and `credential` is whatever that provider takes. When the identity belongs to an account, it starts a session of that account and returns `{ accountId, accessToken, refreshToken }` (200). When it belongs to none, it creates an account with that identity, and its first session, and returns the same (201): the account, its identity and its session are saved together or not at all. `deviceLabel` is as for `POST /accounts`. Like any new session, it ends the account's others past the [limit](#one-device-at-a-time): with the default of 1, the device that signed in before gets `SESSION_REVOKED` with `signed-in-elsewhere`, and [`account.sessions-revoked`](#other-features-hear-of-it) names the sessions it ended. A sign-in that ends none, such as a first one, publishes nothing.
 
-| Answer                          | When                                                                                          | The client                                              |
-| ------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 200                             | The identity's account signed in.                                                             | Keeps the tokens.                                       |
-| 201                             | A new account was created with the identity.                                                  | Keeps the tokens. The player has no base yet.           |
-| 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                      | Has a bug, or the server isn't set up for the provider. |
-| 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes. | Gets a new credential, or for a guest, has a bug.       |
-| 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.      | Has a bug.                                              |
-| 413                             | The body is larger than 16 KiB.                                                               | Has a bug.                                              |
-| 503 `SERVER_BUSY`               | Nothing was changed.                                                                          | Sends the same request again after `Retry-After`.       |
-| 500 `INTERNAL`                  | The connection was lost while saving, so the account and session may or may not exist.        | Sends the same request again.                           |
+| Answer                          | When                                                                                                                                                                                             | The client                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| 200                             | The identity's account signed in.                                                                                                                                                                | Keeps the tokens.                                       |
+| 201                             | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.           |
+| 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider. |
+| 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.       |
+| 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.                                                                                                         | Has a bug.                                              |
+| 413                             | The body is larger than 16 KiB.                                                                                                                                                                  | Has a bug.                                              |
+| 503 `SERVER_BUSY`               | Nothing was changed.                                                                                                                                                                             | Sends the same request again after `Retry-After`.       |
+| 429 `RATE_LIMITED`              | The address sent too many requests to these routes this minute, or the identity is new and the address created too many accounts this hour ([limits](#limits-per-address)). Nothing was changed. | Sends the same request again after `Retry-After`.       |
+| 500 `INTERNAL`                  | The connection was lost while saving, so the account and session may or may not exist.                                                                                                           | Sends the same request again.                           |
 
 Neither an answer, a log line nor an analytics row ever repeats a credential, and the database keeps none: an identity is kept as its provider and **subject**, what the provider knows the player by. An email a provider gives is not kept.
 
@@ -40,7 +41,7 @@ Neither an answer, a log line nor an analytics row ever repeats a credential, an
 
 What a stranger learns from this route: whether a credential is valid, and nothing about an account they don't hold the credential of. A guest's subject can't be guessed (see below), so answering 201 or 200 tells only the holder whether the account is new.
 
-**Not limited yet.** Until rate limits come (#182), anybody can call this route as often as they like, and each new guest secret creates an account: a script can fill the database with empty accounts. Nothing else is open: a guest's secret can't be guessed, however often one tries.
+**Limited per address.** A script can't fill the database with empty accounts from one address: each address may create `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` accounts an hour, and send `AUTH_REQUESTS_PER_MINUTE_PER_IP` requests a minute to this route and the others under `/auth/` (see [limits per address](#limits-per-address)). Nothing else is open: a guest's secret can't be guessed, however often one tries.
 
 ### Guests
 
@@ -87,6 +88,38 @@ Each provider is a small adapter of the `IdentityProvider` port in core, `verify
 
 The boot refuses `IDENTITY_FAKE=true` with `NODE_ENV=production`, as it refuses `DEV_AUTH=true`.
 
+## Limits per address
+
+The routes under `/auth/` and `POST /accounts` need no account, so they are where a stranger starts. Each address has two limits on them, which every server keeps in its own memory:
+
+| Variable                            | Default | Counts                                                                                                              |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_REQUESTS_PER_MINUTE_PER_IP`   | 30      | The requests to those routes, whatever they ask and however they end.                                               |
+| `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` | 20      | The accounts created: by a sign-in with an identity no account has, or by `POST /accounts` on a development server. |
+
+Each is a whole number, and 0 turns it off. A request over either gets `429 RATE_LIMITED`, with `Retry-After` in whole seconds, and the same body as any other error. It changes nothing.
+
+**An address** is an IPv4 address as it is, also in its IPv6 form (`::ffff:203.0.113.5` is `203.0.113.5`), and an IPv6 address by its first 64 bits, since one home or phone has all the addresses of its /64. So whoever holds a /48, as some providers give a home, has 65,536 budgets. Which address a request comes from is the connection's, unless the server [trusts a proxy](../getting-started.md#behind-a-proxy).
+
+**Windows.** An address's minute starts with its first request, and its hour with its first new account. When the window ends, the address has its whole limit again, so `Retry-After` is the time left of the window, rounded up: a client that waits that long gets through, unless others at the same address use the room first. An address can get up to twice a limit within a short time, across the end of one window and the start of the next. The windows run by the server's clock.
+
+**Requests** are counted when they arrive, before the server reads their body. A refused one touches no database, and logs nothing but the lines Fastify logs for every request.
+
+**New accounts.** A sign-in takes a place before it starts, and keeps it only if it creates an account. One that signs in to an account that has the identity gives it back, and so does one that fails or is refused, one that runs again after another created the account meanwhile, and a lost answer sent again, which signs in to the account the first created. A connection lost while the account is saved gives the place back too, even though the account may exist. With no place left, a sign-in still signs in to an account that has the identity: it reads the identity in a short transaction that waits for no lock, and refuses an identity without an account before it locks or writes anything. That read is the only database work a refused sign-in costs. While other sign-ins of the address run, they hold places, so a new account may be refused for a moment when the last places are held by sign-ins that turn out to need none. Its `Retry-After` is then the rest of the hour, up to 3600 seconds, although a place may come free much sooner.
+
+Places are taken in memory before any work starts, so two sign-ins at once can't both take the last place: one server never creates more accounts per address and hour than its limit.
+
+**Several servers** count each for itself, as does a server that restarted. Behind a load balancer that spreads an address's requests over N servers, an address may create up to N times `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` accounts an hour, and send N times the requests. Divide the limits by N where that matters. A store the servers share may come later.
+
+**Memory.** Each limit keeps at most 50,000 addresses, about 10 MB. When all of their windows still run, the one that started first is forgotten, and that address starts again with its whole limit. So a stranger with more addresses than that within a window loosens the limits, but never fills the server's memory.
+
+**When to change them.** Mobile networks, schools and offices put many players behind one IPv4 address, sometimes thousands. Refreshes count too: about 450 players playing at once behind one address fill 30 requests a minute with refreshes alone, and one client that sends a request every 2 seconds keeps everybody at its address out of signing in and refreshing for as long as it goes on. A player who keeps playing refreshes about 4 times an hour and signs in rarely, so 30 requests a minute and 20 new accounts an hour hold back a script, but can hold back real players who share an address:
+
+- Raise them, or turn them off, when players report 429 on sign-in from one network: a launch, an event where everyone shares one Wi-Fi, a country where one carrier puts most players behind few addresses.
+- Raise them for testing from one machine, as a load test does.
+- Lower `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` when empty accounts pile up from a few addresses.
+- Leave them on behind a proxy only with [`TRUST_PROXY`](../getting-started.md#behind-a-proxy) set. Otherwise every player has the proxy's address, and one busy minute refuses everybody.
+
 ## When a request is refused
 
 A request that needs a signed-in player and doesn't get one returns 401 with one of these codes. Each tells the client what to do next:
@@ -103,15 +136,16 @@ A token is checked in this order, and the first failure answers: its shape, its 
 
 `POST /auth/refresh { refreshToken }` takes no access token, since the client's may have run out. It returns `{ accessToken, refreshToken }`: a new access token, and a new refresh token in place of the one sent, which is now **spent**. The session then lasts `REFRESH_TOKEN_TTL_DAYS` from now. Refreshing never ends another session.
 
-| Answer                      | When                                                                                                                           | The client                                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| 200                         | The token is the session's current one, or a [retry](#a-lost-answer) of the last one used, within 30 seconds of its first use. | Keeps both new tokens, and forgets the old.                                |
-| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                              | Signs in again.                                                            |
-| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly.        | Signs in again.                                                            |
-| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent and isn't a retry. | Signs in again.                                                            |
-| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                                 | Has a bug.                                                                 |
-| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                        | Sends the same token again after `Retry-After`.                            |
-| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                                    | Sends the same token again at once: it works either way within 30 seconds. |
+| Answer                      | When                                                                                                                                | The client                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 200                         | The token is the session's current one, or a [retry](#a-lost-answer) of the last one used, within 30 seconds of its first use.      | Keeps both new tokens, and forgets the old.                                |
+| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                                   | Signs in again.                                                            |
+| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly.             | Signs in again.                                                            |
+| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent and isn't a retry.      | Signs in again.                                                            |
+| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                                      | Has a bug.                                                                 |
+| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                             | Sends the same token again after `Retry-After`.                            |
+| 429 `RATE_LIMITED`          | The address sent too many requests to the routes under `/auth/` this minute ([limits](#limits-per-address)). The token isn't spent. | Sends the same token again after `Retry-After`.                            |
+| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                                         | Sends the same token again at once: it works either way within 30 seconds. |
 
 **A spent token ends its session, but for a retry.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart. So it allows one thing: the token whose use issued the session's current one may be sent again within 30 seconds of that first use (`REFRESH_RETRY_SECONDS`, not a setting). Any other spent token revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
 

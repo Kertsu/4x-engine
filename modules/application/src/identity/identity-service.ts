@@ -10,6 +10,7 @@ import {
     type VerifiedIdentity,
 } from "@4x-engine/core";
 
+import type { NewAccountLimit } from "../account/new-account-limit.js";
 import { createAccountIn } from "../account/new-account.js";
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
@@ -43,16 +44,59 @@ export class IdentityService {
      * session. Two sign-ins at once with a new identity, also on two servers, create one account:
      * the second waits for the first's identity, and then signs in to that account.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), and changes
-     * nothing then.
+     * A new account uses up a place of `newAccounts`. The place is taken before the work starts,
+     * and given back unless the sign-in created an account: when it signs in to a known one,
+     * fails, or is refused. With no place left, a sign-in still signs in to a known account; it
+     * reads the identity first, without a lock, and refuses an unknown one with `RATE_LIMITED`
+     * before it locks or writes anything.
+     *
+     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), and
+     * `RATE_LIMITED`, and changes nothing then.
      */
     async signIn(
         provider: string,
         credential: unknown,
-        session: SessionStart = {}
+        session: SessionStart = {},
+        newAccounts?: NewAccountLimit
     ): Promise<SignedIn> {
         const identity = await this.verify(provider, credential);
+        let place = newAccounts?.take() ?? null;
+        if (newAccounts && !place && !(await this.isKnown(identity))) {
+            throw newAccounts.refusal();
+        }
 
+        // Only when it creates an account: it was known when read without a lock, and has been
+        // unlinked since.
+        const requirePlace = () => {
+            if (newAccounts && !place) {
+                place = newAccounts.take();
+                if (!place) {
+                    throw newAccounts.refusal();
+                }
+            }
+        };
+        try {
+            const signedIn = await this.signInOrCreate(identity, session, requirePlace);
+            if (!signedIn.created) {
+                place?.release();
+            }
+
+            return signedIn;
+        } catch (error) {
+            place?.release();
+            throw error;
+        }
+    }
+
+    /**
+     * Signs in to the identity's account, or creates one with it, after `requirePlace` has
+     * returned.
+     */
+    private signInOrCreate(
+        identity: Subject,
+        session: SessionStart,
+        requirePlace: () => void
+    ): Promise<SignedIn> {
         return this.domainEvents.run(this.unitOfWork, async (plain, domainEvents) => {
             // With the publisher: a new session ends the account's others, with their event.
             const repositories = { ...plain, domainEvents };
@@ -66,6 +110,7 @@ export class IdentityService {
                 const tokens = await this.sessions.startIn(repositories, accountId, session);
                 return { accountId, created: false, ...tokens };
             }
+            requirePlace();
 
             const account = await createAccountIn(repositories, now);
             const added = await repositories.identities.add({
@@ -178,6 +223,15 @@ export class IdentityService {
         }
 
         return { provider, subject };
+    }
+
+    /** Whether the identity belongs to an account, by a read that waits for no lock. */
+    private async isKnown(identity: Subject): Promise<boolean> {
+        const accountId = await this.unitOfWork.runWithoutWorkLock(({ identities }) =>
+            identities.findAccountId(identity.provider, identity.subject)
+        );
+
+        return accountId !== null;
     }
 
     /**

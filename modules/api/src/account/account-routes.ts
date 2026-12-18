@@ -18,7 +18,7 @@ const CreateAccountRequest = z.object({
     deviceLabel: DeviceLabelSchema.optional(),
 });
 
-export function registerAccountRoutes({ app, services, callers }: RouteContext) {
+export function registerAccountRoutes({ app, services, callers, rateLimits }: RouteContext) {
     app.post("/accounts", async (request, reply) => {
         // Off is the answer whatever the body, so a client learns that first.
         services.accounts.requireDevAuth();
@@ -26,7 +26,12 @@ export function registerAccountRoutes({ app, services, callers }: RouteContext) 
 
         return reply
             .status(StatusCodes.CREATED)
-            .send(await services.accounts.createAccount({ deviceLabel }));
+            .send(
+                await services.accounts.createAccount(
+                    { deviceLabel },
+                    rateLimits.newAccountsOf(request)
+                )
+            );
     });
 
     app.get("/accounts/me", async (request) =>
