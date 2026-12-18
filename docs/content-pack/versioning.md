@@ -18,7 +18,7 @@ Every pack has a `pack.json`, which says what the pack is. Without it the server
 | `id`               | The game, a lowercase slug. It can never change on a database that has run the pack.                                                                                                            |
 | `version`          | Any one line of text, [new for every change](#history-and-new-versions) to the pack. A date works well, with a suffix for a second patch on the same day.                                       |
 | `serverOnly`       | Optional. Files [clients don't get](#serving-the-pack-to-clients), as paths inside the pack, such as `events/raid.json`. Each must be a file this pack has; `pack.json` itself can't be listed. |
-| `minClientVersion` | Optional. The oldest app version that understands the pack, for any of `ios`, `android` and `web`: numbers with dots between them. The server only reads it; nothing enforces it yet.           |
+| `minClientVersion` | Optional. The [oldest app version](#the-oldest-app-version) that may play, for any of `ios`, `android` and `web`: numbers with dots between them, as apps send theirs.                          |
 
 [`drops.json`](drops.md) counts as listed in `serverOnly` whether it is or not, since it can hold chances that a pack hides, and so does every file of a `drops/` folder. The same goes for `shops.json` and a `shops/` folder, kept for rotating shops.
 
@@ -138,3 +138,52 @@ Each file is sent compressed with Brotli or gzip, whichever the client's `Accept
 6. If something failed on the way, keep the pack you had and try again later; never use a mix.
 
 During a deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack: its header, its manifest and its files. So a client may get the header from one server, the manifest from another, and a `404 UNKNOWN_PACK_FILE` for a file the server it asks doesn't run. That isn't an error. Keep the pack you have, wait a second, and start again at step 3. The manifest you then get can be older than the header you saw; use it anyway, since it is a whole pack. The next header from a server with another pack starts the update again, until the deploy is over.
+
+## The oldest app version
+
+`minClientVersion` in `pack.json` sets the oldest app that may play, for each platform that has one. An app says which one it is in two headers, on every request:
+
+- `X-Client-Platform`: `ios`, `android`, `web` or `other`, in any case.
+- `X-Client-Version`: numbers with dots between them, such as `1.4.0`, at most 32 characters. What comes after a `+` is build metadata, which counts for nothing: `1.4.0+321` is `1.4.0`.
+
+Versions are compared number by number, as numbers: `1.10.0` is newer than `1.9.9`, and a missing number counts as 0, so `1.4` is `1.4.0`. A version may have any count of numbers, and numbers of any length. The floors in `pack.json` follow the same rule, and one that isn't a version by it stops the boot.
+
+An app older than the floor of its platform gets `426 CLIENT_UPDATE_REQUIRED` with `{ platform, minVersion }`, `minVersion` as `pack.json` writes it. It shows the player that they must update; the store link and the text are the app's own. Sending the request again doesn't help.
+
+This keeps old apps from misreading a new pack. It isn't security: anyone can send any version. A request goes on as usual without the headers, or with a value the server can't read: `v1.4`, `1.4.0-beta`, an empty one, one longer than 32 characters, a header sent twice, an unknown platform. So does `other`, and every platform the pack sets no floor for.
+
+These routes take any app, however old:
+
+| Route                                                                       | Why                                                                                                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /content/manifest`, `GET /content/files/:hash`                         | An old app can read the floor in the pack's `pack.json`. The answer of a file is the same for everyone and kept by caches, which don't tell apps apart. |
+| `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/sign-out-everywhere` | A player keeps their session until they have updated, and can always end it.                                                                            |
+| `POST /bases/:id/receipts`                                                  | A player who paid gets what they paid for.                                                                                                              |
+| `GET /health`, `GET /ready`                                                 | They are for the host, which is no app.                                                                                                                 |
+| `/admin/...`, `/maintenance/...`                                            | They are for operators, who use no app.                                                                                                                 |
+
+Every other route checks the floor, a route added later too, and so does a URL that is no route at all. The server goes by the route it matched, not by the text of the URL: `/auth/refresh/` and `/AUTH/refresh` match no route, so they are checked. `POST /accounts` is checked as well: a new player starts on an app that is new enough.
+
+The check comes before anything else but the refusals of a server that is starting or [outdated](#deploying-a-new-pack), so the answers come in this order:
+
+1. `503 SERVER_STARTING` or `503 PACK_OUTDATED`: the server isn't taking requests yet, or its pack is outdated. The app tries again, and a server that takes requests decides by its pack's floor, which may be another one.
+2. `426 CLIENT_UPDATE_REQUIRED`, also without a session and for a URL that is no route.
+3. Everything else: `401` without a session, `404` for a URL that is no route, `400` for a body the server can't read, and the answers of the route.
+
+The check reads nothing from the database, nor the body, and saves nothing, also not the request's `Idempotency-Key`. So once the player has updated, the app can send the same request with the same key, and it runs.
+
+### Raising the floor
+
+Raise a floor only once every player can get the app it asks for, or players are locked out until their store has it:
+
+1. Release the new app version. Make sure it sends both headers.
+2. Wait until it is out to everyone in every store of that platform: after the review, and after a staged rollout reached all players. Stores of other countries or of other devices may be later.
+3. Then deploy a pack whose `minClientVersion` names that version, for that platform only. Each platform has its own floor, so raise `android` when Google Play has the update, and `ios` when the App Store has it. A `web` app updates when it is loaded again, so its floor can follow as soon as the new one is served.
+
+Apps get `pack.json` with the pack, `minClientVersion` included, so an app can see a floor above its own version before it is refused, and ask the player to update.
+
+During a rolling deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack's floor. An app between the two floors can get a `426` from one server and an answer from the next. Once it got a `426`, the app shows that the player must update and stays there, until the app is started again: a later answer from an old server doesn't make it new enough. The old servers stop taking requests within seconds anyway.
+
+### Browsers
+
+The server does nothing about CORS today: it sends no `Access-Control-*` header and answers no preflight `OPTIONS` request. A browser only sends `X-Client-Platform` and `X-Client-Version` to another origin after a preflight, and lets a page of another origin read neither an answer, a `426` included, nor its `X-Pack-Hash`. So a web app works only when its page and the API have the same origin, such as behind one proxy, or when something in front of the server answers CORS for it.

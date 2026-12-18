@@ -1,9 +1,17 @@
 import { z } from "zod";
 
+import type { ClientFloor } from "../client/client-floor.js";
+import { FLOOR_PLATFORMS, parseClientVersion } from "../client/client-version.js";
 import { ContentErrors } from "./content-pack.js";
 import { id } from "./content-schemas.js";
 
-const clientVersion = z.string().regex(/^\d+(\.\d+)*$/, 'a client version looks like "1.4.0"');
+/** Read as apps send theirs, so that the floor and the app's version compare by one rule. */
+const clientVersion = z
+    .string()
+    .refine(
+        (text) => parseClientVersion(text) !== null,
+        'a client version is numbers with dots between them, such as "1.4.0", in at most 32 characters'
+    );
 
 const PackInfoSchema = z.strictObject({
     /** Names the game. A database only ever runs packs with the same id. */
@@ -47,6 +55,29 @@ export function isServerOnly(info: PackInfo, path: string): boolean {
 /** The part of `pack.json` clients get. Only named fields, so a new field stays on the server. */
 export function clientPackInfo(info: PackInfo): ClientPackInfo {
     return { id: info.id, version: info.version, minClientVersion: info.minClientVersion };
+}
+
+/**
+ * The oldest app version of each platform that `minClientVersion` names, ready to compare.
+ *
+ * Throws `INVALID_CONTENT_PACK` for a version that isn't one, which `parsePackInfo` never lets
+ * through.
+ */
+export function clientFloorOf(info: PackInfo): ClientFloor {
+    const floor: ClientFloor = {};
+    for (const platform of FLOOR_PLATFORMS) {
+        const text = info.minClientVersion[platform];
+        if (text === undefined) {
+            continue;
+        }
+        const version = parseClientVersion(text);
+        if (!version) {
+            throw ContentErrors.INVALID_CONTENT_PACK(`"${text}" is no client version`);
+        }
+        floor[platform] = version;
+    }
+
+    return floor;
 }
 
 /**

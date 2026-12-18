@@ -1,6 +1,7 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import {
+    clientFloorOf,
     CommonErrors,
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
@@ -168,6 +169,7 @@ export async function createApp(
         pruneMarginMs,
         adminToken: config.adminToken,
         pack: pack.client,
+        clientFloor: clientFloorOf(pack.info),
         stopping: halted,
         refusal,
     });
