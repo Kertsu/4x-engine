@@ -1,6 +1,7 @@
 import type { Base } from "../base/base.js";
 import { unmetRequirements } from "../base/requirements.js";
 import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../base/reward.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, QuestDef, QuestStep, Requirement } from "../content/content-pack.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
@@ -36,10 +37,15 @@ export type QuestStatus = {
     steps: Array<QuestStepStatus>;
 };
 
-/** What the base sees of its quests at `now`, in pack order. The base is already settled. */
+/**
+ * What the base sees of its quests at `now`, in pack order, without the quests that haven't
+ * started yet (see hasStarted). The base is already settled.
+ */
 export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<QuestStatus> {
     const at = questTime(base, now);
-    return pack.quests.quests.map((quest) => questStatus(pack, base, quest, at));
+    return pack.quests.quests
+        .filter((quest) => hasStarted(quest, at))
+        .map((quest) => questStatus(pack, base, quest, at));
 }
 
 /**
@@ -47,7 +53,8 @@ export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<Q
  * that is later. Later happens when another server's clock is ahead and settled the base already:
  * past a reset, that settle delivered the period before it and the base no longer holds its
  * progress, so a server that is behind counts, shows and claims in the later period too, and never
- * pays the period that ended again. Within one period this changes nothing.
+ * pays the period that ended again. The same time decides whether a quest has started,
+ * even in an unchanged period.
  */
 export function questTime(base: Pick<Base, "resourcesAt">, at: Date): Date {
     return base.resourcesAt > at ? base.resourcesAt : at;
@@ -99,7 +106,8 @@ function questGate(base: Base, quest: QuestDef, at: Date) {
 
 /**
  * Scores each matching count step of a quest the fact's time unlocks, in the period the fact
- * counts in (see questTime).
+ * counts in (see questTime). A quest counts only facts that occurred from its `availableFrom` on,
+ * also when they land later, such as a march that arrived just before and is settled after it.
  */
 export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
     const at = questTime(base, fact.occurredAt);
@@ -110,7 +118,11 @@ export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
             return points > 0 ? [{ index, points }] : [];
         });
-        if (scored.length === 0 || questGate(base, quest, fact.occurredAt).locked) {
+        if (
+            scored.length === 0 ||
+            !hasStarted(quest, fact.occurredAt) ||
+            questGate(base, quest, fact.occurredAt).locked
+        ) {
             continue;
         }
 

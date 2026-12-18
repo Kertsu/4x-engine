@@ -114,12 +114,13 @@ A new pack takes effect when the servers restart with it.
 
 ## Patch early, gate by time
 
-There is no scheduled activation: a pack goes live when it is deployed. To launch something at a set time, deploy it days before with an `availableFrom` on it. Store offers and [products](receipts.md#not-yet-available) take one; other kinds can't wait yet. Until that instant, by the server's clock, the entry hasn't started: players can't see it in their lists or start it, while the rest of the pack may already name it, such as an event rule that counts its purchases. From the instant itself on, it works like any other entry, and nothing runs or is deployed then.
+There is no scheduled activation: a pack goes live when it is deployed. To launch something at a set time, deploy it days before with an `availableFrom` on it. Store offers, [products](receipts.md#not-yet-available) and [quests](quests.md#not-yet-available) take one; other kinds can't wait yet. Until that instant, by the server's clock, the entry hasn't started: players can't see it in their lists or start it, while the rest of the pack may already name it, such as a quest's `after` or an event rule that counts its claims. From the instant itself on, it works like any other entry, and nothing runs or is deployed then.
 
 | Kind                    | Before `availableFrom`                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | [Store offer](store.md) | Listed with `available: false`; buying it is refused with `OFFER_UNAVAILABLE`.                               |
 | [Product](receipts.md)  | Left out of the catalog; reserving it is refused with `OFFER_UNAVAILABLE`. A verified receipt for it grants. |
+| [Quest](quests.md)      | Left out of the list; it gains no progress, and claiming is refused with `QUEST_UNAVAILABLE`.                |
 
 - Write the instant as an ISO time with its zone: `"2026-03-01T00:00:00Z"` or `"2026-03-01T09:00:00+09:00"`. A time without a zone, or one that doesn't exist, stops the boot.
 - The server's clock decides, as everywhere else; actions read it after the base's lock. Servers whose clocks differ a little may disagree for as long as they differ.

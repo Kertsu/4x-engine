@@ -29,6 +29,7 @@ Optional `quests.json` defines per-base quests. Without it there are no quests.
 - A quest can specify `requires` (a list of [requirements](README.md#requirements)) and `after` (the id of a quest with `reset: "none"`). Daily and weekly quests can unlock after a permanent quest. Quest ids are unique and chains cannot cycle.
 - Each quest has one or more steps. A **count** step has a `count` rule and positive integer `target`. Rules share [event fact kinds, filters and points](events.md#templates), without event scope coefficients. A **reach** step has a nonempty `reach` list of [requirements](README.md#requirements) instead; it has no points, only the entries still `unmet`.
 - Each step grants a `reward` with resources and/or items. `activity` is a nonnegative integer and defaults to 0.
+- `availableFrom` (optional) is the instant the quest starts, an ISO time with its zone, such as `"2026-03-01T00:00:00Z"` (see [not yet available](#not-yet-available)).
 
 A count step can use `resource.transferred` to score the sender when a [transfer](transfers.md) lands, optionally filtering by `resourceId` or counting by the post-tax `amount`.
 
@@ -45,6 +46,17 @@ Delivery files one `quest.rewarded` report per quest and expired period that pai
 Count points and claims are stored by base, quest id and period start in `quest_progress`. Count-step claims keep their target and exactly what was credited, including debt paid. The [prune pass](pruning.md#quest-periods) removes only expired periods the base has settled and saved.
 
 A [refund](receipts.md#refunds) subtracts its saved points in the current period, including permanent quests. A paid step that falls below its saved target is revoked and can be earned again; the server takes back the saved credit and records any resource shortfall as debt. Expired periods and legacy claims without a saved credit are left paid. Revocation does not undo historical `quest.claimed` facts or relock a successor already unlocked.
+
+## Not yet available
+
+A quest with `availableFrom` waits for that instant, so a pack can be deployed before a launch ([patch early, gate by time](versioning.md#patch-early-gate-by-time)). A time without a zone, or one that doesn't exist, stops the boot, as for [store offers](store.md). Until the instant, by the server's clock:
+
+- `GET /bases/:id/quests` leaves it out, and claiming a step is refused with 409 `QUEST_UNAVAILABLE`, also for a reach step whose goal the base meets. A claim goes by the server's time after the base's lock, as the list does: on a server whose clock is behind, by the later time the base was [settled to](#progress-and-claims) if there is one. If those times straddle the start of the quest being claimed or an unlocked quest that would score this claim at the later time, the later time also records the new completion and its `quest.claimed` fact.
+- It gains nothing. A count step counts only facts that occurred at the instant or later, by when they occurred, not when the server worked them out: a march that arrives a second before and is settled a minute after doesn't count. Everything that scores a quest is such a fact (actions, settles, sign-in rewards, receipts, claims of other quests), so this holds for all of them.
+- A reset before the instant pays nothing. A daily quest that starts at noon runs from noon to the end of that day, which is its first period: the reset then pays what it reached since noon. One that starts exactly at a reset is first paid at the reset after.
+- Other quests may already name it in `after`. They stay locked until it has started and all its steps are claimed.
+
+A player who has the app open across the instant sees the quest at the next read of the list, with no progress; nothing is pushed. Clients get `quests.json` with `availableFrom` as the pack writes it, unless the pack keeps the file [server-only](versioning.md#serving-the-pack-to-clients), so an app can show the quest coming and read the list again at the instant.
 
 ## Daily chest recipe
 

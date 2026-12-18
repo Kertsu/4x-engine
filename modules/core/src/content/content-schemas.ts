@@ -893,11 +893,16 @@ const QuestStepSchema = eitherByKey(
     z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() })
 );
 
+/**
+ * A quest. Before `availableFrom` (an ISO time) it isn't started: hidden, no progress and no
+ * claim, while other quests may still name it in `after`.
+ */
 const QuestDefSchema = z.strictObject({
     id,
     reset: z.enum(["daily", "weekly", "none"]),
     requires,
     after: id.optional(),
+    availableFrom: isoTime.optional(),
     steps: z.array(QuestStepSchema).min(1),
 });
 

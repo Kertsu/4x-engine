@@ -14,7 +14,7 @@ import { connectForTest, startPostgres } from "./test-database.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const start = new Date("2026-01-01T00:00:00Z");
-/** When the timed product starts. */
+/** When the timed product and quest start. */
 const startsAt = new Date("2026-01-01T12:00:00Z");
 const justBefore = new Date(startsAt.getTime() - 1);
 
@@ -32,6 +32,22 @@ const files = {
             reward: { resources: { gems: 100 } },
         },
     ],
+    quests: {
+        quests: [
+            {
+                id: "buyer",
+                reset: "none",
+                availableFrom: "2026-01-01T13:00:00+01:00",
+                steps: [
+                    {
+                        count: { on: "receipt.granted", points: 1 },
+                        target: 1,
+                        reward: { resources: { gems: 5 } },
+                    },
+                ],
+            },
+        ],
+    },
 };
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
@@ -110,6 +126,23 @@ async function productIds(app: FastifyInstance, { id, headers }: Player) {
     return listed.json<{ products: Array<{ id: string }> }>().products.map((product) => product.id);
 }
 
+async function quests(app: FastifyInstance, { id, headers }: Player) {
+    const listed = await app.inject({ url: `/bases/${id}/quests`, headers });
+    expect(listed.statusCode).toBe(200);
+
+    return listed.json<{ quests: Array<{ questId: string; steps: Array<{ points: number }> }> }>()
+        .quests;
+}
+
+function claim(app: FastifyInstance, { id, headers }: Player) {
+    return app.inject({
+        method: "POST",
+        url: `/bases/${id}/quests/buyer/claim`,
+        headers: { ...headers, "idempotency-key": crypto.randomUUID() },
+        payload: { step: 0 },
+    });
+}
+
 describe("a product with availableFrom", () => {
     it("is hidden and can't be reserved until the instant, but a receipt for it grants", async () => {
         const app = await startApp();
@@ -154,6 +187,51 @@ describe("a product with availableFrom", () => {
     });
 });
 
+describe("a quest with availableFrom", () => {
+    it("is hidden and gains nothing until the instant, then counts from it", async () => {
+        const app = await startApp();
+        const buyer = await player(app);
+        now = justBefore;
+
+        expect(await quests(app, buyer)).toEqual([]);
+        expect((await submit(app, buyer, "always")).statusCode).toBe(200);
+        const early = await claim(app, buyer);
+        expect(early.statusCode).toBe(409);
+        expect(early.json()).toMatchObject({ error: "QUEST_UNAVAILABLE" });
+
+        now = startsAt;
+        expect(await quests(app, buyer)).toMatchObject([
+            { questId: "buyer", steps: [{ points: 0, reached: false }] },
+        ]);
+        expect((await claim(app, buyer)).json()).toMatchObject({ error: "STEP_NOT_REACHED" });
+
+        expect((await submit(app, buyer, "always")).statusCode).toBe(200);
+        expect(await quests(app, buyer)).toMatchObject([
+            { questId: "buyer", steps: [{ points: 1, reached: true }] },
+        ]);
+        const claimed = await claim(app, buyer);
+        expect(claimed.statusCode).toBe(200);
+        expect(claimed.json()).toMatchObject({ resources: { gems: 5 } });
+    });
+
+    it("decides a claim by the time after the base's lock", async () => {
+        const app = await startApp();
+        const buyer = await player(app);
+        now = justBefore;
+
+        const [answer] = await behindBaseLock(
+            database,
+            buyer.id,
+            () => [claim(app, buyer)],
+            () => {
+                now = startsAt;
+            }
+        );
+
+        expect(answer.json()).toMatchObject({ error: "STEP_NOT_REACHED" });
+    });
+});
+
 describe("served content", () => {
     it("gives apps availableFrom as the pack writes it, for a countdown", async () => {
         const app = await startApp();
@@ -168,5 +246,8 @@ describe("served content", () => {
         expect(await served("products.json")).toContainEqual(
             expect.objectContaining({ id: "later", availableFrom: startsAt.toISOString() })
         );
+        expect((await served("quests.json")).quests[0]).toMatchObject({
+            availableFrom: "2026-01-01T13:00:00+01:00",
+        });
     });
 });
