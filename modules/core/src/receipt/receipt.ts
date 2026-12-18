@@ -1,5 +1,6 @@
 import type { Base } from "../base/base.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
 import type { EventContribution } from "../event/event.js";
 import type { QuestContribution } from "../quest/quest.js";
@@ -54,7 +55,8 @@ export type ProductEntry = Product & {
 };
 
 /**
- * Catalog statuses for a settled base at `now`, with the window of each product's limit (see
+ * Catalog statuses for a settled base at `now`, in pack order and without the products that
+ * haven't started yet (see hasStarted), with the window of each product's limit (see
  * productLimitWindow). A product is sold out once the grants that aren't voided of the window
  * and the base's active reservation of its period fill the limit, also when receipts paid
  * without a slot pass it. Neither flag constrains verified receipt grants.
@@ -67,7 +69,8 @@ export function productsOf(
     windows: ReadonlyMap<string, ProductLimitWindow>,
     now: Date
 ): Array<ProductEntry> {
-    return pack.products.map((product) => {
+    const started = pack.products.filter((product) => hasStarted(product, now));
+    return started.map((product) => {
         const window = windows.get(product.id) ?? { at: now, period: null };
         const own = reservations.filter(({ productId }) => productId === product.id);
         const held = heldSlots(grantedByProduct.get(product.id) ?? 0, own, window, now);

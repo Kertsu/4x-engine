@@ -112,6 +112,19 @@ A new pack takes effect when the servers restart with it.
 - **What was started or paid keeps its terms.** A running build, training or research job keeps its end time, and a march that has left keeps its arrival time. Nothing is refunded or charged again.
 - **What runs on by itself uses the new numbers at once**: production, storage caps, the effects of levels, and unit stats in fights that aren't worked out yet. That includes the time before the patch: production is only worked out when a base is next read, so everything since then is counted at the new rates. A base last settled 8 hours before a patch that doubles a mine gets those 8 hours doubled too.
 
+## Patch early, gate by time
+
+There is no scheduled activation: a pack goes live when it is deployed. To launch something at a set time, deploy it days before with an `availableFrom` on it. Store offers and [products](receipts.md#not-yet-available) take one; other kinds can't wait yet. Until that instant, by the server's clock, the entry hasn't started: players can't see it in their lists or start it, while the rest of the pack may already name it, such as an event rule that counts its purchases. From the instant itself on, it works like any other entry, and nothing runs or is deployed then.
+
+| Kind                    | Before `availableFrom`                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Store offer](store.md) | Listed with `available: false`; buying it is refused with `OFFER_UNAVAILABLE`.                               |
+| [Product](receipts.md)  | Left out of the catalog; reserving it is refused with `OFFER_UNAVAILABLE`. A verified receipt for it grants. |
+
+- Write the instant as an ISO time with its zone: `"2026-03-01T00:00:00Z"` or `"2026-03-01T09:00:00+09:00"`. A time without a zone, or one that doesn't exist, stops the boot.
+- The server's clock decides, as everywhere else; actions read it after the base's lock. Servers whose clocks differ a little may disagree for as long as they differ.
+- Clients get `availableFrom` in the [served files](#serving-the-pack-to-clients) as the pack writes it, so an app can show a countdown. An entry that must stay secret until then stays out of the pack until then, or its whole file goes in `serverOnly`.
+
 ## Serving the pack to clients
 
 Each server sends clients the pack it runs, so a patch reaches players without a new app. Clients get every file but the hidden ones: those in `serverOnly`, `drops` and `shops`. They read those through their own routes, such as [`GET /drops/:dropId`](drops.md#chances).

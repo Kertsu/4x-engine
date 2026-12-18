@@ -29,6 +29,7 @@ export {
     SpawnDefSchema,
     UnitDefSchema,
 } from "./content/content-schemas.js";
+export * from "./content/available-from.js";
 export * from "./content/content-pack.js";
 export * from "./content/pack-errors.js";
 export * from "./content/pack-history.js";
