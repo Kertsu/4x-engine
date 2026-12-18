@@ -28,6 +28,7 @@ it("uses the defaults for what is unset or empty", () => {
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
+        packActiveCheckMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -48,6 +49,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
+    vi.stubEnv("PACK_ACTIVE_CHECK_SECONDS", "2.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -66,6 +68,7 @@ it("reads each limit in seconds", () => {
         refreshTokenTtlDays: 30,
         maxSessionsPerAccount: 3,
         eventFreezePollMs: 500,
+        packActiveCheckMs: 2500,
     });
 });
 
@@ -110,6 +113,10 @@ it.each([
     ["MAX_SESSIONS_PER_ACCOUNT", "one"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
+    // A server that never checks would serve an outdated pack for good.
+    ["PACK_ACTIVE_CHECK_SECONDS", "0"],
+    ["PACK_ACTIVE_CHECK_SECONDS", "5s"],
+    ["PACK_ACTIVE_CHECK_SECONDS", "-1"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

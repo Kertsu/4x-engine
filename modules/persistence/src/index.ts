@@ -4,6 +4,7 @@ export { schema };
 export * from "./config/database-limits.js";
 export * from "./config/database.js";
 export * from "./pack/activate-pack.js";
+export * from "./pack/active-pack-check.js";
 export * from "./repository/pg-account-repository.js";
 export * from "./repository/pg-alliance-repository.js";
 export * from "./repository/pg-analytics-repository.js";
