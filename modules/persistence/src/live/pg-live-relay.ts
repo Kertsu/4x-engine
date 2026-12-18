@@ -409,7 +409,8 @@ export function encodeLiveMessage(topic: string, message: LiveMessage): string |
         return courier;
     }
 
-    const doorbell = JSON.stringify({ topic, type: message.type, cursor: message.cursor });
+    const { type, cursor, audience } = message;
+    const doorbell = JSON.stringify({ topic, type, cursor, audience });
     return Buffer.byteLength(doorbell) <= MAX_LIVE_PAYLOAD_BYTES ? doorbell : null;
 }
 
@@ -427,9 +428,13 @@ function decode(payload: string): LiveEnvelope | null {
             (typeof value.cursor === "string" || typeof value.cursor === "number")
         ) {
             const { topic, type, cursor } = value;
+            const audience =
+                "audience" in value && typeof value.audience === "number"
+                    ? { audience: value.audience }
+                    : {};
             return "data" in value
-                ? { topic, type, cursor, data: value.data }
-                : { topic, type, cursor };
+                ? { topic, type, cursor, data: value.data, ...audience }
+                : { topic, type, cursor, ...audience };
         }
     } catch {
         // Not JSON: reported by the caller.

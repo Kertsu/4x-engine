@@ -118,6 +118,21 @@ it("sends a courier over 7000 bytes as a doorbell, counting bytes, not character
     expect(bell).toEqual({ topic: TOPIC, type: "test.rang", cursor: 2 });
 });
 
+it("keeps a message's audience, also as a doorbell, and never adds one", async () => {
+    const { relay } = await startRelay();
+    const listening = receiver(relay);
+
+    await relay.publish(TOPIC, { ...doorbell(1), audience: 7, data: "x" });
+    await relay.publish(TOPIC, { ...doorbell(2), audience: 8, data: "€".repeat(3000) });
+    await relay.publish(TOPIC, doorbell(3));
+
+    expect(await listening.first(3)).toEqual([
+        { topic: TOPIC, type: "test.rang", cursor: 1, audience: 7, data: "x" },
+        { topic: TOPIC, type: "test.rang", cursor: 2, audience: 8 },
+        { topic: TOPIC, type: "test.rang", cursor: 3 },
+    ]);
+});
+
 it("publishes after the commit, and nothing when the work rolls back", async () => {
     const { relay } = await startRelay();
     const listening = receiver(relay);
