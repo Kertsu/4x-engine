@@ -7,7 +7,9 @@ import type { VerifiedIdentity } from "./identity.js";
 export type IdentityProvider = {
     /**
      * Who holds `credential`, whatever the client sent as it. Throws `INVALID_CREDENTIAL` for one
-     * that proves nothing, with a message that never repeats any of it.
+     * that proves nothing, with a message that never repeats any of it, and
+     * `IDENTITY_PROVIDER_UNAVAILABLE` when it can't tell now, as when the provider it asks can't
+     * be reached.
      */
     verify(credential: unknown): Promise<VerifiedIdentity>;
 };

@@ -51,9 +51,9 @@ export class IdentityService {
      * reads the identity first, without a lock, and refuses an unknown one with `RATE_LIMITED`
      * before it locks or writes anything.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), then
-     * `RATE_LIMITED`, and `ACCOUNT_BANNED` for a banned account (from `startIn`), whose place it
-     * gives back; it changes nothing then.
+     * Throws `UNKNOWN_IDENTITY_PROVIDER`, `INVALID_CREDENTIAL` and `IDENTITY_PROVIDER_UNAVAILABLE`
+     * (see `verify`), then `RATE_LIMITED`, and `ACCOUNT_BANNED` for a banned account (from
+     * `startIn`), whose place it gives back; it changes nothing then.
      */
     async signIn(
         provider: string,
@@ -134,10 +134,10 @@ export class IdentityService {
      * Links the credential's identity to the caller's account, and returns the account's
      * identities. Linking one the account has already changes nothing.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), `IDENTITY_IN_USE`
-     * with the other account's public summary when the identity belongs to another account, and
-     * `PROVIDER_ALREADY_LINKED` when the account has another identity of the provider, and
-     * `SESSION_REVOKED` (`ban`) when the account is banned.
+     * Throws `UNKNOWN_IDENTITY_PROVIDER`, `INVALID_CREDENTIAL` and `IDENTITY_PROVIDER_UNAVAILABLE`
+     * (see `verify`), `IDENTITY_IN_USE` with the other account's public summary when the identity
+     * belongs to another account, `PROVIDER_ALREADY_LINKED` when the account has another identity
+     * of the provider, and `SESSION_REVOKED` (`ban`) when the account is banned.
      */
     async link(accountId: string, provider: string, credential: unknown): Promise<IdentitiesView> {
         const identity = await this.verify(provider, credential);
@@ -209,8 +209,9 @@ export class IdentityService {
 
     /**
      * Who holds the credential, by the provider of that name. Throws `UNKNOWN_IDENTITY_PROVIDER`
-     * when this server has none, and `INVALID_CREDENTIAL` when the provider refuses it. Neither
-     * message repeats the credential.
+     * when this server has none, `INVALID_CREDENTIAL` when the provider refuses it, and
+     * `IDENTITY_PROVIDER_UNAVAILABLE` when the provider can't tell now, as when its keys can't be
+     * fetched; each before any unit of work starts. No message repeats the credential.
      */
     private async verify(provider: string, credential: unknown): Promise<Subject> {
         const verifier = this.providers.get(provider);

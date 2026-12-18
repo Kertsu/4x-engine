@@ -4,6 +4,7 @@ import type { TrustProxy } from "@4x-engine/api";
 import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
+import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { AppConfig } from "./app-config.js";
 
 const SECONDS_PER_MINUTE = 60;
@@ -75,6 +76,15 @@ const ALL_IPV4: Interval = [0n, (1n << 32n) - 1n];
 
 /** The first and the last address of a range, as numbers. */
 type Interval = [bigint, bigint];
+
+/** A Google OAuth client id: `<project number>-<letters and digits>.apps.googleusercontent.com`. */
+const GOOGLE_CLIENT_ID = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
+
+/** An App ID (bundle id) or Services ID: a reverse domain name, such as `com.example.game`. */
+const APPLE_CLIENT_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+/** Far longer than any client id. */
+const MAX_CLIENT_ID_LENGTH = 255;
 
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
@@ -192,6 +202,28 @@ function listEnv(name: string): Array<string> {
         .split(",")
         .map((entry) => entry.trim())
         .filter((entry) => entry !== "");
+}
+
+/**
+ * The client ids of a provider of ID tokens, from a comma-separated list; undefined when it is
+ * unset or empty, which leaves the provider off. Throws for an entry that isn't a client id of the
+ * provider, naming the variable, so a typo or a pasted secret stops the boot.
+ */
+function clientIdsEnv(name: string, pattern: RegExp, example: string): IdTokenConfig | undefined {
+    const clientIds = [...new Set(listEnv(name))];
+    if (clientIds.length === 0) {
+        return undefined;
+    }
+    const wrong = clientIds.find(
+        (clientId) => clientId.length > MAX_CLIENT_ID_LENGTH || !pattern.test(clientId)
+    );
+    if (wrong !== undefined) {
+        throw new Error(
+            `${name} must be a comma-separated list of client ids such as "${example}"; entry ${clientIds.indexOf(wrong) + 1} isn't one`
+        );
+    }
+
+    return { clientIds };
 }
 
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
@@ -381,6 +413,12 @@ export function appConfigFromEnvironment(): AppConfig {
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         devAuth,
         identityFake: developmentSwitchEnv("IDENTITY_FAKE"),
+        googleSignIn: clientIdsEnv(
+            "GOOGLE_CLIENT_IDS",
+            GOOGLE_CLIENT_ID,
+            "1234-abc.apps.googleusercontent.com"
+        ),
+        appleSignIn: clientIdsEnv("APPLE_CLIENT_IDS", APPLE_CLIENT_ID, "com.example.game"),
         authSecret: authSecretEnv(devAuth),
         accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
             min: 1,
