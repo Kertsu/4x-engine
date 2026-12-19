@@ -38,6 +38,8 @@ export type AppConfig = {
     refreshTokenTtlDays?: number;
     /** How many sessions an account may have at once; default 1. */
     maxSessionsPerAccount?: number;
+    /** ACCOUNT_DELETION_GRACE_DAYS: whole days a deletion waits; default 14, 0 for none. */
+    accountDeletionGraceDays?: number;
     /**
      * Requests to `/auth/*` and `POST /accounts` an address may send per minute
      * (AUTH_REQUESTS_PER_MINUTE_PER_IP); default 30, 0 for no limit.

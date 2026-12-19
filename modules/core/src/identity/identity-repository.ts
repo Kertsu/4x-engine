@@ -16,6 +16,8 @@ export type IdentityRepository = {
     add(identity: Identity): Promise<boolean>;
     /** The account's identities, oldest first. */
     listByAccount(accountId: string): Promise<ReadonlyArray<Identity>>;
+    /** Removes every identity of the account, and returns how many. */
+    removeAll(accountId: string): Promise<number>;
     /** Removes the account's identity of the provider, and returns whether it had one. */
     remove(accountId: string, provider: string): Promise<boolean>;
 };

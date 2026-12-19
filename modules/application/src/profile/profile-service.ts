@@ -2,14 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import {
     CommonErrors,
-    defaultBaseName,
-    profileIdentity,
     profileUnlocks,
-    resetBaseProfile,
     updateBaseProfile,
     type Clock,
-    type Base,
-    type BaseRepository,
     type ContentPack,
     type ProfileChanges,
     type ProfileUnlocks,
@@ -20,6 +15,7 @@ import {
 import type { BaseCommandRunner } from "../base/base-commands.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { withAvailableProfileName } from "./profile-name-retry.js";
+import { recordProfileReplacement, resetToFallbackName } from "./profile-reset.js";
 import { toProfileView, type ProfileView } from "./profile-view.js";
 
 export class ProfileService {
@@ -62,7 +58,7 @@ export class ProfileService {
             baseId,
             async (settled, now, { bases, alliances }) => {
                 const base = updateBaseProfile(this.pack, settled, changes, now);
-                await this.recordReplacement(bases, settled, base, now);
+                await recordProfileReplacement(this.pack, bases, settled, base, now);
                 const allianceTag = await alliances.currentTag(base.id);
                 return { base, result: toProfileView(this.pack, base, allianceTag) };
             }
@@ -83,13 +79,14 @@ export class ProfileService {
                 }
                 const now = this.clock.now();
                 const settled = await settleBase(this.pack, repositories, found, now);
-                const name = await pick(defaultBaseName(this.pack.profile, found.id), {
-                    homeWorldId: found.homeWorldId,
-                    bases: repositories.bases,
-                });
-                const base = resetBaseProfile(settled, now, { reportId, name });
+                const base = await resetToFallbackName(
+                    this.pack,
+                    repositories.bases,
+                    settled,
+                    now,
+                    { reportId, pick }
+                );
 
-                await this.recordReplacement(repositories.bases, settled, base, now);
                 await repositories.bases.update(base);
                 return toProfileView(
                     this.pack,
@@ -98,18 +95,5 @@ export class ProfileService {
                 );
             })
         );
-    }
-
-    private async recordReplacement(
-        bases: BaseRepository,
-        previous: Base,
-        changed: Base,
-        now: Date
-    ): Promise<void> {
-        const before = profileIdentity(this.pack, previous.profile);
-        const after = profileIdentity(this.pack, changed.profile);
-        if (before.name !== after.name || before.avatar !== after.avatar) {
-            await bases.recordProfileReplacement(changed.id, now, before);
-        }
     }
 }

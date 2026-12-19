@@ -575,6 +575,20 @@
       "when": 1797540562699,
       "tag": "20261217204922_index_refunded_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797554793084,
+      "tag": "20261218004633_add_account_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797554908555,
+      "tag": "20261218004828_delete_due_accounts",
+      "breakpoints": true
     }
   ]
 }

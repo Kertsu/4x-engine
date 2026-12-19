@@ -150,6 +150,14 @@ export class PgSessionRepository implements SessionRepository {
         return rowCount ?? 0;
     }
 
+    async deleteAll(accountId: string): Promise<number> {
+        // The spent tokens go with them (on delete cascade).
+        const { rowCount } = await this.db
+            .delete(sessions)
+            .where(eq(sessions.accountId, accountId));
+        return rowCount ?? 0;
+    }
+
     async pruneSpent(issuedBefore: Date, limit: number): Promise<number> {
         const old = this.db
             .select({ ctid: sql`ctid` })

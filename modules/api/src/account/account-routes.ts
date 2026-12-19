@@ -42,6 +42,20 @@ export function registerAccountRoutes({ app, services, callers, rateLimits }: Ro
     app.get("/accounts/me/bases", async (request) => ({
         bases: await services.bases.listBases(await callers.accountIdOf(request)),
     }));
+
+    app.post("/accounts/me/deletion", async (request, reply) => {
+        const accountId = await callers.accountIdOf(request);
+
+        const { deletion, created } = await services.accountDeletions.schedule(accountId);
+        return reply
+            .status(created ? StatusCodes.CREATED : StatusCodes.OK)
+            .send({ deletesAt: deletion.deletesAt.toISOString() });
+    });
+
+    app.delete("/accounts/me/deletion", async (request, reply) => {
+        await services.accountDeletions.cancel(await callers.accountIdOf(request));
+        return reply.status(StatusCodes.NO_CONTENT).send();
+    });
 }
 
 /** Longest ban reason code. */
@@ -87,7 +101,10 @@ const BanAccountRequest = z.object({
     note: z.string().max(MAX_BAN_NOTE_LENGTH).nullish(),
 });
 
-/** Bans and the lookup of accounts, for operators only (see docs/content-pack/accounts.md#bans). */
+/**
+ * Bans, deletions and the lookup of accounts, for operators only (see
+ * docs/content-pack/accounts.md#bans).
+ */
 export function registerAccountAdminRoutes(
     { app, services }: RouteContext,
     requireAdmin: RequireAdmin
@@ -124,6 +141,20 @@ export function registerAccountAdminRoutes(
         const { accountId } = AccountParams.parse(request.params);
 
         return services.accountAdmin.lookUp(accountId);
+    });
+
+    app.post("/admin/accounts/:accountId/deletion", async (request, reply) => {
+        requireAdmin(request.headers.authorization);
+        const actor = adminActorOf(request);
+        const { accountId } = AccountParams.parse(request.params);
+
+        const { deletion, created } = await services.accountAdmin.scheduleDeletion(
+            actor,
+            accountId
+        );
+        return reply
+            .status(created ? StatusCodes.CREATED : StatusCodes.OK)
+            .send({ deletesAt: deletion.deletesAt.toISOString() });
     });
 
     app.delete("/admin/accounts/:accountId/ban", async (request, reply) => {

@@ -700,6 +700,7 @@ describe("looking an account up", () => {
             id: phone.accountId,
             createdAt: START.toISOString(),
             refundCount: 3,
+            deletion: null,
             ban: second.json(),
             bases: [
                 {

@@ -52,6 +52,9 @@ const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 /** Far more devices than a player has; every new session reads them all. */
 const MAX_SESSIONS_PER_ACCOUNT = 100;
 
+/** A year: longer than any store asks a deletion to take. */
+const MAX_ACCOUNT_DELETION_GRACE_DAYS = 365;
+
 /** Far above any limit per address that still holds a stranger back. */
 const MAX_AUTH_RATE_LIMIT = 1_000_000;
 
@@ -436,6 +439,11 @@ export function appConfigFromEnvironment(): AppConfig {
             min: 1,
             max: MAX_SESSIONS_PER_ACCOUNT,
             unit: "sessions",
+            integer: true,
+        }),
+        accountDeletionGraceDays: numberEnv("ACCOUNT_DELETION_GRACE_DAYS", {
+            max: MAX_ACCOUNT_DELETION_GRACE_DAYS,
+            unit: "days",
             integer: true,
         }),
         authRequestsPerMinutePerIp: numberEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", {

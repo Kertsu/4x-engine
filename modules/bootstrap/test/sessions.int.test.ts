@@ -139,6 +139,7 @@ describe("a new account", () => {
             id: accountId,
             createdAt: START.toISOString(),
             identities: [],
+            deletesAt: null,
         });
         expect((await app.inject({ method: "GET", url: "/accounts/me" })).statusCode).toBe(401);
     });

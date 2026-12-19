@@ -1,5 +1,11 @@
-import type { Account, AccountRepository, RefundListing } from "@4x-engine/core";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import type {
+    Account,
+    AccountDeletion,
+    AccountRepository,
+    DueDeletion,
+    RefundListing,
+} from "@4x-engine/core";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -7,7 +13,7 @@ import * as schema from "../schema.js";
 export class PgAccountRepository implements AccountRepository {
     constructor(private readonly db: Executor) {}
 
-    async create(account: Omit<Account, "refundCount">): Promise<void> {
+    async create(account: Pick<Account, "id" | "createdAt">): Promise<void> {
         await this.db.insert(schema.accounts).values(account);
     }
 
@@ -17,22 +23,96 @@ export class PgAccountRepository implements AccountRepository {
             .from(schema.accounts)
             .where(eq(schema.accounts.id, id));
 
-        return row ?? null;
+        return row ? toAccount(row) : null;
     }
 
-    lockForIdentities(id: string): Promise<boolean> {
+    lockForIdentities(id: string): Promise<Account | null> {
         return this.lockForSessions(id);
     }
 
-    async lockForSessions(id: string): Promise<boolean> {
+    async lockForSessions(id: string): Promise<Account | null> {
         // "No key update" lets a base or a session that refers to the account be added meanwhile.
-        const rows = await this.db
-            .select({ id: schema.accounts.id })
+        const [row] = await this.db
+            .select()
             .from(schema.accounts)
             .where(eq(schema.accounts.id, id))
             .for("no key update");
 
-        return rows.length === 1;
+        return row ? toAccount(row) : null;
+    }
+
+    async scheduleDeletion(id: string, deletion: AccountDeletion): Promise<void> {
+        await this.db
+            .update(schema.accounts)
+            .set({
+                deletionRequestedAt: deletion.requestedAt,
+                deletesAt: deletion.deletesAt,
+                deletionActor: deletion.actor,
+            })
+            .where(eq(schema.accounts.id, id));
+    }
+
+    async cancelDeletion(id: string): Promise<void> {
+        const { accounts } = schema;
+        await this.db
+            .update(accounts)
+            .set({ deletionRequestedAt: null, deletesAt: null, deletionActor: null })
+            .where(and(eq(accounts.id, id), isNull(accounts.deletedAt)));
+    }
+
+    listDueForDeletion({
+        dueBy,
+        after,
+        limit,
+    }: {
+        dueBy: Date;
+        after: DueDeletion | null;
+        limit: number;
+    }): Promise<ReadonlyArray<DueDeletion>> {
+        const { id, deletesAt, deletedAt } = schema.accounts;
+
+        // Every condition of the index of waiting deletions, so Postgres reads only that.
+        return this.db
+            .select({ id, deletesAt: sql<Date>`${deletesAt}`.mapWith(deletesAt) })
+            .from(schema.accounts)
+            .where(
+                and(
+                    isNotNull(deletesAt),
+                    isNull(deletedAt),
+                    lte(deletesAt, dueBy),
+                    after
+                        ? sql`(${deletesAt}, ${id}) > (${after.deletesAt}, ${after.id})`
+                        : undefined
+                )
+            )
+            .orderBy(asc(deletesAt), asc(id))
+            .limit(limit);
+    }
+
+    async lockForDeletion(id: string): Promise<Account | null> {
+        const [row] = await this.db
+            .select()
+            .from(schema.accounts)
+            .where(eq(schema.accounts.id, id))
+            .for("update");
+
+        return row ? toAccount(row) : null;
+    }
+
+    async markDeleted(id: string, at: Date): Promise<void> {
+        await this.db
+            .update(schema.accounts)
+            .set({ deletedAt: at })
+            .where(eq(schema.accounts.id, id));
+    }
+
+    async isDeleted(id: string): Promise<boolean> {
+        const [row] = await this.db
+            .select({ deletedAt: schema.accounts.deletedAt })
+            .from(schema.accounts)
+            .where(eq(schema.accounts.id, id));
+
+        return Boolean(row?.deletedAt);
     }
 
     async listByRefunds({
@@ -44,7 +124,7 @@ export class PgAccountRepository implements AccountRepository {
 
         // `refund_count > 0` as it is written lets Postgres use the index of refunded accounts
         // with any `minRefunds`.
-        return this.db
+        const rows = await this.db
             .select()
             .from(schema.accounts)
             .where(
@@ -58,6 +138,7 @@ export class PgAccountRepository implements AccountRepository {
             )
             .orderBy(desc(refundCount), desc(id))
             .limit(limit);
+        return rows.map(toAccount);
     }
 
     async recordRefund(id: string): Promise<void> {
@@ -66,4 +147,19 @@ export class PgAccountRepository implements AccountRepository {
             .set({ refundCount: sql`${schema.accounts.refundCount} + 1` })
             .where(eq(schema.accounts.id, id));
     }
+}
+
+function toAccount({
+    deletionRequestedAt,
+    deletesAt,
+    deletionActor,
+    ...row
+}: typeof schema.accounts.$inferSelect): Account {
+    return {
+        ...row,
+        deletion:
+            deletionRequestedAt && deletesAt
+                ? { requestedAt: deletionRequestedAt, deletesAt, actor: deletionActor }
+                : null,
+    };
 }

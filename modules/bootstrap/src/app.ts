@@ -144,6 +144,7 @@ export async function createApp(
             accessTokenTtlSeconds: config.accessTokenTtlSeconds,
             refreshTokenTtlDays: config.refreshTokenTtlDays,
             maxSessionsPerAccount: config.maxSessionsPerAccount,
+            accountDeletionGraceDays: config.accountDeletionGraceDays,
             devAuth: config.devAuth,
         },
         eventHistoryMs: config.eventHistoryMs,

@@ -45,6 +45,8 @@ export type BaseRepository = {
     profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile">>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
+    /** Deletes every name and avatar the bases had before, so no report shows them again. */
+    forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /** The base's map and tile without loading its private state. */

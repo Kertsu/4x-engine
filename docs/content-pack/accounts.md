@@ -17,7 +17,7 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 
 `POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts. Each one uses up a place of its address's [new accounts](#limits-per-address), and 429 `RATE_LIMITED` refuses it when none is left.
 
-`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }] }`, its identities oldest first. It never shows what an identity's provider knows the player by.
+`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }], deletesAt }`, its identities oldest first, and `deletesAt` the date of its [deletion](#deleting-an-account) while one waits, null otherwise. It never shows what an identity's provider knows the player by.
 
 ## Signing in
 
@@ -26,6 +26,7 @@ A player gets an account by [signing in](#signing-in) with an identity no accoun
 | Answer                              | When                                                                                                                                                                                             | The client                                                                                               |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | 200                                 | The identity's account signed in.                                                                                                                                                                | Keeps the tokens.                                                                                        |
+| 200 with `pendingDeletion`          | The identity's account signed in, and its [deletion](#deleting-an-account) waits: `{ code: "ACCOUNT_PENDING_DELETION", deletesAt }`.                                                             | Keeps the tokens, and asks the player whether to keep the account.                                       |
 | 201                                 | A new account was created with the identity.                                                                                                                                                     | Keeps the tokens. The player has no base yet.                                                            |
 | 400 `UNKNOWN_IDENTITY_PROVIDER`     | The server has no provider of that name.                                                                                                                                                         | Has a bug, or the server isn't set up for the provider.                                                  |
 | 401 `INVALID_CREDENTIAL`            | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes.                                                                                                    | Gets a new credential, or for a guest, has a bug.                                                        |
@@ -241,7 +242,7 @@ New sessions of one account take turns: each locks the account's row first, so t
 | `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
 | `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
 | `ban`                 | an operator [banned](#bans) the account.                                                 |
-| `deletion`            | the account is to be deleted. Nothing deletes yet.                                       |
+| `deletion`            | the account's player or an operator asked for it to be [deleted](#deleting-an-account).  |
 
 After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
 
@@ -283,15 +284,16 @@ Every admin route about an account takes its id. A player finds theirs in the cl
 
 `GET /admin/accounts/<account id>`, with the two headers below, shows the account:
 
-| Field             | What                                                                                                                 |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `id`, `createdAt` | The account.                                                                                                         |
-| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                  |
-| `ban`             | Its active ban, as below, or null.                                                                                   |
-| `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                         |
-| `identities`      | How it signs in: `{ provider, linkedAt }`, oldest first.                                                             |
-| `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`. |
-| `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                       |
+| Field             | What                                                                                                                                                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `createdAt` | The account.                                                                                                                                                                                                                |
+| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                                                                                                                         |
+| `deletion`        | Its [deletion](#deleting-an-account), `{ requestedAt, deletesAt, actor, deletedAt }`, or null when none was asked for. `actor` is the operator who asked, null for the player; `deletedAt` is null until it is carried out. |
+| `ban`             | Its active ban, as below, or null.                                                                                                                                                                                          |
+| `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                                                                                                                                |
+| `identities`      | How it signs in: `{ provider, linkedAt }`, oldest first.                                                                                                                                                                    |
+| `sessions`        | Its newest 100 sessions, ended ones too: `{ id, deviceLabel, createdAt, lastRefreshedAt, revokedAt, revokeReason }`.                                                                                                        |
+| `bans`            | Every ban it had, newest first, each `{ id, from, until, reasonCode, note, actor, liftedAt }`.                                                                                                                              |
 
 **Serial refunders.** Used items aren't taken back after a refund, so a player could buy, use and refund again and again. Each refund counts on the account, and `GET /admin/accounts?minRefunds=<n>`, with the same headers, lists the accounts with at least `n` refunds (default 1, at least 1), most first: `{ accounts: [{ id, createdAt, refundCount }], next }`, 50 a page. Pass `next` as `?after=<next>` for the following page; it is null on the last. Accounts with equal counts come by id, so paging goes on across them. A count that grows while you page moves its account up: one you have read never comes again, and one you haven't may be missed until you read the list again. Look such an account up, and ban it when it keeps doing so.
 
@@ -323,6 +325,88 @@ The answer is the ban (201). Its sessions end in the same transaction, which pub
 ### What is kept
 
 Every ban is a row of `account_bans` for good: `from`, `until`, `reasonCode`, `note`, `actor` (the operator's name) and `liftedAt`. The account is banned while a row is active: not lifted, and `until` null or still ahead.
+
+## Deleting an account
+
+A player can delete their account from the game, as the App Store (guideline 5.1.1(v)) and Google Play ask. The deletion waits `ACCOUNT_DELETION_GRACE_DAYS` (default 14), so a player who changes their mind, or whose child pressed the button, can take it back. Then [maintenance](#when-it-is-carried-out) carries it out.
+
+### Asking for it
+
+`POST /accounts/me/deletion` asks for the caller's account to be deleted. It answers `{ deletesAt }` (201): nothing is deleted before that time. In the same transaction it ends every session of the account, the caller's own too, with the reason `deletion`, and publishes [`account.sessions-revoked`](#other-features-hear-of-it) once: from the commit on, every device of the account gets 401 `SESSION_REVOKED` with `deletion`, and its live connections close.
+
+Asked for again while a deletion waits, it keeps the first date, ends no session and answers `{ deletesAt }` with that date (200). So the date can't be pushed back by asking again, and a click sent twice deletes on the first date. Like logging out, the route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): a copy sent because the answer was lost finds its session ended and gets `SESSION_REVOKED` with `deletion`, which tells the client that the first one worked.
+
+An operator asks for it with `POST /admin/accounts/<account id>/deletion`, with the [admin headers](#banning-and-lifting), `X-Admin-Actor` once, when a player asks through support or the game's web form (the form is the game's, not the engine's): it works as the player's own request, and keeps the operator's name with the deletion. The lookup shows the deletion and who asked for it. Only the account's own player, with one of its sessions, and an operator can ask: no route takes another player's account.
+
+`ACCOUNT_DELETION_GRACE_DAYS` is a whole number of days from 0 to 365; anything else stops the boot. A deletion keeps the date it was given: a new value applies to the deletions asked for from then on. With 0 there is no wait, and the next maintenance pass deletes the account; until then the player can still sign in and take it back. Keep it above 0 on a live game.
+
+### Waiting
+
+While a deletion waits, the account is as it was: its bases play on, and a player who [signs in](#signing-in) gets their tokens (200) with
+
+```json
+{
+    "pendingDeletion": {
+        "code": "ACCOUNT_PENDING_DELETION",
+        "deletesAt": "2026-02-01T12:00:00.000Z"
+    }
+}
+```
+
+beside `accountId`, `accessToken` and `refreshToken`. It isn't an error: the client shows the date and offers to keep the account. `GET /accounts/me` shows `deletesAt` too, null when nothing waits. A refresh tells nothing new: a session that refreshes was started after the deletion was asked for, by a sign-in that showed the date.
+
+### Taking it back
+
+`DELETE /accounts/me/deletion` takes the waiting deletion back (204): the account stays, and the sessions it ended stay ended. Without a waiting deletion it changes nothing and answers 204 too, so sending it twice is safe. It takes no `Idempotency-Key` either. Once the deletion has been carried out, the request gets 401 `SESSION_REVOKED` with `deletion`, as every other request of the account does. A deletion can be taken back until it is carried out, also after `deletesAt` while maintenance hasn't come to it yet.
+
+### When it is carried out
+
+Each [maintenance pass](pruning.md#account-deletions) carries out the deletions that are due: those whose `deletesAt` has passed by more than servers' clocks may differ (5 seconds), so that a server whose clock runs ahead never deletes before the date. Without maintenance, nothing is deleted: run it with `PRUNE_INTERVAL_MINUTES` or `POST /maintenance/prune`. A deletion is carried out the first pass after its date, at the latest a pass interval later.
+
+It takes one account at a time, each in a transaction of its own, so a failure, or a server that stops half-way, leaves all of that account for the next pass, and the other accounts go on. Two servers' passes at once delete an account once. In that transaction:
+
+- **Every base of the account, in every world, leaves its alliance** by the rules of a player's [leave](alliances.md): a leader's alliance passes to the highest-ranked member left, the last member's alliance disbands, its reinforcements at allies and the allies' reinforcements at it go home, and rallies use membership at launch, as after any leave. A leave refuses nothing a deletion could meet, so the deletion never waits for a rally or a march. A base's request to join an alliance goes too.
+- **Each base gets its fallback name** (`Base-<start of its id>`), by the rules of an operator's reset of a profile: no motto, the reset's report in its own inbox. The names and avatars it had before are forgotten, so no report filed later shows them, and the messages it posted in chat show the fallback name as their author.
+- **The account's sessions end** with `deletion`, through the one way sessions end, so that devices and live connections hear of it; then they are deleted, with their spent refresh tokens. So are its identities and the [keys of its actions](../getting-started.md#sending-a-request-twice), with what they saved.
+- **The account's row stays**, with `deletedAt`, for its receipts and its bases.
+
+The bases stay on their maps, inert: nobody plays them any more, and other players can attack, scout and help them as any base of a player who stopped playing. Removing them from the map may come later.
+
+**After it,** nothing signs in to the account again: an access token gets 401 `UNAUTHORIZED` (its session is gone), a refresh token `INVALID_REFRESH_TOKEN`, and a sign-in with one of its identities starts a **new, empty account**, since the identity is free again. A client that signs in with its guest secret after the date gets that new account (201): it should tell the player their old account was deleted. A request that was on its way when the pass ran, and waited for its locks, is refused with `SESSION_REVOKED` (`deletion`) and changes nothing: a sign-in that waited for the pass finds the identity gone and starts a new account, a link or an unlink is refused, and so is any action on a base, such as a rename, and a [receipt](receipts.md#submitting-a-receipt), which grants nothing and leaves the payment to the store's refund.
+
+**At the same time.** The pass takes the alliances of the account's bases, by id, then its bases, then the account's row (a stronger lock than a session's, which also waits for a base being founded), then its sessions. A cancel, a sign-in and a link take the account's row too. So a cancel that comes first wins, and the pass deletes nothing; a cancel that comes while the pass holds the account waits, and finds the account deleted.
+
+### What is deleted and what is kept
+
+This is what an operator can tell a player, and what the game's privacy page can say. "Kept" means kept in the game's database, not shown to other players unless the table says so.
+
+| What                                                         | After the deletion                                                                                                                  |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Identities: the Google, Apple or guest subject               | Deleted. The same Google or Apple account can start a new game account.                                                             |
+| Sessions, refresh tokens, device labels                      | Deleted.                                                                                                                            |
+| The keys of the account's actions and their saved answers    | Deleted.                                                                                                                            |
+| Push devices                                                 | Deleted, once the game has them (#131).                                                                                             |
+| Base names, mottos, earlier names                            | Replaced by the fallback name; the motto and every earlier name and avatar are gone.                                                |
+| Chat messages the bases posted                               | Kept, with the fallback name as their author. Their text stays, and leaves the channel when newer messages push it out (`keep`).    |
+| Alliance announcements the bases posted                      | Kept, with their text, while the alliance keeps them; they name the base by id, so they show its fallback name.                     |
+| Reports in other players' inboxes                            | Kept as they were filed, with the names of that moment, until the inbox's newest 50 push them out.                                  |
+| Event rankings and alliance history                          | Kept; they name the bases by id, which now show the fallback name.                                                                  |
+| The bases, their buildings, armies and map tiles             | Kept, inert, on their maps.                                                                                                         |
+| Receipts of purchases                                        | Kept, with the account's id, for the stores' refunds and the accounts of the game.                                                  |
+| The account's row: id, creation time, refunds, its deletion  | Kept, with `deletedAt`.                                                                                                             |
+| Bans, with the operator's note and name                      | Kept, as the account's history. A note may name the player: write notes without personal data.                                      |
+| Analytics events                                             | Kept with the account's id until [#223](https://github.com/Kertsu/4x-engine/issues/223) gives them new random ids in the same pass. |
+| The game's own logs and backups, and copies outside the game | Not the engine's: the operator deletes them by their own rules.                                                                     |
+
+### Banned accounts
+
+A ban doesn't stop a deletion, and a deletion doesn't lift a ban. A banned player can't sign in, so they can't ask for a deletion or take one back themselves; an operator can ask for it for them. A ban that starts while a deletion waits ends the sessions as any ban does, and the deletion is carried out on its date. A sign-in of a banned account that waits for deletion gets `ACCOUNT_BANNED`, not the date.
+
+A deletion frees the account's identities, so the same Google or Apple account can start a new account afterwards, and that account isn't banned: decision 11 of #178 wants a deleted player able to start fresh. An operator who sees a banned player come back that way bans the new account. So a player who is banned can get a fresh start by asking support for a deletion and waiting its days, and losing everything their account had.
+
+### Apple's tokens: open before a release on iOS
+
+Apple asks an app that deletes an account to also revoke the player's Sign in with Apple tokens (guideline 5.1.1(v), "Revoke tokens", TN3194). The engine doesn't do that yet, and needs the owner's Apple developer settings for it: a Team ID, a Key ID and the `.p8` key, which sign the `client_secret` of `POST https://appleid.apple.com/auth/revoke`. The engine keeps no Apple token to revoke: a sign-in takes only the identity token. The way recommended: the client runs Sign in with Apple again when the player asks for the deletion, and sends the new authorization code with it; the server exchanges the code (`POST https://appleid.apple.com/auth/token`) and revokes the token at once, outside the deletion's transaction, keeping nothing. Until that is built, a release on iOS isn't complete. Check Apple's pages before building it.
 
 ## Tokens
 

@@ -54,12 +54,37 @@ export const accounts = pgTable(
         id: uuid("id").primaryKey(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         refundCount: integer("refund_count").notNull().default(0),
+        /**
+         * The deletion its player or an operator asked for (see AccountDeletion): all three are
+         * set together, `deletion_actor` only for an operator's, or none.
+         */
+        deletionRequestedAt: timestamp("deletion_requested_at", {
+            withTimezone: true,
+            mode: "date",
+        }),
+        deletesAt: timestamp("deletes_at", { withTimezone: true, mode: "date" }),
+        deletionActor: text("deletion_actor"),
+        /** When the deletion was carried out. The row stays, for receipts and bases. */
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
     },
     (table) => [
         // Only the few refunded accounts, for operators who look for serial refunders.
         index("accounts_refund_count_idx")
             .on(table.refundCount, table.id)
             .where(sql`${table.refundCount} > 0`),
+        // Only the deletions that wait, in the order maintenance carries them out.
+        index("accounts_deletes_at_idx")
+            .on(table.deletesAt, table.id)
+            .where(sql`${table.deletesAt} is not null and ${table.deletedAt} is null`),
+        check(
+            "accounts_deletion_together",
+            sql`(${table.deletionRequestedAt} is null) = (${table.deletesAt} is null)
+                and (${table.deletionActor} is null or ${table.deletesAt} is not null)`
+        ),
+        check(
+            "accounts_deleted_when_asked",
+            sql`${table.deletedAt} is null or ${table.deletesAt} is not null`
+        ),
     ]
 );
 
@@ -797,7 +822,11 @@ export const chatMessages = pgTable(
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
         removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
     },
-    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+    (table) => [
+        primaryKey({ columns: [table.channelKey, table.seq] }),
+        // A deleted account's bases get their fallback name in the messages they posted.
+        index("chat_messages_author_base_id_idx").on(table.authorBaseId),
+    ]
 );
 
 /** When each base last posted in each channel: the wait between posts outlives trimmed messages. */

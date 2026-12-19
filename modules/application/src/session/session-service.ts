@@ -43,6 +43,9 @@ type RefreshOutcome =
     | { banned: AccountBanned }
     | { refused: "INVALID_REFRESH_TOKEN" | "SESSION_EXPIRED" };
 
+/** A new session's tokens, and when its account is to be deleted: null when it isn't. */
+export type StartedSession = SessionTokens & { deletesAt: Date | null };
+
 /** How a session starts. */
 export type SessionStart = {
     /** What the client calls the device, already checked by the caller. */
@@ -69,7 +72,7 @@ export class SessionService {
     }
 
     /** Starts a session of the account in a unit of work of its own. */
-    start(accountId: string, options: SessionStart = {}): Promise<SessionTokens> {
+    start(accountId: string, options: SessionStart = {}): Promise<StartedSession> {
         return this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
             this.startIn({ ...repositories, domainEvents }, accountId, options)
         );
@@ -77,21 +80,23 @@ export class SessionService {
 
     /**
      * Starts a session of the account in the caller's unit of work, which saves it, and returns
-     * its first tokens. Under the limit of sessions per account, it revokes the oldest of the
-     * account's other sessions past it (`session-cap`), or with a limit of 1 all of them
-     * (`signed-in-elsewhere`), and every expired one with them. It locks the account first, so
-     * sessions that start at once take turns and never leave more than the limit, and a ban, which
-     * takes the same lock, either comes first and refuses it or comes after and ends it.
+     * its first tokens, with the date of the account's deletion while one waits. Under the limit
+     * of sessions per account, it revokes the oldest of the account's other sessions past it
+     * (`session-cap`), or with a limit of 1 all of them (`signed-in-elsewhere`), and every
+     * expired one with them. It locks the account first, so sessions that start at once take
+     * turns and never leave more than the limit, and a ban, which takes the same lock, either
+     * comes first and refuses it or comes after and ends it.
      *
-     * Throws `NOT_FOUND` for an account that doesn't exist, and `ACCOUNT_BANNED` for one that is
-     * banned, before it changes anything.
+     * Throws `NOT_FOUND` for an account that doesn't exist or was deleted, and `ACCOUNT_BANNED`
+     * for one that is banned, before it changes anything.
      */
     async startIn(
         repositories: PublishingRepositories,
         accountId: string,
         { deviceLabel }: SessionStart = {}
-    ): Promise<SessionTokens> {
-        if (!(await repositories.accounts.lockForSessions(accountId))) {
+    ): Promise<StartedSession> {
+        const account = await repositories.accounts.lockForSessions(accountId);
+        if (!account || account.deletedAt) {
             throw CommonErrors.NOT_FOUND("no such account");
         }
         const now = this.clock.now();
@@ -127,6 +132,7 @@ export class SessionService {
         return {
             accessToken: this.accessToken(accountId, session.id),
             refreshToken: refreshToken.token,
+            deletesAt: account.deletion?.deletesAt ?? null,
         };
     }
 

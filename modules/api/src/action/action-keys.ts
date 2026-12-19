@@ -25,6 +25,12 @@ const ROUTES_WITHOUT_KEY = new Map([
         "POST /auth/sign-out-everywhere",
         "a second copy finds the session revoked, and changes nothing",
     ],
+    // As for logout: it ends the session it came with.
+    [
+        "POST /accounts/me/deletion",
+        "a second copy finds the session revoked; asked again later, it keeps the first date",
+    ],
+    ["DELETE /accounts/me/deletion", "a second copy finds no deletion, and changes nothing"],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
 ]);
 
