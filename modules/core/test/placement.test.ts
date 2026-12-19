@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -23,6 +24,12 @@ const files = {
     encounters: load("encounters.json"),
     items: load("items.json"),
 };
+
+/** A varied, fixed set of UUID-shaped base ids, independent of the placement hash. */
+const placementSeeds = Array.from({ length: 200 }, (_, index) => {
+    const digits = createHash("sha256").update(`placement:${index}`).digest("hex");
+    return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-4${digits.slice(13, 16)}-8${digits.slice(17, 20)}-${digits.slice(20, 32)}`;
+});
 
 function packWithMap(map: Partial<ContentPack["map"]>): ContentPack {
     return parseContentPack({
@@ -82,7 +89,7 @@ describe("candidateBlocks", () => {
         it(`visits every block of each area once: ${name}`, () => {
             const pack = packWithMap(map);
             for (const area of ["edge", "inner", "whole"] as const) {
-                for (const seed of ["a", "b", "base-x", crypto.randomUUID()]) {
+                for (const seed of ["a", "b", "base-x", placementSeeds[0]]) {
                     const sequence = [...candidateBlocks(pack.map, area, seed)].map(key);
                     expect(sequence.toSorted()).toEqual(inArea(pack, area).toSorted());
                 }
@@ -100,12 +107,12 @@ describe("candidateBlocks", () => {
 
     it("starts the sequences of different seeds at blocks spread over the area", () => {
         const { map } = packWithMap({ width: 100, height: 100 });
-        const starts = Array.from({ length: 200 }, () => {
-            const [first] = candidateBlocks(map, "inner", crypto.randomUUID());
+        const starts = placementSeeds.map((seed) => {
+            const [first] = candidateBlocks(map, "inner", seed);
             return first;
         });
 
-        // 9,216 inner blocks: 200 random starts nearly never share one, and cover every quarter.
+        // In 9,216 inner blocks, allow a few shared starts but require spread across all quarters.
         expect(new Set(starts.map(key)).size).toBeGreaterThan(190);
         for (const [right, down] of [
             [false, false],
@@ -120,8 +127,8 @@ describe("candidateBlocks", () => {
 
     it("steps away from its start instead of along the row", () => {
         const { map } = packWithMap({ width: 100, height: 100 });
-        const neighbours = Array.from({ length: 200 }, () => {
-            const [first, second] = candidateBlocks(map, "inner", crypto.randomUUID());
+        const neighbours = placementSeeds.map((seed) => {
+            const [first, second] = candidateBlocks(map, "inner", seed);
             return Math.abs(first.x - second.x) + Math.abs(first.y - second.y) === 1;
         });
 
@@ -186,7 +193,7 @@ describe("placeBase", () => {
             // The inside is empty.
             const occupied = band.filter((block) => key(block) !== key(free));
 
-            expect(placeBase(pack, crypto.randomUUID(), occupied)).toEqual({
+            expect(placeBase(pack, `edge:${key(free)}`, occupied)).toEqual({
                 x: free.x,
                 y: free.y,
             });
@@ -197,7 +204,7 @@ describe("placeBase", () => {
         for (const free of all.filter(({ rings }) => rings >= EDGE_BAND)) {
             const occupied = all.filter((block) => key(block) !== key(free));
 
-            expect(placeBase(pack, crypto.randomUUID(), occupied)).toEqual({
+            expect(placeBase(pack, `inner:${key(free)}`, occupied)).toEqual({
                 x: free.x,
                 y: free.y,
             });
@@ -207,9 +214,7 @@ describe("placeBase", () => {
 
     it("starts inside where the base's id points once the band is full, not at one block", () => {
         const band = all.filter(({ rings }) => rings < EDGE_BAND);
-        const placed = Array.from({ length: 50 }, () =>
-            key(placeBase(pack, crypto.randomUUID(), band))
-        );
+        const placed = placementSeeds.slice(0, 50).map((seed) => key(placeBase(pack, seed, band)));
 
         // 64 inner blocks; one block for all would be the old first-free rule.
         expect(new Set(placed).size).toBeGreaterThan(20);

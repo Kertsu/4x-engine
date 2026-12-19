@@ -123,7 +123,14 @@ it("unlocks after the last claim, checks reach goals live, and scores the claim'
         {
             ...found(pack),
             buildQueue: [
-                { id: "job", buildingId: "storehouse", targetLevel: 1, startedAt: start, endsAt },
+                {
+                    id: "job",
+                    buildingId: "storehouse",
+                    slot: 0,
+                    targetLevel: 1,
+                    startedAt: start,
+                    endsAt,
+                },
             ],
         },
         endsAt
@@ -293,6 +300,7 @@ it("uses the configured weekly boundary and live levels just before it", () => {
             {
                 id: "job",
                 buildingId: "storehouse",
+                slot: 0,
                 targetLevel: 1,
                 startedAt: foundedAt,
                 endsAt: first,
@@ -341,6 +349,7 @@ it("keeps a weekly quest unlocked across resets after its permanent predecessor 
             {
                 id: "job",
                 buildingId: "storehouse",
+                slot: 0,
                 targetLevel: 1,
                 startedAt: start,
                 endsAt: buildEnd,

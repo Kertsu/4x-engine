@@ -88,8 +88,8 @@ async function seedBases(database: Connection["db"], worldId: string, tiles: Rea
             select gen_random_uuid() as id, x, y, number
             from unnest($2::int[], $3::int[]) with ordinality as tile(x, y, number)
         ), accounts as (
-            insert into accounts (id, name, created_at)
-            select id, 'seed', now() from seeds
+            insert into accounts (id, created_at)
+            select id, now() from seeds
         )
         insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
             resources_at, buildings, x, y, version)
@@ -116,7 +116,7 @@ async function signUp(servers: ReadonlyArray<FastifyInstance>, count: number) {
             ...(await Promise.all(
                 indexes.map(async (index) => {
                     const server = servers[index % servers.length];
-                    return { server, headers: (await createAccount(server, `p${index}`)).headers };
+                    return { server, headers: (await createAccount(server)).headers };
                 })
             ))
         );
@@ -196,7 +196,7 @@ async function holdClaims(
             }
             if (insertOnFirst) {
                 const id = crypto.randomUUID();
-                await accounts.create({ id, name: "held", createdAt: start });
+                await accounts.create({ id, createdAt: start });
                 await bases.insert(
                     foundBase(
                         pack,
@@ -459,7 +459,7 @@ describe("what a founding reads", () => {
             )
         );
         onTestFinished(() => app.close());
-        const { headers } = await createAccount(app, "player");
+        const { headers } = await createAccount(app);
 
         const founded = await app.inject({ method: "POST", url: "/bases", headers });
 

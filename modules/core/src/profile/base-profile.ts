@@ -138,10 +138,9 @@ function shortestFallbackNames(): Array<string> {
     return Array.from(BASE_ID_CHARACTERS, (character) => `${FALLBACK_NAME_PREFIX}${character}`);
 }
 
-/** Seeds a public name from the private label when a player rename would accept it. */
-export function foundingProfileName(rules: NameRules, baseId: string, accountName: string): string {
-    const name = accountName.trim();
-    return isValidProfileName(rules, name) ? name : defaultBaseName(rules, baseId);
+/** The name a base wants when it is founded: always its fallback name. */
+export function foundingProfileName(rules: NameRules, baseId: string): string {
+    return defaultBaseName(rules, baseId);
 }
 
 /**

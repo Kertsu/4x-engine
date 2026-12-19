@@ -29,6 +29,11 @@ export type ChatRepository = {
     insert(message: ChatMessage): Promise<void>;
     /** Deletes the channel's messages up to and including `seq`; returns how many. */
     trimThrough(key: string, seq: number): Promise<number>;
+    /**
+     * Gives every kept message the base posted the name `name` in its author, in place of the name
+     * it had then. Locks those messages only.
+     */
+    renameAuthor(baseId: string, name: string): Promise<void>;
     /** Deletes the channel with all of its messages, if it has a row. */
     deleteChannel(key: string): Promise<void>;
 };

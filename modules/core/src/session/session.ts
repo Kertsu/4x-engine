@@ -6,7 +6,9 @@ export type SessionRevokeReason =
     | "sign-out-everywhere"
     | "signed-in-elsewhere"
     | "session-cap"
-    | "refresh-reuse";
+    | "refresh-reuse"
+    | "ban"
+    | "deletion";
 
 /**
  * One signed-in device of an account. Its access tokens name it, so revoking it ends them at
@@ -25,6 +27,13 @@ export type Session = {
     /** What the client called the device, for the player and support; null without one. */
     deviceLabel: string | null;
 };
+
+/**
+ * How long a refresh token may be sent again after its first use, as when the answer to that
+ * refresh was lost: as long as no later token was used, a retry gets a new pair instead of ending
+ * the session. Counted from the first use; a retry never extends it.
+ */
+export const REFRESH_RETRY_SECONDS = 30;
 
 /** When the session expires unless it is refreshed before. */
 export function sessionExpiresAt(session: Session, refreshTokenTtlDays: number): Date {

@@ -106,7 +106,7 @@ async function openWorld(app: FastifyInstance): Promise<string> {
 }
 
 async function signUp(app: FastifyInstance) {
-    return (await createAccount(app, "p")).headers;
+    return (await createAccount(app)).headers;
 }
 
 function found(app: FastifyInstance, headers: object, worldId: string) {
@@ -222,7 +222,7 @@ it("founds on each world's own map, and a founding never waits for another world
         blocks
             .map(({ x, y }) => {
                 const id = crypto.randomUUID();
-                return `insert into accounts (id, name, created_at) values ('${id}', 'held', now());
+                return `insert into accounts (id, created_at) values ('${id}', now());
                     insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
                         resources_at, buildings, x, y, version)
                     values ('${id}', '${id}', '${firstWorld}', '${firstWorld}', 'held ${x} ${y}',
@@ -627,7 +627,7 @@ it("reads only the memberships of the bases on the map it shows, in order of the
             case number when 1 then 4 when 2 then 0 when 3 then 0 else -number end as x,
             case number when 1 then 0 when 2 then 2 when 3 then 0 else -number end as y
         from generate_series(1, 40003) as number;
-        insert into accounts (id, name, created_at) select id, 'seed', now() from seeds;
+        insert into accounts (id, created_at) select id, now() from seeds;
         insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
             resources_at, buildings, x, y, version)
         select id, id, world_id, world_id, 'seed ' || number, '{}', now(), '{}', x, y, 1

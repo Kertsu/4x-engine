@@ -3,6 +3,7 @@
 export * from "./shared/amounts.js";
 export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
+export * from "./shared/rate-limited.js";
 export * from "./shared/percent.js";
 export * from "./shared/time.js";
 export * from "./shared/weighted-pick.js";
@@ -44,11 +45,19 @@ export * from "./action/action-key-repository.js";
 export * from "./action/player-action.js";
 
 export * from "./account/account.js";
+export * from "./account/account-errors.js";
 export * from "./account/account-repository.js";
+export * from "./account/account-ban.js";
+export * from "./account/account-ban-repository.js";
+export * from "./admin/admin-errors.js";
 
 export * from "./session/session.js";
 export * from "./session/session-errors.js";
 export * from "./session/session-repository.js";
+export * from "./identity/identity.js";
+export * from "./identity/identity-errors.js";
+export * from "./identity/identity-provider.js";
+export * from "./identity/identity-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";
@@ -131,6 +140,7 @@ export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";
 
 export * from "./building/building-commands.js";
+export * from "./building/building-slots.js";
 
 export * from "./training/training-errors.js";
 export * from "./training/training-commands.js";

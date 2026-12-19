@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { runMigrations, type Connection, type DatabaseLimits } from "@4x-engine/persistence";
@@ -51,6 +51,12 @@ beforeAll(async () => {
     postgres = await startPostgres();
     contentPackDir = await copyFixturePack();
     await writeFile(join(contentPackDir, "chat.json"), JSON.stringify({ world: {} }));
+    const rolePath = join(contentPackDir, "roles.json");
+    const roles: unknown = JSON.parse(await readFile(rolePath, "utf8"));
+    if (!Array.isArray(roles)) {
+        throw new Error("the fixture has no list of roles");
+    }
+    await writeFile(rolePath, JSON.stringify([...roles, { id: "writer", grants: { rename: 1 } }]));
 }, 120_000);
 
 afterAll(async () => {
@@ -84,16 +90,41 @@ async function startApp(
     return { app, log: () => lines.join("") };
 }
 
-/** A player whose base's name holds the marker, so that a chat post carries it twice. */
-async function foundPlayer(app: FastifyInstance): Promise<TestAccount & { baseId: string }> {
-    const account = await createAccount(app, MARKER);
+type Player = TestAccount & { baseId: string };
+
+/** A player with a base and the fixture role that can rename it. */
+async function playerWithRename(app: FastifyInstance): Promise<Player> {
+    const account = await createAccount(app);
     const founded = await app.inject({ method: "POST", url: "/bases", headers: account.headers });
     expect(founded.statusCode).toBe(201);
     const baseId = founded.json<{ id: string }>().id;
-    const { rows } = await database.execute(`select name from bases where id = '${baseId}'`);
+    const assigned = await app.inject({
+        method: "POST",
+        url: `/bases/${baseId}/role`,
+        headers: account.headers,
+        payload: { roleId: "writer" },
+    });
+    expect(assigned.statusCode).toBe(200);
+    return { ...account, baseId };
+}
+
+function rename(app: FastifyInstance, player: Player, name: string) {
+    return app.inject({
+        method: "PATCH",
+        url: `/bases/${player.baseId}/profile`,
+        headers: player.headers,
+        payload: { name },
+    });
+}
+
+/** A player whose base's name holds the marker, so that a chat post carries it twice. */
+async function foundPlayer(app: FastifyInstance): Promise<Player> {
+    const player = await playerWithRename(app);
+    expect((await rename(app, player, MARKER)).statusCode).toBe(200);
+    const { rows } = await database.execute(`select name from bases where id = '${player.baseId}'`);
     expect(rows).toEqual([{ name: MARKER }]);
 
-    return { ...account, baseId };
+    return player;
 }
 
 function post(app: FastifyInstance, player: { baseId: string; headers: object }, text: string) {
@@ -191,21 +222,17 @@ describe("a failed query logs its SQL and Postgres' code, without its values", (
 
     it("on a broken constraint", async () => {
         const { app, log } = await startApp();
+        const player = await playerWithRename(app);
         await database.execute(
             `alter table bases add constraint no_marker check (name not like '%${MARKER}%') not valid`
         );
-        const account = await createAccount(app, MARKER);
 
-        const answer = await app.inject({
-            method: "POST",
-            url: "/bases",
-            headers: account.headers,
-        });
+        const answer = await rename(app, player, MARKER);
 
         expect(answer.statusCode).toBe(500);
         expect(answer.json()).toEqual({ error: "INTERNAL" });
         expectWithoutValues(log(), [
-            'Failed query: insert into \\"bases\\"',
+            'Failed query: update \\"bases\\"',
             '"code":"23514"',
             '"constraint":"no_marker"',
             '"table":"bases"',
@@ -214,7 +241,7 @@ describe("a failed query logs its SQL and Postgres' code, without its values", (
 
     it("that holds the hash of a refresh token", async () => {
         const { app, log } = await startApp({ lockMs: 1000 });
-        const { refreshToken } = await createAccount(app, "holder");
+        const { refreshToken } = await createAccount(app);
         const secret = refreshToken.split(".")[1];
         const hash = createHash("sha256").update(secret).digest("hex");
         const holder = await database.$client.connect();
@@ -238,7 +265,7 @@ describe("a failed query logs its SQL and Postgres' code, without its values", (
 
     it("in a loop", async () => {
         const { app, log } = await startApp({}, { pruneIntervalMs: 50 });
-        const { refreshToken } = await createAccount(app, "expired");
+        const { refreshToken } = await createAccount(app);
         const hash = createHash("sha256").update(refreshToken.split(".")[1]).digest("hex");
         await database.execute(`
             create function keep_session() returns trigger language plpgsql as $$ begin

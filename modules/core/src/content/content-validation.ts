@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
-import { targetOf } from "../base/requirements.js";
+import { countOf, describeRequirement, targetOf, unmetRequirements } from "../base/requirements.js";
+import { slotCount } from "../building/building-slots.js";
 import { chancePercent, MAX_DROP_ROLLS, totalWeight } from "../drop/drop.js";
 import { attributesOf, ruleAttribute } from "../fact/fact.js";
 import { MAX_RANDOM_LIMIT } from "../port/random-source.js";
@@ -37,6 +38,7 @@ import type {
     RoleDefSchema,
     UnitDefSchema,
 } from "./content-schemas.js";
+import { reachableLevels } from "./reachable-levels.js";
 
 /** A pack as the schemas parsed it, before its cross-references are checked. */
 export type UncheckedPack = {
@@ -69,7 +71,8 @@ type ReportIssue = (path: IssuePath, message: string) => void;
 /** The ids each section declares, collected as the sections are checked in order. */
 type KnownIds = {
     resources: ReadonlyMap<string, ResourceDef>;
-    buildings: Set<string>;
+    /** How many slots each building has. */
+    buildings: ReadonlyMap<string, number>;
     units: Set<string>;
     classes: Set<string>;
     research: Set<string>;
@@ -89,7 +92,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
 
     const known: KnownIds = {
         resources: validateResources(pack, report),
-        buildings: new Set(),
+        buildings: new Map(),
         units: new Set(),
         classes: new Set(pack.units.flatMap((unit) => (unit.class ? [unit.class] : []))),
         research: new Set(pack.research.map((research) => research.id)),
@@ -101,6 +104,11 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
     known.units = validateUnits(pack, known, report);
     validateClassDamage(pack, known, report);
     validateResearch(pack, known, report);
+    if (ctx.issues.length === 0) {
+        // A pack the schemas or the checks above refused may lack what this reads, and its
+        // unknown ids and impossible counts would only be reported again as unreachable.
+        validateReachable(pack, report);
+    }
     known.items = validateItems(pack, known, report);
     validateProfile(pack.profile, known, report);
     validateRoles(pack, known, report);
@@ -236,6 +244,9 @@ function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, rep
         report
     );
     requireKnownItems(profile.renameCost.items, known, ["profile", "renameCost", "items"], report);
+    if (profile.levelBuildingId !== undefined && !known.buildings.has(profile.levelBuildingId)) {
+        report(["profile", "levelBuildingId"], `unknown building "${profile.levelBuildingId}"`);
+    }
 }
 
 function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {
@@ -423,16 +434,14 @@ function validateFactRule(rule: FactRule, known: KnownIds, path: IssuePath, repo
 }
 
 /**
- * Every id in `requirements` exists, also inside `anyOf`. For the requirements of a building or
- * research level, `ownLevel` is that level: an entry that only it or a higher one can meet is
- * rejected, since the level could never start.
+ * Every id in `requirements` exists, also inside `anyOf`, and no `count` asks for more instances
+ * than the building has slots.
  */
 function validateRequirements(
     requirements: Array<Requirement>,
     known: KnownIds,
     path: IssuePath,
-    report: ReportIssue,
-    ownLevel?: LevelRequirement
+    report: ReportIssue
 ) {
     requirements.forEach((requirement, index) => {
         const entryPath = [...path, index];
@@ -444,12 +453,6 @@ function validateRequirements(
         } else {
             requireKnownLevel(requirement, known, entryPath, report);
         }
-
-        const options = "anyOf" in requirement ? requirement.anyOf : [requirement];
-        if (ownLevel && options.every((option) => needsLevel(option, ownLevel))) {
-            const { kind } = targetOf(ownLevel);
-            report(entryPath, `a level cannot require its own ${kind} at that level or higher`);
-        }
     });
 }
 
@@ -460,19 +463,20 @@ function requireKnownLevel(
     report: ReportIssue
 ) {
     const { kind, id } = targetOf(requirement);
-    const ids = kind === "building" ? known.buildings : known.research;
-
-    if (!ids.has(id)) {
-        report(path, `unknown ${kind} "${id}"`);
+    if (kind === "research") {
+        if (!known.research.has(id)) {
+            report(path, `unknown research "${id}"`);
+        }
+        return;
     }
-}
 
-/** Whether `requirement` asks for the same building or research as `level`, as high or higher. */
-function needsLevel(requirement: LevelRequirement, level: LevelRequirement): boolean {
-    const required = targetOf(requirement);
-    const own = targetOf(level);
-
-    return required.kind === own.kind && required.id === own.id && requirement.level >= level.level;
+    const slots = known.buildings.get(id);
+    const count = countOf(requirement);
+    if (slots === undefined) {
+        report(path, `unknown building "${id}"`);
+    } else if (count > slots) {
+        report([...path, "count"], `building "${id}" has ${slots} slot${slots === 1 ? "" : "s"}`);
+    }
 }
 
 function validatePurchaseRequirements(
@@ -679,7 +683,12 @@ const BUILDING_RESOURCE_FIELDS = [
     ["protected", "allowed"],
 ] as const;
 
-function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportIssue): Set<string> {
+/** Checks every building, and returns how many slots each has by id. */
+function validateBuildings(
+    pack: UncheckedPack,
+    known: KnownIds,
+    report: ReportIssue
+): Map<string, number> {
     const buildingIds = new Set<string>();
 
     pack.buildings.forEach((building, buildingIndex) => {
@@ -701,7 +710,7 @@ function validateBuildings(pack: UncheckedPack, known: KnownIds, report: ReportI
         });
     });
 
-    return buildingIds;
+    return new Map(pack.buildings.map((building) => [building.id, slotCount(building)]));
 }
 
 function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, report: ReportIssue) {
@@ -711,10 +720,69 @@ function validateBuildingRequirements(pack: UncheckedPack, known: KnownIds, repo
                 level.requires,
                 known,
                 ["buildings", buildingIndex, "levels", levelIndex, "requires"],
-                report,
-                { buildingId: building.id, level: levelIndex + 1 }
+                report
             );
         });
+        building.slots?.forEach((slot, slotIndex) => {
+            validateRequirements(
+                slot.requires,
+                known,
+                ["buildings", buildingIndex, "slots", slotIndex, "requires"],
+                report
+            );
+        });
+    });
+}
+
+/**
+ * Every slot of every building can be built and raised to the building's last level, and every
+ * research reaches its last level, from a base founded now (`reachableLevels`). For each slot that
+ * stops short, and each research, each entry of the `requires` of its next upgrade that is still
+ * unmet then is reported once: they are what it waits for, on its own building, on another, or
+ * round a circle. A slot that slot 0's `startingLevel` puts ahead of the others is no proof that
+ * they can follow.
+ */
+function validateReachable(pack: UncheckedPack, report: ReportIssue) {
+    const reached = reachableLevels(pack);
+    const reported = new Set<string>();
+    const reportUnmet = (requires: Array<Requirement>, path: IssuePath, what: string) => {
+        unmetRequirements(reached, requires).forEach((requirement) => {
+            const entryPath = [...path, requires.indexOf(requirement)];
+            const key = entryPath.join(".");
+            if (!reported.has(key)) {
+                reported.add(key);
+                report(
+                    entryPath,
+                    `${what} can never be built: no base reaches ${describeRequirement(requirement)}`
+                );
+            }
+        });
+    };
+
+    pack.buildings.forEach((building, buildingIndex) => {
+        const path = ["buildings", buildingIndex];
+
+        reached.buildings[building.id].forEach((level, slot) => {
+            if (level === building.levels.length) {
+                return;
+            }
+            if (level === 0 && building.slots) {
+                reportUnmet(
+                    building.slots[slot].requires,
+                    [...path, "slots", slot, "requires"],
+                    "slot"
+                );
+            }
+            const levelPath = [...path, "levels", level, "requires"];
+            reportUnmet(building.levels[level].requires, levelPath, "level");
+        });
+    });
+    pack.research.forEach((research, researchIndex) => {
+        const highest = reached.research[research.id];
+        if (highest < research.levels.length) {
+            const path = ["research", researchIndex, "levels", highest, "requires"];
+            reportUnmet(research.levels[highest].requires, path, "level");
+        }
     });
 }
 
@@ -772,8 +840,7 @@ function validateResearch(pack: UncheckedPack, known: KnownIds, report: ReportIs
                 level.requires,
                 known,
                 ["research", researchIndex, "levels", levelIndex, "requires"],
-                report,
-                { researchId: research.id, level: levelIndex + 1 }
+                report
             );
 
             const modifiersPath = ["research", researchIndex, "levels", levelIndex, "modifiers"];
