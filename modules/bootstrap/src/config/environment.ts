@@ -449,7 +449,6 @@ export function appConfigFromEnvironment(): AppConfig {
             integer: true,
         }),
         trustProxy: trustProxyEnv(),
-        logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
         receiptsFake: developmentSwitchEnv("RECEIPTS_FAKE", "1", "0"),

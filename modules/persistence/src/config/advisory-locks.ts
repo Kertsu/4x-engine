@@ -18,3 +18,10 @@ export const WORLD_LOCK = 4_000_000_004;
  * hash share a lock, which only makes one wait for the other.
  */
 export const EVENT_WINDOW_LOCK_CLASS = 1;
+
+/**
+ * The class of a name's lock: `pg_advisory_xact_lock(BASE_NAME_LOCK_CLASS, hashtext(key))`, with
+ * the home world and the name as the name index compares it in `key`. Names whose keys share a
+ * hash share a lock, which only makes one wait for the other.
+ */
+export const BASE_NAME_LOCK_CLASS = 2;

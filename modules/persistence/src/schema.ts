@@ -28,7 +28,7 @@ import type {
     SessionRevokeReason,
     TierScope,
 } from "@4x-engine/core";
-import { sql } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
     bigint,
     bigserial,
@@ -220,6 +220,11 @@ export const worlds = pgTable(
 
 export const BASE_NAME_INDEX = "bases_profile_name_key";
 
+/** A base's name as `BASE_NAME_INDEX` compares it: trimmed, then lowercased. */
+export function baseNameKey(name: SQLWrapper): SQL {
+    return sql`lower(trim(${name}) collate pg_c_utf8)`;
+}
+
 /** One base per account in each world. */
 export const BASE_ACCOUNT_WORLD_KEY = "bases_account_world_key";
 
@@ -288,10 +293,7 @@ export const bases = pgTable(
     (t) => [
         unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
-        uniqueIndex(BASE_NAME_INDEX).on(
-            t.homeWorldId,
-            sql`lower(trim(${t.name}) collate pg_c_utf8)`
-        ),
+        uniqueIndex(BASE_NAME_INDEX).on(t.homeWorldId, baseNameKey(t.name)),
     ]
 );
 
