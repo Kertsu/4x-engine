@@ -1,5 +1,6 @@
 import type { Base } from "../base/base.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
 import { RESERVATION_MATCH_SECONDS } from "../content/content-schemas.js";
 import { CommonErrors } from "../shared/domain-error.js";
@@ -116,20 +117,25 @@ export function getReservableProduct(pack: ContentPack, productId: string): Prod
 }
 
 /**
- * Checks that a settled base may reserve `product`, which already has `granted` grants that
- * aren't voided in the current period of its limit (see countedSince). No reservation counts
+ * Checks that a settled base may reserve `product` at `now`, which already has `granted` grants
+ * that aren't voided in the current period of its limit (see countedSince). No reservation counts
  * here: the base's own one of the period is the one that reserving again refreshes, so it never
  * holds a second slot, and one of an earlier period holds a slot of that period.
  *
- * Throws `OFFER_LOCKED` for unmet prerequisites and `PURCHASE_LIMIT_REACHED` once the grants fill
- * the product's `limit`, or pass it after receipts that came without a slot.
+ * Throws `OFFER_UNAVAILABLE` before the product's `availableFrom`, `OFFER_LOCKED` for unmet
+ * prerequisites and `PURCHASE_LIMIT_REACHED` once the grants fill the product's `limit`, or pass
+ * it after receipts that came without a slot.
  */
 export function requireReservable(
     pack: ContentPack,
     settled: Base,
     product: Product,
-    granted: number
+    granted: number,
+    now: Date
 ): void {
+    if (!hasStarted(product, now)) {
+        throw StoreErrors.OFFER_UNAVAILABLE(`product "${product.id}" isn't available yet`);
+    }
     if (isPurchaseLocked(pack, settled, product.requires)) {
         throw StoreErrors.OFFER_LOCKED(`product "${product.id}" has unmet prerequisites`);
     }

@@ -713,6 +713,12 @@ export const ChatPackSchema = z.strictObject({
     alliance: chatKindSchema(DEFAULT_ALLIANCE_CHAT_KEEP).optional(),
 });
 
+/**
+ * An instant in the pack, such as an `availableFrom`: an ISO time with its zone, `Z` or an offset
+ * such as `+02:00`. A time without a zone, or one that doesn't exist, stops the boot.
+ */
+const isoTime = z.iso.datetime({ offset: true }).transform((value) => new Date(value));
+
 /** The game period after which a purchase limit starts again; without one it holds for good. */
 export const LimitResetsSchema = z.enum(["daily", "weekly", "monthly"]);
 
@@ -729,14 +735,8 @@ export const StoreOfferSchema = z.strictObject({
     limit: z.number().int().positive().optional(),
     limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
-    availableFrom: z.iso
-        .datetime({ offset: true })
-        .transform((value) => new Date(value))
-        .optional(),
-    availableUntil: z.iso
-        .datetime({ offset: true })
-        .transform((value) => new Date(value))
-        .optional(),
+    availableFrom: isoTime.optional(),
+    availableUntil: isoTime.optional(),
 });
 
 /**
@@ -749,7 +749,8 @@ export const RESERVATION_MATCH_SECONDS = 7 * SECONDS_PER_DAY;
  * A real-money product a store sells. `limit` and `requires` gate reservations, never receipts;
  * the limit holds per game period with `limitResets`, which needs one. `reservationSeconds` is
  * how long a reservation holds a slot (DEFAULT_RESERVATION_SECONDS), at most
- * RESERVATION_MATCH_SECONDS.
+ * RESERVATION_MATCH_SECONDS. Before `availableFrom` (an ISO time) the product isn't started: it
+ * is hidden and can't be reserved, but a receipt for it still grants.
  */
 export const ProductSchema = z.strictObject({
     id: z.string().min(1),
@@ -758,6 +759,7 @@ export const ProductSchema = z.strictObject({
     limitResets: LimitResetsSchema.optional(),
     requires: PurchaseRequirementsSchema.optional(),
     reservationSeconds: z.number().int().positive().max(RESERVATION_MATCH_SECONDS).optional(),
+    availableFrom: isoTime.optional(),
 });
 
 const factValue = z.union([z.string(), z.number()]);
@@ -891,11 +893,16 @@ const QuestStepSchema = eitherByKey(
     z.strictObject({ ...stepReward, count: FactRuleSchema, target: z.number().int().positive() })
 );
 
+/**
+ * A quest. Before `availableFrom` (an ISO time) it isn't started: hidden, no progress and no
+ * claim, while other quests may still name it in `after`.
+ */
 const QuestDefSchema = z.strictObject({
     id,
     reset: z.enum(["daily", "weekly", "none"]),
     requires,
     after: id.optional(),
+    availableFrom: isoTime.optional(),
     steps: z.array(QuestStepSchema).min(1),
 });
 

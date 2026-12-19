@@ -29,7 +29,7 @@ A pack's optional `store.json` lists the offers a base can buy. Purchases are de
 - `limit` (optional): how many times one base may buy the offer. Without it there is no limit.
 - `limitResets` (optional): `"daily"`, `"weekly"` or `"monthly"`, so the `limit` holds per [game day, week or month](#limits-that-reset). It needs a `limit`. Without it the limit holds for life.
 - `requires` (optional): all prerequisites the base must meet. `levels` lists [requirements](README.md#requirements), such as `{ "buildingId": "storehouse", "level": 1 }`. `vipLevel` is the minimum VIP level and must exist in `vip.json` if set. A one-time VIP offer uses `"requires": { "vipLevel": 1 }` with `"limit": 1`.
-- `availableFrom` / `availableUntil` (optional): ISO times bounding when the offer can be bought; the end is exclusive.
+- `availableFrom` / `availableUntil` (optional): ISO times with their zone, such as `"2026-01-03T00:00:00Z"` or `"2026-01-03T09:00:00+09:00"`, bounding when the offer can be bought; the start is inclusive and the end exclusive. A time without a zone, or one that doesn't exist, stops the boot. See [patch early, gate by time](versioning.md#patch-early-gate-by-time).
 
 Boot fails for a duplicate offer id, a currency that is no resource or item (or is both), unknown reward or prerequisite ids, an invalid VIP level, a price or limit that isn't a positive integer, a `limitResets` without a `limit` or with another value, or an availability that ends before it starts.
 

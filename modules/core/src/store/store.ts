@@ -1,5 +1,6 @@
 import type { Base } from "../base/base.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
 import { periodCountAt } from "../game-time/period-count.js";
 
@@ -26,10 +27,7 @@ export type StoreEntry = StoreOffer & {
 
 /** Whether `offer` is on sale at `now`: from `availableFrom` (inclusive) to `availableUntil`. */
 export function onSale(offer: StoreOffer, now: Date): boolean {
-    return (
-        (!offer.availableFrom || now >= offer.availableFrom) &&
-        (!offer.availableUntil || now < offer.availableUntil)
-    );
+    return hasStarted(offer, now) && (!offer.availableUntil || now < offer.availableUntil);
 }
 
 /**
