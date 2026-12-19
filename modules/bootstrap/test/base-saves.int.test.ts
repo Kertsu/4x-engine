@@ -466,7 +466,8 @@ it("keeps the level of every instance of a building, and shows them", async () =
 
     expect((await load(owner.id)).buildings).toEqual(buildings);
     expect(await owner.get()).toMatchObject({
-        buildings,
+        // The view has an entry for the one slot the pack gives each building.
+        buildings: { ...buildings, processor: [0] },
         // A producer at level 2 and one at level 1: 720 + 360 an hour.
         resources: { alpha: { perHour: 1080 } },
     });

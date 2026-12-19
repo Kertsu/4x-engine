@@ -26,9 +26,9 @@ export type BaseQueues = Pick<Base, "buildQueue" | "trainingQueue" | "healQueue"
 
 type QueueKind = JobRow["kind"];
 
-/** A job as a queue_jobs row stores it: its target id and its level or count. */
+/** A job as a queue_jobs row stores it: its target id, its level or count, and a build's slot. */
 type StoredJob = QueuedJob &
-    Pick<JobRow, "target" | "amount"> & { buildHelp?: JobRow["buildHelp"] };
+    Pick<JobRow, "target" | "amount"> & { slot?: number; buildHelp?: JobRow["buildHelp"] };
 
 /** The parts every job has, whichever queue it is in. */
 const commonOf = ({ id, startedAt, endsAt }: QueuedJob): QueuedJob => ({ id, startedAt, endsAt });
@@ -135,9 +135,9 @@ export function toJobRows(base: Base, saved: ReadonlyArray<JobRow>): Array<JobRo
     const savedPositions = new Map(saved.map((row) => [row.id, row.position]));
     const rowsOf = (kind: QueueKind, jobs: Array<StoredJob>): Array<JobRow> => {
         let position = -1;
-        return jobs.map(({ id, buildHelp = null, ...job }) => {
+        return jobs.map(({ id, slot = null, buildHelp = null, ...job }) => {
             position = Math.max(position + 1, savedPositions.get(id) ?? 0);
-            return { id, baseId: base.id, kind, position, buildHelp, ...job };
+            return { id, baseId: base.id, kind, position, slot, buildHelp, ...job };
         });
     };
 
@@ -147,6 +147,7 @@ export function toJobRows(base: Base, saved: ReadonlyArray<JobRow>): Array<JobRo
             base.buildQueue.map((job) => ({
                 target: job.buildingId,
                 amount: job.targetLevel,
+                slot: job.slot,
                 buildHelp: job.help,
                 ...commonOf(job),
             }))
@@ -185,6 +186,7 @@ export function fromJobRows(rows: Array<JobRow>): BaseQueues {
     return {
         buildQueue: rowsOf("build").map((row) => ({
             buildingId: row.target,
+            slot: row.slot ?? 0,
             targetLevel: row.amount,
             ...(row.buildHelp && { help: row.buildHelp }),
             ...commonOf(row),

@@ -29,6 +29,8 @@ export class PgAllianceBuildHelpRepository implements AllianceBuildHelpRepositor
             .select({
                 baseId: queueJobs.baseId,
                 buildingId: queueJobs.target,
+                // A build saved before slots has none: it raised slot 0.
+                slot: sql<number>`coalesce(${queueJobs.slot}, 0)`.mapWith(Number),
                 targetLevel: queueJobs.amount,
                 endsAt: queueJobs.endsAt,
                 help: sql<BuildHelp>`${queueJobs.buildHelp}`,

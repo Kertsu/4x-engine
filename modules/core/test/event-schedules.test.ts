@@ -174,6 +174,7 @@ describe("scheduled windows at settle", () => {
                     startedAt: monday,
                     endsAt: hours(2.5),
                     buildingId: "storehouse",
+                    slot: 0,
                     targetLevel: 1,
                 },
             ],

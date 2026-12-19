@@ -140,6 +140,7 @@ export * from "./settle/settle.js";
 export * from "./settle/settle-with.js";
 
 export * from "./building/building-commands.js";
+export * from "./building/building-slots.js";
 
 export * from "./training/training-errors.js";
 export * from "./training/training-commands.js";

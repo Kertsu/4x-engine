@@ -589,6 +589,13 @@
       "when": 1797554908555,
       "tag": "20261218004828_delete_due_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797663406513,
+      "tag": "20261219065646_add_build_job_slots",
+      "breakpoints": true
     }
   ]
 }

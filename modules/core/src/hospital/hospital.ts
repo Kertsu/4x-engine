@@ -1,29 +1,34 @@
 import type { Base } from "../base/base.js";
-import { currentBuildingLevels } from "../base/economy.js";
+import { builtLevelsOf } from "../base/economy.js";
 import { scaledByEffect, type EffectHolder } from "../base/effects.js";
 import type { Army, LossesByOwner } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { total } from "../shared/amounts.js";
 import { PERCENT, percentOf } from "../shared/percent.js";
 
-/** A base's hospital: summed over every building's current level. */
+/** A base's hospital, from the current levels of every built instance of each building. */
 export type Hospital = { capacity: number; woundedPercent: number };
 
 /** What admitting wounded gave: the base with them in its hospital, and who was admitted. */
 export type Admission = { base: Base; admitted: Army };
 
 /**
- * The base's hospital from its current building levels. Their capacities are summed, scaled by
- * the base's `hospitalCapacity` effects and rounded down, and never below 0; their wounded
- * percents are summed and capped at 100.
+ * The base's hospital from its current building levels. The capacities of every built instance
+ * are summed, then scaled by the base's `hospitalCapacity` effects and rounded down, and never
+ * below 0. The wounded percent of one building is its highest built instance's; the percents of
+ * different buildings are summed and capped at 100.
  */
 export function hospitalFor(pack: ContentPack, base: EffectHolder): Hospital {
     let capacity = 0;
     let woundedPercent = 0;
 
-    for (const level of currentBuildingLevels(pack, base.buildings)) {
-        capacity += level.hospital?.capacity ?? 0;
-        woundedPercent += level.hospital?.woundedPercent ?? 0;
+    for (const building of pack.buildings) {
+        let highestPercent = 0;
+        for (const level of builtLevelsOf(building, base.buildings)) {
+            capacity += level.hospital?.capacity ?? 0;
+            highestPercent = Math.max(highestPercent, level.hospital?.woundedPercent ?? 0);
+        }
+        woundedPercent += highestPercent;
     }
 
     return {

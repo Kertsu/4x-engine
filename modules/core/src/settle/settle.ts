@@ -1,6 +1,7 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Base, type BuildJob } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
+import { withSlotLevel } from "../building/building-slots.js";
 import type { ContentPack } from "../content/content-pack.js";
 import {
     withScheduledWindows,
@@ -211,7 +212,7 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
                     },
                     build.endsAt,
                     "building.upgraded",
-                    { buildingId: build.buildingId, level: build.targetLevel }
+                    { buildingId: build.buildingId, slot: build.slot, level: build.targetLevel }
                 ),
         });
     }
@@ -275,14 +276,14 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     return due;
 }
 
-/** `buildings` with slot 0, the only one that builds upgrade, at the level `build` reached. */
+/** `buildings` with the slot `build` upgraded at the level it reached, and the others as they are. */
 function withUpgrade(
     buildings: Base["buildings"],
-    { buildingId, targetLevel }: BuildJob
+    { buildingId, slot, targetLevel }: BuildJob
 ): Base["buildings"] {
     return {
         ...buildings,
-        [buildingId]: (buildings[buildingId] ?? []).toSpliced(0, 1, targetLevel),
+        [buildingId]: withSlotLevel(buildings[buildingId] ?? [], slot, targetLevel),
     };
 }
 
