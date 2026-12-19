@@ -1,6 +1,6 @@
 import { safeEquals, type Services } from "@4x-engine/application";
 import { CommonErrors } from "@4x-engine/core";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
@@ -38,7 +38,8 @@ import { registerVipRoutes } from "./vip/vip-routes.js";
 import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-routes.js";
 
 export type ApiOptions = {
-    logger?: boolean;
+    /** Where the server and its requests log; without it nothing is logged. */
+    logger?: FastifyBaseLogger;
     /**
      * Enables `POST /maintenance/prune` for callers that send it as a bearer token. Without it
      * the route doesn't exist.
@@ -57,7 +58,7 @@ export type ApiOptions = {
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
-    const app = Fastify({ logger: options.logger ?? false });
+    const app = Fastify(options.logger ? { loggerInstance: options.logger } : { logger: false });
     const callers = new CallerResolver(services.authenticator);
     const context: RouteContext = { app, services, callers };
 

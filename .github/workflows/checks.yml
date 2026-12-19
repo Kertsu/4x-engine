@@ -16,7 +16,8 @@ jobs:
     check:
         name: Validate changes
         runs-on: ubuntu-latest
-        timeout-minutes: 15
+        # Ends a run that hangs. One that passes takes 9 to 15 minutes.
+        timeout-minutes: 30
         steps:
             - uses: actions/checkout@v7
               with:

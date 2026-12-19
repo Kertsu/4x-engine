@@ -35,6 +35,7 @@ import {
     sql,
 } from "drizzle-orm";
 
+import { BASE_NAME_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
 import {
@@ -240,6 +241,37 @@ export class PgBaseRepository implements BaseRepository {
     async shareLockById(id: string): Promise<void> {
         const { bases } = schema;
         await this.db.select({ id: bases.id }).from(bases).where(eq(bases.id, id)).for("share");
+    }
+
+    async lockName(homeWorldId: string, name: string): Promise<void> {
+        await this.db.execute(sql`
+            select pg_advisory_xact_lock(
+                ${BASE_NAME_LOCK_CLASS},
+                hashtext(${homeWorldId}::text || ' ' || ${schema.baseNameKey(sql`${name}::text`)})
+            )
+        `);
+    }
+
+    async takenNames({
+        homeWorldId,
+        names,
+        exceptBaseId,
+    }: {
+        homeWorldId: string;
+        names: ReadonlyArray<string>;
+        exceptBaseId: string;
+    }): Promise<Set<string>> {
+        // One probe of the name index per candidate: its columns, and its expression on both sides.
+        const { rows } = await this.db.execute<{ name: string }>(sql`
+            select candidate.name from unnest(${sql.param(names)}::text[]) as candidate(name)
+            where exists (
+                select from ${schema.bases}
+                where ${schema.bases.homeWorldId} = ${homeWorldId}
+                and ${schema.baseNameKey(schema.bases.name)} = ${schema.baseNameKey(sql`candidate.name`)}
+                and ${schema.bases.id} <> ${exceptBaseId}
+            )
+        `);
+        return new Set(rows.map((row) => row.name));
     }
 
     async findByIdForUpdate(

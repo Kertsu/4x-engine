@@ -59,6 +59,22 @@ export type BaseRepository = {
     shareLockById(id: string): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
+    /**
+     * Holds the lock of `name` in `homeWorldId` until the transaction ends, so foundings and
+     * resets that want the same name take turns finding a free one. Names that the name index
+     * counts as equal share it, and so may a few others. Taken after any row lock of the work.
+     */
+    lockName(homeWorldId: string, name: string): Promise<void>;
+    /**
+     * Those of `names` that a base of `homeWorldId` other than `exceptBaseId` has, compared as
+     * the name index compares them: trimmed and lowercased. Committed names only, so it is a
+     * hint: the index still decides when a base is saved.
+     */
+    takenNames(options: {
+        homeWorldId: string;
+        names: ReadonlyArray<string>;
+        exceptBaseId: string;
+    }): Promise<Set<string>>;
     /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** The id and tile of every base on the map of `mapWorldId`. */
