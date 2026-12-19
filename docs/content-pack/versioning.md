@@ -127,6 +127,30 @@ There is no scheduled activation: a pack goes live when it is deployed. To launc
 - The server's clock decides, as everywhere else; actions read it after the base's lock. Servers whose clocks differ a little may disagree for as long as they differ.
 - Clients get `availableFrom` in the [served files](#serving-the-pack-to-clients) as the pack writes it, so an app can show a countdown. An entry that must stay secret until then stays out of the pack until then, or its whole file goes in `serverOnly`.
 
+## Retiring an entry
+
+Ids are forever, so an entry the game no longer wants is retired, not deleted: give it `"retired": true`. Resources, buildings, units, research, items, store offers, products, quests, events and roles can be retired. The rule is: **nothing new starts with it; what players own, run or have earned of it keeps working.** Keep its numbers right: they still apply to what players have of it.
+
+Live content may not depend on retired content. The boot stops with `PACK_RETIRED_REFERENCE` when an entry that isn't retired names a retired one in any of these places, and the message lists each as `<from> → <retired id>`, such as `units.archer.trainedIn → buildings.range`:
+
+- **Grants:** the rewards of store offers, products, quest steps, event tiers and rank rewards, sign-in days, VIP daily rewards, alliance ranks and titles, encounters, and the entries of a drop table that a live item rolls on; the resources an item gives; the resource of a map node.
+- **Costs:** building, research and unit costs and item costs, the currency of a store offer, scouting, renaming a base and changing an alliance's tag.
+- **Production:** what a building level produces or uses up.
+- **Training:** the building a unit trains in.
+- **`requires`:** of building levels and slots, units, research, events, quests and their `reach` steps, store offers, products and chat, and a quest's `after`. An `anyOf` counts only when every option is retired.
+- **Starting:** a retired resource with `starting` above 0, and a retired building with a `startingLevel`, since every new base would get them.
+- **Quest goals:** a count step of a live quest whose `where` keeps only retired ids for an attribute that names them, such as `{ "unitId": "recruit" }` of a retired unit. No base could finish it, and quests `after` it would stay locked for good. A list with one live id is fine.
+
+A retired entry may name other retired entries, so a whole set can be retired together: a retired unit that trains in a retired building, or a retired store offer that sells a retired item.
+
+### When it was retired
+
+The server keeps the moment each entry was retired: when the first pack that retires it became the active one, by the database's clock. It is saved with that pack in `pack_versions` (`retired_at`), and a later pack that still retires the entry keeps it, so every server and every later version uses the same moment. A pack that has the entry live again drops it, and retiring it once more starts a new moment. A pack that becomes active again, such as after an [allowed downgrade](#history-and-new-versions), keeps the moments of the active pack for what both retire. Two servers that boot at once take turns, so they agree. A pack can't set this time itself.
+
+What was earned before that moment still counts: a quest counts the facts that occurred before it, and an event window that started before it runs to its end ([quests](quests.md#progress-and-claims), [events](events.md#retired-templates)). Servers that still run an older pack go on as before until they [stop taking requests](#deploying-a-new-pack).
+
+Making an entry live again drops its time, so the rules forget what its retirement held back. Bases that settle only after that can then earn, in [event windows](events.md#retired-templates) and [quests](quests.md#progress-and-claims) of that time, what bases that settled earlier couldn't. Nobody loses anything by it. An operator who wants a clean return gives the entry a new id instead, and leaves the old one retired.
+
 ## Serving the pack to clients
 
 Each server sends clients the pack it runs, so a patch reaches players without a new app. Clients get every file but the hidden ones: those in `serverOnly`, `drops` and `shops`. They read those through their own routes, such as [`GET /drops/:dropId`](drops.md#chances).

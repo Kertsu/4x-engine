@@ -1,12 +1,14 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import {
+    applyRetiredTimes,
     clientFloorOf,
     CommonErrors,
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
     type IdentityProvider,
     PackErrors,
+    retiredKeys,
     type ReceiptProvider,
 } from "@4x-engine/core";
 import {
@@ -248,7 +250,14 @@ export async function createApp(
 
     try {
         await config.listen?.(app);
-        await activatePack(db, pack.version, { allowDowngrade: config.allowPackDowngrade });
+        const retiredTimes = await activatePack(
+            db,
+            pack.version,
+            { allowDowngrade: config.allowPackDowngrade },
+            retiredKeys(pack.content)
+        );
+        // Before any request or loop: the rules of retired entries read these times.
+        applyRetiredTimes(pack.content, retiredTimes);
     } catch (error) {
         await app.close();
         throw error;

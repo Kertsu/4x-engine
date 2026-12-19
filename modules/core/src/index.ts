@@ -35,6 +35,9 @@ export * from "./content/pack-errors.js";
 export * from "./content/pack-history.js";
 export * from "./content/pack-info.js";
 export * from "./content/pack-version.js";
+export * from "./content/retired.js";
+export * from "./content/retired-references.js";
+export * from "./content/retired-times.js";
 
 export * from "./client/client-errors.js";
 export * from "./client/client-floor.js";
