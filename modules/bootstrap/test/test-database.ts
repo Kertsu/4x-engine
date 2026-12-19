@@ -65,22 +65,22 @@ export async function terminateSessions(
 }
 
 /**
- * Makes creating an account take as long as its name says: "sleep 5" sleeps 5 seconds in the
- * insert and "commit 5" in the commit. "fail" fails.
+ * Makes creating an account take as long as the device label of its session says: "sleep 5"
+ * sleeps 5 seconds in the insert of the session and "commit 5" in the commit. "fail" fails.
  */
 export async function slowDownAccounts(database: Connection["db"]) {
     await database.execute(`
         create function slow_account() returns trigger language plpgsql as $$ begin
-            if new.name like tg_argv[0] || ' %' then
-                perform pg_sleep(split_part(new.name, ' ', 2)::float);
-            elsif new.name = 'fail' then
+            if new.device_label like tg_argv[0] || ' %' then
+                perform pg_sleep(split_part(new.device_label, ' ', 2)::float);
+            elsif new.device_label = 'fail' then
                 raise exception 'told to fail';
             end if;
             return new;
         end $$;
-        create trigger slow_insert before insert on accounts
+        create trigger slow_insert before insert on sessions
             for each row execute function slow_account('sleep');
-        create constraint trigger slow_commit after insert on accounts
+        create constraint trigger slow_commit after insert on sessions
             deferrable initially deferred for each row execute function slow_account('commit');
     `);
 }

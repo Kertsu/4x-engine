@@ -244,6 +244,9 @@ function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, rep
         report
     );
     requireKnownItems(profile.renameCost.items, known, ["profile", "renameCost", "items"], report);
+    if (profile.levelBuildingId !== undefined && !known.buildings.has(profile.levelBuildingId)) {
+        report(["profile", "levelBuildingId"], `unknown building "${profile.levelBuildingId}"`);
+    }
 }
 
 function validateGrantSpeeds(pack: UncheckedPack, report: ReportIssue) {

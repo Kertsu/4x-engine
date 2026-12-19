@@ -1,0 +1,342 @@
+import { randomUUID } from "node:crypto";
+
+import {
+    addMilliseconds,
+    CommonErrors,
+    defaultBaseName,
+    isDeletionDue,
+    leaveAlliance,
+    MAX_CLOCK_DIFFERENCE_MS,
+    newDeletion,
+    RetryWork,
+    SessionRevoked,
+    type AccountDeletion,
+    type Alliance,
+    type Clock,
+    type ContentPack,
+    type DueDeletion,
+    type RandomSource,
+    type UnitOfWork,
+} from "@4x-engine/core";
+
+import {
+    completeDeparture,
+    planDeparture,
+    type Departure,
+} from "../alliance/alliance-departures.js";
+import { settleBase } from "../base/base-settlement.js";
+import type { DomainEventBus, PublishingRepositories } from "../domain-event/domain-event-bus.js";
+import type { PickProfileName } from "../profile/profile-name-retry.js";
+import {
+    resetToFallbackName,
+    saveNamed,
+    withAvailableProfileNames,
+} from "../profile/profile-reset.js";
+import type { SessionService } from "../session/session-service.js";
+
+/** A deletion after a call that asks for one, and whether the call asked first. */
+export type ScheduledDeletion = { deletion: AccountDeletion; created: boolean };
+
+/** What a pass over the due deletions did. */
+export type DeletionCounts = {
+    /** Accounts whose deletion it carried out. */
+    deletedAccounts: number;
+    /** Accounts whose deletion failed; the next pass tries them again. */
+    failedAccountDeletions: number;
+};
+
+/** How many due deletions one read lists. */
+const DUE_PAGE_SIZE = 100;
+
+/** The account's deletion isn't due any more: it was taken back, or carried out meanwhile. */
+class NotDue extends Error {
+    constructor() {
+        super("the deletion isn't due");
+    }
+}
+
+/** A base of the account was founded while the deletion planned: it plans again. */
+class BasesChanged extends Error {
+    constructor() {
+        super("the account's bases changed");
+    }
+}
+
+/**
+ * Responsible for deleting accounts (see docs/content-pack/accounts.md#deleting-an-account): a
+ * deletion is asked for, waits `graceDays`, and may be taken back until maintenance carries it
+ * out.
+ */
+export class AccountDeletionService {
+    constructor(
+        private readonly pack: ContentPack,
+        private readonly clock: Clock,
+        private readonly random: RandomSource,
+        private readonly unitOfWork: UnitOfWork,
+        private readonly domainEvents: DomainEventBus,
+        private readonly sessions: SessionService,
+        /** How many whole days a deletion waits; 0 for none. */
+        private readonly graceDays: number
+    ) {}
+
+    /** The player's own `scheduleIn`, in a unit of work of its own. */
+    schedule(accountId: string): Promise<ScheduledDeletion> {
+        return this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+            this.scheduleIn({ ...repositories, domainEvents }, accountId, null)
+        );
+    }
+
+    /**
+     * Asks for the account's deletion in the caller's unit of work: it is carried out
+     * `graceDays` from now, and revokes all the account's sessions (`deletion`) at once. Asked
+     * for again, while one waits or after it was carried out, it keeps the first and changes
+     * nothing. `actor` is the operator who asks, or null for the player. Like a ban, it locks the
+     * account's row, then its sessions.
+     *
+     * Throws `NOT_FOUND` for an account that doesn't exist.
+     */
+    async scheduleIn(
+        repositories: PublishingRepositories,
+        accountId: string,
+        actor: string | null
+    ): Promise<ScheduledDeletion> {
+        const account = await repositories.accounts.lockForSessions(accountId);
+        if (!account) {
+            throw CommonErrors.NOT_FOUND("no such account");
+        }
+        if (account.deletion) {
+            return { deletion: account.deletion, created: false };
+        }
+
+        const deletion = newDeletion(this.clock.now(), this.graceDays, actor);
+        await repositories.accounts.scheduleDeletion(accountId, deletion);
+        await this.sessions.revokeSessions(repositories, {
+            accountId,
+            sessionIds: "all",
+            reason: "deletion",
+        });
+
+        return { deletion, created: true };
+    }
+
+    /**
+     * Takes back the account's deletion while it waits: from the commit on, maintenance leaves
+     * the account as it is. Without one it changes nothing, so sending it twice is safe. Its
+     * sessions stay as they are.
+     *
+     * Throws `SESSION_REVOKED` (`deletion`) when the deletion was carried out, as for any request
+     * of the account from then on, and `NOT_FOUND` for an account that doesn't exist.
+     */
+    async cancel(accountId: string): Promise<void> {
+        await this.unitOfWork.run(async ({ accounts }) => {
+            const account = await accounts.lockForSessions(accountId);
+            if (!account) {
+                throw CommonErrors.NOT_FOUND("no such account");
+            }
+            if (account.deletedAt) {
+                throw new SessionRevoked("deletion");
+            }
+
+            if (account.deletion) {
+                await accounts.cancelDeletion(accountId);
+            }
+        });
+    }
+
+    /**
+     * Carries out every deletion that is due (see `isDeletionDue`), one account at a time, each in
+     * a transaction of its own (see `deleteAccount`), earliest first. One that fails is counted,
+     * and stays due for the next pass; the others go on. Once `signal` is aborted, it throws its
+     * reason before the next account.
+     */
+    async deleteDue(signal?: AbortSignal): Promise<DeletionCounts> {
+        const counts: DeletionCounts = { deletedAccounts: 0, failedAccountDeletions: 0 };
+        // Due by every server's clock: the latest date this one may delete at.
+        const dueBy = addMilliseconds(this.clock.now(), -MAX_CLOCK_DIFFERENCE_MS);
+        let after: DueDeletion | null = null;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const page = await this.unitOfWork.run(({ accounts }) =>
+                accounts.listDueForDeletion({ dueBy, after, limit: DUE_PAGE_SIZE })
+            );
+            for (const due of page) {
+                signal?.throwIfAborted();
+                try {
+                    counts.deletedAccounts += (await this.deleteAccount(due.id)) ? 1 : 0;
+                } catch {
+                    counts.failedAccountDeletions += 1;
+                }
+            }
+            if (page.length < DUE_PAGE_SIZE) {
+                return counts;
+            }
+            after = page.at(-1)!;
+        }
+    }
+
+    /**
+     * Carries out the account's deletion, if it is still due, in one transaction: a failure or a
+     * crash leaves all of it for the next pass. Each of its bases leaves its alliance by the rules
+     * of a player's leave, loses its request to join one, and gets its fallback name, as an
+     * operator's reset gives it, in its chat messages too, and loses the names it had before. Then
+     * its sessions end (`deletion`) and go, with its identities and its action keys. The bases
+     * stay on their maps. Returns whether it deleted the account.
+     *
+     * It takes the locks in their order: the alliances of its bases, by id, then its bases and
+     * those the departures need, then their fallback names by world number, the account (also
+     * locked by sign-in, link and cancel), and its sessions. A cancel that comes first wins.
+     */
+    private async deleteAccount(accountId: string): Promise<boolean> {
+        for (;;) {
+            const baseWorlds = await this.unitOfWork.run(
+                async ({ bases }) =>
+                    new Map(
+                        (await bases.listByAccount(accountId)).map(({ base, world }) => [
+                            base.id,
+                            world.id,
+                        ])
+                    )
+            );
+            try {
+                return await withAvailableProfileNames(
+                    this.pack.profile,
+                    [...baseWorlds.keys()],
+                    this.random,
+                    (picks) =>
+                        this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+                            this.deleteIn(
+                                { ...repositories, domainEvents },
+                                accountId,
+                                baseWorlds,
+                                picks
+                            )
+                        )
+                );
+            } catch (error) {
+                if (error instanceof NotDue) {
+                    return false;
+                }
+                if (!(error instanceof BasesChanged)) {
+                    throw error;
+                }
+            }
+        }
+    }
+
+    /** The deletion of `deleteAccount`, with a pick of a name for each base it knew of. */
+    private async deleteIn(
+        repositories: PublishingRepositories,
+        accountId: string,
+        baseWorlds: ReadonlyMap<string, string>,
+        picks: ReadonlyMap<string, PickProfileName>
+    ): Promise<true> {
+        const { accounts, alliances, bases, chat } = repositories;
+        const baseIds = [...baseWorlds.keys()];
+        const { membership, departures } = await this.planDepartures(repositories, baseIds);
+        await bases.lockByIds([...baseIds, ...departures.flatMap(({ lockIds }) => lockIds)]);
+        // Every change of a base's alliance locks the base: what it is now, it stays.
+        for (const baseId of baseIds) {
+            if ((await alliances.allianceOf(baseId)) !== (membership.get(baseId) ?? null)) {
+                throw new RetryWork();
+            }
+        }
+
+        // A founding takes its name lock before its insert takes an account reference lock.
+        // Take the same name locks before the account, in the world order of listByAccount.
+        for (const [baseId, homeWorldId] of baseWorlds) {
+            await bases.lockName(homeWorldId, defaultBaseName(this.pack.profile, baseId));
+        }
+
+        const account = await accounts.lockForDeletion(accountId);
+        const now = this.clock.now();
+        if (!account?.deletion || account.deletedAt || !isDeletionDue(account.deletion, now)) {
+            throw new NotDue();
+        }
+        // Only a founding can add one; it committed before the lock, or waits for the commit.
+        const current = await this.baseIdsIn(repositories, accountId);
+        if (current.length !== baseIds.length || current.some((id) => !picks.has(id))) {
+            throw new BasesChanged();
+        }
+
+        for (const departure of departures) {
+            await completeDeparture(repositories, departure, now);
+        }
+        for (const baseId of baseIds) {
+            await alliances.deleteRequest(baseId);
+            const base = await settleBase(
+                this.pack,
+                repositories,
+                (await bases.findByIdForUpdate(baseId))!,
+                now
+            );
+            const renamed = await resetToFallbackName(this.pack, bases, base, now, {
+                reportId: randomUUID(),
+                pick: picks.get(baseId)!,
+            });
+            await saveNamed(bases, renamed);
+            await chat.renameAuthor(baseId, renamed.profile.name);
+        }
+        await bases.forgetProfileHistory(baseIds);
+
+        // Through the one way sessions end, so their devices and live connections hear of it.
+        await this.sessions.revokeSessions(repositories, {
+            accountId,
+            sessionIds: "all",
+            reason: "deletion",
+        });
+        await repositories.sessions.deleteAll(accountId);
+        // Push devices (#131) go here, with the sessions.
+        await repositories.identities.removeAll(accountId);
+        await repositories.actionKeys.deleteByAccount(accountId);
+        await accounts.markDeleted(accountId, now);
+        return true;
+    }
+
+    /**
+     * The alliance of each base that is in one, and the departures of the bases from them, each
+     * alliance locked, by id, as the leave of each base would make them. Throws `RetryWork` when
+     * a base had left its alliance by the time it was locked.
+     */
+    private async planDepartures(
+        repositories: PublishingRepositories,
+        baseIds: ReadonlyArray<string>
+    ): Promise<{ membership: ReadonlyMap<string, string>; departures: Array<Departure> }> {
+        const { alliances } = repositories;
+        const membership = new Map<string, string>();
+        for (const baseId of baseIds) {
+            const allianceId = await alliances.allianceOf(baseId);
+            if (allianceId) {
+                membership.set(baseId, allianceId);
+            }
+        }
+
+        const departures: Array<Departure> = [];
+        for (const allianceId of [...new Set(membership.values())].toSorted()) {
+            const alliance = await alliances.findByIdForUpdate(allianceId);
+            if (!alliance) {
+                throw new RetryWork();
+            }
+            // One base at most: an alliance has the bases of one world, and an account one there.
+            let remaining: Alliance | null = alliance;
+            for (const baseId of baseIds.filter((id) => membership.get(id) === allianceId)) {
+                if (!remaining?.members.some((member) => member.baseId === baseId)) {
+                    throw new RetryWork();
+                }
+                remaining = leaveAlliance(this.pack, remaining, baseId);
+            }
+            departures.push(
+                await planDeparture(repositories, alliance, remaining, this.clock.now())
+            );
+        }
+
+        return { membership, departures };
+    }
+
+    private async baseIdsIn(
+        { bases }: Pick<PublishingRepositories, "bases">,
+        accountId: string
+    ): Promise<Array<string>> {
+        return (await bases.listByAccount(accountId)).map(({ base }) => base.id);
+    }
+}

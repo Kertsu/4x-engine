@@ -138,6 +138,8 @@ export const ProfileSchema = z
             .strictObject({ resources: amounts.default({}), items: itemCost })
             .prefault({}),
         renameCooldownSeconds: z.number().int().nonnegative().default(0),
+        /** The building whose level is the base's level, where other players see one. */
+        levelBuildingId: id.optional(),
     })
     .refine((profile) => findBannedFallbackName(profile.bannedNamePatterns) === null, {
         path: ["bannedNamePatterns"],

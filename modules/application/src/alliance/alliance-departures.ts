@@ -1,0 +1,86 @@
+import { recallReinforcement, RetryWork, type Alliance, type Repositories } from "@4x-engine/core";
+
+import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
+import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+
+/**
+ * Members leaving a locked alliance, as a leave, a kick or a disband removes them: the alliance as
+ * it was loaded, what it becomes (null: disbanded), and the bases the change needs locked.
+ */
+export type Departure = {
+    alliance: Alliance;
+    remaining: Alliance | null;
+    /** The departing bases, the outbound rallies that replay them, a new leader, and both ends
+     * of every reinforcement sent by or to a departing base. */
+    lockIds: ReadonlyArray<string>;
+    /** The reinforcements that were active when planned, to be recalled. */
+    reinforcementIds: ReadonlySet<string>;
+    departedIds: ReadonlyArray<string>;
+};
+
+/**
+ * Plans the departure that turns the locked `alliance` into `remaining`. The caller locks
+ * `lockIds` with its own bases, in one `lockByIds`, before `completeDeparture`.
+ */
+export async function planDeparture(
+    { rallies, reinforcements }: Pick<Repositories, "rallies" | "reinforcements">,
+    alliance: Alliance,
+    remaining: Alliance | null,
+    now: Date
+): Promise<Departure> {
+    const kept = new Set(remaining?.members.map((member) => member.baseId));
+    const departedIds = alliance.members
+        .map((member) => member.baseId)
+        .filter((id) => !kept.has(id));
+    const replayIds = await membershipRallyBaseIds(rallies, alliance.id, departedIds, now);
+    const planned = await reinforcements.activeInvolving(departedIds);
+
+    return {
+        alliance,
+        remaining,
+        departedIds,
+        lockIds: [
+            ...departedIds,
+            ...replayIds,
+            ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
+                ? [remaining.leaderBaseId]
+                : []),
+            ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
+        ],
+        reinforcementIds: new Set(planned.map(({ id }) => id)),
+    };
+}
+
+/**
+ * Carries out a planned departure once its bases are locked: sends home every reinforcement sent
+ * by or to a departing base, then saves the alliance that is left, or removes it and publishes
+ * `alliance.disbanded`. Throws `RetryWork` when a send or recall changed those reinforcements
+ * while the locks were taken.
+ */
+export async function completeDeparture(
+    repositories: PublishingRepositories,
+    { alliance, remaining, departedIds, reinforcementIds }: Departure,
+    now: Date
+): Promise<void> {
+    const { reinforcements, alliances } = repositories;
+    const active = await reinforcements.activeInvolving([...departedIds]);
+    if (
+        active.length !== reinforcementIds.size ||
+        active.some(({ id }) => !reinforcementIds.has(id))
+    ) {
+        throw new RetryWork();
+    }
+
+    for (const row of active) {
+        await reinforcements.recall(recallReinforcement(row, now));
+    }
+    if (remaining) {
+        await alliances.update(remaining, now);
+    } else {
+        await alliances.remove(alliance.id, now);
+        repositories.domainEvents.publish("alliance.disbanded", {
+            allianceId: alliance.id,
+            at: now,
+        });
+    }
+}

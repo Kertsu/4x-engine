@@ -59,7 +59,7 @@ function send(agent: Agent, url: string, path: string, token?: string): Promise<
             );
         });
         sent.on("error", reject);
-        sent.end(JSON.stringify({ name: "player" }));
+        sent.end(JSON.stringify({}));
     });
 }
 

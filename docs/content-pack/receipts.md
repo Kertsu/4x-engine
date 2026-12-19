@@ -67,6 +67,8 @@ The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row reco
 
 Send `POST /bases/:id/receipts` with `{ provider, receipt }` and the player's bearer token. The provider verifies the opaque receipt and returns its transaction id, product id and account UUID. A binding that does not match the caller is rejected. The receipt is bound to the account, and its product goes only to the base in the route: an account with a base in several [worlds](worlds.md#home-world) picks which one gets it.
 
+A receipt of an account whose [deletion](accounts.md#when-it-is-carried-out) was carried out while it waited for the base gets 401 `SESSION_REVOKED` with `deletion` and grants nothing, as every other request of the account: the payment is left to the store's refund. After the deletion no session of the account is left to send one.
+
 The server saves the base and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant rejects a later submission with `RECEIPT_VOIDED`. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
 
 ## Google Play
@@ -92,13 +94,13 @@ Maintenance polls each enabled provider's `listVoided(since)` before it [freezes
 
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 
-Reconciliation marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
+Reconciliation counts the refund on the account (`refundCount`), so operators can [find serial refunders](accounts.md#finding-an-account), marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
 
 The same transaction takes the lock of each window the receipt scored in, which a freeze takes too, so a refund lands wholly before a window's rankings freeze or after. It subtracts the receipt's saved event and quest contributions from [windows not frozen yet](events.md#leaderboards-and-freezing) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Frozen rankings and their [prizes](prizes.md) are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
 
 ## Fake provider
 
-With `RECEIPTS_FAKE=1`, a local client can send:
+With `RECEIPTS_FAKE=1`, which the server refuses with `NODE_ENV=production`, a local client can send:
 
 ```json
 {

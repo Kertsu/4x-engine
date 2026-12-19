@@ -1,3 +1,5 @@
+import type { SessionRevokeReason } from "@4x-engine/core";
+
 /**
  * Every domain event, by type, with its payload. An action publishes them on the bus (see
  * DomainEventBus), and listeners elsewhere react without the action knowing them.
@@ -9,6 +11,7 @@
 export type DomainEvents = {
     "march.dispatched": MarchDispatched;
     "alliance.disbanded": AllianceDisbanded;
+    "account.sessions-revoked": SessionsRevoked;
 };
 
 export type DomainEventType = keyof DomainEvents;
@@ -48,4 +51,29 @@ export type AllianceDisbanded = {
     allianceId: string;
     /** When every stint ended. */
     at: Date;
+};
+
+/**
+ * Sessions of an account have ended, and their tokens stop working at once. Published by
+ * `SessionService.revokeSessions`, the one way a session ends, in the transaction that ends them:
+ * by `POST /auth/logout`, `POST /auth/sign-out-everywhere`, `POST /auth/refresh` with a spent
+ * token, and a new session that ends the others past the limit. Only for sessions that this call
+ * ended: a session that had ended before is in no event of it, so two calls at once that end the
+ * same session publish it once, and a call that ends none publishes nothing.
+ *
+ * Its listeners run while the transaction holds the rows of the sessions it ended, and the
+ * account's row when the call locked it (a new session and "all" do). Sessions come after bases
+ * and alliances in the lock order, so a listener locks neither. One that acts outside the
+ * database, such as closing the sessions' live sockets, does it after commit.
+ */
+export type SessionsRevoked = {
+    accountId: string;
+    /**
+     * Every session this call ended, and no other. A list even when the call ended all of the
+     * account's sessions: a session that starts after the commit isn't in it, so a consumer that
+     * closes what the list names never closes a later session's socket. Nothing sends "all" (see
+     * accounts.md).
+     */
+    sessionIds: ReadonlyArray<string> | "all";
+    reason: SessionRevokeReason;
 };
