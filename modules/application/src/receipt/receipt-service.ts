@@ -1,4 +1,5 @@
 import {
+    SessionRevoked,
     countedSince,
     getProduct,
     getReservableProduct,
@@ -128,7 +129,9 @@ export class ReceiptService {
      * Throws `NOT_FOUND` for a base the caller doesn't own, `UNKNOWN_RECEIPT_PROVIDER` when
      * unavailable, `INVALID_RECEIPT` when verification fails, `RECEIPT_ACCOUNT_MISMATCH` for a
      * foreign binding or grant, `RECEIPT_VOIDED` for a purchase voided before it was granted,
-     * and `UNKNOWN_PRODUCT` for a new grant not configured in the pack.
+     * `UNKNOWN_PRODUCT` for a new grant not configured in the pack, and `SESSION_REVOKED`
+     * (`deletion`) when the account was deleted while the grant waited for the base, which saves
+     * nothing.
      */
     async grant(
         accountId: string,
@@ -152,6 +155,11 @@ export class ReceiptService {
                 await repositories.bases.findByIdForUpdate(baseId),
                 accountId
             );
+            // This route isn't an action (see PlayerActions.run): after the base's lock, a deletion
+            // that held it has committed by now. The store refunds the payment.
+            if (await repositories.accounts.isDeleted(accountId)) {
+                throw new SessionRevoked("deletion");
+            }
             const existing = await repositories.receipts.find(key);
             if (existing) {
                 if (existing.accountId !== accountId || existing.baseId !== baseId) {

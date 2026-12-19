@@ -1,8 +1,10 @@
+import type { TrustProxy } from "@4x-engine/api";
 import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyBaseLogger } from "fastify";
 
+import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
 export type AppConfig = {
@@ -24,6 +26,10 @@ export type AppConfig = {
      * development and tests (IDENTITY_FAKE). Off by default.
      */
     identityFake?: boolean;
+    /** Enables the `google` identity provider for these client ids (GOOGLE_CLIENT_IDS). */
+    googleSignIn?: IdTokenConfig;
+    /** Enables the `apple` identity provider for these client ids (APPLE_CLIENT_IDS). */
+    appleSignIn?: IdTokenConfig;
     /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */
@@ -32,6 +38,20 @@ export type AppConfig = {
     refreshTokenTtlDays?: number;
     /** How many sessions an account may have at once; default 1. */
     maxSessionsPerAccount?: number;
+    /** ACCOUNT_DELETION_GRACE_DAYS: whole days a deletion waits; default 14, 0 for none. */
+    accountDeletionGraceDays?: number;
+    /**
+     * Requests to `/auth/*` and `POST /accounts` an address may send per minute
+     * (AUTH_REQUESTS_PER_MINUTE_PER_IP); default 30, 0 for no limit.
+     */
+    authRequestsPerMinutePerIp?: number;
+    /**
+     * Accounts an address may create per hour (AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP); default 20, 0
+     * for no limit.
+     */
+    authNewAccountsPerHourPerIp?: number;
+    /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
+    trustProxy?: TrustProxy;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;

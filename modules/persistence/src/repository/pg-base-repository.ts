@@ -207,6 +207,16 @@ export class PgBaseRepository implements BaseRepository {
             .leftJoinLateral(previous, sql`true`);
     }
 
+    async forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void> {
+        if (baseIds.length === 0) {
+            return;
+        }
+
+        await this.db
+            .delete(schema.baseProfileHistory)
+            .where(inArray(schema.baseProfileHistory.baseId, [...baseIds]));
+    }
+
     async recordProfileReplacement(
         baseId: string,
         at: Date,

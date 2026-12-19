@@ -48,11 +48,75 @@ import {
     uuid,
 } from "drizzle-orm/pg-core";
 
-export const accounts = pgTable("accounts", {
-    id: uuid("id").primaryKey(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-    refundCount: integer("refund_count").notNull().default(0),
-});
+export const accounts = pgTable(
+    "accounts",
+    {
+        id: uuid("id").primaryKey(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        refundCount: integer("refund_count").notNull().default(0),
+        /**
+         * The deletion its player or an operator asked for (see AccountDeletion): all three are
+         * set together, `deletion_actor` only for an operator's, or none.
+         */
+        deletionRequestedAt: timestamp("deletion_requested_at", {
+            withTimezone: true,
+            mode: "date",
+        }),
+        deletesAt: timestamp("deletes_at", { withTimezone: true, mode: "date" }),
+        deletionActor: text("deletion_actor"),
+        /** When the deletion was carried out. The row stays, for receipts and bases. */
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        // Only the few refunded accounts, for operators who look for serial refunders.
+        index("accounts_refund_count_idx")
+            .on(table.refundCount, table.id)
+            .where(sql`${table.refundCount} > 0`),
+        // Only the deletions that wait, in the order maintenance carries them out.
+        index("accounts_deletes_at_idx")
+            .on(table.deletesAt, table.id)
+            .where(sql`${table.deletesAt} is not null and ${table.deletedAt} is null`),
+        check(
+            "accounts_deletion_together",
+            sql`(${table.deletionRequestedAt} is null) = (${table.deletesAt} is null)
+                and (${table.deletionActor} is null or ${table.deletesAt} is not null)`
+        ),
+        check(
+            "accounts_deleted_when_asked",
+            sql`${table.deletedAt} is null or ${table.deletesAt} is not null`
+        ),
+    ]
+);
+
+/**
+ * Every ban an operator gave an account, kept as its history (see
+ * docs/content-pack/accounts.md#bans). The account is banned while one is active: not lifted,
+ * and `until` is null or still ahead. Nothing ends one but the time passing or an operator.
+ */
+export const accountBans = pgTable(
+    "account_bans",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        from: timestamp("from", { withTimezone: true, mode: "date" }).notNull(),
+        until: timestamp("until", { withTimezone: true, mode: "date" }),
+        reasonCode: text("reason_code").notNull(),
+        /** For operators only: never sent to the player. */
+        note: text("note"),
+        /** The operator's name, from `X-Admin-Actor`. */
+        actor: text("actor").notNull(),
+        liftedAt: timestamp("lifted_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        index("account_bans_account_id_idx").on(table.accountId),
+        check(
+            "account_bans_until_after_from",
+            sql`${table.until} is null or ${table.until} > ${table.from}`
+        ),
+    ]
+);
 
 /**
  * The signed-in devices of each account (see docs/content-pack/accounts.md). Only a hash of the
@@ -758,7 +822,11 @@ export const chatMessages = pgTable(
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
         removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
     },
-    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+    (table) => [
+        primaryKey({ columns: [table.channelKey, table.seq] }),
+        // A deleted account's bases get their fallback name in the messages they posted.
+        index("chat_messages_author_base_id_idx").on(table.authorBaseId),
+    ]
 );
 
 /** When each base last posted in each channel: the wait between posts outlives trimmed messages. */

@@ -6,6 +6,11 @@ export const IdentityErrors = defineErrors({
     UNKNOWN_IDENTITY_PROVIDER: "invalid",
     /** The provider refused the credential: malformed, weak, forged or expired. */
     INVALID_CREDENTIAL: "unauthorized",
+    /**
+     * The provider couldn't be asked for what it takes to check the credential, such as its keys,
+     * so it may be valid: try again later.
+     */
+    IDENTITY_PROVIDER_UNAVAILABLE: "unavailable",
     /** The account has an identity of that provider already, and a provider has one per account. */
     PROVIDER_ALREADY_LINKED: "conflict",
     /** The account has no identity of that provider. */

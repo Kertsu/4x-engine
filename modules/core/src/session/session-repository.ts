@@ -37,6 +37,8 @@ export type SessionRepository = {
     create(session: Session, refreshTokenHash: string): Promise<void>;
     /** The session, or null. Takes no lock: this is the check of every request. */
     findById(id: string): Promise<Session | null>;
+    /** The account's newest `limit` sessions, revoked or not, newest first. */
+    listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>>;
     /** The account's sessions that aren't revoked, expired or not, newest first. */
     listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>>;
     /**
@@ -59,6 +61,11 @@ export type SessionRepository = {
      * with their spent tokens. Passes over those another unit of work holds. Returns how many.
      */
     pruneExpired(refreshedBefore: Date, limit: number): Promise<number>;
+    /**
+     * Deletes every session of the account, with its spent tokens, and returns how many. Waits
+     * for a refresh that holds one.
+     */
+    deleteAll(accountId: string): Promise<number>;
     /** Deletes at most `limit` spent tokens issued before `issuedBefore`. Returns how many. */
     pruneSpent(issuedBefore: Date, limit: number): Promise<number>;
 };

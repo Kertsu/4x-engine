@@ -37,6 +37,15 @@ export class PgSessionRepository implements SessionRepository {
         return row ?? null;
     }
 
+    async listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>> {
+        return this.db
+            .select(SESSION_COLUMNS)
+            .from(sessions)
+            .where(eq(sessions.accountId, accountId))
+            .orderBy(desc(sessions.createdAt), desc(sessions.id))
+            .limit(limit);
+    }
+
     async listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>> {
         return this.db
             .select(SESSION_COLUMNS)
@@ -138,6 +147,14 @@ export class PgSessionRepository implements SessionRepository {
 
         // As an array the query runs once. After `in` it could run again, and pass the limit.
         const { rowCount } = await this.db.delete(sessions).where(sql`ctid = any(array(${old}))`);
+        return rowCount ?? 0;
+    }
+
+    async deleteAll(accountId: string): Promise<number> {
+        // The spent tokens go with them (on delete cascade).
+        const { rowCount } = await this.db
+            .delete(sessions)
+            .where(eq(sessions.accountId, accountId));
         return rowCount ?? 0;
     }
 

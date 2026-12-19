@@ -2,6 +2,7 @@ import {
     IdentityErrors,
     IdentityInUse,
     RetryWork,
+    SessionRevoked,
     type Clock,
     type ContentPack,
     type IdentityProvider,
@@ -10,14 +11,22 @@ import {
     type VerifiedIdentity,
 } from "@4x-engine/core";
 
+import type { NewAccountLimit } from "../account/new-account-limit.js";
 import { createAccountIn } from "../account/new-account.js";
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
 import { publicSummaryOf, toIdentityViews, type IdentitiesView } from "./identity-view.js";
 
-/** A signed-in player: the account, a new session's tokens, and whether the account is new. */
-export type SignedIn = SessionTokens & { accountId: string; created: boolean };
+/**
+ * A signed-in player: the account, a new session's tokens, whether the account is new, and when
+ * it is to be deleted (null: it isn't).
+ */
+export type SignedIn = SessionTokens & {
+    accountId: string;
+    created: boolean;
+    deletesAt: Date | null;
+};
 
 /** A provider's subject, without anything else a provider said, such as an email. */
 type Subject = Pick<VerifiedIdentity, "provider" | "subject">;
@@ -43,16 +52,60 @@ export class IdentityService {
      * session. Two sign-ins at once with a new identity, also on two servers, create one account:
      * the second waits for the first's identity, and then signs in to that account.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), and changes
-     * nothing then.
+     * A new account uses up a place of `newAccounts`. The place is taken before the work starts,
+     * and given back unless the sign-in created an account: when it signs in to a known one,
+     * fails, or is refused. With no place left, a sign-in still signs in to a known account; it
+     * reads the identity first, without a lock, and refuses an unknown one with `RATE_LIMITED`
+     * before it locks or writes anything.
+     *
+     * Throws `UNKNOWN_IDENTITY_PROVIDER`, `INVALID_CREDENTIAL` and `IDENTITY_PROVIDER_UNAVAILABLE`
+     * (see `verify`), then `RATE_LIMITED`, and `ACCOUNT_BANNED` for a banned account (from
+     * `startIn`), whose place it gives back; it changes nothing then.
      */
     async signIn(
         provider: string,
         credential: unknown,
-        session: SessionStart = {}
+        session: SessionStart = {},
+        newAccounts?: NewAccountLimit
     ): Promise<SignedIn> {
         const identity = await this.verify(provider, credential);
+        let place = newAccounts?.take() ?? null;
+        if (newAccounts && !place && !(await this.isKnown(identity))) {
+            throw newAccounts.refusal();
+        }
 
+        // Only when it creates an account: it was known when read without a lock, and has been
+        // unlinked since.
+        const requirePlace = () => {
+            if (newAccounts && !place) {
+                place = newAccounts.take();
+                if (!place) {
+                    throw newAccounts.refusal();
+                }
+            }
+        };
+        try {
+            const signedIn = await this.signInOrCreate(identity, session, requirePlace);
+            if (!signedIn.created) {
+                place?.release();
+            }
+
+            return signedIn;
+        } catch (error) {
+            place?.release();
+            throw error;
+        }
+    }
+
+    /**
+     * Signs in to the identity's account, or creates one with it, after `requirePlace` has
+     * returned.
+     */
+    private signInOrCreate(
+        identity: Subject,
+        session: SessionStart,
+        requirePlace: () => void
+    ): Promise<SignedIn> {
         return this.domainEvents.run(this.unitOfWork, async (plain, domainEvents) => {
             // With the publisher: a new session ends the account's others, with their event.
             const repositories = { ...plain, domainEvents };
@@ -63,9 +116,10 @@ export class IdentityService {
             );
             if (accountId) {
                 await this.lockOwner(repositories, identity, accountId);
-                const tokens = await this.sessions.startIn(repositories, accountId, session);
-                return { accountId, created: false, ...tokens };
+                const started = await this.sessions.startIn(repositories, accountId, session);
+                return { accountId, created: false, ...started };
             }
+            requirePlace();
 
             const account = await createAccountIn(repositories, now);
             const added = await repositories.identities.add({
@@ -77,9 +131,9 @@ export class IdentityService {
                 // Another sign-in created an account with it first: this one signs in to that.
                 throw new RetryWork();
             }
-            const tokens = await this.sessions.startIn(repositories, account.id, session);
+            const started = await this.sessions.startIn(repositories, account.id, session);
 
-            return { accountId: account.id, created: true, ...tokens };
+            return { accountId: account.id, created: true, ...started };
         });
     }
 
@@ -87,16 +141,18 @@ export class IdentityService {
      * Links the credential's identity to the caller's account, and returns the account's
      * identities. Linking one the account has already changes nothing.
      *
-     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), `IDENTITY_IN_USE`
-     * with the other account's public summary when the identity belongs to another account, and
-     * `PROVIDER_ALREADY_LINKED` when the account has another identity of the provider.
+     * Throws `UNKNOWN_IDENTITY_PROVIDER`, `INVALID_CREDENTIAL` and `IDENTITY_PROVIDER_UNAVAILABLE`
+     * (see `verify`), `IDENTITY_IN_USE` with the other account's public summary when the identity
+     * belongs to another account, `PROVIDER_ALREADY_LINKED` when the account has another identity
+     * of the provider, and `SESSION_REVOKED` (`ban`, `deletion`) when the account is banned or
+     * was deleted.
      */
     async link(accountId: string, provider: string, credential: unknown): Promise<IdentitiesView> {
         const identity = await this.verify(provider, credential);
 
         return this.actions.run(
             async (repositories) => {
-                await repositories.accounts.lockForIdentities(accountId);
+                await this.lockUnbanned(repositories, accountId);
                 await this.requireLinkable(repositories, identity, accountId);
                 const linked = await repositories.identities.listByAccount(accountId);
                 const mine = linked.find((entry) => entry.provider === identity.provider);
@@ -131,12 +187,13 @@ export class IdentityService {
      * account without identities can't sign in again once its sessions end.
      *
      * Throws `IDENTITY_NOT_LINKED` when the account has none of the provider, and `LAST_IDENTITY`
-     * when it is the account's last one, unless `confirmed`.
+     * when it is the account's last one, unless `confirmed`, and `SESSION_REVOKED` (`ban`,
+     * `deletion`) when the account is banned or was deleted.
      */
     unlink(accountId: string, provider: string, confirmed: boolean): Promise<IdentitiesView> {
         return this.actions.run(
             async (repositories) => {
-                await repositories.accounts.lockForIdentities(accountId);
+                await this.lockUnbanned(repositories, accountId);
                 const linked = await repositories.identities.listByAccount(accountId);
                 if (!linked.some((entry) => entry.provider === provider)) {
                     throw IdentityErrors.IDENTITY_NOT_LINKED(
@@ -160,8 +217,9 @@ export class IdentityService {
 
     /**
      * Who holds the credential, by the provider of that name. Throws `UNKNOWN_IDENTITY_PROVIDER`
-     * when this server has none, and `INVALID_CREDENTIAL` when the provider refuses it. Neither
-     * message repeats the credential.
+     * when this server has none, `INVALID_CREDENTIAL` when the provider refuses it, and
+     * `IDENTITY_PROVIDER_UNAVAILABLE` when the provider can't tell now, as when its keys can't be
+     * fetched; each before any unit of work starts. No message repeats the credential.
      */
     private async verify(provider: string, credential: unknown): Promise<Subject> {
         const verifier = this.providers.get(provider);
@@ -180,6 +238,15 @@ export class IdentityService {
         return { provider, subject };
     }
 
+    /** Whether the identity belongs to an account, by a read that waits for no lock. */
+    private async isKnown(identity: Subject): Promise<boolean> {
+        const accountId = await this.unitOfWork.runWithoutWorkLock(({ identities }) =>
+            identities.findAccountId(identity.provider, identity.subject)
+        );
+
+        return accountId !== null;
+    }
+
     /**
      * Locks the account the identity belonged to when it was read, and makes sure it still does:
      * an unlink, which holds the same lock, may have removed it meanwhile. Throws `RetryWork`
@@ -193,6 +260,22 @@ export class IdentityService {
         );
         if (owner !== accountId) {
             throw new RetryWork();
+        }
+    }
+
+    /**
+     * Locks the caller's account for work on its identities. Throws `SESSION_REVOKED` with `ban`
+     * when it is banned, and with `deletion` when it was deleted: a ban or a deletion that commits
+     * while the caller's request waits for the lock has ended the session it came with, and that
+     * is what each request of it gets from then on.
+     */
+    private async lockUnbanned(repositories: Repositories, accountId: string): Promise<void> {
+        const account = await repositories.accounts.lockForIdentities(accountId);
+        if (account?.deletedAt) {
+            throw new SessionRevoked("deletion");
+        }
+        if (await repositories.accountBans.findActive(accountId, this.clock.now())) {
+            throw new SessionRevoked("ban");
         }
     }
 

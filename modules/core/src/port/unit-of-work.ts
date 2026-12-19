@@ -1,3 +1,4 @@
+import type { AccountBanRepository } from "../account/account-ban-repository.js";
 import type { AccountRepository } from "../account/account-repository.js";
 import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
@@ -25,6 +26,7 @@ import type { WorldRepository } from "../world/world-repository.js";
 
 export type Repositories = {
     accounts: AccountRepository;
+    accountBans: AccountBanRepository;
     sessions: SessionRepository;
     identities: IdentityRepository;
     bases: BaseRepository;
@@ -74,7 +76,8 @@ export type UnitOfWork = {
     /**
      * Like run, but without the work lock, so it neither waits for `runAlone` and `tryAlone` nor
      * holds them up. Only for short work that nothing done alone changes or reads: the check of
-     * the session on every request.
+     * the session on every request, and the read of an identity by a sign-in that may create no
+     * account, which takes no lock.
      */
     runWithoutWorkLock<T>(work: Work<T>): Promise<T>;
     /**

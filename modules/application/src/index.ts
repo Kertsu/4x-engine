@@ -1,5 +1,11 @@
-import { MS_PER_DAY, type Authenticator } from "@4x-engine/core";
+import {
+    DEFAULT_ACCOUNT_DELETION_GRACE_DAYS,
+    MS_PER_DAY,
+    type Authenticator,
+} from "@4x-engine/core";
 
+import { AccountAdminService } from "./account/account-admin-service.js";
+import { AccountDeletionService } from "./account/account-deletion-service.js";
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
@@ -40,8 +46,13 @@ import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
 import { WorldService } from "./world/world-service.js";
 
+export * from "./account/account-admin-service.js";
+export * from "./account/account-admin-view.js";
+export * from "./account/account-ban-view.js";
+export * from "./account/account-deletion-service.js";
 export * from "./account/account-service.js";
 export * from "./account/account-view.js";
+export * from "./account/new-account-limit.js";
 export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
@@ -109,6 +120,10 @@ export type Services = {
     sessions: SessionService;
     identities: IdentityService;
     accounts: AccountService;
+    /** Deletions of accounts that their players or operators ask for. */
+    accountDeletions: AccountDeletionService;
+    /** What operators do to accounts, under ADMIN_TOKEN. */
+    accountAdmin: AccountAdminService;
     bases: BaseService;
     profiles: ProfileService;
     marches: MarchService;
@@ -156,6 +171,15 @@ export function createServices({
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
     const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
+    const accountDeletions = new AccountDeletionService(
+        pack,
+        clock,
+        random,
+        unitOfWork,
+        domainEvents,
+        sessions,
+        auth.accountDeletionGraceDays ?? DEFAULT_ACCOUNT_DELETION_GRACE_DAYS
+    );
     listenForChat(domainEvents);
     const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
@@ -179,6 +203,14 @@ export function createServices({
             domainEvents,
             sessions,
             auth.devAuth ?? false
+        ),
+        accountDeletions,
+        accountAdmin: new AccountAdminService(
+            clock,
+            unitOfWork,
+            domainEvents,
+            sessions,
+            accountDeletions
         ),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
@@ -214,7 +246,8 @@ export function createServices({
                 unitOfWork,
                 eventHistoryMs,
                 (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY
-            )
+            ),
+            accountDeletions
         ),
     };
 }
