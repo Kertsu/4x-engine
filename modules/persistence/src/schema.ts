@@ -11,6 +11,7 @@ import type {
     ProfileUnlocks,
     Reward,
     EventContribution,
+    EventDefinition,
     EventClaim,
     EventScope,
     MarchResult,
@@ -971,6 +972,29 @@ export const eventSlotChoices = pgTable(
     },
     (t) => [primaryKey({ columns: [t.scheduleId, t.offsetSeconds, t.chosenAt] })]
 );
+
+/**
+ * Event definitions by content: `hash` is the SHA-256 of the definition's JSON as `hashJson` sees
+ * it, so windows that run by the same one share its row. A row is only added, never changed, and
+ * never deleted while a window refers to it.
+ */
+export const eventDefinitions = pgTable("event_definitions", {
+    hash: text("hash").primaryKey(),
+    definition: jsonb("definition").$type<EventDefinition>().notNull(),
+});
+
+/**
+ * The definition each window runs by, taken once, when the window first scores or pays: a
+ * one-off window by its `event_windows` id, a schedule's by `<scheduleId>:<startsAt>`, and any
+ * other window worked out from its times the same way. A row is never changed or deleted. A
+ * window without one (it ran before snapshots) runs by the pack.
+ */
+export const eventWindowDefinitions = pgTable("event_window_definitions", {
+    windowId: text("window_id").primaryKey(),
+    definitionHash: text("definition_hash")
+        .notNull()
+        .references(() => eventDefinitions.hash),
+});
 
 /**
  * A base's points in a window, counted at settle (arrival rows that scored them may be pruned

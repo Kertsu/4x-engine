@@ -19,6 +19,7 @@ import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
 import { addSeconds } from "../shared/time.js";
+import { definitionOf, withDefinition, type EventSnapshot } from "./event-definition.js";
 import { EventErrors } from "./event-errors.js";
 
 /** One run of an event template, scheduled in the database. Facts count in `[startsAt, endsAt)`. */
@@ -33,6 +34,11 @@ export type EventWindow = {
      * later. Until then it follows the template (see claimEndsAt).
      */
     claimEndsAt?: Date;
+    /**
+     * What the window runs by, once it has scored or been paid (see templateOf). Left out, it
+     * runs by the pack's template, as a window that ran before snapshots does until it scores.
+     */
+    snapshot?: EventSnapshot;
 };
 
 /** Whose tiers: the base's own, or its copy of its alliance's. */
@@ -140,9 +146,26 @@ export type EventStatus = {
     alliance: { allianceId: string; points: number; tiers: Array<TierStatus> } | null;
 };
 
-/** The window's template, or undefined if the pack no longer has it (the window is then ignored). */
+/**
+ * The window's template, or undefined if the pack no longer has it (the window is then ignored).
+ * Its times come from the pack, the rest from the window's snapshot when it has one.
+ */
 export function templateOf(pack: ContentPack, window: EventWindow): EventTemplate | undefined {
-    return pack.events.find((template) => template.id === window.templateId);
+    const template = pack.events.find((candidate) => candidate.id === window.templateId);
+
+    return template && window.snapshot
+        ? withDefinition(template, window.snapshot.definition)
+        : template;
+}
+
+/**
+ * The window with the definition it ran by now: its snapshot, else the template's, which saving
+ * the base's progress in it makes the snapshot.
+ */
+function withSnapshot(window: EventWindow, template: EventTemplate): EventWindow {
+    return window.snapshot
+        ? window
+        : { ...window, snapshot: { definition: definitionOf(template), saved: false } };
 }
 
 /** When the claim period ends and unclaimed tiers are delivered instead. */
@@ -216,6 +239,7 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
 
         return {
             ...progress,
+            window: withSnapshot(window, template),
             points: progress.points + points,
             reachedAt: points > 0 ? fact.occurredAt : progress.reachedAt,
             alliancePoints: allianceGiven.points,
@@ -442,8 +466,8 @@ export function claimEventTier(
         throw EventErrors.EVENT_CLOSED();
     }
 
-    const template = templateOf(pack, window)!;
     const progress = progressOf(base, window);
+    const template = templateOf(pack, progress.window)!;
     const allianceId = scope === "alliance" ? allianceAt(base.memberships, base.id, now) : null;
     if (scope === "alliance" && allianceId === null) {
         throw AllianceErrors.NOT_IN_ALLIANCE();
@@ -462,9 +486,12 @@ export function claimEventTier(
         throw EventErrors.ALREADY_CLAIMED();
     }
 
-    return creditTiers(pack, base, progress, [
-        { scope, tier, allianceId, definition: tiers[tier] },
-    ]);
+    return creditTiers(
+        pack,
+        base,
+        { ...progress, window: withSnapshot(progress.window, template) },
+        [{ scope, tier, allianceId, definition: tiers[tier] }]
+    );
 }
 
 function claimedIn(progress: EventProgress, scope: TierScope): Array<number> {
@@ -505,7 +532,14 @@ export function deliverEvent(
         allianceId === null
             ? []
             : dueTiers(template.allianceTiers, alliancePoints, claimedIn(progress, "alliance"));
-    const credited = creditTiers(pack, base, { ...progress, delivered: true }, [
+    // Only a payment takes the snapshot: a base passes many windows it has nothing in.
+    const paid = due.length > 0 || allianceDue.length > 0;
+    const delivered = {
+        ...progress,
+        window: paid ? withSnapshot(progress.window, template) : progress.window,
+        delivered: true,
+    };
+    const credited = creditTiers(pack, base, delivered, [
         ...due.map((tier) => ({
             scope: "personal" as const,
             tier,
