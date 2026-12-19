@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
-import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
+import { createApp, TEST_API, TEST_AUTH, withActionKeys } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -455,7 +455,8 @@ describe("what a founding reads", () => {
                     unitOfWork,
                     domainEvents: new DomainEventBus(() => {}),
                     auth: TEST_AUTH,
-                })
+                }),
+                TEST_API
             )
         );
         onTestFinished(() => app.close());

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount, type TestAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
-import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
+import { createApp, TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -355,7 +355,7 @@ function startServices(auth: Partial<AuthSettings> = {}) {
 function startCountingServer() {
     const services = startServices();
     const verify = vi.spyOn(services.authenticator, "verify");
-    const app = withActionKeys(buildApi(services));
+    const app = withActionKeys(buildApi(services, TEST_API));
     onTestFinished(() => app.close());
 
     return { app, verify };

@@ -12,7 +12,7 @@ import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
-import { createAppAsSent, TEST_AUTH } from "./test-app.js";
+import { createAppAsSent, TEST_AUTH, TEST_API } from "./test-app.js";
 import {
     connectForTest,
     expectSessions,
@@ -702,7 +702,7 @@ async function startWithMistake(
         domainEvents: new DomainEventBus(() => {}),
         auth: TEST_AUTH,
     });
-    const app = buildApi(services);
+    const app = buildApi(services, TEST_API);
     onTestFinished(() => app.close());
     // The account comes in the path: reading the session inside the action would be a mistake too.
     app.post<{ Params: { accountId: string; baseId: string } }>(

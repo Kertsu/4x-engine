@@ -6,6 +6,11 @@ export {
     DEFAULT_AUTH_REQUESTS_PER_MINUTE,
     type AuthRateLimitOptions,
 } from "./rate-limit/auth-rate-limits.js";
+export {
+    DEFAULT_READS_BUDGET,
+    DEFAULT_WRITES_BUDGET,
+    type AccountRateLimitOptions,
+} from "./rate-limit/account-rate-limits.js";
 export { addressKeyOf } from "./rate-limit/client-address.js";
 export { WindowCounter } from "./rate-limit/window-counter.js";
 export {

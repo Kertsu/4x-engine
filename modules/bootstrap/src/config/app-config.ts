@@ -50,6 +50,20 @@ export type AppConfig = {
      * for no limit.
      */
     authNewAccountsPerHourPerIp?: number;
+    /**
+     * Writes (every method but GET and HEAD) an account may send per second on the game's routes
+     * (RATE_LIMIT_WRITES_PER_SECOND); default 10, 0 for no limit on writes.
+     */
+    rateLimitWritesPerSecond?: number;
+    /** Writes an account may send at once (RATE_LIMIT_WRITES_BURST); default 20. */
+    rateLimitWritesBurst?: number;
+    /**
+     * Reads (GET and HEAD) an account may send per second on the game's routes
+     * (RATE_LIMIT_READS_PER_SECOND); default 20, 0 for no limit on reads.
+     */
+    rateLimitReadsPerSecond?: number;
+    /** Reads an account may send at once (RATE_LIMIT_READS_BURST); default 40. */
+    rateLimitReadsBurst?: number;
     /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
     trustProxy?: TrustProxy;
     clock?: Clock;
