@@ -278,6 +278,25 @@ it("scores a window's first point by the snapshot another server took at the sam
     });
 });
 
+it("takes the snapshot of a window that nothing scored in when it freezes", async () => {
+    const { databaseUrl, db } = await database();
+    const app = await boot(databaseUrl, before);
+    const windowId = await openWindow(app);
+
+    now = new Date(now.getTime() + 2 * MS_PER_HOUR);
+    expect(
+        (await app.inject({ method: "POST", url: "/maintenance/prune", headers: MAINTENANCE }))
+            .statusCode
+    ).toBe(200);
+
+    const { rows } = await db.execute(`
+        select r.window_id, d.definition from event_results r
+        join event_window_definitions w on w.window_id = r.window_id
+        join event_definitions d on d.hash = w.definition_hash
+    `);
+    expect(rows).toEqual([{ window_id: windowId, definition: beforeDefinition }]);
+});
+
 it("stores a definition once, whatever the order of its keys", async () => {
     const { databaseUrl, db } = await database();
     await (await boot(databaseUrl, before)).close();

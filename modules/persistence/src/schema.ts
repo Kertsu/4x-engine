@@ -984,10 +984,10 @@ export const eventDefinitions = pgTable("event_definitions", {
 });
 
 /**
- * The definition each window runs by, taken once, when the window first scores or pays: a
- * one-off window by its `event_windows` id, a schedule's by `<scheduleId>:<startsAt>`, and any
- * other window worked out from its times the same way. A row is never changed or deleted. A
- * window without one (it ran before snapshots) runs by the pack.
+ * The definition each window runs by, taken once, when the window first scores or pays, or when
+ * its rankings freeze: a one-off window by its `event_windows` id, a schedule's by
+ * `<scheduleId>:<startsAt>`, and any other window worked out from its times the same way. A row
+ * is never changed or deleted. A window without one (it ran before snapshots) runs by the pack.
  */
 export const eventWindowDefinitions = pgTable("event_window_definitions", {
     windowId: text("window_id").primaryKey(),

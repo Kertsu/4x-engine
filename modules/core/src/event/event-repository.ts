@@ -93,10 +93,11 @@ export type EventRepository = {
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;
     /**
-     * Saves `definition` as the window's snapshot unless it has one, and returns the one it has.
-     * Waits for a transaction that is taking the window's snapshot at the same moment, so a window
-     * gets one snapshot, for good. Every window this repository, or a base, gives back carries its
-     * snapshot, but those of resultsWithRankings, which only cleanup reads.
+     * Saves `definition` as the window's snapshot unless it has one, and returns the one it has, as
+     * the freeze does for a window nothing scored in. Waits for a transaction that is taking the
+     * window's snapshot at the same moment, so a window gets one snapshot, for good. Every window
+     * this repository, or a base, gives back carries its snapshot, but those of
+     * resultsWithRankings, which only cleanup reads.
      */
     takeSnapshot(windowId: string, definition: EventDefinition): Promise<EventDefinition>;
     /**
