@@ -1,0 +1,224 @@
+import {
+    IdentityErrors,
+    IdentityInUse,
+    RetryWork,
+    type Clock,
+    type ContentPack,
+    type IdentityProvider,
+    type Repositories,
+    type UnitOfWork,
+    type VerifiedIdentity,
+} from "@4x-engine/core";
+
+import { createAccountIn } from "../account/new-account.js";
+import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
+import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { SessionService, SessionStart, SessionTokens } from "../session/session-service.js";
+import { publicSummaryOf, toIdentityViews, type IdentitiesView } from "./identity-view.js";
+
+/** A signed-in player: the account, a new session's tokens, and whether the account is new. */
+export type SignedIn = SessionTokens & { accountId: string; created: boolean };
+
+/** A provider's subject, without anything else a provider said, such as an email. */
+type Subject = Pick<VerifiedIdentity, "provider" | "subject">;
+
+/** Responsible for the ways players sign in: signing in, and linking and unlinking identities. */
+export class IdentityService {
+    constructor(
+        private readonly pack: ContentPack,
+        private readonly clock: Clock,
+        private readonly unitOfWork: UnitOfWork,
+        private readonly domainEvents: DomainEventBus,
+        private readonly actions: PlayerActions,
+        private readonly sessions: SessionService,
+        private readonly providers: ReadonlyMap<string, IdentityProvider>
+    ) {}
+
+    /**
+     * Starts a session of the account the credential's identity belongs to, or of a new account
+     * with that identity, created with it: the account, its identity and its session are saved
+     * together or not at all. The new session ends the account's others as any new session does.
+     *
+     * Sent again, as when its answer was lost, it signs in to the same account with a new
+     * session. Two sign-ins at once with a new identity, also on two servers, create one account:
+     * the second waits for the first's identity, and then signs in to that account.
+     *
+     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), and changes
+     * nothing then.
+     */
+    async signIn(
+        provider: string,
+        credential: unknown,
+        session: SessionStart = {}
+    ): Promise<SignedIn> {
+        const identity = await this.verify(provider, credential);
+
+        return this.domainEvents.run(this.unitOfWork, async (plain, domainEvents) => {
+            // With the publisher: a new session ends the account's others, with their event.
+            const repositories = { ...plain, domainEvents };
+            const now = this.clock.now();
+            const accountId = await repositories.identities.findAccountId(
+                identity.provider,
+                identity.subject
+            );
+            if (accountId) {
+                await this.lockOwner(repositories, identity, accountId);
+                const tokens = await this.sessions.startIn(repositories, accountId, session);
+                return { accountId, created: false, ...tokens };
+            }
+
+            const account = await createAccountIn(repositories, now);
+            const added = await repositories.identities.add({
+                ...identity,
+                accountId: account.id,
+                linkedAt: now,
+            });
+            if (!added) {
+                // Another sign-in created an account with it first: this one signs in to that.
+                throw new RetryWork();
+            }
+            const tokens = await this.sessions.startIn(repositories, account.id, session);
+
+            return { accountId: account.id, created: true, ...tokens };
+        });
+    }
+
+    /**
+     * Links the credential's identity to the caller's account, and returns the account's
+     * identities. Linking one the account has already changes nothing.
+     *
+     * Throws `UNKNOWN_IDENTITY_PROVIDER` and `INVALID_CREDENTIAL` (see `verify`), `IDENTITY_IN_USE`
+     * with the other account's public summary when the identity belongs to another account, and
+     * `PROVIDER_ALREADY_LINKED` when the account has another identity of the provider.
+     */
+    async link(accountId: string, provider: string, credential: unknown): Promise<IdentitiesView> {
+        const identity = await this.verify(provider, credential);
+
+        return this.actions.run(
+            async (repositories) => {
+                await repositories.accounts.lockForIdentities(accountId);
+                await this.requireLinkable(repositories, identity, accountId);
+                const linked = await repositories.identities.listByAccount(accountId);
+                const mine = linked.find((entry) => entry.provider === identity.provider);
+                if (mine?.subject === identity.subject) {
+                    return { answer: this.viewOf(linked), saved: null };
+                }
+                if (mine) {
+                    throw IdentityErrors.PROVIDER_ALREADY_LINKED(
+                        "the account has an identity of this provider already"
+                    );
+                }
+
+                const added = await repositories.identities.add({
+                    ...identity,
+                    accountId,
+                    linkedAt: this.clock.now(),
+                });
+                if (!added) {
+                    // Another account took it meanwhile; it waited for that one to commit.
+                    await this.requireLinkable(repositories, identity, accountId);
+                    throw new RetryWork();
+                }
+
+                return { answer: await this.identitiesOf(repositories, accountId), saved: null };
+            },
+            (repositories) => this.identitiesOf(repositories, accountId)
+        );
+    }
+
+    /**
+     * Removes the account's identity of the provider, and returns the identities left. An
+     * account without identities can't sign in again once its sessions end.
+     *
+     * Throws `IDENTITY_NOT_LINKED` when the account has none of the provider, and `LAST_IDENTITY`
+     * when it is the account's last one, unless `confirmed`.
+     */
+    unlink(accountId: string, provider: string, confirmed: boolean): Promise<IdentitiesView> {
+        return this.actions.run(
+            async (repositories) => {
+                await repositories.accounts.lockForIdentities(accountId);
+                const linked = await repositories.identities.listByAccount(accountId);
+                if (!linked.some((entry) => entry.provider === provider)) {
+                    throw IdentityErrors.IDENTITY_NOT_LINKED(
+                        "the account has no identity of this provider"
+                    );
+                }
+                if (linked.length === 1 && !confirmed) {
+                    throw IdentityErrors.LAST_IDENTITY(
+                        "the account couldn't sign in again: unlink with confirm=true"
+                    );
+                }
+
+                await repositories.identities.remove(accountId, provider);
+                const left = linked.filter((entry) => entry.provider !== provider);
+
+                return { answer: this.viewOf(left), saved: null };
+            },
+            (repositories) => this.identitiesOf(repositories, accountId)
+        );
+    }
+
+    /**
+     * Who holds the credential, by the provider of that name. Throws `UNKNOWN_IDENTITY_PROVIDER`
+     * when this server has none, and `INVALID_CREDENTIAL` when the provider refuses it. Neither
+     * message repeats the credential.
+     */
+    private async verify(provider: string, credential: unknown): Promise<Subject> {
+        const verifier = this.providers.get(provider);
+        if (!verifier) {
+            throw IdentityErrors.UNKNOWN_IDENTITY_PROVIDER(
+                "this server has no identity provider of that name"
+            );
+        }
+
+        // Only these two: an email is never kept.
+        const { provider: verifiedBy, subject } = await verifier.verify(credential);
+        if (verifiedBy !== provider) {
+            throw new Error(`the identity provider "${provider}" names itself "${verifiedBy}"`);
+        }
+
+        return { provider, subject };
+    }
+
+    /**
+     * Locks the account the identity belonged to when it was read, and makes sure it still does:
+     * an unlink, which holds the same lock, may have removed it meanwhile. Throws `RetryWork`
+     * then, so the sign-in reads it again.
+     */
+    private async lockOwner(repositories: Repositories, identity: Subject, accountId: string) {
+        await repositories.accounts.lockForIdentities(accountId);
+        const owner = await repositories.identities.findAccountId(
+            identity.provider,
+            identity.subject
+        );
+        if (owner !== accountId) {
+            throw new RetryWork();
+        }
+    }
+
+    /** Throws `IDENTITY_IN_USE` when the identity belongs to an account other than this one. */
+    private async requireLinkable(
+        repositories: ActionRepositories,
+        identity: Subject,
+        accountId: string
+    ) {
+        const owner = await repositories.identities.findAccountId(
+            identity.provider,
+            identity.subject
+        );
+        if (owner !== null && owner !== accountId) {
+            throw new IdentityInUse(await publicSummaryOf(this.pack, repositories, owner));
+        }
+    }
+
+    private async identitiesOf(
+        { identities }: Pick<Repositories, "identities">,
+        accountId: string
+    ): Promise<IdentitiesView> {
+        return this.viewOf(await identities.listByAccount(accountId));
+    }
+
+    private viewOf(identities: Parameters<typeof toIdentityViews>[0]): IdentitiesView {
+        return { identities: toIdentityViews(identities) };
+    }
+}

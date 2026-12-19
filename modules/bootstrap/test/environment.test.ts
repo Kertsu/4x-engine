@@ -1,5 +1,5 @@
 import { DEFAULT_DATABASE_LIMITS } from "@4x-engine/persistence";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
     appConfigFromEnvironment,
@@ -7,9 +7,17 @@ import {
     shutdownTimeoutFromEnvironment,
 } from "../src/config/environment.js";
 
+/** Long enough for a server without DEV_AUTH. */
+const SECRET = "s".repeat(32);
+
 beforeEach(() => {
     vi.stubEnv("DATABASE_URL", "postgres://unused");
     vi.stubEnv("CONTENT_PACK", "unused");
+    vi.stubEnv("AUTH_SECRET", SECRET);
+    vi.stubEnv("DEV_AUTH", undefined);
+    vi.stubEnv("IDENTITY_FAKE", undefined);
+    vi.stubEnv("RECEIPTS_FAKE", undefined);
+    vi.stubEnv("NODE_ENV", undefined);
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -23,7 +31,8 @@ it("uses the defaults for what is unset or empty", () => {
         pruneIntervalMs: undefined,
         pruneMarginMs: undefined,
         eventHistoryMs: undefined,
-        authSecret: "dev-secret",
+        devAuth: false,
+        authSecret: SECRET,
         accessTokenTtlSeconds: undefined,
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
@@ -149,6 +158,18 @@ it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value)
     );
 });
 
+it.each(["production", "Production", "PRODUCTION", " production "])(
+    "refuses a pack downgrade with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+        );
+    }
+);
+
 it("refuses a pack downgrade in production", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
@@ -158,6 +179,162 @@ it("refuses a pack downgrade in production", () => {
     expect(() => appConfigFromEnvironment()).toThrow(
         'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
     );
+});
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["false", false],
+    ["true", true],
+])("reads DEV_AUTH=%s", (value, devAuth) => {
+    vi.stubEnv("DEV_AUTH", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ devAuth });
+});
+
+it.each(["1", "yes", "TRUE", " true"])("refuses DEV_AUTH=%s by name", (value) => {
+    vi.stubEnv("DEV_AUTH", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `DEV_AUTH must be "true" or "false"; got "${value}"`
+    );
+});
+
+it.each(["Production", "PRODUCTION", " production\n"])(
+    "refuses DEV_AUTH with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("DEV_AUTH", "true");
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'DEV_AUTH must not be "true" with NODE_ENV=production'
+        );
+    }
+);
+
+it("refuses DEV_AUTH in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DEV_AUTH", "false");
+    expect(appConfigFromEnvironment()).toMatchObject({ devAuth: false });
+
+    vi.stubEnv("DEV_AUTH", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'DEV_AUTH must not be "true" with NODE_ENV=production'
+    );
+});
+
+it.each([
+    [undefined, false],
+    ["false", false],
+    ["true", true],
+])("reads IDENTITY_FAKE=%s", (value, identityFake) => {
+    vi.stubEnv("IDENTITY_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ identityFake });
+});
+
+it("refuses IDENTITY_FAKE in production, and anything but true and false", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("IDENTITY_FAKE", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must not be "true" with NODE_ENV=production'
+    );
+
+    vi.stubEnv("IDENTITY_FAKE", "1");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must be "true" or "false"; got "1"'
+    );
+});
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["0", false],
+    ["1", true],
+])("reads RECEIPTS_FAKE=%s", (value, receiptsFake) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake });
+});
+
+it.each(["true", "false", "yes", " 1"])("refuses RECEIPTS_FAKE=%s by name", (value) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `RECEIPTS_FAKE must be "1" or "0"; got "${value}"`
+    );
+});
+
+it.each(["production", "Production", " production\n"])(
+    "refuses fake receipts with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("RECEIPTS_FAKE", "0");
+        expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake: false });
+
+        vi.stubEnv("RECEIPTS_FAKE", "1");
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'RECEIPTS_FAKE must not be "1" with NODE_ENV=production'
+        );
+    }
+);
+
+describe("without DEV_AUTH, AUTH_SECRET", () => {
+    it.each([
+        ["unset", undefined, "AUTH_SECRET must be set unless DEV_AUTH is true"],
+        ["empty", "", "AUTH_SECRET must be set unless DEV_AUTH is true"],
+        ["blank", "   ", "AUTH_SECRET must not be blank"],
+        ["blank and long", " ".repeat(40), "AUTH_SECRET must not be blank"],
+        [
+            "31 characters",
+            "x".repeat(31),
+            "AUTH_SECRET must have at least 32 characters besides spaces at its ends unless DEV_AUTH is true",
+        ],
+        [
+            "31 spaces and a letter",
+            `${" ".repeat(31)}x`,
+            "AUTH_SECRET must have at least 32 characters besides spaces at its ends unless DEV_AUTH is true",
+        ],
+    ])("stops the boot when %s", (_case, value, message) => {
+        vi.stubEnv("AUTH_SECRET", value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(message);
+    });
+
+    it("never shows the secret in its message", () => {
+        vi.stubEnv("AUTH_SECRET", "hunter2");
+
+        expect(() => appConfigFromEnvironment()).toThrow(/^AUTH_SECRET must have/);
+        expect(() => appConfigFromEnvironment()).not.toThrow(/hunter2/);
+    });
+
+    it("is taken from 32 characters besides the spaces at its ends on, as it is", () => {
+        vi.stubEnv("AUTH_SECRET", ` ${"x".repeat(32)} `);
+
+        expect(appConfigFromEnvironment().authSecret).toBe(` ${"x".repeat(32)} `);
+    });
+});
+
+describe("with DEV_AUTH, AUTH_SECRET", () => {
+    beforeEach(() => vi.stubEnv("DEV_AUTH", "true"));
+
+    it.each([undefined, ""])("is dev-secret when it is %j", (value) => {
+        vi.stubEnv("AUTH_SECRET", value);
+
+        expect(appConfigFromEnvironment().authSecret).toBe("dev-secret");
+    });
+
+    it("may be short", () => {
+        vi.stubEnv("AUTH_SECRET", "test");
+
+        expect(appConfigFromEnvironment().authSecret).toBe("test");
+    });
+
+    it("stops the boot when it is blank", () => {
+        vi.stubEnv("AUTH_SECRET", "   ");
+
+        expect(() => appConfigFromEnvironment()).toThrow("AUTH_SECRET must not be blank");
+    });
 });
 
 it("writes every analytics kind unless told otherwise", () => {

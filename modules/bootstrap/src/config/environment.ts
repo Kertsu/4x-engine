@@ -29,7 +29,15 @@ const MAX_HISTORY_DAYS = 36_500;
 /** How often a server looks for event rankings to freeze, unless configured. */
 const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
 
-const DEFAULT_AUTH_SECRET = "dev-secret";
+/** The signing key with DEV_AUTH=true when AUTH_SECRET is unset or empty. */
+const DEV_AUTH_SECRET = "dev-secret";
+
+/**
+ * The shortest AUTH_SECRET a server takes without DEV_AUTH. Whoever guesses the secret signs
+ * tokens for any session, so a word or a short phrase won't do; 32 random bytes in base64 (44
+ * characters, `openssl rand -base64 32`) will.
+ */
+const MIN_AUTH_SECRET_LENGTH = 32;
 
 /** A day. A longer one lets a token taken from a device work for days. */
 const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
@@ -43,9 +51,9 @@ const MAX_SESSIONS_PER_ACCOUNT = 100;
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
 
-/** The value of an environment variable, or `fallback`. Throws when neither is set. */
-function requireEnv(name: string, fallback?: string): string {
-    const value = process.env[name] ?? fallback;
+/** The value of an environment variable. Throws when it isn't set. */
+function requireEnv(name: string): string {
+    const value = process.env[name];
     if (value === undefined) {
         throw new Error(`missing env ${name}`);
     }
@@ -88,19 +96,53 @@ function numberEnv(
 }
 
 /**
- * Whether a switch that only development may use is "true". Throws when it is on in production, and
- * for anything but "true" and "false", so a typo stops the boot.
+ * Whether NODE_ENV says production, in any case and with spaces around it, so that a slip of
+ * spelling can't turn on what only development may use.
  */
-function developmentSwitchEnv(name: string): boolean {
-    const text = process.env[name] || "false";
-    if (text !== "true" && text !== "false") {
-        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+function isProduction(): boolean {
+    return process.env.NODE_ENV?.trim().toLowerCase() === "production";
+}
+
+/**
+ * Whether a switch that only development may use is `on`; off when unset or empty. Throws when it
+ * is on in production, and for anything but `on` and `off`, so a typo stops the boot.
+ */
+function developmentSwitchEnv(name: string, on = "true", off = "false"): boolean {
+    const text = process.env[name] || off;
+    if (text !== on && text !== off) {
+        throw new Error(`${name} must be "${on}" or "${off}"; got "${text}"`);
     }
-    if (text === "true" && process.env.NODE_ENV === "production") {
-        throw new Error(`${name} must not be "true" with NODE_ENV=production`);
+    if (text === on && isProduction()) {
+        throw new Error(`${name} must not be "${on}" with NODE_ENV=production`);
     }
 
-    return text === "true";
+    return text === on;
+}
+
+/**
+ * The key that signs access tokens. With DEV_AUTH=true it may be unset or empty, which gives
+ * "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH characters
+ * besides spaces at its ends, which count for nothing. A blank
+ * one is refused either way. The messages never show the secret.
+ */
+function authSecretEnv(devAuth: boolean): string {
+    const secret = process.env.AUTH_SECRET;
+    if (!secret) {
+        if (devAuth) {
+            return DEV_AUTH_SECRET;
+        }
+        throw new Error("AUTH_SECRET must be set unless DEV_AUTH is true");
+    }
+    if (secret.trim() === "") {
+        throw new Error("AUTH_SECRET must not be blank");
+    }
+    if (!devAuth && secret.trim().length < MIN_AUTH_SECRET_LENGTH) {
+        throw new Error(
+            `AUTH_SECRET must have at least ${MIN_AUTH_SECRET_LENGTH} characters besides spaces at its ends unless DEV_AUTH is true`
+        );
+    }
+
+    return secret;
 }
 
 /** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
@@ -174,6 +216,7 @@ export function appConfigFromEnvironment(): AppConfig {
         max: MAX_HISTORY_DAYS,
         unit: "days",
     });
+    const devAuth = developmentSwitchEnv("DEV_AUTH");
 
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
@@ -185,7 +228,9 @@ export function appConfigFromEnvironment(): AppConfig {
         databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
-        authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
+        devAuth,
+        identityFake: developmentSwitchEnv("IDENTITY_FAKE"),
+        authSecret: authSecretEnv(devAuth),
         accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
             min: 1,
             max: MAX_ACCESS_TOKEN_TTL_SECONDS,
@@ -206,7 +251,7 @@ export function appConfigFromEnvironment(): AppConfig {
         }),
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
-        receiptsFake: process.env.RECEIPTS_FAKE === "1",
+        receiptsFake: developmentSwitchEnv("RECEIPTS_FAKE", "1", "0"),
         googlePlay:
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }

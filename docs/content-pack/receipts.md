@@ -98,7 +98,7 @@ The same transaction takes the lock of each window the receipt scored in, which 
 
 ## Fake provider
 
-With `RECEIPTS_FAKE=1`, a local client can send:
+With `RECEIPTS_FAKE=1`, which the server refuses with `NODE_ENV=production`, a local client can send:
 
 ```json
 {

@@ -14,6 +14,7 @@ import { DropService } from "./drop/drop-service.js";
 import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
+import { IdentityService } from "./identity/identity-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
@@ -62,6 +63,8 @@ export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
 export * from "./game-time/game-time-view.js";
+export * from "./identity/identity-service.js";
+export * from "./identity/identity-view.js";
 export * from "./world/world-service.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
@@ -104,6 +107,7 @@ export type Services = {
     /** Tells who sent a request, from its access token. */
     authenticator: Authenticator;
     sessions: SessionService;
+    identities: IdentityService;
     accounts: AccountService;
     bases: BaseService;
     profiles: ProfileService;
@@ -144,13 +148,14 @@ export function createServices({
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
+    identityProviders = new Map(),
 }: ServiceDependencies): Services {
     const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
-    const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
+    const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
     listenForChat(domainEvents);
     const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
@@ -159,7 +164,22 @@ export function createServices({
         actions,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
-        accounts: new AccountService(clock, unitOfWork, sessions),
+        identities: new IdentityService(
+            pack,
+            clock,
+            unitOfWork,
+            domainEvents,
+            actions,
+            sessions,
+            identityProviders
+        ),
+        accounts: new AccountService(
+            clock,
+            unitOfWork,
+            domainEvents,
+            sessions,
+            auth.devAuth ?? false
+        ),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

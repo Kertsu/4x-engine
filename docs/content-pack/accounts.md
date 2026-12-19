@@ -7,13 +7,85 @@ An account is a player. It signs in on a device with a **session**, and each ses
 
 The access token is signed with `AUTH_SECRET`. Its session is checked on every request, so a session that ends ends its access tokens at once.
 
+A player signs in with an **identity**: a way to prove who they are, such as a secret their device keeps, or later a Google or Apple account. An account can have several, one of each provider, and each one signs in to it.
+
 These sessions have nothing to do with the [daily sign-in rewards](sign-in.md).
 
 ## Creating an account
 
-`POST /accounts { name, deviceLabel? }` creates an account with its first session and returns `{ accountId, accessToken, refreshToken }` (201). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
+A player gets an account by [signing in](#signing-in) with an identity no account has yet.
 
-`GET /accounts/me` returns the caller's account: `{ id, createdAt }`.
+`POST /accounts { deviceLabel? }` creates an account with its first session, but without any identity, and returns `{ accountId, accessToken, refreshToken }` (201). It is for development and tests, and works only on a server with `DEV_AUTH=true` (see [getting started](../getting-started.md#setup)). Elsewhere it returns 403 `DEV_AUTH_OFF`, whatever the body, and saves nothing. An account has no name: its bases have [profiles](profiles.md). `deviceLabel` is what the client calls the device, such as `"Pixel 8"`: up to 64 characters without control characters, trimmed, kept with the session for the player and support. The account and its session are saved together or not at all. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): sent twice, it creates two accounts.
+
+`GET /accounts/me` returns the caller's account: `{ id, createdAt, identities: [{ provider, linkedAt }] }`, its identities oldest first. It never shows what an identity's provider knows the player by.
+
+## Signing in
+
+`POST /auth/sign-in { provider, credential, deviceLabel? }` takes no access token. `provider` names an [identity provider](#identity-providers) of the server, and `credential` is whatever that provider takes. When the identity belongs to an account, it starts a session of that account and returns `{ accountId, accessToken, refreshToken }` (200). When it belongs to none, it creates an account with that identity, and its first session, and returns the same (201): the account, its identity and its session are saved together or not at all. `deviceLabel` is as for `POST /accounts`. Like any new session, it ends the account's others past the [limit](#one-device-at-a-time): with the default of 1, the device that signed in before gets `SESSION_REVOKED` with `signed-in-elsewhere`, and [`account.sessions-revoked`](#other-features-hear-of-it) names the sessions it ended. A sign-in that ends none, such as a first one, publishes nothing.
+
+| Answer                          | When                                                                                          | The client                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 200                             | The identity's account signed in.                                                             | Keeps the tokens.                                       |
+| 201                             | A new account was created with the identity.                                                  | Keeps the tokens. The player has no base yet.           |
+| 400 `UNKNOWN_IDENTITY_PROVIDER` | The server has no provider of that name.                                                      | Has a bug, or the server isn't set up for the provider. |
+| 401 `INVALID_CREDENTIAL`        | The provider refused the credential: malformed, too weak, forged or expired. Nothing changes. | Gets a new credential, or for a guest, has a bug.       |
+| 400 `BAD_REQUEST`               | `provider` isn't a lowercase name of at most 32 characters, or there is no `credential`.      | Has a bug.                                              |
+| 413                             | The body is larger than 16 KiB.                                                               | Has a bug.                                              |
+| 503 `SERVER_BUSY`               | Nothing was changed.                                                                          | Sends the same request again after `Retry-After`.       |
+| 500 `INTERNAL`                  | The connection was lost while saving, so the account and session may or may not exist.        | Sends the same request again.                           |
+
+Neither an answer, a log line nor an analytics row ever repeats a credential, and the database keeps none: an identity is kept as its provider and **subject**, what the provider knows the player by. An email a provider gives is not kept.
+
+**A lost answer.** This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), since its answer is tokens, which are never saved. A client whose answer was lost sends the same request again: the identity now belongs to the account the first one created or signed in to, so the second signs in to that account, with a new session, which ends the first one's as signed in elsewhere. Nobody holds the first one's tokens, so nobody notices. The second answer is 200 even if the first created the account. Two sign-ins at once with an identity no account has, also on two servers, create one account: the second waits for the first's identity, and then signs in to its account. Both get tokens; the second session ends the first, as with any two devices.
+
+What a stranger learns from this route: whether a credential is valid, and nothing about an account they don't hold the credential of. A guest's subject can't be guessed (see below), so answering 201 or 200 tells only the holder whether the account is new.
+
+**Not limited yet.** Until rate limits come (#182), anybody can call this route as often as they like, and each new guest secret creates an account: a script can fill the database with empty accounts. Nothing else is open: a guest's secret can't be guessed, however often one tries.
+
+### Guests
+
+A player starts as a **guest**: the provider `guest`, on every server. Its credential is a secret that the device makes once and keeps:
+
+1. **Make it** on the first start of the app: 32 bytes from the platform's secure random generator (`SecRandomCopyBytes`, `SecureRandom`, `crypto.getRandomValues`), as base64url without padding: 43 characters of `A–Z a–z 0–9 - _`. A longer one, up to 96 bytes (128 characters), works too.
+2. **Keep it** where it outlives an update of the app and isn't backed up to other devices: the Keychain on iOS (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), the Keystore-backed encrypted preferences on Android. Never in plain files, logs or analytics, and never send it anywhere but `/auth/sign-in` and `/auth/link`.
+3. **Sign in** with `{ "provider": "guest", "credential": "<the secret>" }` whenever the app has no session that works: the first time, after `SESSION_EXPIRED`, and when the player taps "Reconnect" after `signed-in-elsewhere`. The same secret always reaches the same account.
+
+The server refuses with `INVALID_CREDENTIAL` a secret that isn't base64url (with `+`, `/` or `=` it is base64), that has fewer than 32 or more than 96 bytes, that isn't spelled the one way its bytes are (the unused bits of the last character must be 0, as every encoder writes them), and one with fewer than 16 different byte values, which no random generator makes: 32 random bytes have about 30. It keeps only the SHA-256 of the secret, in hex, as the subject, so the database holds nothing to sign in with.
+
+**When the app is deleted**, the secret goes with it on Android. The iOS Keychain may keep it, but Apple doesn't promise that, so a client can't count on it. A guest that has linked nothing else then can't reach its account again: the account and its bases stay, but nobody can sign in to them. So a client asks a guest to link an account of a store before that matters, such as before a purchase or after a few days of play. An account that has linked one signs in with it on a new device, and makes and keeps a new guest secret there, which it may link too, in place of the old one (unlink `guest`, then link the new one).
+
+### Linking and switching
+
+`POST /auth/link { provider, credential }` links another identity to the caller's account: then it signs in to that account too. It takes an access token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), and returns the account's identities, `{ identities: [{ provider, linkedAt }] }`; a repeat with the same key gets them as they are then. An account has one identity of each provider:
+
+| Answer                          | When                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 200                             | Linked, or the account had this identity already, which changes nothing.                               |
+| 409 `IDENTITY_IN_USE`           | The identity belongs to another account. With `account`, what anybody could see of it in game (below). |
+| 409 `PROVIDER_ALREADY_LINKED`   | The account has another identity of this provider. Unlink that one first.                              |
+| 400 `UNKNOWN_IDENTITY_PROVIDER` | As for sign-in.                                                                                        |
+| 401 `INVALID_CREDENTIAL`        | As for sign-in. Nothing changes.                                                                       |
+
+Accounts are never merged. When the player links an identity that already has an account, as when they played on another phone before, `IDENTITY_IN_USE` carries `account: { createdAt, bases: [{ world: { id, number, name }, name, level }] }`, so the client can show "This Google account already has a base, Rivertown, level 12 in World 3. Switch to it?" That is all it tells: when the account was created, and each base's world, name and level, which other players see in game too. Never an account or base id, an email, or the account's other identities. `level` is the level of the building the pack names as [`profile.levelBuildingId`](profiles.md), as last saved, or null without one. To **switch**, the client signs in with the same credential, keeps the new tokens and logs out of the session it had. From then on it signs in with that identity: the device's guest secret still reaches the account it left, which keeps its identities and stays as it is.
+
+Two links of one identity to two accounts at once, also on two servers, link it once: the second waits for the first, and gets `IDENTITY_IN_USE`.
+
+### Unlinking
+
+`DELETE /auth/identities/:provider` removes the caller's identity of that provider. It takes an access token and an `Idempotency-Key`, and returns the identities left, as linking does. Without the account's identity of that provider it returns 404 `IDENTITY_NOT_LINKED`. The account's last identity returns 409 `LAST_IDENTITY` unless the request says `?confirm=true`: without an identity, nobody can sign in to the account once its sessions end. The client warns the player, and sends `confirm=true` only when they choose to go on. The sessions of the account go on either way. The identity can then sign in again, to a new account of its own.
+
+Linking, unlinking and signing in to an account take turns: each locks the account's row first. So two unlinks at once can't both see an identity left and remove the last two, and a sign-in that read an identity being unlinked reads it again once the unlink is done.
+
+### Identity providers
+
+Each provider is a small adapter of the `IdentityProvider` port in core, `verify(credential) → { provider, subject, email? }`, which throws `INVALID_CREDENTIAL` for a credential that proves nothing. The server registers each under its name, as it does [receipt providers](receipts.md): core knows none of them, and a new one is a new adapter, not a change of the rules above.
+
+| Provider | On                                     | Credential                                                                                     |
+| -------- | -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `guest`  | every server                           | the device's [secret](#guests).                                                                |
+| `fake`   | `IDENTITY_FAKE=true`, never production | `{ subject, email? }`: whoever it names, believed. For development and tests, like `DEV_AUTH`. |
+
+The boot refuses `IDENTITY_FAKE=true` with `NODE_ENV=production`, as it refuses `DEV_AUTH=true`.
 
 ## When a request is refused
 
@@ -31,27 +103,45 @@ A token is checked in this order, and the first failure answers: its shape, its 
 
 `POST /auth/refresh { refreshToken }` takes no access token, since the client's may have run out. It returns `{ accessToken, refreshToken }`: a new access token, and a new refresh token in place of the one sent, which is now **spent**. The session then lasts `REFRESH_TOKEN_TTL_DAYS` from now. Refreshing never ends another session.
 
-| Answer                      | When                                                                                                                    | The client                                                        |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 200                         | The token is the session's current one.                                                                                 | Keeps both new tokens, and forgets the old.                       |
-| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                       | Signs in again.                                                   |
-| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly. | Signs in again.                                                   |
-| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent.            | Signs in again.                                                   |
-| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                          | Has a bug.                                                        |
-| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                 | Sends the same token again after `Retry-After`.                   |
-| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                             | Sends the same token once more: it works, or it ends the session. |
+| Answer                      | When                                                                                                                           | The client                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| 200                         | The token is the session's current one, or a [retry](#a-lost-answer) of the last one used, within 30 seconds of its first use. | Keeps both new tokens, and forgets the old.                                |
+| 401 `INVALID_REFRESH_TOKEN` | The token was never issued, or would have expired by now anyway. Nothing changes.                                              | Signs in again.                                                            |
+| 401 `SESSION_EXPIRED`       | The token is current, but the session wasn't refreshed for `REFRESH_TOKEN_TTL_DAYS`. It expires at that moment exactly.        | Signs in again.                                                            |
+| 401 `SESSION_REVOKED`       | The session was ended, or this request ends it, with `reason: "refresh-reuse"`, because the token was spent and isn't a retry. | Signs in again.                                                            |
+| 400 `BAD_REQUEST`           | The body has no `refreshToken` text of at most 512 characters.                                                                 | Has a bug.                                                                 |
+| 503 `SERVER_BUSY`           | Nothing was changed: the work hit a limit or didn't reach the database.                                                        | Sends the same token again after `Retry-After`.                            |
+| 500 `INTERNAL`              | The connection was lost while saving, so the token may or may not be spent.                                                    | Sends the same token again at once: it works either way within 30 seconds. |
 
-**A spent token ends its session.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart, so either way it revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. That means: if the answer to a refresh doesn't arrive, the session is lost, and so is it when two refreshes with the same token race. A client sends one refresh at a time and saves the new tokens before it uses them. After a lost answer it may send the old token once more: that works if the first refresh wasn't saved, and if it was, the session is lost either way and the client signs in again. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
+**A spent token ends its session, but for a retry.** A spent token is sent again either because it was stolen and someone else refreshed with it, or because the answer to a refresh was lost. The server can't tell these apart. So it allows one thing: the token whose use issued the session's current one may be sent again within 30 seconds of that first use (`REFRESH_RETRY_SECONDS`, not a setting). Any other spent token revokes the session (`refresh-reuse`), and whoever holds the newer tokens is signed out too. This route takes no [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): its answer is a pair of tokens, which is never saved.
+
+### A lost answer
+
+When the answer to a refresh doesn't arrive, the client sends the same refresh token again, at once. Within 30 seconds of its first use, and as long as no token issued after it has been used, that retry gets a new pair. The database keeps only hashes, so it can't give back the first pair: the retry's pair becomes the current one, and the first pair counts as spent at once, although nobody used it. A retry whose answer is lost too can be sent again the same way. The 30 seconds count from the first use, as the first server saved it, and a retry never moves them on.
+
+| Sent                                                        | Answer                                    |
+| ----------------------------------------------------------- | ----------------------------------------- |
+| The current token                                           | New tokens                                |
+| The token used last, within 30 seconds of its first use     | New tokens; the pair before them is spent |
+| The token used last, 30 seconds or more after its first use | `SESSION_REVOKED`, `refresh-reuse`        |
+| A token whose successor was used, however soon              | `SESSION_REVOKED`, `refresh-reuse`        |
+| A pair a retry replaced                                     | `SESSION_REVOKED`, `refresh-reuse`        |
+
+So a client still sends one refresh at a time and saves the new tokens before it uses them. Two refreshes with the same token at once both get tokens, the second as a retry, and only the second pair is current: a client that kept the first pair loses the session when it refreshes with it.
+
+**What the 30 seconds cost.** A thief with a copy of a refresh token can use it within 30 seconds of the owner's first use, or before it, and get tokens of their own. That is noticed when the other holder refreshes next, at the latest: whoever used the token first holds a pair that the second use replaced, and whoever used it second holds the current pair, which works until the first one refreshes. Then the session ends, for both, with `refresh-reuse`. Until then both holders' tokens work, however long that is: if the other holder never refreshes again, the thief keeps the session. A copy used after the owner has refreshed again, or 30 seconds or more after the first use, ends the session at once.
+
+A server whose clock is behind the one that saved the first use gives a retry that much longer, and never refuses one that came at once: it counts the 30 seconds from the saved time by its own clock.
 
 Only a token the session really had counts as spent. A refresh token is `<session id>.<secret>`, and the server keeps the SHA-256 of each secret a session has spent (`spent_refresh_tokens`) until that token would have expired on its own: `REFRESH_TOKEN_TTL_DAYS` after it was issued. A made-up token, also one that names a real session, matches nothing and changes nothing. So does a spent token that old: it would be refused as expired anyway. Each refresh adds one such row.
 
-Refreshes of one session take turns: each locks the session's row (`for update`) before it looks at the token, so two at once can't both win, and a refresh and a logout at once leave the session ended. A refresh locks nothing else, and never the account.
+Refreshes of one session take turns: each locks the session's row (`for update`) before it looks at the token, so one that waits sees what the one before it saved, and a refresh and a logout at once leave the session ended. The row keeps the hash of the token whose use issued the current one, and when it was first used, for a retry. A refresh locks nothing else, and never the account.
 
 A server whose clock is a little behind another's doesn't move a session's last refresh back: the later of the two times counts.
 
 ## One device at a time
 
-An account has at most `MAX_SESSIONS_PER_ACCOUNT` sessions at once (default 1). A new session, for now only that of a new account, revokes the account's other sessions past the limit: with a limit of 1 all of them (`signed-in-elsewhere`), above it the oldest by when they started (`session-cap`), so that the new one and the newest others make up the limit. A session that has expired takes no place: it is revoked whenever another session starts, however new it is. Refreshing never revokes another session.
+An account has at most `MAX_SESSIONS_PER_ACCOUNT` sessions at once (default 1). A new session, of a sign-in or of a new account, revokes the account's other sessions past the limit: with a limit of 1 all of them (`signed-in-elsewhere`), above it the oldest by when they started (`session-cap`), so that the new one and the newest others make up the limit. A session that has expired takes no place: it is revoked whenever another session starts, however new it is. Refreshing never revokes another session.
 
 New sessions of one account take turns: each locks the account's row first, so two at once, also on two servers, never leave more than the limit.
 
@@ -66,12 +156,25 @@ New sessions of one account take turns: each locks the account's row first, so t
 | `signed-in-elsewhere` | the account signed in on another device, with a [limit](#one-device-at-a-time) of 1.     |
 | `session-cap`         | the account signed in on another device, and this session was the oldest past the limit. |
 | `refresh-reuse`       | a [spent refresh token](#refreshing) was sent.                                           |
+| `ban`                 | the account was banned. Nothing bans yet.                                                |
+| `deletion`            | the account is to be deleted. Nothing deletes yet.                                       |
 
 After `signed-in-elsewhere` a client must not sign in again on its own: the other device would do the same, and the two would take the account from each other forever. It shows something like "Signed in on another device. Reconnect on this device", and signs in again only when the player taps it.
 
 A session that has ended never works again, and keeps the reason it ended with first. Neither route takes an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice): a second copy, sent because the answer to the first was lost, finds the session ended and gets `SESSION_REVOKED` with the reason of the first, which tells the client that the first one worked.
 
 Every way a session ends goes through one method, `SessionService.revokeSessions`, in the transaction that ends it: it takes the account, the session ids or "all", and the reason. To end all of them it locks the account's row first, so a session that starts at the same time either ends too or starts after.
+
+### Other features hear of it
+
+`revokeSessions` publishes the [domain event](../conventions.md#domain-events) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
+
+- **Only sessions this call ended.** `sessionIds` lists each session the call ended, and no other. A session that had ended before is in no event of a later call: a logout sent again, or signing out everywhere again, publishes nothing. Two calls at once that end the same session publish it once, also on two servers: the second waits for the first's lock on the row and then finds the session ended. A call that ends nothing, such as a new session under the limit, publishes no event.
+- **Always a list, never `"all"`.** Signing out everywhere lists every session it ended too. A session that starts after the commit is never in the list, so a consumer that closes what the list names closes every ended session's sockets, and never one of a session that started later, however late its message arrives. `"all"` is in the event's type from the decision that made it, but nothing sends it: a consumer that got it couldn't tell which sessions started after.
+- **Ids only.** The account and session ids and the reason: never a token or a hash of one.
+- **Once.** Listeners get it when the work has finished, before the commit, and their writes commit with it. A unit of work that runs again starts with no event, so each listener gets it once, from the try that commits. A consumer that acts outside the database, such as closing live sockets, asks for after-commit work, which runs once after the commit and never after a rollback, a time limit, a listener that throws, or a connection lost during the commit.
+
+Its listeners run while the transaction holds the rows of the sessions it ended, and the account's row when it locked it. They lock no base or alliance: sessions come after both in the lock order.
 
 ## Tokens
 
@@ -81,7 +184,9 @@ A refresh token is `<session id>.<secret>`, the secret being 32 random bytes in 
 
 ## What is kept
 
-A session is one row, and each refresh adds a row with the hash of the token it spent. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
+An identity is one row: its provider, its subject, its account and when it was linked. No email, and nothing a client could sign in with.
+
+A session is one row, and each refresh, retries too, adds a row with the hash of the token it spent and when that token was issued. [Maintenance](pruning.md#sessions) deletes a session, and its spent tokens, once it was last refreshed more than `REFRESH_TOKEN_TTL_DAYS` and its margin ago, and a spent token once it was issued that long ago. So there are at most as many sessions as were started or refreshed in the last 60 days and a margin, and at most as many spent tokens as there were refreshes then: a client that refreshes when its access token runs out adds about 4 an hour of play.
 
 ## Changing the settings
 

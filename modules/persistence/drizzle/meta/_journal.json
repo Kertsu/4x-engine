@@ -540,6 +540,27 @@
       "when": 1797510423688,
       "tag": "20261217122703_remember_passed_windows",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797516886757,
+      "tag": "20261217141446_add_refresh_retry",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797521532063,
+      "tag": "20261217153212_drop_account_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797526611266,
+      "tag": "20261217165650_add_account_identities",
+      "breakpoints": true
     }
   ]
 }

@@ -32,10 +32,13 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
-    /** The account's bases with their home worlds, lowest world number first. */
+    /**
+     * The account's bases with their home worlds, lowest world number first. Their buildings are
+     * as last saved: an upgrade that has finished since isn't in them.
+     */
     listByAccount(
         accountId: string
-    ): Promise<Array<{ base: Pick<Base, "id" | "profile">; world: World }>>;
+    ): Promise<Array<{ base: Pick<Base, "id" | "profile" | "buildings">; world: World }>>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */

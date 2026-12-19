@@ -106,11 +106,21 @@ afterAll(async () => {
     await container?.stop();
 });
 
-async function foundPlayer(name: string) {
-    const { accountId, headers } = await createAccount(app, name);
+/**
+ * A new account and its base. Founding names it `Base-<id prefix>`; a `name`, trimmed, is then
+ * written in its place as a setup, without a rename's rules or what a rename costs.
+ */
+async function foundPlayer(name?: string) {
+    const { accountId, headers } = await createAccount(app);
     const base = await app.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();
+    if (name !== undefined) {
+        await transactions.run(async ({ bases }) => {
+            const founded = (await bases.findByIdForUpdate(id))!;
+            await bases.update({ ...founded, profile: { ...founded.profile, name: name.trim() } });
+        });
+    }
     return { id, accountId, headers, url: `/bases/${id}` };
 }
 
@@ -139,9 +149,8 @@ async function allowRename(player: Player) {
 
 it("shows only the public profile to other signed-in players and keeps changes owner-only", async () => {
     const owner = await foundPlayer("  North  ");
-    const viewer = await foundPlayer("nOrTh");
+    const viewer = await foundPlayer();
 
-    expect((await get(viewer)).json().name).toBe("nOrTh 2");
     expect((await app.inject({ url: `${owner.url}/profile` })).statusCode).toBe(401);
     const visitor = { ...owner, headers: viewer.headers };
     expect((await get(visitor)).json()).toEqual({
@@ -291,8 +300,7 @@ it("keeps names unique per world: another world may reuse one, a rename in the s
     await openWorld();
     const right = await foundPlayer("pIoNeEr");
     expect((await get(right)).json().name).toBe("pIoNeEr");
-    const neighbour = await foundPlayer("PIONEER");
-    expect((await get(neighbour)).json().name).toBe("PIONEER 2");
+    const neighbour = await foundPlayer();
 
     await allowRename(neighbour);
     const clash = await patch(neighbour, { name: "pioneer" });
@@ -304,16 +312,14 @@ it("keeps names unique per world: another world may reuse one, a rename in the s
     expect((await get(left)).json().name).toBe("Pioneer");
 });
 
-it.each(["forbidden label", "🏰 Castle", "me@home", "A label much too long", "Ab"])(
-    "founds with the fallback name for a label a rename would reject: %j",
-    async (label) => {
-        const owner = await foundPlayer(label);
-        expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
-        await expect(
-            transactions.run(({ accounts }) => accounts.findById(owner.accountId))
-        ).resolves.toMatchObject({ name: label });
-    }
-);
+it("founds with the fallback name, as the account has none", async () => {
+    const owner = await foundPlayer();
+
+    expect((await get(owner)).json().name).toBe(`Base-${owner.id.slice(0, 8)}`);
+    await expect(
+        transactions.run(({ accounts }) => accounts.findById(owner.accountId))
+    ).resolves.toEqual({ id: owner.accountId, createdAt: now, refundCount: 0 });
+});
 
 it("persists store unlocks, consumes only one concurrent token, and scores the rename", async () => {
     const owner = await foundPlayer("Collector");

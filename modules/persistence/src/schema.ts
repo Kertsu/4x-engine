@@ -50,7 +50,6 @@ import {
 
 export const accounts = pgTable("accounts", {
     id: uuid("id").primaryKey(),
-    name: text("name").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     refundCount: integer("refund_count").notNull().default(0),
 });
@@ -73,6 +72,12 @@ export const sessions = pgTable(
         }).notNull(),
         /** SHA-256 of the secret of the current refresh token, in hex. */
         refreshTokenHash: text("refresh_token_hash").notNull(),
+        /**
+         * The refresh token whose use issued the current one, and when it was first used: it may
+         * be sent again for a while (REFRESH_RETRY_SECONDS). Null until the first refresh.
+         */
+        retryTokenHash: text("retry_token_hash"),
+        retryTokenUsedAt: timestamp("retry_token_used_at", { withTimezone: true, mode: "date" }),
         revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
         revokeReason: text("revoke_reason").$type<SessionRevokeReason>(),
         deviceLabel: text("device_label"),
@@ -84,6 +89,31 @@ export const sessions = pgTable(
             "sessions_revoked_with_reason",
             sql`(${table.revokedAt} is null) = (${table.revokeReason} is null)`
         ),
+        check(
+            "sessions_retry_token_with_time",
+            sql`(${table.retryTokenHash} is null) = (${table.retryTokenUsedAt} is null)`
+        ),
+    ]
+);
+
+/**
+ * The ways each account signs in (see docs/content-pack/accounts.md#signing-in). A provider's
+ * subject belongs to one account, and an account has one identity of each provider. `subject` is
+ * never a credential: for a guest it is the SHA-256 of the device secret. No email is kept.
+ */
+export const accountIdentities = pgTable(
+    "account_identities",
+    {
+        provider: text("provider").notNull(),
+        subject: text("subject").notNull(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        linkedAt: timestamp("linked_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.provider, table.subject] }),
+        unique("account_identities_account_provider_key").on(table.accountId, table.provider),
     ]
 );
 

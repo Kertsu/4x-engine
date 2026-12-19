@@ -14,6 +14,16 @@ export type AppConfig = {
     contentPackDir: string;
     /** Lets a pack run again that is older than the active one, for development. */
     allowPackDowngrade?: boolean;
+    /**
+     * Lets `POST /accounts` create an account without signing in, for development and tests
+     * (DEV_AUTH). Off by default.
+     */
+    devAuth?: boolean;
+    /**
+     * Enables the `fake` identity provider, which believes whoever a credential names, for
+     * development and tests (IDENTITY_FAKE). Off by default.
+     */
+    identityFake?: boolean;
     /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */

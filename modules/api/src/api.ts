@@ -13,6 +13,7 @@ import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
+import { registerIdentityRoutes } from "./identity/identity-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -66,6 +67,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
 
     registerAccountRoutes(context);
     registerSessionRoutes(context);
+    registerIdentityRoutes(context);
     registerBaseRoutes(context);
     registerProfileRoutes(context);
     registerMarchRoutes(context);

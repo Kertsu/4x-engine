@@ -47,7 +47,12 @@ export class PgSessionRepository implements SessionRepository {
 
     async lockForRefresh(id: string): Promise<RefreshableSession | null> {
         const [row] = await this.db
-            .select({ ...SESSION_COLUMNS, refreshTokenHash: sessions.refreshTokenHash })
+            .select({
+                ...SESSION_COLUMNS,
+                refreshTokenHash: sessions.refreshTokenHash,
+                retryTokenHash: sessions.retryTokenHash,
+                retryTokenUsedAt: sessions.retryTokenUsedAt,
+            })
             .from(sessions)
             .where(eq(sessions.id, id))
             .for("update");
@@ -55,8 +60,12 @@ export class PgSessionRepository implements SessionRepository {
             return null;
         }
 
-        const { refreshTokenHash, ...session } = row;
-        return { session, refreshTokenHash };
+        const { refreshTokenHash, retryTokenHash, retryTokenUsedAt, ...session } = row;
+        const retryToken =
+            retryTokenHash !== null && retryTokenUsedAt !== null
+                ? { hash: retryTokenHash, usedAt: retryTokenUsedAt }
+                : null;
+        return { session, refreshTokenHash, retryToken };
     }
 
     async hasSpent(sessionId: string, hash: string, issuedAfter: Date): Promise<boolean> {
@@ -79,10 +88,16 @@ export class PgSessionRepository implements SessionRepository {
         refreshTokenHash,
         refreshedAt,
         spent,
+        retryToken,
     }: RefreshTokenRotation): Promise<void> {
         await this.db
             .update(sessions)
-            .set({ refreshTokenHash, lastRefreshedAt: refreshedAt })
+            .set({
+                refreshTokenHash,
+                lastRefreshedAt: refreshedAt,
+                retryTokenHash: retryToken.hash,
+                retryTokenUsedAt: retryToken.usedAt,
+            })
             .where(eq(sessions.id, sessionId));
         await this.db
             .insert(spentRefreshTokens)
