@@ -41,6 +41,20 @@ export class PgActionKeyRepository implements ActionKeyRepository {
     }
 
     /** Passes over keys that another server is deleting instead of waiting for them. */
+    async deleteByAccount(accountId: string): Promise<number> {
+        // An action in progress holds its key, and may wait for a base that the deletion holds.
+        const kept = this.db
+            .select({ ctid: sql`ctid` })
+            .from(actionKeys)
+            .where(eq(actionKeys.accountId, accountId))
+            .for("update", { skipLocked: true });
+
+        const { rowCount } = await this.db
+            .delete(actionKeys)
+            .where(sql`ctid = any(array(${kept}))`);
+        return rowCount ?? 0;
+    }
+
     async prune(before: Date, limit: number): Promise<number> {
         const old = this.db
             .select({ ctid: sql`ctid` })

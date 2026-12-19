@@ -1,8 +1,10 @@
+import type { TrustProxy } from "@4x-engine/api";
 import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
-import type { FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
+import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
 export type AppConfig = {
@@ -25,6 +27,20 @@ export type AppConfig = {
      * servers with several packs on one database.
      */
     packActiveCheckMs?: number;
+    /**
+     * Lets `POST /accounts` create an account without signing in, for development and tests
+     * (DEV_AUTH). Off by default.
+     */
+    devAuth?: boolean;
+    /**
+     * Enables the `fake` identity provider, which believes whoever a credential names, for
+     * development and tests (IDENTITY_FAKE). Off by default.
+     */
+    identityFake?: boolean;
+    /** Enables the `google` identity provider for these client ids (GOOGLE_CLIENT_IDS). */
+    googleSignIn?: IdTokenConfig;
+    /** Enables the `apple` identity provider for these client ids (APPLE_CLIENT_IDS). */
+    appleSignIn?: IdTokenConfig;
     /** Signs access tokens (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */
@@ -33,12 +49,27 @@ export type AppConfig = {
     refreshTokenTtlDays?: number;
     /** How many sessions an account may have at once; default 1. */
     maxSessionsPerAccount?: number;
+    /** ACCOUNT_DELETION_GRACE_DAYS: whole days a deletion waits; default 14, 0 for none. */
+    accountDeletionGraceDays?: number;
+    /**
+     * Requests to `/auth/*` and `POST /accounts` an address may send per minute
+     * (AUTH_REQUESTS_PER_MINUTE_PER_IP); default 30, 0 for no limit.
+     */
+    authRequestsPerMinutePerIp?: number;
+    /**
+     * Accounts an address may create per hour (AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP); default 20, 0
+     * for no limit.
+     */
+    authNewAccountsPerHourPerIp?: number;
+    /** Which proxies tell whom a request came from (TRUST_PROXY); by default none. */
+    trustProxy?: TrustProxy;
     clock?: Clock;
     /** Where rolls of luck come from; a cryptographically secure source unless a test fixes it. */
     random?: RandomSource;
     /** For tests, with listeners of their own. By default one without listeners. */
     domainEvents?: DomainEventBus;
-    logger?: boolean;
+    /** Where the server logs (see serverLogger); without it nothing is logged. */
+    logger?: FastifyBaseLogger;
     /** Enables `POST /maintenance/prune` with this bearer token. */
     maintenanceToken?: string;
     /** Enables the `/admin/event-windows` routes with this bearer token. */

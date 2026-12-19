@@ -138,6 +138,8 @@ export const ProfileSchema = z
             .strictObject({ resources: amounts.default({}), items: itemCost })
             .prefault({}),
         renameCooldownSeconds: z.number().int().nonnegative().default(0),
+        /** The building whose level is the base's level, where other players see one. */
+        levelBuildingId: id.optional(),
     })
     .refine((profile) => findBannedFallbackName(profile.bannedNamePatterns) === null, {
         path: ["bannedNamePatterns"],
@@ -207,7 +209,12 @@ const effects = z.array(BaseEffectSchema).default([]);
 
 export const LevelRequirementSchema = z.union(
     [
-        z.strictObject({ buildingId: id, level: z.number().int().positive() }),
+        /** `count` instances at `level` or higher, 1 when omitted (kept omitted, as written). */
+        z.strictObject({
+            buildingId: id,
+            level: z.number().int().positive(),
+            count: z.number().int().positive().optional(),
+        }),
         z.strictObject({ researchId: id, level: z.number().int().positive() }),
     ],
     { error: "expected { buildingId, level } or { researchId, level }" }
@@ -260,13 +267,17 @@ export const BuildingLevelSchema = z.object({
     storage: amounts.default({}),
     /** Amounts an attacking base can't take while this is the building's current level. */
     protected: amounts.default({}),
-    /** Most units one training job may hold when a unit trains here. Omitted means no limit. */
+    /**
+     * Most units one training job may hold when a unit trains here; the built instances of the
+     * building add up. A built instance whose level omits it lifts the limit.
+     */
     trainCapacity: z.number().int().positive().optional(),
     /**
-     * While this is the building's current level, `woundedPercent` % of the base's combat losses
-     * are wounded instead of killed, up to `capacity` wounded at once. Levels of every building add
-     * up; the percent is capped at 100. `hospitalCapacity` effects scale the summed capacity. No
-     * hospital means every loss is permanent.
+     * While this is an instance's current level, `woundedPercent` % of the base's combat losses
+     * are wounded instead of killed, up to `capacity` wounded at once. Capacities of every built
+     * instance add up, and `hospitalCapacity` effects scale the sum. One building's percent is its
+     * highest instance's; different buildings' percents add up, capped at 100. No hospital means
+     * every loss is permanent.
      */
     hospital: z
         .object({
@@ -393,10 +404,16 @@ export const BaseSettingsSchema = z.object({
         .optional(),
 });
 
+/** One instance a building may have; its `requires` must be met to build it (the 0→1 upgrade). */
+export const BuildingSlotSchema = z.strictObject({ requires });
+
 export const BuildingDefSchema = z.object({
     id,
+    /** Applies to slot 0 only; the other slots start unbuilt. */
     startingLevel: z.number().int().nonnegative().default(0),
     levels: z.array(BuildingLevelSchema).min(1),
+    /** The instances a base may build, numbered from 0. Omitted means one open slot. */
+    slots: z.array(BuildingSlotSchema).min(1).optional(),
 });
 
 export const UnitDefSchema = z.object({

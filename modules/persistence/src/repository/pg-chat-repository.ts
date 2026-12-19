@@ -125,6 +125,15 @@ export class PgChatRepository implements ChatRepository {
         return deleted.length;
     }
 
+    async renameAuthor(baseId: string, name: string): Promise<void> {
+        await this.db
+            .update(chatMessages)
+            .set({
+                author: sql`jsonb_set(${chatMessages.author}, '{name}', to_jsonb(${name}::text))`,
+            })
+            .where(eq(chatMessages.authorBaseId, baseId));
+    }
+
     async deleteChannel(key: string): Promise<void> {
         await this.db.delete(chatChannels).where(eq(chatChannels.key, key));
     }

@@ -254,6 +254,7 @@ const ROUTES_FOR_ANY_APP = [
     "POST /auth/refresh",
     "POST /auth/logout",
     "POST /auth/sign-out-everywhere",
+    "POST /accounts/me/deletion",
     "POST /bases/:baseId/receipts",
     "GET /health",
     "HEAD /health",
@@ -328,7 +329,7 @@ describe("the routes", () => {
         expect(listed.statusCode).toBe(200);
     });
 
-    it("that a player needs to keep a session and to get what they paid for still work", async () => {
+    it("that a player needs to keep a session, get what they paid for or leave still work", async () => {
         const app = await startApp(await packFolder());
         const player = await createAccount(app);
         const base = await app.inject({
@@ -376,6 +377,15 @@ describe("the routes", () => {
             headers: { authorization: `Bearer ${accessToken}`, ...OLD_IOS },
         });
         expect(loggedOut.statusCode).toBe(204);
+
+        const leaving = await createAccount(app);
+        const deletion = await app.inject({
+            method: "POST",
+            url: "/accounts/me/deletion",
+            headers: old(leaving),
+        });
+        expect(deletion.statusCode).toBe(201);
+        expect(deletion.json()).toHaveProperty("deletesAt");
     });
 });
 

@@ -1,4 +1,4 @@
-import { DomainError, ServerBusy, type ErrorKind } from "@4x-engine/core";
+import { DomainError, RateLimited, ServerBusy, type ErrorKind } from "@4x-engine/core";
 import type { FastifyInstance } from "fastify";
 import { getReasonPhrase, StatusCodes } from "http-status-codes";
 import { z } from "zod";
@@ -24,7 +24,8 @@ const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = { PACK_OUTDATED: 1
 
 /**
  * Answers a domain error with its code, its details and the status of its kind (a 503 also says
- * when to try again, and SERVER_BUSY logs which limit was hit), a request that fails
+ * when to try again, and SERVER_BUSY logs which limit was hit; RATE_LIMITED says when the limit
+ * has room again), a request that fails
  * validation with BAD_REQUEST, a request Fastify itself can't take (a body that is too large or
  * isn't JSON) with its status, and anything else with INTERNAL after logging it.
  */
@@ -39,6 +40,9 @@ export function registerErrorHandler(app: FastifyInstance) {
                     "retry-after",
                     RETRY_SOONER_SECONDS[error.code] ?? RETRY_AFTER_SECONDS
                 );
+            }
+            if (error instanceof RateLimited) {
+                reply.header("retry-after", error.retryAfterSeconds);
             }
 
             return reply

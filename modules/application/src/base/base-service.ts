@@ -104,7 +104,10 @@ export class BaseService {
                 if (!world) {
                     throw WorldErrors.UNKNOWN_WORLD("world not found");
                 }
-                const name = pickName(foundingProfileName(this.pack.profile, id, account.name));
+                const name = await pickName(foundingProfileName(this.pack.profile, id), {
+                    homeWorldId: world.id,
+                    bases: repositories.bases,
+                });
                 const base = foundBase(
                     this.pack,
                     { id, accountId, homeWorldId: world.id, name },
@@ -159,10 +162,15 @@ export class BaseService {
         );
     }
 
-    startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+    /** Builds or upgrades one instance; `slot` may be left out for a building with one. */
+    startUpgrade(
+        accountId: string,
+        baseId: string,
+        order: { buildingId: string; slot?: number }
+    ): Promise<BaseView> {
         const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, { id, buildingId }, now)
+            startUpgrade(this.pack, base, { id, ...order }, now)
         );
     }
 

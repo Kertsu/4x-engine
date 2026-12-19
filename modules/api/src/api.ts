@@ -1,8 +1,8 @@
-import { safeEquals, type Services } from "@4x-engine/application";
-import { CommonErrors, type ClientFloor, type ClientPack } from "@4x-engine/core";
-import Fastify, { type FastifyInstance } from "fastify";
+import type { Services } from "@4x-engine/application";
+import type { ClientFloor, ClientPack, Clock } from "@4x-engine/core";
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
-import { registerAccountRoutes } from "./account/account-routes.js";
+import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
@@ -16,6 +16,7 @@ import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
 import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
+import { registerIdentityRoutes } from "./identity/identity-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -26,10 +27,15 @@ import { registerPrizeRoutes } from "./prize/prize-routes.js";
 import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
+import {
+    registerAuthRateLimits,
+    type AuthRateLimitOptions,
+} from "./rate-limit/auth-rate-limits.js";
 import { registerReceiptRoutes } from "./receipt/receipt-routes.js";
 import { registerReinforcementRoutes } from "./reinforcement/reinforcement-routes.js";
 import { registerReportRoutes } from "./report/report-routes.js";
 import { registerScoutRoutes } from "./scout/scout-routes.js";
+import { adminGuard } from "./security/admin-access.js";
 import { CallerResolver } from "./security/caller-resolver.js";
 import { registerSessionRoutes } from "./session/session-routes.js";
 import type { RouteContext } from "./shared/route-context.js";
@@ -39,8 +45,22 @@ import { registerTransferRoutes } from "./transfer/transfer-routes.js";
 import { registerVipRoutes } from "./vip/vip-routes.js";
 import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-routes.js";
 
+/**
+ * Which proxies in front of the server are believed when they say, in `X-Forwarded-For`, whom a
+ * request came from: how many there are, or their addresses and ranges (`10.0.0.0/8`, and the
+ * names `loopback`, `linklocal` and `uniquelocal`). Without it the address is the connection's.
+ */
+export type TrustProxy = number | ReadonlyArray<string>;
+
 export type ApiOptions = {
-    logger?: boolean;
+    /** Where the server and its requests log; without it nothing is logged. */
+    logger?: FastifyBaseLogger;
+    /** Whose address a request is from; by default the connection's, whatever its headers say. */
+    trustProxy?: TrustProxy;
+    /** The limits on signing in per address. On by default (see registerAuthRateLimits). */
+    authRateLimits?: Partial<AuthRateLimitOptions>;
+    /** The server's clock, for the windows of the limits. The system's by default. */
+    clock?: Clock;
     /**
      * Enables `POST /maintenance/prune` for callers that send it as a bearer token. Without it
      * the route doesn't exist.
@@ -49,8 +69,8 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (event windows and schedules, worlds, matches, seasons) for callers that send it
-     * as a bearer token. Without it they don't exist.
+     * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons)
+     * for callers that send it as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
     /**
@@ -75,11 +95,35 @@ export type ApiOptions = {
     clientFloor?: ClientFloor;
 };
 
+const SYSTEM_CLOCK: Clock = { now: () => new Date() };
+
+/**
+ * Fastify's form of `trustProxy`. A count becomes a function that trusts that many hops before
+ * the server: Fastify now trusts nothing for a count, since a client that reaches the server
+ * past its proxies could name any address.
+ */
+function trustProxyOption(trustProxy: TrustProxy | undefined) {
+    if (typeof trustProxy === "number") {
+        return (_address: string, hop: number) => hop < trustProxy;
+    }
+
+    return trustProxy && [...trustProxy];
+}
+
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
-    const app = Fastify({ logger: options.logger ?? false });
+    const trustProxy = trustProxyOption(options.trustProxy);
+    const app = Fastify(
+        options.logger
+            ? { loggerInstance: options.logger, trustProxy }
+            : { logger: false, trustProxy }
+    );
     const callers = new CallerResolver(services.authenticator);
-    const context: RouteContext = { app, services, callers };
+    const rateLimits = registerAuthRateLimits(app, {
+        clock: options.clock ?? SYSTEM_CLOCK,
+        ...options.authRateLimits,
+    });
+    const context: RouteContext = { app, services, callers, rateLimits };
 
     if (options.pack) {
         sendPackHash(app, options.pack.manifest.hash);
@@ -95,6 +139,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
 
     registerAccountRoutes(context);
     registerSessionRoutes(context);
+    registerIdentityRoutes(context);
     registerBaseRoutes(context);
     registerProfileRoutes(context);
     registerMarchRoutes(context);
@@ -125,11 +170,8 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
 
     const { adminToken } = options;
     if (adminToken) {
-        const requireAdmin = (authorization: string | undefined) => {
-            if (!safeEquals(`Bearer ${adminToken}`, authorization ?? "")) {
-                throw CommonErrors.UNAUTHORIZED();
-            }
-        };
+        const requireAdmin = adminGuard(adminToken);
+        registerAccountAdminRoutes(context, requireAdmin);
         registerEventAdminRoutes(context, requireAdmin);
         registerWorldAdminRoutes(context, requireAdmin);
     }

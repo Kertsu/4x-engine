@@ -89,8 +89,8 @@ async function insertBigAlliance(database: ReturnType<typeof connectForTest>) {
     await database.execute(`
         create table members as
             select gen_random_uuid() as id, i from generate_series(1, ${MEMBERS}) i;
-        insert into accounts (id, name, created_at)
-            select id, 'member', timestamptz '${now.toISOString()}' from members;
+        insert into accounts (id, created_at)
+            select id, timestamptz '${now.toISOString()}' from members;
         insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
                 resources_at, buildings, x, y, version)
             select id, id, (select id from worlds), (select id from worlds), 'member ' || i, '{}',

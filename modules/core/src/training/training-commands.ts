@@ -1,8 +1,9 @@
 import type { Base, TrainingJob } from "../base/base.js";
+import { builtLevelsOf } from "../base/economy.js";
 import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
-import type { ContentPack, UnitDef } from "../content/content-pack.js";
+import type { BuildingLevel, ContentPack, UnitDef } from "../content/content-pack.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { TrainingErrors } from "./training-errors.js";
@@ -10,11 +11,13 @@ import { getUnit, requireValidCount } from "./unit.js";
 
 /**
  * Starts training on a settled base: validates, deducts count × cost and occupies the queue.
- * Each training building runs its own queue, up to the `trainingQueues` grant jobs at once.
+ * Each training building runs its own queue, up to the `trainingQueues` grant jobs at once,
+ * however many instances of it are built.
  *
  * Throws `UNKNOWN_UNIT`, `INVALID_COUNT`, `TRAINING_BUSY` when the unit's building has no free
- * queue, `TRAINING_BUILDING_NOT_BUILT`, `TRAINING_CAPACITY_EXCEEDED` for more than the building
- * trains per job, `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS`.
+ * queue, `TRAINING_BUILDING_NOT_BUILT` when no instance of that building is built,
+ * `TRAINING_CAPACITY_EXCEEDED` for more than its built instances train per job together,
+ * `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS`.
  */
 export function startTraining(
     pack: ContentPack,
@@ -60,17 +63,32 @@ function requireFreeTrainingQueue(pack: ContentPack, base: Base, unit: UnitDef, 
 }
 
 function requireTrainingBuilding(pack: ContentPack, base: Base, unit: UnitDef, count: number) {
-    const buildingLevel = Math.max(0, ...(base.buildings[unit.trainedIn] ?? []));
-    if (buildingLevel < 1) {
+    const building = pack.buildings.find((candidate) => candidate.id === unit.trainedIn);
+    const built = building ? builtLevelsOf(building, base.buildings) : [];
+    if (built.length === 0) {
         throw TrainingErrors.TRAINING_BUILDING_NOT_BUILT(`requires ${unit.trainedIn}`);
     }
 
-    const capacity = pack.buildings.find((building) => building.id === unit.trainedIn)?.levels[
-        buildingLevel - 1
-    ]?.trainCapacity;
+    const capacity = trainCapacityOf(built);
     if (capacity !== undefined && count > capacity) {
         throw TrainingErrors.TRAINING_CAPACITY_EXCEEDED(
             `${unit.trainedIn} trains at most ${capacity} per job`
         );
     }
+}
+
+/**
+ * The most units one job may hold in a building with these built instances: their summed
+ * `trainCapacity`, or undefined (no limit) when any of them has none.
+ */
+function trainCapacityOf(built: ReadonlyArray<BuildingLevel>): number | undefined {
+    let capacity = 0;
+    for (const level of built) {
+        if (level.trainCapacity === undefined) {
+            return undefined;
+        }
+        capacity += level.trainCapacity;
+    }
+
+    return capacity;
 }

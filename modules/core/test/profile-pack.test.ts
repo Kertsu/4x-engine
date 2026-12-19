@@ -47,6 +47,7 @@ it.each([
     ],
     [{ renameCost: { resources: { missing: 1 } } }, "unknown resource"],
     [{ renameCost: { items: { missing: 1 } } }, "unknown item"],
+    [{ levelBuildingId: "missing" }, 'unknown building "missing"'],
 ] as const)("rejects invalid profile config %j", (profile, message) => {
     const config = Object.keys(profile).length === 0 ? profile : { ...defaults, ...profile };
     expect(() => parseContentPack({ ...files, profile: config })).toThrow(message);
