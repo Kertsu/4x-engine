@@ -3,6 +3,7 @@ import * as schema from "./schema.js";
 export { schema };
 export * from "./config/database-limits.js";
 export * from "./config/database.js";
+export * from "./error/without-values.js";
 export * from "./pack/activate-pack.js";
 export * from "./pack/active-pack-check.js";
 export * from "./repository/pg-account-repository.js";

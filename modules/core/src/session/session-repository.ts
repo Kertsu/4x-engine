@@ -8,8 +8,18 @@ export type SessionRevocation = {
     reason: SessionRevokeReason;
 };
 
-/** A session as a refresh sees it: with the hash of its current refresh token. */
-export type RefreshableSession = { session: Session; refreshTokenHash: string };
+/** A refresh token that may be sent again, and when it was first used. */
+export type RetryToken = { hash: string; usedAt: Date };
+
+/**
+ * A session as a refresh sees it: with the hash of its current refresh token, and the token whose
+ * use issued it, if any.
+ */
+export type RefreshableSession = {
+    session: Session;
+    refreshTokenHash: string;
+    retryToken: RetryToken | null;
+};
 
 /** A new refresh token in place of the one a session had, which is kept as spent. */
 export type RefreshTokenRotation = {
@@ -18,6 +28,8 @@ export type RefreshTokenRotation = {
     refreshedAt: Date;
     /** The token it replaces, and when that one was issued. */
     spent: { hash: string; issuedAt: Date };
+    /** The token whose use issued the new one: the one it replaces, or on a retry the same. */
+    retryToken: RetryToken;
 };
 
 export type SessionRepository = {
@@ -25,6 +37,8 @@ export type SessionRepository = {
     create(session: Session, refreshTokenHash: string): Promise<void>;
     /** The session, or null. Takes no lock: this is the check of every request. */
     findById(id: string): Promise<Session | null>;
+    /** The account's newest `limit` sessions, revoked or not, newest first. */
+    listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>>;
     /** The account's sessions that aren't revoked, expired or not, newest first. */
     listUnrevoked(accountId: string): Promise<ReadonlyArray<Session>>;
     /**
@@ -47,6 +61,11 @@ export type SessionRepository = {
      * with their spent tokens. Passes over those another unit of work holds. Returns how many.
      */
     pruneExpired(refreshedBefore: Date, limit: number): Promise<number>;
+    /**
+     * Deletes every session of the account, with its spent tokens, and returns how many. Waits
+     * for a refresh that holds one.
+     */
+    deleteAll(accountId: string): Promise<number>;
     /** Deletes at most `limit` spent tokens issued before `issuedBefore`. Returns how many. */
     pruneSpent(issuedBefore: Date, limit: number): Promise<number>;
 };

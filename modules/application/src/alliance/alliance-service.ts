@@ -8,12 +8,10 @@ import {
     createAlliance,
     kickMember,
     leaveAlliance,
-    recallReinforcement,
     requireCooldownOver,
     requireLeader,
     requireRequestTo,
     requireSameWorld,
-    RetryWork,
     setDescription,
     setMemberRank,
     setMemberTitle,
@@ -32,6 +30,7 @@ import type { ActionRepositories, PlayerActions } from "../action/player-actions
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { completeDeparture, planDeparture } from "./alliance-departures.js";
 import {
     toAllianceView,
     toJoinRequestView,
@@ -422,50 +421,13 @@ export class AllianceService {
         baseId: string,
         change: (alliance: Alliance) => Remaining
     ): Promise<Remaining> {
-        const { bases, reinforcements, alliances } = repositories;
         const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
         const alliance = await this.getLockedAllianceOf(repositories, ownedId);
         const remaining = change(alliance);
-        const kept = new Set(remaining?.members.map((member) => member.baseId));
-        const departed = alliance.members
-            .map((member) => member.baseId)
-            .filter((id) => !kept.has(id));
-        const replayIds = await membershipRallyBaseIds(
-            repositories.rallies,
-            alliance.id,
-            departed,
-            this.clock.now()
-        );
-        const planned = await reinforcements.activeInvolving(departed);
-        await bases.lockByIds([
-            ownedId,
-            ...departed,
-            ...replayIds,
-            ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
-                ? [remaining.leaderBaseId]
-                : []),
-            ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
-        ]);
+        const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
+        await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
 
-        const active = await reinforcements.activeInvolving(departed);
-        const plannedIds = new Set(planned.map(({ id }) => id));
-        if (active.length !== plannedIds.size || active.some(({ id }) => !plannedIds.has(id))) {
-            throw new RetryWork();
-        }
-
-        const now = this.clock.now();
-        for (const row of active) {
-            await reinforcements.recall(recallReinforcement(row, now));
-        }
-        if (remaining) {
-            await alliances.update(remaining, now);
-        } else {
-            await alliances.remove(alliance.id, now);
-            repositories.domainEvents.publish("alliance.disbanded", {
-                allianceId: alliance.id,
-                at: now,
-            });
-        }
+        await completeDeparture(repositories, departure, this.clock.now());
         return remaining;
     }
 

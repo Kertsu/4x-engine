@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import {
     ActionErrors,
+    SessionRevoked,
     type Clock,
     type ContentPack,
     type PlayerAction,
@@ -85,8 +86,9 @@ export class PlayerActions {
      * Carries out the current action with `work`, or answers a repeat of it with `repeat`, from
      * what the first one saved. Both run in the transaction that holds the key.
      *
-     * Throws `IDEMPOTENCY_KEY_REUSED` when the key belongs to a different action, and whatever
-     * `work` throws. Nothing is saved then, not the key either.
+     * Throws `IDEMPOTENCY_KEY_REUSED` when the key belongs to a different action, whatever `work`
+     * throws, and `SESSION_REVOKED` (`deletion`) when the account was deleted while the work
+     * waited for its locks. Nothing is saved then, not the key either.
      */
     async run<Answer, Saved>(
         work: ActionWork<ActionOutcome<Answer, Saved>>,
@@ -116,6 +118,10 @@ export class PlayerActions {
                 }
 
                 const outcome = await work({ ...repositories, domainEvents });
+                // After the work's locks: a deletion that held them has committed by now.
+                if (await repositories.accounts.isDeleted(action.accountId)) {
+                    throw new SessionRevoked("deletion");
+                }
                 if (outcome.saved !== null) {
                     await actionKeys.saveResult(action, outcome.saved);
                 }

@@ -104,7 +104,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(server: FastifyInstance) {
-    const { headers } = await createAccount(server, `player-${crypto.randomUUID().slice(0, 8)}`);
+    const { headers } = await createAccount(server);
     const founded = await server.inject({ method: "POST", url: "/bases", headers });
     expect(founded.statusCode).toBe(201);
     const { id } = founded.json<{ id: string }>();

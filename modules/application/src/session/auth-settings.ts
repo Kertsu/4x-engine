@@ -11,6 +11,13 @@ export type AuthSettings = {
      * past it.
      */
     maxSessionsPerAccount?: number;
+    /**
+     * How many whole days a deletion of an account waits before maintenance carries it out, so
+     * its player can take it back; 0 for none. Default DEFAULT_ACCOUNT_DELETION_GRACE_DAYS.
+     */
+    accountDeletionGraceDays?: number;
+    /** Lets anyone create an account without signing in, for development and tests; default off. */
+    devAuth?: boolean;
 };
 
 /** Fifteen minutes. */

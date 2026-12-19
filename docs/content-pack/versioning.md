@@ -159,10 +159,11 @@ These routes take any app, however old:
 | `GET /content/manifest`, `GET /content/files/:hash`                         | An old app can read the floor in the pack's `pack.json`. The answer of a file is the same for everyone and kept by caches, which don't tell apps apart. |
 | `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/sign-out-everywhere` | A player keeps their session until they have updated, and can always end it.                                                                            |
 | `POST /bases/:id/receipts`                                                  | A player who paid gets what they paid for.                                                                                                              |
+| `POST /accounts/me/deletion`                                                | A player can always ask for their account to be [deleted](accounts.md#deleting-an-account). Taking it back needs signing in, so an app new enough.      |
 | `GET /health`, `GET /ready`                                                 | They are for the host, which is no app.                                                                                                                 |
 | `/admin/...`, `/maintenance/...`                                            | They are for operators, who use no app.                                                                                                                 |
 
-Every other route checks the floor, a route added later too, and so does a URL that is no route at all. The server goes by the route it matched, not by the text of the URL: `/auth/refresh/` and `/AUTH/refresh` match no route, so they are checked. `POST /accounts` is checked as well: a new player starts on an app that is new enough.
+Every other route checks the floor, a route added later too, and so does a URL that is no route at all. The server goes by the route it matched, not by the text of the URL: `/auth/refresh/` and `/AUTH/refresh` match no route, so they are checked. `POST /accounts`, `POST /auth/sign-in`, `POST /auth/link` and `DELETE /auth/identities/:provider` are checked as well: a player starts and signs in on an app that is new enough.
 
 The check comes before anything else but the refusals of a server that is starting or [outdated](#deploying-a-new-pack), so the answers come in this order:
 

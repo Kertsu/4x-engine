@@ -28,7 +28,7 @@ import type {
     SessionRevokeReason,
     TierScope,
 } from "@4x-engine/core";
-import { sql } from "drizzle-orm";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
     bigint,
     bigserial,
@@ -48,12 +48,75 @@ import {
     uuid,
 } from "drizzle-orm/pg-core";
 
-export const accounts = pgTable("accounts", {
-    id: uuid("id").primaryKey(),
-    name: text("name").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
-    refundCount: integer("refund_count").notNull().default(0),
-});
+export const accounts = pgTable(
+    "accounts",
+    {
+        id: uuid("id").primaryKey(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        refundCount: integer("refund_count").notNull().default(0),
+        /**
+         * The deletion its player or an operator asked for (see AccountDeletion): all three are
+         * set together, `deletion_actor` only for an operator's, or none.
+         */
+        deletionRequestedAt: timestamp("deletion_requested_at", {
+            withTimezone: true,
+            mode: "date",
+        }),
+        deletesAt: timestamp("deletes_at", { withTimezone: true, mode: "date" }),
+        deletionActor: text("deletion_actor"),
+        /** When the deletion was carried out. The row stays, for receipts and bases. */
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        // Only the few refunded accounts, for operators who look for serial refunders.
+        index("accounts_refund_count_idx")
+            .on(table.refundCount, table.id)
+            .where(sql`${table.refundCount} > 0`),
+        // Only the deletions that wait, in the order maintenance carries them out.
+        index("accounts_deletes_at_idx")
+            .on(table.deletesAt, table.id)
+            .where(sql`${table.deletesAt} is not null and ${table.deletedAt} is null`),
+        check(
+            "accounts_deletion_together",
+            sql`(${table.deletionRequestedAt} is null) = (${table.deletesAt} is null)
+                and (${table.deletionActor} is null or ${table.deletesAt} is not null)`
+        ),
+        check(
+            "accounts_deleted_when_asked",
+            sql`${table.deletedAt} is null or ${table.deletesAt} is not null`
+        ),
+    ]
+);
+
+/**
+ * Every ban an operator gave an account, kept as its history (see
+ * docs/content-pack/accounts.md#bans). The account is banned while one is active: not lifted,
+ * and `until` is null or still ahead. Nothing ends one but the time passing or an operator.
+ */
+export const accountBans = pgTable(
+    "account_bans",
+    {
+        id: uuid("id").primaryKey(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        from: timestamp("from", { withTimezone: true, mode: "date" }).notNull(),
+        until: timestamp("until", { withTimezone: true, mode: "date" }),
+        reasonCode: text("reason_code").notNull(),
+        /** For operators only: never sent to the player. */
+        note: text("note"),
+        /** The operator's name, from `X-Admin-Actor`. */
+        actor: text("actor").notNull(),
+        liftedAt: timestamp("lifted_at", { withTimezone: true, mode: "date" }),
+    },
+    (table) => [
+        index("account_bans_account_id_idx").on(table.accountId),
+        check(
+            "account_bans_until_after_from",
+            sql`${table.until} is null or ${table.until} > ${table.from}`
+        ),
+    ]
+);
 
 /**
  * The signed-in devices of each account (see docs/content-pack/accounts.md). Only a hash of the
@@ -73,6 +136,12 @@ export const sessions = pgTable(
         }).notNull(),
         /** SHA-256 of the secret of the current refresh token, in hex. */
         refreshTokenHash: text("refresh_token_hash").notNull(),
+        /**
+         * The refresh token whose use issued the current one, and when it was first used: it may
+         * be sent again for a while (REFRESH_RETRY_SECONDS). Null until the first refresh.
+         */
+        retryTokenHash: text("retry_token_hash"),
+        retryTokenUsedAt: timestamp("retry_token_used_at", { withTimezone: true, mode: "date" }),
         revokedAt: timestamp("revoked_at", { withTimezone: true, mode: "date" }),
         revokeReason: text("revoke_reason").$type<SessionRevokeReason>(),
         deviceLabel: text("device_label"),
@@ -84,6 +153,31 @@ export const sessions = pgTable(
             "sessions_revoked_with_reason",
             sql`(${table.revokedAt} is null) = (${table.revokeReason} is null)`
         ),
+        check(
+            "sessions_retry_token_with_time",
+            sql`(${table.retryTokenHash} is null) = (${table.retryTokenUsedAt} is null)`
+        ),
+    ]
+);
+
+/**
+ * The ways each account signs in (see docs/content-pack/accounts.md#signing-in). A provider's
+ * subject belongs to one account, and an account has one identity of each provider. `subject` is
+ * never a credential: for a guest it is the SHA-256 of the device secret. No email is kept.
+ */
+export const accountIdentities = pgTable(
+    "account_identities",
+    {
+        provider: text("provider").notNull(),
+        subject: text("subject").notNull(),
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        linkedAt: timestamp("linked_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        primaryKey({ columns: [table.provider, table.subject] }),
+        unique("account_identities_account_provider_key").on(table.accountId, table.provider),
     ]
 );
 
@@ -150,6 +244,11 @@ export const worlds = pgTable(
 );
 
 export const BASE_NAME_INDEX = "bases_profile_name_key";
+
+/** A base's name as `BASE_NAME_INDEX` compares it: trimmed, then lowercased. */
+export function baseNameKey(name: SQLWrapper): SQL {
+    return sql`lower(trim(${name}) collate pg_c_utf8)`;
+}
 
 /** One base per account in each world. */
 export const BASE_ACCOUNT_WORLD_KEY = "bases_account_world_key";
@@ -219,10 +318,7 @@ export const bases = pgTable(
     (t) => [
         unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
-        uniqueIndex(BASE_NAME_INDEX).on(
-            t.homeWorldId,
-            sql`lower(trim(${t.name}) collate pg_c_utf8)`
-        ),
+        uniqueIndex(BASE_NAME_INDEX).on(t.homeWorldId, baseNameKey(t.name)),
     ]
 );
 
@@ -624,11 +720,19 @@ export const queueJobs = pgTable(
         position: integer("position").notNull(),
         target: text("target").notNull(),
         amount: integer("amount").notNull(),
+        /** The instance a build job raises; null for other jobs and builds saved before slots (0). */
+        slot: integer("slot"),
         startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         buildHelp: jsonb("build_help").$type<BuildHelp>(),
     },
-    (t) => [index("queue_jobs_base_id_idx").on(t.baseId)]
+    (t) => [
+        index("queue_jobs_base_id_idx").on(t.baseId),
+        check(
+            "queue_jobs_slot",
+            sql`${t.slot} is null or (${t.kind} = 'build' and ${t.slot} >= 0)`
+        ),
+    ]
 );
 
 export const ALLIANCE_NAME_INDEX = "alliances_name_key";
@@ -726,7 +830,11 @@ export const chatMessages = pgTable(
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
         removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
     },
-    (table) => [primaryKey({ columns: [table.channelKey, table.seq] })]
+    (table) => [
+        primaryKey({ columns: [table.channelKey, table.seq] }),
+        // A deleted account's bases get their fallback name in the messages they posted.
+        index("chat_messages_author_base_id_idx").on(table.authorBaseId),
+    ]
 );
 
 /** When each base last posted in each channel: the wait between posts outlives trimmed messages. */

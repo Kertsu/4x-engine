@@ -24,6 +24,7 @@ import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -38,7 +39,8 @@ const pack = loadContentPack(fileURLToPath(new URL("../../../content/fixture", i
 const clock = { now: () => new Date("2026-01-01T00:00:00Z") };
 const COLLIDING_IDS = [
     "00000000-0000-4000-8000-000000000019",
-    "00000000-0000-4000-8000-000000000046",
+    // Another first eight characters, so that the two don't also want the same fallback name.
+    "0000001c-0000-4000-8000-000000000046",
 ] as const;
 
 let container: StartedPostgreSqlContainer | undefined;
@@ -47,6 +49,8 @@ let transactions: PgUnitOfWork;
 let app: FastifyInstance;
 /** The same server, with a pack that bans names containing 69. */
 let banning69: FastifyInstance;
+/** A server whose name limit cuts both fallback names before their last character. */
+let shortNames: FastifyInstance;
 let beforeInsert: (base: Base) => Promise<void>;
 
 beforeAll(async () => {
@@ -70,31 +74,23 @@ beforeAll(async () => {
         runAlone: (work) => transactions.runAlone(work),
         tryAlone: (work) => transactions.tryAlone(work),
     };
-    app = withActionKeys(
-        buildApi(
-            createServices({
-                pack,
-                packIdentity: unbootedPack,
-                clock,
-                random: cryptoRandom,
-                unitOfWork,
-                domainEvents: new DomainEventBus(() => {}),
-                auth: TEST_AUTH,
-            })
-        )
-    );
-    banning69 = withActionKeys(
-        buildApi(
-            createServices({
-                pack: { ...pack, profile: { ...pack.profile, bannedNamePatterns: [/69/iu] } },
-                packIdentity: unbootedPack,
-                clock,
-                unitOfWork,
-                domainEvents: new DomainEventBus(() => {}),
-                auth: TEST_AUTH,
-            })
-        )
-    );
+    const serve = (profile: typeof pack.profile) =>
+        withActionKeys(
+            buildApi(
+                createServices({
+                    pack: { ...pack, profile },
+                    packIdentity: unbootedPack,
+                    clock,
+                    random: cryptoRandom,
+                    unitOfWork,
+                    domainEvents: new DomainEventBus(() => {}),
+                    auth: TEST_AUTH,
+                })
+            )
+        );
+    app = serve(pack.profile);
+    banning69 = serve({ ...pack.profile, bannedNamePatterns: [/69/iu] });
+    shortNames = serve({ ...pack.profile, nameMaxLength: 13 });
 }, 120_000);
 
 beforeEach(async () => {
@@ -107,12 +103,18 @@ beforeEach(async () => {
 afterAll(async () => {
     await app?.close();
     await banning69?.close();
+    await shortNames?.close();
     await database?.close();
     await container?.stop();
 });
 
-async function signUp(name: string, server = app): Promise<PlayerHeaders> {
-    return (await createAccount(server, name)).headers;
+async function signUp(server = app): Promise<PlayerHeaders> {
+    return (await createAccount(server)).headers;
+}
+
+/** Founding's next base gets `id`, and so the fallback name of its first eight characters. */
+function nextBaseId(id: string) {
+    vi.mocked(nodeCrypto.randomUUID).mockReturnValueOnce(id);
 }
 
 function found(headers: PlayerHeaders, server = app) {
@@ -145,6 +147,42 @@ async function raceFoundings(first: PlayerHeaders, second: PlayerHeaders) {
     return responses;
 }
 
+/** Commits bases with `names`, each of its own account. */
+function takeNames(names: ReadonlyArray<string>) {
+    return transactions.run(async ({ accounts, bases, worlds }) => {
+        const homeWorldId = (await worlds.getNewest()).id;
+        const occupied = await bases.positions(homeWorldId);
+        for (const name of names) {
+            const id = crypto.randomUUID();
+            const accountId = crypto.randomUUID();
+            await accounts.create({ id: accountId, createdAt: clock.now() });
+            const base = foundBase(
+                pack,
+                { id, accountId, homeWorldId, name },
+                clock.now(),
+                occupied
+            );
+            occupied.push(base.position);
+            await bases.insert(base);
+        }
+    });
+}
+
+/** Waits until `count` connections wait for a lock. */
+async function expectLockWaiters(count: number) {
+    await expect
+        .poll(async () => {
+            const {
+                rows: [row],
+            } = await database.db.execute<{ count: number }>(`
+                select count(*)::int as count from pg_stat_activity
+                where datname = current_database() and wait_event_type = 'Lock'
+            `);
+            return row.count;
+        }, WAIT)
+        .toBe(count);
+}
+
 /** Commits a rival on the proposed block, or with the proposed name on a different block. */
 function claimBeforeInsert(base: Base, take: "block" | "name") {
     return transactions.run(async ({ accounts, bases }) => {
@@ -155,7 +193,7 @@ function claimBeforeInsert(base: Base, take: "block" | "name") {
             take === "block"
                 ? base.position
                 : placeBase(pack, id, [...(await bases.positions(base.mapWorldId)), base.position]);
-        await accounts.create({ id: accountId, name, createdAt: clock.now() });
+        await accounts.create({ id: accountId, createdAt: clock.now() });
         await bases.insert({
             ...base,
             id,
@@ -167,7 +205,7 @@ function claimBeforeInsert(base: Base, take: "block" | "name") {
 }
 
 it("founds both bases on different blocks when they first pick the same block", async () => {
-    const [first, second] = await Promise.all([signUp("First"), signUp("Second")]);
+    const [first, second] = await Promise.all([signUp(), signUp()]);
     const responses = await raceFoundings(first, second);
 
     expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
@@ -178,7 +216,7 @@ it("founds both bases on different blocks when they first pick the same block", 
 });
 
 it("keeps the one-base limit when two foundings for the same account race", async () => {
-    const player = await signUp("Player");
+    const player = await signUp();
     const responses = await raceFoundings(player, player);
 
     expect(responses.map(({ statusCode }) => statusCode)).toEqual(
@@ -191,7 +229,7 @@ it("keeps the one-base limit when two foundings for the same account race", asyn
 });
 
 it("returns CONFLICT after ten lost blocks even across a name retry, leaving no base behind", async () => {
-    const player = await signUp("Player");
+    const player = await signUp();
     const attempts: Array<Base> = [];
     beforeInsert = async (base) => {
         attempts.push(base);
@@ -212,7 +250,7 @@ it("returns CONFLICT after ten lost blocks even across a name retry, leaving no 
 });
 
 it("keeps the chosen name across lost blocks before and after a name collision", async () => {
-    const player = await signUp("Player");
+    const player = await signUp();
     const attempts: Array<Base> = [];
     beforeInsert = async (base) => {
         attempts.push(base);
@@ -225,25 +263,52 @@ it("keeps the chosen name across lost blocks before and after a name collision",
 
     expect(response.statusCode).toBe(201);
     const { id, position } = response.json<BaseView>();
+    const fallback = `Base-${id.slice(0, 8)}`;
     expect(attempts.map((base) => base.id)).toEqual([id, id, id, id]);
     expect(attempts.map((base) => base.profile.name)).toEqual([
-        "Player",
-        "Player",
-        "Player 2",
-        "Player 2",
+        fallback,
+        fallback,
+        `${fallback} 2`,
+        `${fallback} 2`,
     ]);
     expect(await basesOnMap(player)).toContainEqual(
         expect.objectContaining({
             id,
             ...position,
-            profile: expect.objectContaining({ name: "Player 2" }),
+            profile: expect.objectContaining({ name: `${fallback} 2` }),
         })
     );
 });
 
-it("gives two foundings with the same max-length label at once different names", async () => {
-    const first = await signUp("Sixteen chars ok");
-    const second = await signUp("SIXTEEN CHARS OK");
+it("gives two foundings whose fallback names clash at once different names", async () => {
+    const first = await signUp();
+    const second = await signUp();
+    nextBaseId("00000000-0000-4000-8000-000000000001");
+    nextBaseId("00000000-0000-4000-8000-000000000002");
+    const attempts: Array<string> = [];
+    beforeInsert = async (base) => {
+        attempts.push(base.profile.name);
+        if (attempts.length === 1) {
+            // Both want the same fallback name. The other picks after this one commits.
+            await expectLockWaiters(1);
+        }
+    };
+
+    const responses = await Promise.all([found(first), found(second)]);
+
+    expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+    expect(attempts).toEqual(["Base-00000000", "Base-00000000 2"]);
+    const names = (await basesOnMap(first)).map(({ profile }) => profile.name);
+    expect(names.toSorted()).toEqual(["Base-00000000", "Base-00000000 2"]);
+});
+
+it("retries when different fallback names are cut to the same numbered name", async () => {
+    const wanted = ["Base-abcdefab", "Base-abcdefac"];
+    await takeNames(wanted);
+    const players = await Promise.all([signUp(), signUp()]);
+    nextBaseId("abcdefab-0000-4000-8000-000000000001");
+    nextBaseId("abcdefac-0000-4000-8000-000000000002");
+    // The 13-character limit cuts both names before the differing character at 2.
     const attempts: Array<string> = [];
     const ready = Promise.withResolvers<void>();
     beforeInsert = async (base) => {
@@ -254,37 +319,30 @@ it("gives two foundings with the same max-length label at once different names",
         await ready.promise;
     };
 
-    const responses = await Promise.all([found(first), found(second)]);
+    const responses = await Promise.all(players.map((player) => found(player, shortNames)));
 
     expect(responses.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
-    expect(attempts.slice(0, 2).toSorted()).toEqual(["SIXTEEN CHARS OK", "Sixteen chars ok"]);
-    const names = (await basesOnMap(first)).map(({ profile }) => profile.name);
-    expect(names.map((name) => name.toLowerCase()).toSorted()).toEqual([
-        "sixteen chars 2",
-        "sixteen chars ok",
-    ]);
+    expect(attempts).toEqual(["Base-abcdef 2", "Base-abcdef 2", "Base-abcdef 3"]);
 });
 
-it("skips a clash number whose names a rename would refuse, and tries each name once", async () => {
-    const taken = ["Player", ...Array.from({ length: 67 }, (_, index) => `Player ${index + 2}`)];
-    await transactions.run(async ({ accounts, bases, worlds }) => {
-        const homeWorldId = (await worlds.getNewest()).id;
-        const occupied = await bases.positions(homeWorldId);
-        for (const name of [...taken, "Player 70"]) {
-            const id = crypto.randomUUID();
-            const accountId = crypto.randomUUID();
-            await accounts.create({ id: accountId, name, createdAt: clock.now() });
-            const base = foundBase(
-                pack,
-                { id, accountId, homeWorldId, name },
-                clock.now(),
-                occupied
-            );
-            occupied.push(base.position);
-            await bases.insert(base);
-        }
-    });
-    const player = await signUp("Player", banning69);
+it("compares the fallback name with taken names as the database does", async () => {
+    await takeNames(["  BASE-00000000 "]);
+    const player = await signUp();
+    nextBaseId("00000000-0000-4000-8000-000000000001");
+
+    const response = await found(player);
+
+    expect(response.statusCode).toBe(201);
+    const names = (await basesOnMap(player)).map(({ profile }) => profile.name);
+    expect(names.toSorted()).toEqual(["  BASE-00000000 ", "Base-00000000 2"]);
+});
+
+it("skips a clash number whose names a rename would refuse, and tries only the free name", async () => {
+    const name = "Base-00000000";
+    const taken = [name, ...Array.from({ length: 67 }, (_, index) => `${name} ${index + 2}`)];
+    await takeNames([...taken, `${name} 70`]);
+    const player = await signUp(banning69);
+    nextBaseId("00000000-0000-4000-8000-000000000001");
     const attempts: Array<string> = [];
     beforeInsert = async (base) => {
         attempts.push(base.profile.name);
@@ -293,11 +351,11 @@ it("skips a clash number whose names a rename would refuse, and tries each name 
     const response = await found(player, banning69);
 
     expect(response.statusCode).toBe(201);
-    expect(attempts).toEqual([...taken, "Player 70", "Player 71"]);
+    expect(attempts).toEqual([`${name} 71`]);
 });
 
 it("does not retry an unrelated CONFLICT", async () => {
-    const player = await signUp("Player");
+    const player = await signUp();
     const rejectInsert = vi.fn(async () => {
         throw CommonErrors.CONFLICT("unrelated conflict");
     });

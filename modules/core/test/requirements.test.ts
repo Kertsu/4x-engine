@@ -189,12 +189,25 @@ const bootError = (files: Parameters<typeof parseContentPack>[0]) => {
     return undefined;
 };
 
-/** A pack whose second building level and second research level have `requires`. */
-const ownFilesWith = (requires: Array<unknown>) => ({
+/** A pack whose second building level and second research level have these `requires`. */
+const ownFilesWith = (buildingRequires: Array<unknown>, researchRequires: Array<unknown> = []) => ({
     resources: load("resources.json"),
-    buildings: [{ id: "own", levels: [{ buildSeconds: 1 }, { buildSeconds: 1, requires }] }],
-    research: [{ id: "own", levels: [{ researchSeconds: 1 }, { researchSeconds: 1, requires }] }],
+    buildings: [
+        {
+            id: "own",
+            levels: [{ buildSeconds: 1 }, { buildSeconds: 1, requires: buildingRequires }],
+        },
+    ],
+    research: [
+        {
+            id: "own",
+            levels: [{ researchSeconds: 1 }, { researchSeconds: 1, requires: researchRequires }],
+        },
+    ],
 });
+/** How boot reports a level whose entry at `path` no base ever meets. */
+const neverBuilt = (entry: string, path: string) =>
+    `level can never be built: no base reaches ${entry}\n  → at ${path}`;
 const building = (level: number) => ({ buildingId: "own", level });
 const research = (level: number) => ({ researchId: "own", level });
 
@@ -236,31 +249,42 @@ describe("requirements at boot", () => {
     });
 
     it("rejects a level that only its own building or research could unlock", () => {
-        const ownBuilding =
-            "a level cannot require its own building at that level or higher\n" +
-            "  → at buildings[0].levels[1].requires[0]";
-        const ownResearch =
-            "a level cannot require its own research at that level or higher\n" +
-            "  → at research[0].levels[1].requires[0]";
-
+        expect(bootError(ownFilesWith([building(2)]))).toContain(
+            neverBuilt("building own level 2", "buildings[0].levels[1].requires[0]")
+        );
+        expect(bootError(ownFilesWith([{ anyOf: [building(2), building(3)] }]))).toContain(
+            neverBuilt(
+                "building own level 2 or building own level 3",
+                "buildings[0].levels[1].requires[0]"
+            )
+        );
+        expect(bootError(ownFilesWith([], [research(2)]))).toContain(
+            neverBuilt("research own level 2", "research[0].levels[1].requires[0]")
+        );
         for (const entry of [building(2), { anyOf: [building(2), building(3)] }]) {
-            const error = bootError(ownFilesWith([entry]));
-            expect(error).toContain(ownBuilding);
-            expect(error).not.toContain("own research");
-        }
-        for (const entry of [research(2), { anyOf: [research(2), research(3)] }]) {
-            const error = bootError(ownFilesWith([entry]));
-            expect(error).toContain(ownResearch);
-            expect(error).not.toContain("own building");
+            expect(bootError(ownFilesWith([entry]))).not.toContain("research[0]");
+            expect(bootError(ownFilesWith([], [research(2)]))).not.toContain("buildings[0]");
         }
         for (const entry of [
             building(1),
             research(1),
+            research(2),
             { anyOf: [building(2), building(1)] },
             { anyOf: [building(2), research(2)] },
         ]) {
             expect(bootError(ownFilesWith([entry]))).toBeUndefined();
         }
+    });
+
+    it("rejects levels that wait for each other, or for a level that doesn't exist", () => {
+        const eitherOwn = { anyOf: [building(2), research(2)] };
+        const circle = bootError(ownFilesWith([eitherOwn], [eitherOwn]));
+        expect(circle).toContain("→ at buildings[0].levels[1].requires[0]");
+        expect(circle).toContain("→ at research[0].levels[1].requires[0]");
+
+        expect(bootError(ownFilesWith([research(3)]))).toContain(
+            neverBuilt("research own level 3", "buildings[0].levels[1].requires[0]")
+        );
     });
 
     it("keeps plain entries as the pack wrote them", () => {

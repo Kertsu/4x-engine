@@ -13,6 +13,7 @@ const ROUTES_FOR_ANY_APP = new Map([
     ["POST /auth/refresh", "an app that must update keeps its session until it is updated"],
     ["POST /auth/logout", "a player may always end their session"],
     ["POST /auth/sign-out-everywhere", "a player may always end their sessions"],
+    ["POST /accounts/me/deletion", "a player may always ask for their account to be deleted"],
     ["POST /bases/:baseId/receipts", "a player who paid gets what they paid for"],
     ["GET /health", "for the host, which is no app"],
     ["GET /ready", "for the host, which is no app"],

@@ -32,16 +32,21 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
-    /** The account's bases with their home worlds, lowest world number first. */
+    /**
+     * The account's bases with their home worlds, lowest world number first. Their buildings are
+     * as last saved: an upgrade that has finished since isn't in them.
+     */
     listByAccount(
         accountId: string
-    ): Promise<Array<{ base: Pick<Base, "id" | "profile">; world: World }>>;
+    ): Promise<Array<{ base: Pick<Base, "id" | "profile" | "buildings">; world: World }>>;
     /** Reads profile state and its owner without loading gameplay state. */
     findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
     /** Profile state for a roster, without owners or gameplay state. */
     profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile">>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
+    /** Deletes every name and avatar the bases had before, so no report shows them again. */
+    forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void>;
     /** Keep the previous identity through this instant; ties retain the first replacement. */
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /** The base's map and tile without loading its private state. */
@@ -56,6 +61,22 @@ export type BaseRepository = {
     shareLockById(id: string): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
+    /**
+     * Holds the lock of `name` in `homeWorldId` until the transaction ends, so foundings and
+     * resets that want the same name take turns finding a free one. Names that the name index
+     * counts as equal share it, and so may a few others. Taken after any row lock of the work.
+     */
+    lockName(homeWorldId: string, name: string): Promise<void>;
+    /**
+     * Those of `names` that a base of `homeWorldId` other than `exceptBaseId` has, compared as
+     * the name index compares them: trimmed and lowercased. Committed names only, so it is a
+     * hint: the index still decides when a base is saved.
+     */
+    takenNames(options: {
+        homeWorldId: string;
+        names: ReadonlyArray<string>;
+        exceptBaseId: string;
+    }): Promise<Set<string>>;
     /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** The id and tile of every base on the map of `mapWorldId`. */

@@ -14,7 +14,8 @@ export function targetOf(requirement: LevelRequirement): {
 
 /**
  * Throws `PREREQUISITE_NOT_MET` unless the base meets every entry in `requirements` with its
- * settled building and research levels. Any one instance of a building can meet an entry.
+ * settled building and research levels. A building entry is met by `count` instances (1 when
+ * omitted) at its level or higher, whichever slots they are in.
  */
 export function requireLevels(
     base: Pick<Base, "buildings" | "research">,
@@ -22,7 +23,7 @@ export function requireLevels(
 ) {
     const [unmet] = unmetRequirements(base, requirements);
     if (unmet) {
-        throw BaseErrors.PREREQUISITE_NOT_MET(`requires ${describe(unmet)}`);
+        throw BaseErrors.PREREQUISITE_NOT_MET(`requires ${describeRequirement(unmet)}`);
     }
 }
 
@@ -41,16 +42,24 @@ function isMet(base: Pick<Base, "buildings" | "research">, requirement: Requirem
 
     const { kind, id } = targetOf(requirement);
     const levels = kind === "building" ? (base.buildings[id] ?? []) : [base.research[id] ?? 0];
+    const reached = levels.filter((level) => level >= requirement.level).length;
 
-    return levels.some((level) => level >= requirement.level);
+    return reached >= countOf(requirement);
 }
 
-function describe(requirement: Requirement): string {
+/** How many instances `requirement` needs at its level: its `count`, or 1. */
+export function countOf(requirement: LevelRequirement): number {
+    return "count" in requirement ? (requirement.count ?? 1) : 1;
+}
+
+/** `requirement` in words, as `PREREQUISITE_NOT_MET` names it. */
+export function describeRequirement(requirement: Requirement): string {
     if ("anyOf" in requirement) {
-        return requirement.anyOf.map(describe).join(" or ");
+        return requirement.anyOf.map(describeRequirement).join(" or ");
     }
 
     const { kind, id } = targetOf(requirement);
+    const count = countOf(requirement);
 
-    return `${kind} ${id} level ${requirement.level}`;
+    return `${count > 1 ? `${count} × ` : ""}${kind} ${id} level ${requirement.level}`;
 }

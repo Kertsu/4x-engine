@@ -8,10 +8,11 @@ const TEST_LIFETIME_DAYS = 3650;
 
 /**
  * Sessions for services that a test builds itself, with tokens that outlast the test, and that
- * maintenance doesn't delete as expired.
+ * maintenance doesn't delete as expired. Tests create their accounts with `POST /accounts`.
  */
 export const TEST_AUTH = {
     secret: "test",
+    devAuth: true,
     accessTokenTtlSeconds: TEST_LIFETIME_DAYS * 24 * 60 * 60,
     refreshTokenTtlDays: TEST_LIFETIME_DAYS,
 } satisfies AuthSettings;
@@ -24,16 +25,27 @@ export async function createApp(
 }
 
 /**
- * The server, with requests as the test sends them. Its sessions and tokens outlast the test
- * unless `config` says otherwise.
+ * The server, with requests as the test sends them. Its sessions and tokens outlast the test, it
+ * creates accounts with `POST /accounts`, and it limits no address, since every request of a test
+ * comes from the same one, unless `config` says otherwise.
  */
 export function createAppAsSent(
     config: Parameters<typeof createRealApp>[0],
     ...options: Parameters<typeof createRealApp> extends [unknown, ...infer Rest] ? Rest : never
 ): Promise<FastifyInstance> {
-    const { accessTokenTtlSeconds, refreshTokenTtlDays } = TEST_AUTH;
+    const { accessTokenTtlSeconds, refreshTokenTtlDays, devAuth } = TEST_AUTH;
 
-    return createRealApp({ accessTokenTtlSeconds, refreshTokenTtlDays, ...config }, ...options);
+    return createRealApp(
+        {
+            accessTokenTtlSeconds,
+            refreshTokenTtlDays,
+            devAuth,
+            authRequestsPerMinutePerIp: 0,
+            authNewAccountsPerHourPerIp: 0,
+            ...config,
+        },
+        ...options
+    );
 }
 
 /** Gives each request without an `Idempotency-Key` a new one, so that tests needn't name them. */

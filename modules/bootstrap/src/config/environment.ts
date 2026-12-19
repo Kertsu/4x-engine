@@ -1,6 +1,10 @@
+import { isIP } from "node:net";
+
+import type { TrustProxy } from "@4x-engine/api";
 import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
+import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { AppConfig } from "./app-config.js";
 
 const SECONDS_PER_MINUTE = 60;
@@ -32,7 +36,15 @@ const DEFAULT_PACK_ACTIVE_CHECK_SECONDS = 5;
 /** How often a server looks for event rankings to freeze, unless configured. */
 const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
 
-const DEFAULT_AUTH_SECRET = "dev-secret";
+/** The signing key with DEV_AUTH=true when AUTH_SECRET is unset or empty. */
+const DEV_AUTH_SECRET = "dev-secret";
+
+/**
+ * The shortest AUTH_SECRET a server takes without DEV_AUTH. Whoever guesses the secret signs
+ * tokens for any session, so a word or a short phrase won't do; 32 random bytes in base64 (44
+ * characters, `openssl rand -base64 32`) will.
+ */
+const MIN_AUTH_SECRET_LENGTH = 32;
 
 /** A day. A longer one lets a token taken from a device work for days. */
 const MAX_ACCESS_TOKEN_TTL_SECONDS = 86_400;
@@ -43,12 +55,49 @@ const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 /** Far more devices than a player has; every new session reads them all. */
 const MAX_SESSIONS_PER_ACCOUNT = 100;
 
+/** A year: longer than any store asks a deletion to take. */
+const MAX_ACCOUNT_DELETION_GRACE_DAYS = 365;
+
+/** Far above any limit per address that still holds a stranger back. */
+const MAX_AUTH_RATE_LIMIT = 1_000_000;
+
+/** More proxies than any request passes. */
+const MAX_TRUSTED_PROXIES = 10;
+
+/** The ranges proxy-addr knows by name: 127.0.0.1/8 and ::1, link-local, and private ranges. */
+const TRUSTED_RANGE_NAMES = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+/** The bits of an IPv4 and an IPv6 address, by isIP's answer. */
+const ADDRESS_BITS: Record<number, number> = { 4: 32, 6: 128 };
+
+/** The IPv6 bits that come before an IPv4 address in `::ffff:a.b.c.d`, and their value. */
+const IPV4_IN_IPV6_BITS = 96n;
+const IPV4_MAPPED_PREFIX = 0xff_ffn;
+
+/** Every public IPv6 address: 2000::/3. */
+const PUBLIC_IPV6: Interval = [0x2n << 124n, (0x4n << 124n) - 1n];
+
+/** Every IPv4 address. */
+const ALL_IPV4: Interval = [0n, (1n << 32n) - 1n];
+
+/** The first and the last address of a range, as numbers. */
+type Interval = [bigint, bigint];
+
+/** A Google OAuth client id: `<project number>-<letters and digits>.apps.googleusercontent.com`. */
+const GOOGLE_CLIENT_ID = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
+
+/** An App ID (bundle id) or Services ID: a reverse domain name, such as `com.example.game`. */
+const APPLE_CLIENT_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+/** Far longer than any client id. */
+const MAX_CLIENT_ID_LENGTH = 255;
+
 /** Every interface, so the server is reachable from outside its container. */
 export const LISTEN_HOST = "0.0.0.0";
 
-/** The value of an environment variable, or `fallback`. Throws when neither is set. */
-function requireEnv(name: string, fallback?: string): string {
-    const value = process.env[name] ?? fallback;
+/** The value of an environment variable. Throws when it isn't set. */
+function requireEnv(name: string): string {
+    const value = process.env[name];
     if (value === undefined) {
         throw new Error(`missing env ${name}`);
     }
@@ -91,19 +140,53 @@ function numberEnv(
 }
 
 /**
- * Whether a switch that only development may use is "true". Throws when it is on in production, and
- * for anything but "true" and "false", so a typo stops the boot.
+ * Whether NODE_ENV says production, in any case and with spaces around it, so that a slip of
+ * spelling can't turn on what only development may use.
  */
-function developmentSwitchEnv(name: string): boolean {
-    const text = process.env[name] || "false";
-    if (text !== "true" && text !== "false") {
-        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+function isProduction(): boolean {
+    return process.env.NODE_ENV?.trim().toLowerCase() === "production";
+}
+
+/**
+ * Whether a switch that only development may use is `on`; off when unset or empty. Throws when it
+ * is on in production, and for anything but `on` and `off`, so a typo stops the boot.
+ */
+function developmentSwitchEnv(name: string, on = "true", off = "false"): boolean {
+    const text = process.env[name] || off;
+    if (text !== on && text !== off) {
+        throw new Error(`${name} must be "${on}" or "${off}"; got "${text}"`);
     }
-    if (text === "true" && process.env.NODE_ENV === "production") {
-        throw new Error(`${name} must not be "true" with NODE_ENV=production`);
+    if (text === on && isProduction()) {
+        throw new Error(`${name} must not be "${on}" with NODE_ENV=production`);
     }
 
-    return text === "true";
+    return text === on;
+}
+
+/**
+ * The key that signs access tokens. With DEV_AUTH=true it may be unset or empty, which gives
+ * "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH characters
+ * besides spaces at its ends, which count for nothing. A blank
+ * one is refused either way. The messages never show the secret.
+ */
+function authSecretEnv(devAuth: boolean): string {
+    const secret = process.env.AUTH_SECRET;
+    if (!secret) {
+        if (devAuth) {
+            return DEV_AUTH_SECRET;
+        }
+        throw new Error("AUTH_SECRET must be set unless DEV_AUTH is true");
+    }
+    if (secret.trim() === "") {
+        throw new Error("AUTH_SECRET must not be blank");
+    }
+    if (!devAuth && secret.trim().length < MIN_AUTH_SECRET_LENGTH) {
+        throw new Error(
+            `AUTH_SECRET must have at least ${MIN_AUTH_SECRET_LENGTH} characters besides spaces at its ends unless DEV_AUTH is true`
+        );
+    }
+
+    return secret;
 }
 
 /** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
@@ -127,6 +210,28 @@ function listEnv(name: string): Array<string> {
         .filter((entry) => entry !== "");
 }
 
+/**
+ * The client ids of a provider of ID tokens, from a comma-separated list; undefined when it is
+ * unset or empty, which leaves the provider off. Throws for an entry that isn't a client id of the
+ * provider, naming the variable, so a typo or a pasted secret stops the boot.
+ */
+function clientIdsEnv(name: string, pattern: RegExp, example: string): IdTokenConfig | undefined {
+    const clientIds = [...new Set(listEnv(name))];
+    if (clientIds.length === 0) {
+        return undefined;
+    }
+    const wrong = clientIds.find(
+        (clientId) => clientId.length > MAX_CLIENT_ID_LENGTH || !pattern.test(clientId)
+    );
+    if (wrong !== undefined) {
+        throw new Error(
+            `${name} must be a comma-separated list of client ids such as "${example}"; entry ${clientIds.indexOf(wrong) + 1} isn't one`
+        );
+    }
+
+    return { clientIds };
+}
+
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
 function limitEnv(name: string, fallbackMs: number): number {
     const seconds = numberEnv(name, {
@@ -136,6 +241,129 @@ function limitEnv(name: string, fallbackMs: number): number {
     });
 
     return seconds === undefined ? fallbackMs : Math.round(seconds * MS_PER_SECOND);
+}
+
+/**
+ * TRUST_PROXY: unset, empty or 0 for no proxy; a whole number of proxies; or a comma-separated
+ * list of their addresses, ranges (`10.0.0.0/8`) and range names. Throws for anything else, and
+ * for a value that would believe every address, such as `true` or `0.0.0.0/0`: then any client
+ * could name its own address, and get past the limits per address.
+ */
+function trustProxyEnv(): TrustProxy | undefined {
+    const text = process.env.TRUST_PROXY?.trim();
+    if (!text || text === "0") {
+        return undefined;
+    }
+    if (/^\d+$/.test(text)) {
+        return numberEnv("TRUST_PROXY", {
+            max: MAX_TRUSTED_PROXIES,
+            unit: "proxies",
+            integer: true,
+        });
+    }
+
+    const entries = listEnv("TRUST_PROXY");
+    const everyone = entries.find(
+        (entry) => entry === "true" || entry === "*" || /\/0+$/.test(entry)
+    );
+    if (everyone !== undefined) {
+        throw new Error(
+            `TRUST_PROXY must not believe every address ("${everyone}"): any client could then name its own; give the number of proxies or their addresses`
+        );
+    }
+    const ipv4: Array<Interval> = [];
+    const ipv6: Array<Interval> = [];
+    for (const entry of entries) {
+        if (TRUSTED_RANGE_NAMES.has(entry)) {
+            continue;
+        }
+        const [address, bits, ...rest] = entry.split("/");
+        const maxBits = ADDRESS_BITS[isIP(address)];
+        const validBits = bits === undefined || (/^\d+$/.test(bits) && Number(bits) <= maxBits);
+        if (!maxBits || !validBits || rest.length > 0) {
+            throw new Error(
+                `TRUST_PROXY must be a number of proxies, or their addresses, ranges, loopback, linklocal or uniquelocal; got "${entry}"`
+            );
+        }
+        addRange(ipv4, ipv6, address, BigInt(bits ?? maxBits));
+    }
+    if (covers(ipv4, ALL_IPV4) || covers(ipv6, PUBLIC_IPV6)) {
+        throw new Error(
+            `TRUST_PROXY must not believe every address ("${entries.join(",")}"): together its ranges hold every IPv4 or every public IPv6 address`
+        );
+    }
+
+    return entries;
+}
+
+/**
+ * Adds the range `address/bits` to the IPv4 or the IPv6 ranges, as proxy-addr reads it: a range
+ * of `::ffff:a.b.c.d` addresses of at least 96 bits is an IPv4 range, and believes IPv4 clients;
+ * a shorter one believes nobody.
+ */
+function addRange(
+    ipv4: Array<Interval>,
+    ipv6: Array<Interval>,
+    address: string,
+    bits: bigint
+): void {
+    if (isIP(address) === 4) {
+        ipv4.push(intervalOf(ipv4Number(address), bits, 32n));
+        return;
+    }
+
+    const number = ipv6Number(address);
+    if (number >> 32n !== IPV4_MAPPED_PREFIX) {
+        ipv6.push(intervalOf(number, bits, 128n));
+    } else if (bits >= IPV4_IN_IPV6_BITS) {
+        ipv4.push(intervalOf(number & ALL_IPV4[1], bits - IPV4_IN_IPV6_BITS, 32n));
+    }
+}
+
+/** The first and the last address of `number/bits` in a space of `size` bits. */
+function intervalOf(number: bigint, bits: bigint, size: bigint): Interval {
+    const hostSize = 1n << (size - bits);
+    const first = number - (number % hostSize);
+
+    return [first, first + hostSize - 1n];
+}
+
+/** Whether the ranges together hold every address of `whole`. */
+function covers(ranges: ReadonlyArray<Interval>, [first, last]: Interval): boolean {
+    let next = first;
+    for (const [start, end] of ranges.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        if (start > next) {
+            break;
+        }
+        if (end >= next) {
+            next = end + 1n;
+        }
+    }
+
+    return next > last;
+}
+
+/** A valid IPv4 address as a number. */
+function ipv4Number(address: string): bigint {
+    return address.split(".").reduce((number, byte) => (number << 8n) | BigInt(byte), 0n);
+}
+
+/** A valid IPv6 address as a number, with `::` filled in and an IPv4 tail as its last 32 bits. */
+function ipv6Number(address: string): bigint {
+    const [plain] = address.split("%");
+    const tailStart = plain.lastIndexOf(":") + 1;
+    const tail = plain.slice(tailStart);
+    const ipv4Tail = isIP(tail) === 4;
+    const text = ipv4Tail ? `${plain.slice(0, tailStart)}0:0` : plain;
+
+    const [head, rest = ""] = text.split("::");
+    const headGroups = head === "" ? [] : head.split(":");
+    const restGroups = rest === "" ? [] : rest.split(":");
+    const missing = 8 - headGroups.length - restGroups.length;
+    const groups = [...headGroups, ...Array<string>(missing).fill("0"), ...restGroups];
+    const number = groups.reduce((sum, group) => (sum << 16n) | BigInt(`0x${group}`), 0n);
+
+    return ipv4Tail ? number | ipv4Number(tail) : number;
 }
 
 function databaseLimitsFromEnvironment(): DatabaseLimits {
@@ -184,6 +412,7 @@ export function appConfigFromEnvironment(): AppConfig {
         max: MAX_HISTORY_DAYS,
         unit: "days",
     });
+    const devAuth = developmentSwitchEnv("DEV_AUTH");
 
     return {
         databaseUrl: requireEnv("DATABASE_URL"),
@@ -196,7 +425,15 @@ export function appConfigFromEnvironment(): AppConfig {
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         packActiveCheckMs: packActiveCheckSeconds * MS_PER_SECOND,
-        authSecret: requireEnv("AUTH_SECRET", DEFAULT_AUTH_SECRET),
+        devAuth,
+        identityFake: developmentSwitchEnv("IDENTITY_FAKE"),
+        googleSignIn: clientIdsEnv(
+            "GOOGLE_CLIENT_IDS",
+            GOOGLE_CLIENT_ID,
+            "1234-abc.apps.googleusercontent.com"
+        ),
+        appleSignIn: clientIdsEnv("APPLE_CLIENT_IDS", APPLE_CLIENT_ID, "com.example.game"),
+        authSecret: authSecretEnv(devAuth),
         accessTokenTtlSeconds: numberEnv("ACCESS_TOKEN_TTL_SECONDS", {
             min: 1,
             max: MAX_ACCESS_TOKEN_TTL_SECONDS,
@@ -215,10 +452,25 @@ export function appConfigFromEnvironment(): AppConfig {
             unit: "sessions",
             integer: true,
         }),
-        logger: true,
+        accountDeletionGraceDays: numberEnv("ACCOUNT_DELETION_GRACE_DAYS", {
+            max: MAX_ACCOUNT_DELETION_GRACE_DAYS,
+            unit: "days",
+            integer: true,
+        }),
+        authRequestsPerMinutePerIp: numberEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", {
+            max: MAX_AUTH_RATE_LIMIT,
+            unit: "requests",
+            integer: true,
+        }),
+        authNewAccountsPerHourPerIp: numberEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", {
+            max: MAX_AUTH_RATE_LIMIT,
+            unit: "accounts",
+            integer: true,
+        }),
+        trustProxy: trustProxyEnv(),
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
-        receiptsFake: process.env.RECEIPTS_FAKE === "1",
+        receiptsFake: developmentSwitchEnv("RECEIPTS_FAKE", "1", "0"),
         googlePlay:
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }
