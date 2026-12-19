@@ -102,7 +102,10 @@ export async function resetToFallbackName(
     now: Date,
     { reportId, pick }: { reportId: string; pick: PickProfileName }
 ): Promise<Base> {
-    const name = pick(defaultBaseName(pack.profile, settled.id));
+    const name = await pick(defaultBaseName(pack.profile, settled.id), {
+        homeWorldId: settled.homeWorldId,
+        bases,
+    });
     const base = resetBaseProfile(settled, now, { reportId, name });
 
     await recordProfileReplacement(pack, bases, settled, base, now);

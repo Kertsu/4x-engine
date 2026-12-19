@@ -1,6 +1,6 @@
 import type { Services } from "@4x-engine/application";
 import type { Clock } from "@4x-engine/core";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
@@ -50,7 +50,8 @@ import { registerWorldAdminRoutes, registerWorldRoutes } from "./world/world-rou
 export type TrustProxy = number | ReadonlyArray<string>;
 
 export type ApiOptions = {
-    logger?: boolean;
+    /** Where the server and its requests log; without it nothing is logged. */
+    logger?: FastifyBaseLogger;
     /** Whose address a request is from; by default the connection's, whatever its headers say. */
     trustProxy?: TrustProxy;
     /** The limits on signing in per address. On by default (see registerAuthRateLimits). */
@@ -90,11 +91,12 @@ function trustProxyOption(trustProxy: TrustProxy | undefined) {
 
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
-    const { trustProxy } = options;
-    const app = Fastify({
-        logger: options.logger ?? false,
-        trustProxy: trustProxyOption(trustProxy),
-    });
+    const trustProxy = trustProxyOption(options.trustProxy);
+    const app = Fastify(
+        options.logger
+            ? { loggerInstance: options.logger, trustProxy }
+            : { logger: false, trustProxy }
+    );
     const callers = new CallerResolver(services.authenticator);
     const rateLimits = registerAuthRateLimits(app, {
         clock: options.clock ?? SYSTEM_CLOCK,

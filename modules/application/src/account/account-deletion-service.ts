@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
     addMilliseconds,
     CommonErrors,
+    defaultBaseName,
     isDeletionDue,
     leaveAlliance,
     MAX_CLOCK_DIFFERENCE_MS,
@@ -183,20 +184,33 @@ export class AccountDeletionService {
      * stay on their maps. Returns whether it deleted the account.
      *
      * It takes the locks in their order: the alliances of its bases, by id, then its bases and
-     * those the departures need, then the account, which a sign-in, a link and a cancel take too,
-     * then its sessions. A cancel that comes first wins.
+     * those the departures need, then their fallback names by world number, the account (also
+     * locked by sign-in, link and cancel), and its sessions. A cancel that comes first wins.
      */
     private async deleteAccount(accountId: string): Promise<boolean> {
         for (;;) {
-            const baseIds = await this.baseIdsOf(accountId);
+            const baseWorlds = await this.unitOfWork.run(
+                async ({ bases }) =>
+                    new Map(
+                        (await bases.listByAccount(accountId)).map(({ base, world }) => [
+                            base.id,
+                            world.id,
+                        ])
+                    )
+            );
             try {
                 return await withAvailableProfileNames(
                     this.pack.profile,
-                    baseIds,
+                    [...baseWorlds.keys()],
                     this.random,
                     (picks) =>
                         this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
-                            this.deleteIn({ ...repositories, domainEvents }, accountId, picks)
+                            this.deleteIn(
+                                { ...repositories, domainEvents },
+                                accountId,
+                                baseWorlds,
+                                picks
+                            )
                         )
                 );
             } catch (error) {
@@ -214,10 +228,11 @@ export class AccountDeletionService {
     private async deleteIn(
         repositories: PublishingRepositories,
         accountId: string,
+        baseWorlds: ReadonlyMap<string, string>,
         picks: ReadonlyMap<string, PickProfileName>
     ): Promise<true> {
         const { accounts, alliances, bases, chat } = repositories;
-        const baseIds = [...picks.keys()];
+        const baseIds = [...baseWorlds.keys()];
         const { membership, departures } = await this.planDepartures(repositories, baseIds);
         await bases.lockByIds([...baseIds, ...departures.flatMap(({ lockIds }) => lockIds)]);
         // Every change of a base's alliance locks the base: what it is now, it stays.
@@ -225,6 +240,12 @@ export class AccountDeletionService {
             if ((await alliances.allianceOf(baseId)) !== (membership.get(baseId) ?? null)) {
                 throw new RetryWork();
             }
+        }
+
+        // A founding takes its name lock before its insert takes an account reference lock.
+        // Take the same name locks before the account, in the world order of listByAccount.
+        for (const [baseId, homeWorldId] of baseWorlds) {
+            await bases.lockName(homeWorldId, defaultBaseName(this.pack.profile, baseId));
         }
 
         const account = await accounts.lockForDeletion(accountId);
@@ -310,10 +331,6 @@ export class AccountDeletionService {
         }
 
         return { membership, departures };
-    }
-
-    private baseIdsOf(accountId: string): Promise<Array<string>> {
-        return this.unitOfWork.run((repositories) => this.baseIdsIn(repositories, accountId));
     }
 
     private async baseIdsIn(
