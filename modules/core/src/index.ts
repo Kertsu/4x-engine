@@ -116,6 +116,7 @@ export {
     type TierScope,
     type WindowRequest,
 } from "./event/event.js";
+export * from "./event/event-definition.js";
 export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";

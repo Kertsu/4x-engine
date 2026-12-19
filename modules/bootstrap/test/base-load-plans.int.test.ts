@@ -68,6 +68,8 @@ const FILLER_ROWS = {
     alliance_memberships: `(base_id, alliance_id, joined_at) select id, alliance_id, at`,
     event_windows: `(id, template_id, starts_at, ends_at, created_at)
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at`,
+    event_definitions: `(hash, definition) select 'filler-' || i, '{}'`,
+    event_window_definitions: `(window_id, definition_hash) select other_id, 'filler-' || i`,
     event_progress: `(base_id, window_id, points, delivered) select id, other_id, 1, true`,
     event_claims: `(base_id, window_id, tier) select id, other_id, 0`,
     event_alliance_points: `(base_id, window_id, alliance_id, window_ends_at, points)

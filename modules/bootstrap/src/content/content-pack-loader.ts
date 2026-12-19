@@ -12,8 +12,8 @@ import {
     type PackInfo,
     type PackVersion,
 } from "@4x-engine/core";
+import { canonicalJson, hashJson } from "@4x-engine/persistence";
 
-import { canonicalJson, hashJson } from "./json-hash.js";
 import { definedIds, mergeKind } from "./kind-entries.js";
 import { readPackFiles, type KindSource, type PackFile } from "./pack-files.js";
 

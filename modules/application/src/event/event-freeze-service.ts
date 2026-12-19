@@ -4,6 +4,7 @@ import {
     addMilliseconds,
     addSeconds,
     CommonErrors,
+    definitionOf,
     frozenClaimEndsAt,
     isFreezeDue,
     MS_PER_SECOND,
@@ -427,10 +428,13 @@ export class EventFreezeService {
             return false;
         }
 
+        // Taken here if nothing scored in the window before.
+        const definition = await events.takeSnapshot(window.id, definitionOf(template));
+        const snapshotted = { ...window, snapshot: { definition, saved: true } };
         const won = rankPrizes(
             this.pack,
-            window,
-            await this.placesOf(repositories, window, template),
+            snapshotted,
+            await this.placesOf(repositories, snapshotted, templateOf(this.pack, snapshotted)!),
             now,
             randomUUID
         );
