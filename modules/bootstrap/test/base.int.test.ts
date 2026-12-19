@@ -3671,7 +3671,6 @@ describe("receipts", () => {
                 eventFreezePollMs: undefined,
                 // The tests go back to the first pack after trying a changed one.
                 allowPackDowngrade: true,
-                logger: false,
             };
         } finally {
             vi.unstubAllEnvs();

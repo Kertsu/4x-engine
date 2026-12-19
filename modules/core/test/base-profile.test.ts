@@ -2,13 +2,16 @@ import { expect, it } from "vitest";
 
 import {
     defaultBaseName,
+    FIRST_NAME_ATTEMPT,
     findProfileNameProblem,
     foundBase,
     foundingProfileName,
     parseContentPack,
     MAX_LETTER_NAME_TRIES,
+    MAX_SKIPPED_NAME_ATTEMPTS,
     nextNameAttempt,
     profileNameCandidate,
+    profileNameCandidates,
     profileUnlocks,
     questStatuses,
     resetBaseProfile,
@@ -360,6 +363,77 @@ it("gives the 1000th base and more with one name a free name in a few tries with
         expect(letterTries).toBeLessThanOrEqual(1);
     }
     expect(taken.size).toBe(1009);
+});
+
+it.each([64, 1000])(
+    "picks past a thousand banned numbers with each cut of the name checked once per number at nameMaxLength %i",
+    (nameMaxLength) => {
+        const fourDigits = /\d{4}/iu;
+        let checks = 0;
+        const check = fourDigits.test.bind(fourDigits);
+        fourDigits.test = (text) => {
+            checks += 1;
+            return check(text);
+        };
+        const rules = { ...rulesOf({ nameMaxLength }), bannedNamePatterns: [fourDigits] };
+
+        expect(from(rules, "Player", { number: 1000 }, [0, 1, 2, 3])).toEqual({
+            name: "Player bcdf",
+            attempt: { letters: 0 },
+        });
+        // `Player` has 6 cuts and its fallback name `Base-012`, as `\d{4}` bans `0123`, has 8.
+        // Each is checked once per number; the letters take a few checks more.
+        const cuts = 6 + 8;
+        expect(checks).toBeGreaterThan(MAX_SKIPPED_NAME_ATTEMPTS * cuts);
+        expect(checks).toBeLessThan(MAX_SKIPPED_NAME_ATTEMPTS * cuts + 200);
+    }
+);
+
+/** The candidates for `Player` from `attempt` on, at most `count`, with `values` as letters. */
+const list = (profile: object, attempt: NameAttempt, count: number, values: Array<number>) =>
+    profileNameCandidates(rulesOf(profile), {
+        name: "Player",
+        baseId: id,
+        attempt,
+        random: fixedRandom(values),
+        count,
+    });
+const numbers = (candidates: Array<{ attempt: NameAttempt }>) =>
+    candidates.map(({ attempt }) => ("number" in attempt ? attempt.number : null));
+
+it("lists the candidates of the attempts after one another, as if each were taken", () => {
+    // The same names as one candidate after another, skipping a number a rename refuses.
+    const banned69 = list({ bannedNamePatterns: ["69"] }, { number: 66 }, 6, []);
+    expect(banned69.map(({ name }) => name)).toEqual([
+        "Player 66",
+        "Player 67",
+        "Player 68",
+        "Player 70",
+        "Player 71",
+    ]);
+    let attempt: NameAttempt = { number: 66 };
+    for (const candidate of banned69) {
+        expect(from(rulesOf({ bannedNamePatterns: ["69"] }), "Player", attempt, [])).toEqual(
+            candidate
+        );
+        attempt = nextNameAttempt(candidate.attempt);
+    }
+    expect(numbers(list({}, FIRST_NAME_ATTEMPT, 3, []))).toEqual([1, 2, 3]);
+
+    // The search for the next candidate stops at `count` numbers past the first attempt.
+    expect(numbers(list({ bannedNamePatterns: [" [3-9]$"] }, { number: 2 }, 5, []))).toEqual([
+        2, 10,
+    ]);
+
+    // The letters come in a list of their own, so none are drawn while a number is left.
+    const fourDigits = { bannedNamePatterns: ["\\d{4}"] };
+    expect(numbers(list(fourDigits, { number: 998 }, 5, []))).toEqual([998, 999]);
+    expect(list(fourDigits, { number: 1000 }, 5, [0, 1, 2, 3])).toEqual([
+        { name: "Player bcdf", attempt: { letters: 0 } },
+    ]);
+    expect(list(fourDigits, { letters: 1 }, 5, [0, 1, 2, 3, 4])).toEqual([
+        { name: "Player bcdfg", attempt: { letters: 1 } },
+    ]);
 });
 
 /** The first name with letters for `profile`, with `values` as the letters drawn. */

@@ -204,7 +204,6 @@ export function appConfigFromEnvironment(): AppConfig {
             unit: "sessions",
             integer: true,
         }),
-        logger: true,
         maintenanceToken: process.env.MAINTENANCE_TOKEN || undefined,
         adminToken: process.env.ADMIN_TOKEN || undefined,
         receiptsFake: process.env.RECEIPTS_FAKE === "1",

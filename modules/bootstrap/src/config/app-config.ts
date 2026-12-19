@@ -1,6 +1,7 @@
 import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
+import type { FastifyBaseLogger } from "fastify";
 
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
@@ -26,7 +27,8 @@ export type AppConfig = {
     random?: RandomSource;
     /** For tests, with listeners of their own. By default one without listeners. */
     domainEvents?: DomainEventBus;
-    logger?: boolean;
+    /** Where the server logs (see serverLogger); without it nothing is logged. */
+    logger?: FastifyBaseLogger;
     /** Enables `POST /maintenance/prune` with this bearer token. */
     maintenanceToken?: string;
     /** Enables the `/admin/event-windows` routes with this bearer token. */
