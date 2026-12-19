@@ -8,3 +8,9 @@ export {
 } from "./rate-limit/auth-rate-limits.js";
 export { addressKeyOf } from "./rate-limit/client-address.js";
 export { WindowCounter } from "./rate-limit/window-counter.js";
+export {
+    MAX_BURST,
+    MAX_REQUESTS_PER_SECOND,
+    TokenBuckets,
+    type Budget,
+} from "./rate-limit/token-buckets.js";
