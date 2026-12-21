@@ -80,6 +80,7 @@ export * from "./identity/identity-view.js";
 export * from "./world/world-service.js";
 export * from "./live/live-publisher.js";
 export * from "./live/live-service.js";
+export * from "./live/live-session-ends.js";
 export * from "./live/live-topics.js";
 export * from "./live/live-view.js";
 export * from "./maintenance/maintenance-service.js";

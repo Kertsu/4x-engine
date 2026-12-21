@@ -1,5 +1,10 @@
 import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
-import { createServices, DomainEventBus } from "@4x-engine/application";
+import {
+    createServices,
+    DomainEventBus,
+    listenForSessionEnds,
+    LivePublisher,
+} from "@4x-engine/application";
 import {
     CommonErrors,
     isAnalyticsKind,
@@ -162,14 +167,15 @@ export async function createApp(
     const services = createServices(dependencies);
     // The same, for the loops: together they hold one connection at a time. On the app's unit
     // of work, so the bases they settle write analytics as a request's would.
-    // With a bus of their own: the services register their listeners on the bus they get, and the
-    // loops carry out no player's action, so they publish nothing.
+    // With a bus of their own: the services register their listeners on the bus they get. The
+    // loops carry out no player's action, but maintenance ends the sessions of accounts it deletes.
+    const backgroundEvents = new DomainEventBus((error, type) =>
+        app?.log.error({ err: error, type }, "after-commit work failed")
+    );
     const background = createServices({
         ...dependencies,
         unitOfWork: oneAtATime(unitOfWork),
-        domainEvents: new DomainEventBus((error, type) =>
-            app?.log.error({ err: error, type }, "after-commit work failed")
-        ),
+        domainEvents: backgroundEvents,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
@@ -182,6 +188,12 @@ export async function createApp(
             onProblem: (problem, error) => app?.log.warn({ err: error }, problem),
         });
     await relay?.start();
+    if (relay) {
+        // On both buses: maintenance ends the sessions of the accounts it deletes.
+        for (const bus of [domainEvents, backgroundEvents]) {
+            listenForSessionEnds(bus, new LivePublisher(relay));
+        }
+    }
 
     const stopping = new AbortController();
     app = buildApi(services, {
@@ -243,7 +255,7 @@ export async function createApp(
         await Promise.all(loops.map((stop) => stop()));
         // It needs no connection from the pool, but may want the time the shutdown gives. Live
         // messages go out on the relay's connection, so that closes after it.
-        await domainEvents.idle();
+        await Promise.all([domainEvents.idle(), backgroundEvents.idle()]);
         await relay?.close();
         await close();
     });
