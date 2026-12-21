@@ -106,6 +106,7 @@ export {
     scheduleWindow,
     scoreFact,
     templateOf,
+    windowRuns,
     type AlliancePoints,
     type ClaimOptions,
     type EventClaim,

@@ -15,6 +15,7 @@ import type {
     EventTier,
     Requirement,
 } from "../content/content-pack.js";
+import { isRetired, requireNotRetired } from "../content/retired.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
@@ -144,7 +145,22 @@ export type EventStatus = {
     tiers: Array<TierStatus>;
     /** The base's current alliance's points and tiers; null outside an alliance. */
     alliance: { allianceId: string; points: number; tiers: Array<TierStatus> } | null;
+    /** Set on a window of a retired template, which runs to its end but has no successor. */
+    retired?: true;
 };
+
+/**
+ * Whether a window runs: always, unless its template is retired. Then only a window that started
+ * before the template's `retiredAt` runs, to its end, and ranks and pays as any other; one that
+ * starts at or after it never opens, nor does any without a `retiredAt`.
+ */
+export function windowRuns(pack: ContentPack, window: EventWindow): boolean {
+    const template = pack.events.find((candidate) => candidate.id === window.templateId);
+    if (!isRetired(template)) {
+        return true;
+    }
+    return template?.retiredAt !== undefined && window.startsAt < template.retiredAt;
+}
 
 /**
  * The window's template, or undefined if the pack no longer has it (the window is then ignored).
@@ -203,9 +219,10 @@ export function scoreFact(
 }
 
 /**
- * Scores a fact into every window of the base that contains `occurredAt` and whose template's
- * `requires` the base meets as it is now: settle calls this at the fact's moment, with every
- * earlier completion applied. A fact of a base in an alliance (or world) also scores for it.
+ * Scores a fact into every window of the base that runs (see windowRuns), contains `occurredAt`
+ * and whose template's `requires` the base meets as it is now: settle calls this at the fact's
+ * moment, with every earlier completion applied. A fact of a base in an alliance (or world) also
+ * scores for it.
  */
 export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
     const contributions: Array<EventContribution> = [];
@@ -214,7 +231,12 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
         const template = templateOf(pack, window);
         const inWindow = fact.occurredAt >= window.startsAt && fact.occurredAt < window.endsAt;
 
-        if (!template || !inWindow || unmetRequirements(base, template.requires).length > 0) {
+        if (
+            !template ||
+            !inWindow ||
+            !windowRuns(pack, window) ||
+            unmetRequirements(base, template.requires).length > 0
+        ) {
             return progress;
         }
 
@@ -400,6 +422,7 @@ export function eventStatus(
         unmet,
         tiers: tierStatuses(template.tiers, progress.points, claimedIn(progress, "personal")),
         alliance: allianceStatus(base, template, window, now, others),
+        ...(isRetired(template) && { retired: true as const }),
     };
 }
 
@@ -458,6 +481,9 @@ export function claimEventTier(
     now: Date,
     { scope = "personal", others = [] }: ClaimOptions = {}
 ): TierCredit {
+    if (!windowRuns(pack, window)) {
+        throw EventErrors.UNKNOWN_EVENT(`event ${window.id} doesn't run`);
+    }
     const state = eventState(pack, window, now);
     if (state === "upcoming") {
         throw EventErrors.EVENT_NOT_STARTED();
@@ -521,6 +547,15 @@ export function deliverEvent(
     const template = templateOf(pack, progress.window);
     if (progress.delivered || !template) {
         return base;
+    }
+    if (!windowRuns(pack, progress.window)) {
+        // Points a server with an older pack saved in it pay nothing; they are done with.
+        return {
+            ...base,
+            events: base.events.map((entry) =>
+                entry.window.id === windowId ? { ...progress, delivered: true } : entry
+            ),
+        };
     }
 
     const at = claimEndsAt(template, progress.window);
@@ -618,8 +653,8 @@ export type WindowRequest = { templateId: string; startsAt: Date; endsAt?: Date 
  * A new one-off window of a pack template. It may not start in the past: a base settled past
  * `startsAt` before the window existed could no longer score facts from then.
  *
- * Throws `UNKNOWN_EVENT_TEMPLATE` for a template the pack doesn't have, and `INVALID_EVENT_WINDOW`
- * when it starts before `now` or doesn't end after it starts.
+ * Throws `UNKNOWN_EVENT_TEMPLATE` for a template the pack doesn't have, `RETIRED` for one it
+ * retired, and `INVALID_EVENT_WINDOW` when it starts before `now` or doesn't end after it starts.
  */
 export function scheduleWindow(
     pack: ContentPack,
@@ -631,6 +666,7 @@ export function scheduleWindow(
     if (!template) {
         throw EventErrors.UNKNOWN_EVENT_TEMPLATE(`unknown event template "${request.templateId}"`);
     }
+    requireNotRetired("event", template);
 
     const endsAt = request.endsAt ?? addSeconds(request.startsAt, template.durationSeconds);
     if (request.startsAt < now) {
