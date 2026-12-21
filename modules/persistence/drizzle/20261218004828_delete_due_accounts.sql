@@ -1,0 +1,1 @@
+CREATE INDEX "chat_messages_author_base_id_idx" ON "chat_messages" USING btree ("author_base_id");

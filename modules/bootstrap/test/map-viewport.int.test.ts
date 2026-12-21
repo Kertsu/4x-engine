@@ -76,7 +76,7 @@ async function startWorld(contentPackDir = packDirectory) {
     const {
         rows: [first],
     } = await database.execute<{ id: string }>("select id from worlds");
-    const viewer = (await createAccount(app, "viewer")).headers;
+    const viewer = (await createAccount(app)).headers;
 
     return {
         app,
@@ -97,7 +97,7 @@ async function openWorld(app: FastifyInstance): Promise<string> {
 
 /** A base in `worldId` with `units` of unit-a at home. */
 async function player({ app, transactions }: World, worldId: string, units = 10) {
-    const { headers } = await createAccount(app, "p");
+    const { headers } = await createAccount(app);
     const founded = await app.inject({
         method: "POST",
         url: "/bases",

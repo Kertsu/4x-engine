@@ -8,6 +8,9 @@ export type DomainEventPublisher = {
     publish<Type extends DomainEventType>(type: Type, payload: DomainEvents[Type]): void;
 };
 
+/** Repositories with the publisher of the same try: what work that publishes events gets. */
+export type PublishingRepositories = Repositories & { domainEvents: DomainEventPublisher };
+
 /** Work outside the database, such as a live message, that runs once the transaction committed. */
 export type AfterCommit = () => Promise<void> | void;
 

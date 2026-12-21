@@ -104,7 +104,7 @@ afterAll(async () => {
 });
 
 async function foundPlayer(api = app) {
-    const { headers } = await createAccount(api, `player-${crypto.randomUUID().slice(0, 8)}`);
+    const { headers } = await createAccount(api);
     const base = await api.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();

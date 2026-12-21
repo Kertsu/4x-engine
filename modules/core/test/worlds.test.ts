@@ -101,6 +101,7 @@ describe("worlds", () => {
                     startedAt: t0,
                     endsAt: at(50),
                     buildingId: "storehouse",
+                    slot: 0,
                     targetLevel: 1,
                 },
             ],

@@ -152,11 +152,11 @@ const advance = (seconds: number) => {
     now = addSeconds(now, seconds);
 };
 
-async function player(on = app, name = "tester", deviceLabel?: string) {
+async function player(on = app, deviceLabel?: string) {
     const account = await on.inject({
         method: "POST",
         url: "/accounts",
-        payload: { name, ...(deviceLabel && { deviceLabel }) },
+        payload: { ...(deviceLabel && { deviceLabel }) },
     });
     expect(account.statusCode).toBe(201);
     const { accountId, accessToken, refreshToken } = account.json<{
@@ -338,8 +338,8 @@ it("records the alliance the base was in when the fact landed, not the one it is
 
 it("never writes text a player entered, a session, a token, or a store's transaction id", async () => {
     // Every text below holds the marker, and the base's name is its author's name in chat.
-    const owner = await player(app, `Name ${MARKER}`, `Phone ${MARKER}`);
-    const member = await player(app, `Member ${MARKER}`, `Tablet ${MARKER}`);
+    const owner = await player(app, `Phone ${MARKER}`);
+    const member = await player(app, `Tablet ${MARKER}`);
     const refreshed = await app.inject({
         method: "POST",
         url: "/auth/refresh",

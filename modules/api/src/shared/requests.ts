@@ -10,6 +10,9 @@ export const NameSchema = z.string().min(1).max(MAX_NAME_LENGTH);
 
 export const IdSchema = z.string().min(1);
 
+/** A building's instance: a whole number from 0, at most the largest safe integer. */
+export const SlotSchema = z.int().nonnegative();
+
 /** Counts are checked by core, so a bad count gets INVALID_COUNT like any other caller. */
 export const ArmySchema = z.record(IdSchema, z.number());
 

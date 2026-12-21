@@ -78,7 +78,7 @@ async function startApp(config: Partial<AppConfig> = {}): Promise<FastifyInstanc
 
 /** A player with a base that holds `eggs` eggs and no beta. */
 async function player(app: FastifyInstance, eggs = 5) {
-    const { headers } = await createAccount(app, "p");
+    const { headers } = await createAccount(app);
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     const id = String(founded.json().id);
     await new PgUnitOfWork(database).run(async ({ bases }) => {

@@ -10,8 +10,8 @@ export type TestAccount = {
 };
 
 /** Creates an account on `app` as a client does, and expects that to work. */
-export async function createAccount(app: FastifyInstance, name = "tester"): Promise<TestAccount> {
-    const response = await app.inject({ method: "POST", url: "/accounts", payload: { name } });
+export async function createAccount(app: FastifyInstance): Promise<TestAccount> {
+    const response = await app.inject({ method: "POST", url: "/accounts", payload: {} });
     expect(response.statusCode).toBe(201);
     const { accountId, accessToken, refreshToken } = response.json<{
         accountId: string;

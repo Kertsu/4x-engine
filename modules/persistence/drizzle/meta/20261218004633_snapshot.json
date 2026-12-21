@@ -1,11 +1,11 @@
 {
-  "id": "f7563df2-7b17-45b6-a513-5b0e225dcc66",
-  "prevId": "8ef82bd8-f891-4f37-8ce7-c918cd87938d",
+  "id": "1453cf56-79e4-4618-8922-8879d602d5c5",
+  "prevId": "0f278bb9-9ed1-4480-9017-62d83b488686",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.accounts": {
-      "name": "accounts",
+    "public.account_bans": {
+      "name": "account_bans",
       "schema": "",
       "columns": {
         "id": {
@@ -14,10 +14,168 @@
           "primaryKey": true,
           "notNull": true
         },
-        "name": {
-          "name": "name",
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from": {
+          "name": "from",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "until": {
+          "name": "until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason_code": {
+          "name": "reason_code",
           "type": "text",
           "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lifted_at": {
+          "name": "lifted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "account_bans_account_id_idx": {
+          "name": "account_bans_account_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_bans_account_id_accounts_id_fk": {
+          "name": "account_bans_account_id_accounts_id_fk",
+          "tableFrom": "account_bans",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_bans_until_after_from": {
+          "name": "account_bans_until_after_from",
+          "value": "\"account_bans\".\"until\" is null or \"account_bans\".\"until\" > \"account_bans\".\"from\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.account_identities": {
+      "name": "account_identities",
+      "schema": "",
+      "columns": {
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "linked_at": {
+          "name": "linked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "account_identities_account_id_accounts_id_fk": {
+          "name": "account_identities_account_id_accounts_id_fk",
+          "tableFrom": "account_identities",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "account_identities_provider_subject_pk": {
+          "name": "account_identities_provider_subject_pk",
+          "columns": [
+            "provider",
+            "subject"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "account_identities_account_provider_key": {
+          "name": "account_identities_account_provider_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "provider"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.accounts": {
+      "name": "accounts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
           "notNull": true
         },
         "created_at": {
@@ -32,14 +190,92 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "deletion_requested_at": {
+          "name": "deletion_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deletes_at": {
+          "name": "deletes_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deletion_actor": {
+          "name": "deletion_actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "accounts_refund_count_idx": {
+          "name": "accounts_refund_count_idx",
+          "columns": [
+            {
+              "expression": "refund_count",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"accounts\".\"refund_count\" > 0",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_deletes_at_idx": {
+          "name": "accounts_deletes_at_idx",
+          "columns": [
+            {
+              "expression": "deletes_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"accounts\".\"deletes_at\" is not null and \"accounts\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "accounts_deletion_together": {
+          "name": "accounts_deletion_together",
+          "value": "(\"accounts\".\"deletion_requested_at\" is null) = (\"accounts\".\"deletes_at\" is null)\n                and (\"accounts\".\"deletion_actor\" is null or \"accounts\".\"deletes_at\" is not null)"
+        },
+        "accounts_deleted_when_asked": {
+          "name": "accounts_deleted_when_asked",
+          "value": "\"accounts\".\"deleted_at\" is null or \"accounts\".\"deletes_at\" is not null"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.action_keys": {
@@ -833,240 +1069,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.arrival_bases": {
-      "name": "arrival_bases",
-      "schema": "",
-      "columns": {
-        "arrival_id": {
-          "name": "arrival_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "base_id": {
-          "name": "base_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "due_at": {
-          "name": "due_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rank": {
-          "name": "rank",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "arrival_bases_order_idx": {
-          "name": "arrival_bases_order_idx",
-          "columns": [
-            {
-              "expression": "base_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "due_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "rank",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "arrival_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "arrival_bases_arrival_fk": {
-          "name": "arrival_bases_arrival_fk",
-          "tableFrom": "arrival_bases",
-          "tableTo": "arrivals",
-          "columnsFrom": [
-            "arrival_id",
-            "due_at",
-            "rank"
-          ],
-          "columnsTo": [
-            "id",
-            "due_at",
-            "rank"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "cascade"
-        }
-      },
-      "compositePrimaryKeys": {
-        "arrival_bases_arrival_id_base_id_pk": {
-          "name": "arrival_bases_arrival_id_base_id_pk",
-          "columns": [
-            "arrival_id",
-            "base_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.arrivals": {
-      "name": "arrivals",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "rank": {
-          "name": "rank",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "due_at": {
-          "name": "due_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "world_id": {
-          "name": "world_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "point_id": {
-          "name": "point_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "detail_id": {
-          "name": "detail_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "arrivals_due_idx": {
-          "name": "arrivals_due_idx",
-          "columns": [
-            {
-              "expression": "due_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "rank",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "arrivals_point_idx": {
-          "name": "arrivals_point_idx",
-          "columns": [
-            {
-              "expression": "world_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "point_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "due_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "rank",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "arrivals_id_due_at_rank_key": {
-          "name": "arrivals_id_due_at_rank_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "due_at",
-            "rank"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "arrivals_point": {
-          "name": "arrivals_point",
-          "value": "(\"arrivals\".\"world_id\" is null) = (\"arrivals\".\"point_id\" is null)"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.base_attacks": {
@@ -4424,6 +4426,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "retry_token_hash": {
+          "name": "retry_token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_token_used_at": {
+          "name": "retry_token_used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "revoked_at": {
           "name": "revoked_at",
           "type": "timestamp with time zone",
@@ -4497,6 +4511,10 @@
         "sessions_revoked_with_reason": {
           "name": "sessions_revoked_with_reason",
           "value": "(\"sessions\".\"revoked_at\" is null) = (\"sessions\".\"revoke_reason\" is null)"
+        },
+        "sessions_retry_token_with_time": {
+          "name": "sessions_retry_token_with_time",
+          "value": "(\"sessions\".\"retry_token_hash\" is null) = (\"sessions\".\"retry_token_used_at\" is null)"
         }
       },
       "isRLSEnabled": false
