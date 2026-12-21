@@ -26,6 +26,8 @@ DATABASE_URL=postgres://... CONTENT_PACK=./content/fixture pnpm --filter @4x-eng
 
 `AUTH_REQUESTS_PER_MINUTE_PER_IP` (default 30) and `AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP` (default 20) limit what one address may do on the routes under `/auth/` and `POST /accounts`: the requests it sends a minute, and the accounts it creates an hour. Each is a whole number, 0 turns it off, and anything else stops the boot. Each server counts for itself, in memory; see [limits per address](content-pack/accounts.md#limits-per-address) for what they count and when to change them. Behind a proxy, set [`TRUST_PROXY`](#behind-a-proxy) too.
 
+`RATE_LIMIT_WRITES_PER_SECOND` (default 10), `RATE_LIMIT_WRITES_BURST` (default 20), `RATE_LIMIT_READS_PER_SECOND` (default 20) and `RATE_LIMIT_READS_BURST` (default 40) limit how fast each account may call the game's routes: one budget for writes and one for reads, each a bucket that holds up to its burst and fills again by its rate. Each is a whole number, per second from 0 to 1000 (0 turns that budget off) and a burst from 1 to 1,000,000; anything else stops the boot. Requests without an access token this server signed count against their address, and those with one whose time is up against a budget of their account's apart from its valid tokens'. Each server counts for itself, in memory; see [limits per account](content-pack/rate-limits.md) for what they count and when to change them.
+
 ### Behind a proxy
 
 The server counts its limits by the address a request comes from. Without `TRUST_PROXY` that is the connection's, whatever `X-Forwarded-For` says, since any client can send that header. Behind a reverse proxy or load balancer, every connection comes from the proxy, so every player would share its address and its limits, and one busy minute would refuse everybody. `TRUST_PROXY` says which proxies to believe:
@@ -284,7 +286,7 @@ A connection that is lost while the server saves returns 500 `INTERNAL`, because
 
 ### Too many requests
 
-The routes under `/auth/` and `POST /accounts` return `429 RATE_LIMITED` with `Retry-After` (whole seconds) when the caller's address is over one of its [limits](content-pack/accounts.md#limits-per-address). Nothing was done. Sent again after `Retry-After`, the request gets through, unless others at the same address have used the room first. Other routes have limits of their own, with their own codes, such as [chat's](content-pack/chat.md) `CHAT_RATE_LIMITED`.
+The routes under `/auth/` and `POST /accounts` return `429 RATE_LIMITED` with `Retry-After` (whole seconds) when the caller's address is over one of its [limits](content-pack/accounts.md#limits-per-address). Nothing was done. Sent again after `Retry-After`, the request gets through, unless others at the same address have used the room first. Every other route of the game, except `/admin/`, `/maintenance/`, `/webhooks/`, `/health`, `/ready` and the pack's files (`GET /content/files/:hash`), returns the same `429 RATE_LIMITED` with `Retry-After` when the caller's account (or, without a token this server signed, its address) is over its [budget](content-pack/rate-limits.md) of writes or of reads, before the server reads the body or touches the database. A server that is starting or [outdated](#outdated-server) answers 503, and an [app below the floor](#app-version) gets 426, before the budgets: such a request takes nothing from them. Some routes also have limits of their own, with their own codes, such as [chat's](content-pack/chat.md) `CHAT_RATE_LIMITED`.
 
 ### Base profiles
 

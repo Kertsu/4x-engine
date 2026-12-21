@@ -611,3 +611,56 @@ it("refuses to migrate a database with arrivals at spawns or nodes", async () =>
         });
     }
 });
+
+it("reads only the memberships of the bases on the map it shows, in order of their tiles", async () => {
+    const world = await startWorld();
+    const { app, database, transactions, firstWorld } = world;
+    const secondWorld = await openWorld(app);
+    // World 2: 40,000 bases of one alliance, anchored off its map. World 1: three bases at
+    // (4, 0), (0, 2) and (0, 0), the first two in an alliance. Not analyzed, as right after many
+    // sign-ups: what is read must not depend on the planner's statistics.
+    await database.execute(`
+        create temporary table seeds as
+        select gen_random_uuid() as id, number,
+            case when number <= 3 then '${firstWorld}'::uuid else '${secondWorld}'::uuid end
+                as world_id,
+            case number when 1 then 4 when 2 then 0 when 3 then 0 else -number end as x,
+            case number when 1 then 0 when 2 then 2 when 3 then 0 else -number end as y
+        from generate_series(1, 40003) as number;
+        insert into accounts (id, created_at) select id, now() from seeds;
+        insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
+            resources_at, buildings, x, y, version)
+        select id, id, world_id, world_id, 'seed ' || number, '{}', now(), '{}', x, y, 1
+        from seeds;
+        insert into alliances (id, name, world_id, tag, leader_base_id, created_at)
+        select gen_random_uuid(), 'alliance', world_id, case when number = 1 then 'ONE' else 'TWO' end,
+            id, now()
+        from seeds where number in (1, 4);
+        insert into alliance_memberships (base_id, alliance_id, joined_at)
+        select seeds.id, alliances.id, now() from seeds
+        join alliances on alliances.world_id = seeds.world_id
+        where seeds.number <> 3;
+    `);
+
+    const { bases, membershipsRead } = await transactions.run(async (repositories) => {
+        const db: Connection["db"] = Reflect.get(repositories.accounts, "db");
+        // Postgres adds up what a session read, also over earlier transactions.
+        const countRows = async () => {
+            const { rows } = await db.execute<{ count: number }>(`
+                select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as count
+                from pg_stat_xact_user_tables where relname = 'alliance_memberships'
+            `);
+            return rows[0]?.count ?? 0;
+        };
+        const before = await countRows();
+        const shown = await repositories.bases.mapBases(firstWorld);
+        return { bases: shown, membershipsRead: (await countRows()) - before };
+    });
+
+    expect(membershipsRead).toBeLessThanOrEqual(2);
+    expect(bases.map(({ x, y, allianceTag }) => ({ x, y, allianceTag }))).toEqual([
+        { x: 0, y: 0, allianceTag: null },
+        { x: 0, y: 2, allianceTag: "ONE" },
+        { x: 4, y: 0, allianceTag: "ONE" },
+    ]);
+});

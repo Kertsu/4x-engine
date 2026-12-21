@@ -173,7 +173,7 @@ Making an entry live again drops its time, so the rules forget what its retireme
 Each server sends clients the pack it runs, so a patch reaches players without a new app. Clients get every file but the hidden ones: those in `serverOnly`, `drops` and `shops`. They read those through their own routes, such as [`GET /drops/:dropId`](drops.md#chances).
 
 - `GET /content/manifest`, for a signed-in player, describes the pack: `{ id, version, hash, files }`. `files` gives the key of each file a client gets, by its path: `{ "pack.json": "<key>", "buildings/hall.json": "<key>" }`.
-- `GET /content/files/<key>` is that file. Anyone may read it, without a session: every player gets it anyway, and so caches and CDNs in between can keep it. The same key always gets the same bytes, so the answer may be kept for good (`Cache-Control: public, max-age=31536000, immutable`). A key this server doesn't serve gets `404 UNKNOWN_PACK_FILE`, which no cache keeps.
+- `GET /content/files/<key>` is that file. Anyone may read it, without a session and without a [limit per account](rate-limits.md#what-they-mean): every player gets it anyway, and so caches and CDNs in between can keep it. The same key always gets the same bytes, so the answer may be kept for good (`Cache-Control: public, max-age=31536000, immutable`). A key this server doesn't serve gets `404 UNKNOWN_PACK_FILE`, which no cache keeps.
 - Every answer of the API that no cache may keep has the header `X-Pack-Hash`, the manifest's `hash`, and `Cache-Control: no-store`: an error, an unknown route and a server that stops too. A file has neither, since caches keep it, and an old one would carry the hash of an older pack. Answers Node gives before the server sees a request also have neither: to one that isn't HTTP or has an unknown method (400), and to headers over 16 KB (431).
 
 A file's key is the SHA-256, in hex, of the bytes a client gets once it has decompressed them. These are the file's JSON as the [hash](#hashes) sees it: no whitespace, keys sorted, and numbers and characters written one way. So the key of a file is also its hash in `pack_versions` (but for `pack.json`, below), and a client can check what it downloaded. Text keeps every character as written: `é` stays `é`, also where the file wrote `\u00e9`. A number is written the shortest way: `1.0e2` becomes `100`.
@@ -225,7 +225,8 @@ The check comes before anything else but the refusals of a server that is starti
 
 1. `503 SERVER_STARTING` or `503 PACK_OUTDATED`: the server isn't taking requests yet, or its pack is outdated. The app tries again, and a server that takes requests decides by its pack's floor, which may be another one.
 2. `426 CLIENT_UPDATE_REQUIRED`, also without a session and for a URL that is no route.
-3. Everything else: `401` without a session, `404` for a URL that is no route, `400` for a body the server can't read, and the answers of the route.
+3. `429 RATE_LIMITED`, when the account or the address is over its [budget](rate-limits.md) on a route that counts. The refusals above take nothing from the budget.
+4. Everything else: `401` without a session, `404` for a URL that is no route, `400` for a body the server can't read, and the answers of the route.
 
 The check reads nothing from the database, nor the body, and saves nothing, also not the request's `Idempotency-Key`. So once the player has updated, the app can send the same request with the same key, and it runs.
 
