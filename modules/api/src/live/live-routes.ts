@@ -10,7 +10,7 @@ import type { RouteContext } from "../shared/route-context.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
-import { LiveSessionEnds } from "./live-session-ends.js";
+import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -38,6 +38,10 @@ function ticketsIn(query: unknown): Array<string> {
 export type LiveOptions = LiveConnectionLimits & {
     /** Carries live messages between the servers. */
     relay: LiveRelay;
+    /** Which sessions have ended, read as background work: after the relay missed messages. */
+    endedSessions: ReadEndedSessions;
+    /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
+    sessionCheckRetryMs?: number;
 };
 
 /** Who opened a socket, for which base: settled before the upgrade, used after it. */
@@ -52,22 +56,35 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
     const connections = new LiveConnections(options);
     const sessionEnds = new LiveSessionEnds(
         options.relay,
+        connections,
         (sessionIds) => services.live.endedSessions(sessionIds),
-        (problem, error) => app.log.warn({ err: error }, problem)
+        options.endedSessions,
+        (problem, error) => app.log.warn({ err: error }, problem),
+        options.sessionCheckRetryMs
     );
     const admissions = new WeakMap<FastifyRequest, Admission>();
-    const stopListening = options.relay.onMissed(() => connections.broadcast({ type: "resync" }));
+    const stopListening = options.relay.onMissed(() => {
+        connections.broadcast({ type: "resync" });
+        sessionEnds.missed();
+    });
 
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
+        // The server still accepts connections meanwhile, and Fastify gives a hook 10 seconds here,
+        // so a check of the sessions that is in progress is only told to stop.
         preClose: async () => {
             stopListening();
+            void sessionEnds.stop();
             await connections.closeAll();
         },
     });
 
     app.register(async (live) => {
+        // Once nothing connects anymore, and before the app's own hook closes the database pool:
+        // the hooks of a plugin run before those of the app around it.
+        live.addHook("onClose", () => sessionEnds.stop());
+
         // Takes no Idempotency-Key: a second ticket changes nothing (see action-keys.ts).
         live.post("/live/ticket", async (request, reply) => {
             const ticket = await services.live.issueTicket(await callers.callerOf(request));

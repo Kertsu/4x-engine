@@ -72,7 +72,8 @@ The account's other sessions keep their sockets, and so does a session that star
 
 - A listener of `account.sessions-revoked` asks for after-commit work, which tells every server through the relay which sessions ended, and why: ids and the reason, never a token. At most 100 sessions go in one message. A revocation that rolls back tells nobody.
 - A socket reads its session again once it has started to listen for that, before its hello. A session that ended while the socket was being checked and opened, on this server or another, closes it then.
-- Such a message may be lost, as every live message may (see below). Then the socket closes at its access token's expiry with 4001 (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default), and its refresh is refused.
+- Such a message may be lost, as every live message may (see below). Each time a server's sockets get `resync`, the server also reads, in one query, the sessions of all its sockets, and closes those that have ended. A session whose row is gone ended with its account's deletion, and closes with `deletion`. That read is background work of the server, like its loops. A read that fails, such as on a busy database, is tried again after a pause that doubles each time from about a second up to 30 seconds, until one works or the server stops; more messages missed meanwhile wait for it, and it checks the sockets open when it runs.
+- If even that misses it, such as when the server that ended the session stopped before it could send the message, the socket closes at its access token's expiry with 4001 (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default), and its refresh is refused.
 
 ## Between servers
 
@@ -80,7 +81,7 @@ Every server passes on to its sockets what any server publishes, through a relay
 
 - Each server holds **one more connection** than `DATABASE_POOL_SIZE`, outside the pool, for as long as it runs. It listens on it and sends on it, so live messages take no connection from requests. `pg_stat_activity` shows it as `4x-engine live relay`.
 - `LISTEN` needs a session of its own. It doesn't work through a pooler in transaction mode, such as PgBouncer with `pool_mode = transaction`: point `DATABASE_URL` at Postgres or at a pooler in session mode, or turn live updates off.
-- When that connection is lost, the server connects again, waiting from half a second up to 30 seconds between tries, and sends `resync` to every socket once it listens again: what was sent meanwhile is gone. Its sockets stay open meanwhile.
+- When that connection is lost, the server connects again, waiting from half a second up to 30 seconds between tries, and sends `resync` to every socket once it listens again: what was sent meanwhile is gone. Its sockets stay open meanwhile, and it closes those whose session ended meanwhile (see [above](#when-its-session-ends)).
 - It checks every 30 seconds that the connection still answers; one that doesn't counts as lost.
 - A message to publish is dropped while the connection is lost, when more than 1,000 wait to be sent, or when sending it fails or its connection is given up while it waits, and when even its doorbell is too large. Each drop is counted, and once the server can send again it sends one notice on the channel: every server, the sender too, sends `resync` to all its sockets, because nobody knows whose message was lost. Each server passes `resync` on at most once every 3 seconds, the last one after the interval, because each one makes every client read again, from a database that may be what is slow. A full queue is logged once each time it fills.
 - `NOTIFY` takes less than 8,000 bytes. A message whose JSON is over 7,000 bytes, counted in bytes and not characters, goes out without its `data`, as a doorbell.
@@ -94,6 +95,6 @@ A message is published once the action that caused it has committed, never when 
 | `LIVE_ENABLED`                 | `true`  | `false` removes `GET /live` and `POST /live/ticket`, and opens no relay connection. |
 | `LIVE_CONNECTIONS_PER_SESSION` | 2       | Sockets one session may hold on one server, from 1 to 100.                          |
 
-When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way.
+When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way. A [check of their sessions](#when-its-session-ends) in progress isn't tried again. The server waits for it only after the requests in progress, when it accepts no more connections, and before it closes its database connections.
 
 Maintenance deletes [tickets that expired unused](content-pack/pruning.md#live-tickets).

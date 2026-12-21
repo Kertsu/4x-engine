@@ -1,8 +1,10 @@
 import { Agent, request } from "node:http";
 import { connect as openSocket } from "node:net";
+import { setTimeout } from "node:timers/promises";
 
-import { schema, type Connection } from "@4x-engine/persistence";
+import { LIVE_CHANNEL, schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
 
 import { spawnServer, START_LIMIT } from "./server-process.js";
 import {
@@ -21,6 +23,9 @@ const PATIENT = {
     DATABASE_QUERY_TIMEOUT_SECONDS: "300",
     DATABASE_TRANSACTION_TIMEOUT_SECONDS: "300",
 };
+
+/** How long Fastify waits for each `preClose` hook. */
+const FASTIFY_HOOK_LIMIT_MS = 10_000;
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
@@ -150,6 +155,77 @@ it("stops a maintenance pass after the step in progress", async () => {
     expect(server.output()).toContain("maintenance stopped for shutdown");
     expect(server.output()).not.toContain("maintenance failed");
     expect(await database.select().from(schema.allianceMemberships)).toHaveLength(1);
+}, 120_000);
+
+/** An open live socket of a new account, once it has its hello. */
+async function connectLive(url: string) {
+    const agent = keepAliveAgent();
+    const { accessToken } = JSON.parse((await send(agent, url, "/accounts")).body);
+    const { id } = JSON.parse((await send(agent, url, "/bases", accessToken)).body);
+    const socket = new WebSocket(`${url.replace("http", "ws")}/live?baseId=${id}`, {
+        headers: { authorization: `Bearer ${accessToken}` },
+    });
+    onTestFinished(() => socket.terminate());
+    const messages: Array<string> = [];
+    socket.on("message", (data: Buffer) => messages.push(data.toString()));
+    const closed = new Promise<number>((resolve) => socket.once("close", resolve));
+    await vi.waitUntil(() => messages.length === 1, WAIT);
+
+    return {
+        /** The close code. */
+        closed,
+        /**
+         * Tells the server that its relay missed messages. Resolves once it has asked for the
+         * check of its sockets' sessions, which it does together with the resync.
+         */
+        missMessages: async () => {
+            await database.execute(`select pg_notify('${LIVE_CHANNEL}', '{"missed":true}')`);
+            await vi.waitUntil(() => messages.some((text) => text.includes("resync")), WAIT);
+        },
+    };
+}
+
+it("refuses new connections while a check of the live sessions is in progress", async () => {
+    const server = spawnServer(databaseUrl, PATIENT);
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const unlock = await lockTable("sessions");
+    await live.missMessages();
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGTERM");
+    expect(await live.closed).toBe(1012);
+    // One that is accepted and then sends nothing would hold up the shutdown.
+    await expect.poll(() => isRefused(url), WAIT).toBe(true);
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+}, 120_000);
+
+it("waits for a check of the live sessions behind a long maintenance step", async () => {
+    const server = spawnServer(databaseUrl, {
+        ...PATIENT,
+        PRUNE_INTERVAL_MINUTES: "0.02",
+        SHUTDOWN_TIMEOUT_SECONDS: "60",
+    });
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const unlock = await lockTable("spawn_arrivals");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    await live.missMessages();
+
+    server.child.kill("SIGTERM");
+    // Longer than Fastify lets a preClose hook take, after which closing fails.
+    await setTimeout(FASTIFY_HOOK_LIMIT_MS + 1000);
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    // It had the database until it ended.
+    expect(server.output()).not.toContain("couldn't check the sessions");
 }, 120_000);
 
 it.each(["SIGTERM", "SIGINT"] as const)(

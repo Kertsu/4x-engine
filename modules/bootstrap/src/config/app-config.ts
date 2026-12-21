@@ -95,6 +95,11 @@ export type LiveConfig = {
     pingIntervalMs?: number;
     /** How long the relay first waits to connect again when its connection is lost; default 0.5 s. */
     relayRetryMs?: number;
+    /**
+     * How long a server first waits to check its sockets' sessions again when the check after
+     * missed messages failed; default 1 s, then twice as long each time, up to 30 s.
+     */
+    sessionCheckRetryMs?: number;
 };
 
 export type AnalyticsConfig = {

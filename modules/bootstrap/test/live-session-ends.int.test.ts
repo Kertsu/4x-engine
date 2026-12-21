@@ -12,6 +12,7 @@ import {
 import type { LiveEnvelope, LiveMessage, LiveRelay, SessionRevokeReason } from "@4x-engine/core";
 import {
     encodeLiveMessage,
+    LIVE_RELAY_APPLICATION_NAME,
     MAX_LIVE_PAYLOAD_BYTES,
     PgLiveRelay,
     PgUnitOfWork,
@@ -21,8 +22,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { WebSocket, type RawData } from "ws";
 
 import type { AppConfig } from "../src/app.js";
+import { serverLogger } from "../src/log/server-logger.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
+import {
+    connectForTest,
+    expectSessions,
+    startPostgres,
+    startProxy,
+    WAIT,
+} from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 
@@ -31,6 +39,9 @@ const ADMIN = { authorization: "Bearer admin", "x-admin-actor": "Ops" };
 
 /** Longer than any test, so that no pings are sent. */
 const NO_PINGS_MS = 600_000;
+
+/** Matches the relays' connections in `pg_stat_activity`. */
+const RELAY_CONNECTION = `application_name = '${LIVE_RELAY_APPLICATION_NAME}'`;
 
 /** The close of a socket whose session ended, for each reason. */
 const ended = (reason: string) => ({ code: 4002, reason });
@@ -64,7 +75,7 @@ async function startServer(config: Partial<AppConfig> = {}): Promise<Server> {
         maintenanceToken: "maintenance",
         maxSessionsPerAccount: 3,
         ...config,
-        live: { pingIntervalMs: NO_PINGS_MS, relayRetryMs: 20 },
+        live: { pingIntervalMs: NO_PINGS_MS, relayRetryMs: 20, ...config.live },
     });
     onTestFinished(() => app.close());
     await app.listen({ host: "127.0.0.1", port: 0 });
@@ -128,6 +139,8 @@ type Client = {
     messages: Array<{ type?: string }>;
     /** The close code and reason, once it has closed; null until then. */
     closed: () => { code: number; reason: string } | null;
+    /** When it closed, by `performance.now()`; null until then. */
+    closedAt: () => number | null;
     /** Waits until it has `count` messages. */
     received: (count: number) => Promise<void>;
 };
@@ -149,8 +162,12 @@ function connectLive(
     onTestFinished(() => socket.terminate());
     const messages: Client["messages"] = [];
     let closed: { code: number; reason: string } | null = null;
+    let closedAt: number | null = null;
     socket.on("message", (data) => messages.push(JSON.parse(textOf(data))));
-    socket.on("close", (code, reason) => (closed = { code, reason: String(reason) }));
+    socket.on("close", (code, reason) => {
+        closed = { code, reason: String(reason) };
+        closedAt = performance.now();
+    });
 
     return new Promise((resolve, reject) => {
         socket.on("open", () =>
@@ -158,6 +175,7 @@ function connectLive(
                 socket,
                 messages,
                 closed: () => closed,
+                closedAt: () => closedAt,
                 received: async (count) => {
                     await vi.waitUntil(() => messages.length >= count, WAIT);
                 },
@@ -391,6 +409,182 @@ describe("a socket that connects while its session ends", () => {
             expect(client.messages).toEqual([]);
         }
     );
+});
+
+/**
+ * A server behind a proxy, so that its relay can miss messages, and another one. Each device is
+ * a session of one account with a socket on the first server. `log` has the first one's lines.
+ */
+async function serversWithSockets(devices: number, config: Partial<AppConfig> = {}) {
+    const log: Array<{ msg: string }> = [];
+    const proxy = await startProxy(databaseUrl);
+    const one = await startServer({
+        ...config,
+        databaseUrl: proxy.url,
+        logger: serverLogger({ write: (line: string) => void log.push(JSON.parse(line)) }),
+    });
+    const other = await startServer();
+    const relay = await startRelay();
+    const sessions: Array<Device> = [];
+    for (let count = 0; count < devices; count += 1) {
+        sessions.push(await device(other.app, "player"));
+    }
+    const baseId = await found(other.app, sessions[0]);
+    const clients: Array<Client> = [];
+    for (const each of sessions) {
+        clients.push(await connectLive(one, baseId, each));
+    }
+    await Promise.all(clients.map((client) => client.received(1)));
+    await expectSessions(database, RELAY_CONNECTION, 3);
+    const sent = listen(relay, sessionsTopic(sessions[0].accountId));
+
+    return {
+        one,
+        relay,
+        baseId,
+        sessions,
+        clients,
+        /** What the first server logged about checks of the sockets' sessions that failed. */
+        checkWarnings: () =>
+            log.map(({ msg }) => msg ?? "").filter((msg) => msg.includes("couldn't check")),
+        /** Each time a check of the sockets' sessions failed, how long it waits to try again. */
+        failedChecks: () =>
+            log
+                .map(({ msg }) => /couldn't check the sessions .* in (\d+) ms/.exec(msg ?? ""))
+                .flatMap((match) => (match ? [Number(match[1])] : [])),
+        /** Ends the sessions on the other server while the first one hears nothing. */
+        endUnheard: async (...ending: Array<Device>) => {
+            const total = sent.length + ending.length;
+            proxy.freeze();
+            for (const each of ending) {
+                expect((await post(other.app, "/auth/logout", each.headers)).statusCode).toBe(204);
+            }
+            await vi.waitUntil(() => sent.length === total, WAIT);
+        },
+        /** Lets the first server's relay listen again, as after a restart of the database. */
+        listenAgain: () => proxy.cut(),
+    };
+}
+
+/**
+ * Runs `work` while the test holds every session row, so that a read of them waits, and the
+ * first server's, with its lock limit, fails.
+ */
+async function whileSessionsLocked(work: () => Promise<void>) {
+    await database.transaction(async (transaction) => {
+        await transaction.execute("lock table sessions in access exclusive mode");
+        await work();
+    });
+}
+
+describe("a relay that missed messages", () => {
+    it("closes the sockets of sessions that ended meanwhile, once it listens again", async () => {
+        const { relay, baseId, sessions, clients, endUnheard, listenAgain } =
+            await serversWithSockets(3);
+
+        await endUnheard(sessions[0], sessions[1]);
+        listenAgain();
+
+        expect(await closeOf(clients[0])).toEqual(ended("logout"));
+        expect(await closeOf(clients[1])).toEqual(ended("logout"));
+        await vi.waitUntil(() => clients[2].messages.some(({ type }) => type === "resync"), WAIT);
+        await expectOpen(relay, baseId, clients[2]);
+    });
+
+    it("checks again after a check that failed, without another gap", async () => {
+        const { relay, baseId, sessions, clients, failedChecks, endUnheard, listenAgain } =
+            await serversWithSockets(2, { databaseLimits: { lockMs: 500 } });
+
+        await endUnheard(sessions[0]);
+        await whileSessionsLocked(async () => {
+            listenAgain();
+            await vi.waitUntil(() => failedChecks().length >= 1, WAIT);
+            expect(clients[0].closed()).toBeNull();
+        });
+
+        expect(await closeOf(clients[0])).toEqual(ended("logout"));
+        await expectOpen(relay, baseId, clients[1]);
+    });
+
+    it("covers a gap while it waits to check again, with the check after the wait", async () => {
+        const { relay, baseId, sessions, clients, failedChecks, endUnheard, listenAgain } =
+            await serversWithSockets(3, {
+                databaseLimits: { lockMs: 500 },
+                // Waits 10 to 20 seconds.
+                live: { sessionCheckRetryMs: 20_000 },
+            });
+        let failedAt = 0;
+        await endUnheard(sessions[0]);
+        await whileSessionsLocked(async () => {
+            listenAgain();
+            await vi.waitUntil(() => failedChecks().length === 1, WAIT);
+            failedAt = performance.now();
+        });
+
+        // A session ends in another gap, while the check waits.
+        await endUnheard(sessions[1]);
+        listenAgain();
+
+        const closed = { timeout: 40_000, interval: 20 };
+        await vi.waitUntil(() => clients[0].closed() && clients[1].closed(), closed);
+        expect([clients[0].closed(), clients[1].closed()]).toEqual([
+            ended("logout"),
+            ended("logout"),
+        ]);
+        // Not by a check of its own, but by the one after the wait.
+        const [waitMs] = failedChecks();
+        expect(clients[1].closedAt()! - failedAt).toBeGreaterThan(waitMs - 1000);
+        expect(failedChecks()).toHaveLength(1);
+        await expectOpen(relay, baseId, clients[2]);
+    });
+
+    it("stops at once while it waits to check again", async () => {
+        const { one, sessions, failedChecks, endUnheard, listenAgain } = await serversWithSockets(
+            1,
+            {
+                databaseLimits: { lockMs: 500 },
+                // Waits 15 to 30 seconds.
+                live: { sessionCheckRetryMs: 60_000 },
+            }
+        );
+        await endUnheard(sessions[0]);
+        await whileSessionsLocked(async () => {
+            listenAgain();
+            await vi.waitUntil(() => failedChecks().length === 1, WAIT);
+        });
+
+        const started = performance.now();
+        await one.app.close();
+
+        expect(failedChecks()[0]).toBeGreaterThanOrEqual(15_000);
+        expect(performance.now() - started).toBeLessThan(5000);
+    });
+
+    it("stops with a check in progress, and doesn't try again when that fails", async () => {
+        const { one, sessions, checkWarnings, endUnheard, listenAgain } = await serversWithSockets(
+            1,
+            {
+                // Long enough for the close to come while the check waits for the lock.
+                databaseLimits: { lockMs: 5000 },
+                // Would wait 15 to 30 seconds.
+                live: { sessionCheckRetryMs: 60_000 },
+            }
+        );
+        await endUnheard(sessions[0]);
+
+        await whileSessionsLocked(async () => {
+            listenAgain();
+            await expectSessions(
+                database,
+                `wait_event_type = 'Lock' and query like '%from "sessions"%'`,
+                1
+            );
+            expect(checkWarnings()).toEqual([]);
+            await one.app.close();
+        });
+
+        expect(checkWarnings()).toEqual(["couldn't check the sessions of the live sockets"]);
+    });
 });
 
 /** What a revocation of these sessions sends to the relay once it has committed. */

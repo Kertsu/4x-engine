@@ -60,6 +60,18 @@ export class LiveConnections {
         }
     }
 
+    /** The sessions that hold sockets here. */
+    sessionIds(): Array<string> {
+        return [...this.bySession.keys()];
+    }
+
+    /** Closes every socket of the session. */
+    closeSession(sessionId: string, code: number, reason: string): void {
+        for (const connection of this.bySession.get(sessionId) ?? []) {
+            connection.close(code, reason);
+        }
+    }
+
     /**
      * Closes every socket with "server restarting", and those still open after a second at once,
      * so none holds up the shutdown. Sockets that open later are closed and ended the same way.

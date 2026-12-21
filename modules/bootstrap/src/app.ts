@@ -214,6 +214,8 @@ export async function createApp(
                   connectionsPerSession:
                       config.live?.connectionsPerSession ?? DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
+                  endedSessions: (sessionIds) => background.live.endedSessions(sessionIds),
+                  sessionCheckRetryMs: config.live?.sessionCheckRetryMs,
               }
             : undefined,
     });
@@ -250,6 +252,7 @@ export async function createApp(
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
     // runs onClose. One onClose hook, because several would run last to first. The live sockets
     // close in a preClose hook of their own (see live-routes.ts): the server waits for them too.
+    // A check of their sessions ends in an onClose hook there, which runs before this one.
     app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
     app.addHook("onClose", async () => {
         await Promise.all(loops.map((stop) => stop()));
