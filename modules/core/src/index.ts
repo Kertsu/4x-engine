@@ -76,6 +76,7 @@ export * from "./base/grants.js";
 export * from "./base/inventory.js";
 export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
+export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
 export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";

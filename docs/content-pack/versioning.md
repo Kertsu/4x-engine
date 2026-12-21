@@ -143,6 +143,19 @@ Live content may not depend on retired content. The boot stops with `PACK_RETIRE
 
 A retired entry may name other retired entries, so a whole set can be retired together: a retired unit that trains in a retired building, or a retired store offer that sells a retired item.
 
+What retiring does, by kind:
+
+| Kind     | Nothing new                                                                  | Keeps working                                                                          |
+| -------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Resource | Nothing live grants, costs or produces it; no base starts with it.           | Balances and debt, and spending them.                                                  |
+| Building | No new slot built, no instance upgraded (`RETIRED`); no base starts with it. | Built levels and what they give, also towards `requires`; a queued upgrade finishes.   |
+| Unit     | No training (`RETIRED`).                                                     | Units already trained, and a job already training.                                     |
+| Research | No level starts (`RETIRED`).                                                 | Finished levels and what they give, also towards `requires`; a running level finishes. |
+| Item     | Nothing live grants it or costs it.                                          | Stacks, and using them; perks already running.                                         |
+| Role     | Can't be picked (`RETIRED`).                                                 | Bases that hold it keep it and what it gives.                                          |
+
+The [base view](../getting-started.md#api) lists what a base holds of retired resources, buildings, units, research, items and roles in `retired`, by kind, so a client can mark them. Clients get the pack's files as they are, `"retired": true` included, so they know every retired entry from the pack too.
+
 ### When it was retired
 
 The server keeps the moment each entry was retired: when the first pack that retires it became the active one, by the database's clock. It is saved with that pack in `pack_versions` (`retired_at`), and a later pack that still retires the entry keeps it, so every server and every later version uses the same moment. A pack that has the entry live again drops it, and retiring it once more starts a new moment. A pack that becomes active again, such as after an [allowed downgrade](#history-and-new-versions), keeps the moments of the active pack for what both retire. Two servers that boot at once take turns, so they agree. A pack can't set this time itself.

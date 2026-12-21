@@ -4,6 +4,7 @@ import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
 import type { ContentPack, ResearchDef } from "../content/content-pack.js";
+import { requireNotRetired } from "../content/retired.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { ResearchErrors } from "./research-errors.js";
@@ -11,7 +12,8 @@ import { ResearchErrors } from "./research-errors.js";
 /**
  * Starts the next level of a research on a settled base: validates, deducts, queues.
  *
- * Throws `UNKNOWN_RESEARCH`, `RESEARCH_BUSY` when every research queue is taken,
+ * Throws `UNKNOWN_RESEARCH`, `RETIRED` for a retired research (a running level of it still
+ * finishes), `RESEARCH_BUSY` when every research queue is taken,
  * `ALREADY_QUEUED`, `MAX_LEVEL_REACHED`, `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or
  * `INSUFFICIENT_ITEMS`.
  */
@@ -23,6 +25,7 @@ export function startResearch(
 ): Base {
     const settled = settle(pack, base, now);
     const research = getResearch(pack, researchId);
+    requireNotRetired("research", research);
 
     if (settled.researchQueue.length >= grantsAt(pack, settled, now).researchQueues) {
         throw ResearchErrors.RESEARCH_BUSY();
