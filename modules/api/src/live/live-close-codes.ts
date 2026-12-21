@@ -14,4 +14,9 @@ export const LiveCloseCodes = {
     REPLACED: 4000,
     /** The access token the socket was opened with has expired. Refresh, then connect again. */
     EXPIRED: 4001,
+    /**
+     * Its session has ended; the reason is the one `SESSION_REVOKED` gives (see accounts.md).
+     * Don't connect again with it, and after `signed-in-elsewhere` don't sign in again by yourself.
+     */
+    SESSION_ENDED: 4002,
 } as const;

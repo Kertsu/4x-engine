@@ -18,6 +18,9 @@ export type LiveSessionsEnded = {
     reason: SessionRevokeReason;
 };
 
+/** A session that ended, and why. */
+export type EndedSession = { sessionId: string; reason: SessionRevokeReason };
+
 /**
  * Tells the servers that sessions of the account ended, so that they close those sessions'
  * sockets. The servers read it; no client ever gets it.

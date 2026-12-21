@@ -57,13 +57,22 @@ The client sends nothing. It answers the server's pings, which browsers and WebS
 | 1013 | The server couldn't read the hello.                 | Connects again after a pause.                      |
 | 4000 | A newer socket of the same session took its place.  | Doesn't connect again by itself.                   |
 | 4001 | The access token it connected with has expired.     | Refreshes the session, then connects again.        |
+| 4002 | Its session ended. The reason says why.             | Acts as on `SESSION_REVOKED` with that reason.     |
 | 1006 | No code: the server dropped it, or the network did. | Connects again, waiting longer after each failure. |
 
 The server drops a socket without a code when it misses two pings in a row (one every 30 seconds), and when its client reads so slowly that more than 1 MiB waits to be sent to it.
 
 A session may hold `LIVE_CONNECTIONS_PER_SESSION` sockets (default 2) on one server; another one closes its oldest with 4000. Servers don't count each other's.
 
-A session that ends keeps its open sockets until their access token expires (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default): by a logout, by signing out everywhere, because a spent refresh token was sent again, by a new session past the limit, by a [ban](content-pack/accounts.md#bans) or by an [account deletion](content-pack/accounts.md#deleting-an-account). A new socket or ticket of that session is refused at once, since the session is read on connect. The sessions publish `account.sessions-revoked`, but the socket doesn't listen to it yet; once it does, a socket closes as soon as its session ends.
+### When its session ends
+
+A session ends by a logout, by signing out everywhere, because a spent refresh token was sent again, by a new session past the limit, by a [ban](content-pack/accounts.md#bans) or by an [account deletion](content-pack/accounts.md#deleting-an-account). Its sockets on every server then close with 4002, and the close reason is the `reason` that `SESSION_REVOKED` gives on the other routes, such as `logout` or `signed-in-elsewhere` (see [ending sessions](content-pack/accounts.md#ending-sessions)). The client doesn't connect again with that session. After `signed-in-elsewhere` it doesn't sign in again by itself either: it waits until the player taps to. A new socket or ticket of an ended session is refused with 401 `SESSION_REVOKED`.
+
+The account's other sessions keep their sockets, and so does a session that starts later: the servers close only the sessions the revocation lists. How it works:
+
+- A listener of `account.sessions-revoked` asks for after-commit work, which tells every server through the relay which sessions ended, and why: ids and the reason, never a token. At most 100 sessions go in one message. A revocation that rolls back tells nobody.
+- A socket reads its session again once it has started to listen for that, before its hello. A session that ended while the socket was being checked and opened, on this server or another, closes it then.
+- Such a message may be lost, as every live message may (see below). Then the socket closes at its access token's expiry with 4001 (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default), and its refresh is refused.
 
 ## Between servers
 

@@ -10,6 +10,7 @@ import type { RouteContext } from "../shared/route-context.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
+import { LiveSessionEnds } from "./live-session-ends.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -49,6 +50,11 @@ type Admission = { caller: VerifiedAccess; baseId: string };
  */
 export function registerLiveRoutes({ app, services, callers }: RouteContext, options: LiveOptions) {
     const connections = new LiveConnections(options);
+    const sessionEnds = new LiveSessionEnds(
+        options.relay,
+        (sessionIds) => services.live.endedSessions(sessionIds),
+        (problem, error) => app.log.warn({ err: error }, problem)
+    );
     const admissions = new WeakMap<FastifyRequest, Admission>();
     const stopListening = options.relay.onMissed(() => connections.broadcast({ type: "resync" }));
 
@@ -111,9 +117,6 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                 connection.after(services.live.millisecondsUntil(caller.expiresAt), () =>
                     connection.close(LiveCloseCodes.EXPIRED, "access token expired")
                 );
-                // Once sessions can be revoked (#183), the socket also subscribes to a topic of its
-                // session here, which closes it when a listener of `account.sessions-revoked`
-                // publishes there.
                 // Before the hello is read, so that nothing falls between the two.
                 for (const topic of liveTopicsOf(baseId)) {
                     connection.onClose(
@@ -122,7 +125,11 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                 }
 
                 try {
-                    connection.open(await services.live.hello(baseId));
+                    // Its session may have ended since the check before the upgrade.
+                    await sessionEnds.follow(connection, caller.accountId);
+                    if (!connection.isEnding) {
+                        connection.open(await services.live.hello(baseId));
+                    }
                 } catch (error) {
                     request.log.warn({ err: error }, "couldn't say hello on a live socket");
                     connection.close(LiveCloseCodes.TRY_AGAIN_LATER, "try again later");

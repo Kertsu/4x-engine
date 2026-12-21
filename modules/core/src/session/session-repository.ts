@@ -37,6 +37,11 @@ export type SessionRepository = {
     create(session: Session, refreshTokenHash: string): Promise<void>;
     /** The session, or null. Takes no lock: this is the check of every request. */
     findById(id: string): Promise<Session | null>;
+    /**
+     * Those of the sessions with these ids that exist, revoked or not, in any order, in one
+     * statement. Takes no lock.
+     */
+    listByIds(ids: ReadonlyArray<string>): Promise<ReadonlyArray<Session>>;
     /** The account's newest `limit` sessions, revoked or not, newest first. */
     listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>>;
     /** The account's sessions that aren't revoked, expired or not, newest first. */
