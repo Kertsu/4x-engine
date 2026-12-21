@@ -27,3 +27,5 @@
 Like a building, a research counts only its current level: its `grants` add to the base's, and its `modifiers` (same shape as `resolveCombat`'s) apply to the base's units when they fight: on its marches, and when it defends against another base. Its optional `effects` add to the base's [effects](roles.md), like a role's. Its optional `buildHelpBonusSeconds` adds to each alliance build help the base receives (see [Alliances](alliances.md)).
 
 Research cannot grant [resource storage](README.md#resources); a `storage` field on a research level fails boot.
+
+A [retired](versioning.md#retiring-an-entry) research can't start a level (`RETIRED`, 409). Its finished levels keep their grants, modifiers and effects and still meet `requires`, and a level already running finishes.

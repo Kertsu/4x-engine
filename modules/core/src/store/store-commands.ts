@@ -3,6 +3,7 @@ import { deductItems, deductResources } from "../base/inventory.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import { creditRewards } from "../base/reward.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { countOnceMore } from "../game-time/period-count.js";
 import { fileReport } from "../report/report.js";
@@ -17,15 +18,18 @@ import { offerPurchases, onSale, remainingPurchases } from "./store.js";
  * in its game period, records a `purchase.made` fact at `now`, files a `store.purchased` report
  * and awards configured VIP points. The report's id has the count for good, so no two are alike.
  *
- * Throws `UNKNOWN_OFFER` for an offer the pack doesn't have, `OFFER_UNAVAILABLE` outside its
- * availability, `OFFER_LOCKED` for unmet prerequisites, `PURCHASE_LIMIT_REACHED` once the base
- * bought it `limit` times (in the current period with `limitResets`), and
- * `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS` when it can't pay.
+ * Throws `UNKNOWN_OFFER` for an offer the pack doesn't have, `OFFER_UNAVAILABLE` for a retired
+ * offer and outside its availability, `OFFER_LOCKED` for unmet prerequisites,
+ * `PURCHASE_LIMIT_REACHED` once the base bought it `limit` times (in the current period with
+ * `limitResets`), and `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS` when it can't pay.
  */
 export function purchaseOffer(pack: ContentPack, base: Base, offerId: string, now: Date): Base {
     const offer = getOffer(pack, offerId);
     const settled = settle(pack, base, now);
 
+    if (isRetired(offer)) {
+        throw StoreErrors.OFFER_UNAVAILABLE(`offer "${offerId}" is retired`);
+    }
     if (!onSale(offer, now)) {
         throw StoreErrors.OFFER_UNAVAILABLE(`offer "${offerId}" is not on sale`);
     }

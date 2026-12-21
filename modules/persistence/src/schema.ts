@@ -1316,6 +1316,11 @@ export const packVersions = pgTable(
         idManifest: jsonb("id_manifest").$type<PackVersion["idManifest"]>().notNull(),
         firstBootedAt: timestamp("first_booted_at", { withTimezone: true, mode: "date" }).notNull(),
         active: boolean("active").notNull(),
+        /**
+         * When each entry this pack retires was retired, as ISO times by `<kind>.<id>`: set when
+         * the pack becomes active (see activatePack). Null for a row from before it was kept.
+         */
+        retiredAt: jsonb("retired_at").$type<Record<string, string>>(),
     },
     (t) => [
         uniqueIndex("pack_versions_active_key")

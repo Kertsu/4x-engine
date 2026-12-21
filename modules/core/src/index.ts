@@ -35,6 +35,9 @@ export * from "./content/pack-errors.js";
 export * from "./content/pack-history.js";
 export * from "./content/pack-info.js";
 export * from "./content/pack-version.js";
+export * from "./content/retired.js";
+export * from "./content/retired-references.js";
+export * from "./content/retired-times.js";
 
 export * from "./client/client-errors.js";
 export * from "./client/client-floor.js";
@@ -73,6 +76,7 @@ export * from "./base/grants.js";
 export * from "./base/inventory.js";
 export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
+export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
 export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";
@@ -102,6 +106,7 @@ export {
     scheduleWindow,
     scoreFact,
     templateOf,
+    windowRuns,
     type AlliancePoints,
     type ClaimOptions,
     type EventClaim,

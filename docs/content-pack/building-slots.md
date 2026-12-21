@@ -44,6 +44,6 @@ A base saved before its pack gained slots reads the slots it doesn't have as unb
 
 ## In the base view
 
-The [base view](../getting-started.md#api) shows `buildings` as `{ buildingId: [level, …] }` with one level per slot of the pack (0 for an unbuilt one), followed by any instance in a slot the pack no longer has. `slotsUnlocked` is `{ buildingId: [true | false, …] }`, one entry per entry of `buildings`: true for a built slot, and for an unbuilt one whose own `requires` and level 1's are met now. Costs and queues aren't part of it. A client draws a slot that is false as locked, and finds why in the slot's `requires` and level 1's, from the pack. Jobs in `buildQueue` carry their `slot`.
+The [base view](../getting-started.md#api) shows `buildings` as `{ buildingId: [level, …] }` with one level per slot of the pack (0 for an unbuilt one), followed by any instance in a slot the pack no longer has. `slotsUnlocked` is `{ buildingId: [true | false, …] }`, one entry per entry of `buildings`: true for a built slot, and for an unbuilt one whose own `requires` and level 1's are met now. Costs and queues aren't part of it. A client draws a slot that is false as locked, and finds why in the slot's `requires` and level 1's, from the pack. Every unbuilt slot of a [retired](versioning.md#retiring-an-entry) building is false. Jobs in `buildQueue` carry their `slot`.
 
 Alliance [build help](alliances.md#build-help) names the slot of the upgrade as a build does.

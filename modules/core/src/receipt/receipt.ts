@@ -2,6 +2,7 @@ import type { Base } from "../base/base.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 import type { EventContribution } from "../event/event.js";
 import type { QuestContribution } from "../quest/quest.js";
 import type { Amounts } from "../shared/amounts.js";
@@ -59,7 +60,8 @@ export type ProductEntry = Product & {
  * haven't started yet (see hasStarted), with the window of each product's limit (see
  * productLimitWindow). A product is sold out once the grants that aren't voided of the window
  * and the base's active reservation of its period fill the limit, also when receipts paid
- * without a slot pass it. Neither flag constrains verified receipt grants.
+ * without a slot pass it. Neither flag constrains verified receipt grants. Retired products are
+ * left out, though a receipt for one still grants.
  */
 export function productsOf(
     pack: ContentPack,
@@ -70,7 +72,8 @@ export function productsOf(
     now: Date
 ): Array<ProductEntry> {
     const started = pack.products.filter((product) => hasStarted(product, now));
-    return started.map((product) => {
+    const products = started.filter((product) => !isRetired(product));
+    return products.map((product) => {
         const window = windows.get(product.id) ?? { at: now, period: null };
         const own = reservations.filter(({ productId }) => productId === product.id);
         const held = heldSlots(grantedByProduct.get(product.id) ?? 0, own, window, now);

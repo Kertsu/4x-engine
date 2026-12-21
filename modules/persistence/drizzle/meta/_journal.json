@@ -603,6 +603,13 @@
       "when": 1797701782713,
       "tag": "20261219173622_add_event_definitions",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797822627229,
+      "tag": "20261221031027_add_pack_retired_at",
+      "breakpoints": true
     }
   ]
 }

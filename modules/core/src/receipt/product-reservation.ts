@@ -3,6 +3,7 @@ import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, Product } from "../content/content-pack.js";
 import { RESERVATION_MATCH_SECONDS } from "../content/content-schemas.js";
+import { isRetired } from "../content/retired.js";
 import { CommonErrors } from "../shared/domain-error.js";
 import { addSeconds, MS_PER_SECOND } from "../shared/time.js";
 import { StoreErrors } from "../store/store-errors.js";
@@ -106,11 +107,17 @@ export function reserveProduct(
     };
 }
 
-/** Throws `NOT_FOUND` for a product the pack doesn't have. */
+/**
+ * Throws `NOT_FOUND` for a product the pack doesn't have, and `OFFER_UNAVAILABLE` for one it
+ * retired (a receipt for it still grants).
+ */
 export function getReservableProduct(pack: ContentPack, productId: string): Product {
     const product = pack.products.find((candidate) => candidate.id === productId);
     if (!product) {
         throw CommonErrors.NOT_FOUND(`unknown product "${productId}"`);
+    }
+    if (isRetired(product)) {
+        throw StoreErrors.OFFER_UNAVAILABLE(`product "${productId}" is retired`);
     }
 
     return product;

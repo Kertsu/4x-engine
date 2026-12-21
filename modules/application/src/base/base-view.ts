@@ -6,6 +6,7 @@ import {
     hospitalFor,
     marchPhase,
     perkGrants,
+    retiredHoldings,
     SECONDS_PER_HOUR,
     slotLevels,
     slotsUnlocked,
@@ -17,6 +18,7 @@ import {
     type March,
     type MarchPhase,
     type MarchResult,
+    type RetiredHoldings,
     type Tile,
 } from "@4x-engine/core";
 import { mapValues } from "es-toolkit";
@@ -134,6 +136,12 @@ export type BaseView = {
     reinforcing: Array<OutboundReinforcementView>;
     /** How many prizes wait for the player to claim them; see GET /bases/:id/prizes. */
     unclaimedPrizes: number;
+    /**
+     * By kind, the ids of what the base holds that the pack has retired, such as
+     * `{ buildings: ["relic"] }`: they keep working, but nothing new of them starts. Left out when
+     * the base holds nothing retired.
+     */
+    retired?: RetiredHoldings;
 };
 
 /** The base after an item was used, and for a drop item what its rolls gave. */
@@ -144,6 +152,7 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
     const asOf = base.resourcesAt;
     const { ratePerSecond, caps } = economy(pack, base.buildings, base.resources, base.debt);
     const grants = grantsFor(pack, base, perkGrants(pack, base, asOf));
+    const retired = retiredHoldings(pack, base);
 
     return {
         id: base.id,
@@ -220,6 +229,7 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
         garrison: toGarrisonView(base, asOf),
         reinforcing: toReinforcingView(base, asOf),
         unclaimedPrizes,
+        ...(Object.keys(retired).length > 0 && { retired }),
     };
 }
 

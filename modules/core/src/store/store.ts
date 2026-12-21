@@ -2,6 +2,7 @@ import type { Base } from "../base/base.js";
 import { isPurchaseLocked } from "../base/purchase-requirements.js";
 import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, StoreOffer } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 import { periodCountAt } from "../game-time/period-count.js";
 
 /** How often a base bought an offer as its limit counts, and when that count starts again. */
@@ -61,9 +62,10 @@ export function remainingPurchases(
     return offer.limit === undefined ? null : Math.max(0, offer.limit - purchased);
 }
 
-/** Every offer in pack order, for a base settled to `now`. */
+/** Every offer in pack order but the retired ones, for a base settled to `now`. */
 export function storeOf(pack: ContentPack, settled: Base, now: Date): Array<StoreEntry> {
-    return pack.store.map((offer) => {
+    const offers = pack.store.filter((offer) => !isRetired(offer));
+    return offers.map((offer) => {
         const purchases = offerPurchases(pack, settled, offer, now);
         const remaining = remainingPurchases(offer, purchases);
         const locked = isPurchaseLocked(pack, settled, offer.requires);

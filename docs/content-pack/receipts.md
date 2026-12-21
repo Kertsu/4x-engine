@@ -17,11 +17,13 @@ Products may also set the same `requires` as [store offers](store.md), a positiv
 
 The owner-only `GET /bases/:id/products` lists products in pack order, but for those [not yet available](#not-yet-available), with `reservationSeconds`, `availableFrom`, `limitResets`, `limitResetsAt` (when the current period ends, or null for a limit for life), `locked` (unmet prerequisites), `soldOut` (the base's grants that aren't voided of the current period and its active reservation of that period reach its limit) and `reservedUntil` (when the base's active reservation expires, of the current period or an earlier one, the last if it holds several, or null). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked products, and sold-out products whose `reservedUntil` is null or past. A sold-out product with a `reservedUntil` still to come holds a slot the base reserved: keep it available until then, so the player can finish the purchase they reserved it for. The receipt grant never checks either flag, since the player already paid. Display badges are client data.
 
+A retired product is left out of `GET /bases/:id/products` and can't be reserved, but a verified [receipt](#submitting-a-receipt) for it still grants its `reward`: the player paid. That holds also before its `availableFrom`: a retired product that hasn't started is left out, and reserving it gets the same `OFFER_UNAVAILABLE`.
+
 ## Reservations
 
 Reserve a product before opening the store's purchase flow: `POST /bases/:id/products/:productId/reserve` with the player's bearer token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice). Every product can be reserved, also one without `requires` or `limit`, so clients have one flow for all of them. The server locks and settles the base, then checks:
 
-1. the product exists (404 `NOT_FOUND`);
+1. the product exists (404 `NOT_FOUND`) and isn't [retired](versioning.md#retiring-an-entry) (409 `OFFER_UNAVAILABLE`);
 2. its [`availableFrom`](#not-yet-available), if it has one, has come (409 `OFFER_UNAVAILABLE`);
 3. the base meets its `requires` (403 `OFFER_LOCKED`);
 4. the base's grants that aren't voided are fewer than its `limit`, in the current period with `limitResets` (409 `PURCHASE_LIMIT_REACHED`). The base's reservations don't count here: its own one of the period is the one this refreshes.

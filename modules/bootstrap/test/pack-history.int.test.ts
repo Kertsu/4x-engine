@@ -107,6 +107,7 @@ it("records the first pack and leaves it alone when it boots again", async () =>
             idManifest: { "resources.json": ["food"], "buildings.json": [] },
             firstBootedAt: expect.any(Date),
             active: true,
+            retiredAt: {},
         },
     ]);
     const {
@@ -272,4 +273,95 @@ it("tells the application which version is active", async () => {
         version: "2",
         hash: active.hash,
     });
+});
+
+/** A pack folder whose event `rush` and quest `daily` are retired as `retire` says. */
+async function retiringPack(version: string, retire: { rush?: boolean; daily?: boolean }) {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [],
+        events: [
+            {
+                id: "rush",
+                durationSeconds: 60,
+                rules: [{ on: "base.scouted", points: 1 }],
+                ...(retire.rush && { retired: true }),
+            },
+        ],
+        quests: {
+            quests: [
+                {
+                    id: "daily",
+                    reset: "daily",
+                    steps: [
+                        {
+                            count: { on: "base.scouted", points: 1 },
+                            target: 1,
+                            reward: { resources: { food: 1 } },
+                        },
+                    ],
+                    ...(retire.daily && { retired: true }),
+                },
+            ],
+        },
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id: "my-game", version });
+
+    return directory;
+}
+
+/** The retirement times saved with the active pack. */
+async function activeTimes() {
+    return (await history()).find(({ active }) => active)!.retiredAt;
+}
+
+/** The times the last server booted gave its pack's retired entries. */
+function servedTimes() {
+    const { pack } = vi.mocked(createServices).mock.lastCall![0];
+    return {
+        rush: pack.events.find(({ id }) => id === "rush")?.retiredAt?.toISOString(),
+        daily: pack.quests.quests.find(({ id }) => id === "daily")?.retiredAt?.toISOString(),
+    };
+}
+
+it("keeps when each entry was retired from the first pack that retired it on", async () => {
+    await boot(await retiringPack("1", {}));
+    expect(await activeTimes()).toEqual({});
+
+    await boot(await retiringPack("2", { rush: true }));
+    const { "events.rush": rush } = (await activeTimes())!;
+    expect(servedTimes()).toEqual({ rush, daily: undefined });
+
+    // Two servers with a pack that retires one more, at once: both keep the first time and agree
+    // on the new one.
+    const three = await retiringPack("3", { rush: true, daily: true });
+    expect(await bootTogether([three, three])).toEqual(["booted", "booted"]);
+    const { "quests.daily": daily, ...rest } = (await activeTimes())!;
+    expect(rest).toEqual({ "events.rush": rush });
+    expect(new Date(daily) > new Date(rush)).toBe(true);
+    expect(servedTimes()).toEqual({ rush, daily });
+
+    // A server that boots the active pack again gets the same times.
+    await boot(three);
+    expect(servedTimes()).toEqual({ rush, daily });
+});
+
+it("forgets a time once an entry is live again, and starts a new one when it is retired again", async () => {
+    await boot(await retiringPack("1", { rush: true, daily: true }));
+    const first = (await activeTimes())!;
+
+    await boot(await retiringPack("2", { daily: true }));
+    expect(await activeTimes()).toEqual({ "quests.daily": first["quests.daily"] });
+
+    await boot(await retiringPack("3", { rush: true, daily: true }));
+    const again = (await activeTimes())!;
+    expect(again["quests.daily"]).toBe(first["quests.daily"]);
+    expect(new Date(again["events.rush"]) > new Date(first["events.rush"])).toBe(true);
+
+    // Back to the pack of version 2, which retires only the quest: it keeps the quest's time.
+    await boot(await retiringPack("2", { daily: true }), { allowPackDowngrade: true });
+    expect(await versions()).toEqual(["1", "2 active", "3"]);
+    expect(await activeTimes()).toEqual({ "quests.daily": first["quests.daily"] });
+    expect(servedTimes()).toEqual({ rush: undefined, daily: first["quests.daily"] });
 });

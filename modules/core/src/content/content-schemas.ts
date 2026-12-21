@@ -15,6 +15,16 @@ export const amounts = z.record(id, z.number().nonnegative());
 /** Items spent with `cost`, `{ itemId: count }`. */
 const itemCost = z.record(id, z.number().int().positive()).default({});
 const buildHelpBonusSeconds = z.number().int().positive().optional();
+/**
+ * Set on an entry the game no longer offers: nothing new starts with it, and what players own,
+ * run or earned of it keeps working (see `content/retired.ts`). Live content can't depend on it.
+ */
+const retired = z.boolean().optional();
+/**
+ * When a retired entry was retired (see `content/retired-times.ts`). The server sets it once its
+ * pack is active; a pack can't, since JSON has no dates.
+ */
+const retiredAt = z.date({ error: "retiredAt is set by the server, not the pack" }).optional();
 
 /**
  * Checks an object with `key` against `withKey` and anything else against `withoutKey`. A union
@@ -43,6 +53,7 @@ function eitherByKey<WithKey extends z.ZodType, WithoutKey extends z.ZodType>(
 const resourceFields = {
     id,
     starting: z.number().nonnegative().default(0),
+    retired,
 };
 
 export const ResourceDefSchema = z.discriminatedUnion("premium", [
@@ -252,6 +263,7 @@ export const ResearchDefSchema = z.object({
     /** Opaque group id, for clients that show research in tabs or trees. The engine ignores it. */
     tab: id.optional(),
     levels: z.array(ResearchLevelSchema).min(1),
+    retired,
 });
 
 /** levels[i] describes level i + 1: what it costs to reach and what it yields once built. */
@@ -414,6 +426,7 @@ export const BuildingDefSchema = z.object({
     levels: z.array(BuildingLevelSchema).min(1),
     /** The instances a base may build, numbered from 0. Omitted means one open slot. */
     slots: z.array(BuildingSlotSchema).min(1).optional(),
+    retired,
 });
 
 export const UnitDefSchema = z.object({
@@ -443,6 +456,7 @@ export const UnitDefSchema = z.object({
             load: z.number().nonnegative().default(0),
         })
         .optional(),
+    retired,
 });
 
 /**
@@ -499,7 +513,7 @@ export const ItemEffectSchema = z.discriminatedUnion("type", [
         ),
 ]);
 
-export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema });
+export const ItemDefSchema = z.object({ id, effect: ItemEffectSchema, retired });
 
 /**
  * An account class: a base picks one. Its `grants` add to the base's like a building's, and
@@ -510,6 +524,7 @@ export const RoleDefSchema = z.object({
     grants: GrantsSchema.default({}),
     modifiers: z.array(CombatModifierSchema).default([]),
     effects,
+    retired,
 });
 
 /** A tier's or other one-off reward: resources and items, at least one of them. */
@@ -737,6 +752,7 @@ export const StoreOfferSchema = z.strictObject({
     requires: PurchaseRequirementsSchema.optional(),
     availableFrom: isoTime.optional(),
     availableUntil: isoTime.optional(),
+    retired,
 });
 
 /**
@@ -760,6 +776,7 @@ export const ProductSchema = z.strictObject({
     requires: PurchaseRequirementsSchema.optional(),
     reservationSeconds: z.number().int().positive().max(RESERVATION_MATCH_SECONDS).optional(),
     availableFrom: isoTime.optional(),
+    retired,
 });
 
 const factValue = z.union([z.string(), z.number()]);
@@ -865,6 +882,8 @@ export const EventTemplateSchema = z.strictObject({
         .default({ personal: [], alliance: [] }),
     /** How many days after the freeze its prizes can be claimed. Left out, they wait for good. */
     prizeExpiresDays: z.number().int().positive().optional(),
+    retired,
+    retiredAt,
 });
 
 export const WEEKDAYS = [
@@ -904,6 +923,8 @@ const QuestDefSchema = z.strictObject({
     after: id.optional(),
     availableFrom: isoTime.optional(),
     steps: z.array(QuestStepSchema).min(1),
+    retired,
+    retiredAt,
 });
 
 export const QuestPackSchema = z
