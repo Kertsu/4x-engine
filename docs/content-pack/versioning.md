@@ -145,16 +145,19 @@ A retired entry may name other retired entries, so a whole set can be retired to
 
 What retiring does, by kind:
 
-| Kind     | Nothing new                                                                  | Keeps working                                                                          |
-| -------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Resource | Nothing live grants, costs or produces it; no base starts with it.           | Balances and debt, and spending them.                                                  |
-| Building | No new slot built, no instance upgraded (`RETIRED`); no base starts with it. | Built levels and what they give, also towards `requires`; a queued upgrade finishes.   |
-| Unit     | No training (`RETIRED`).                                                     | Units already trained, and a job already training.                                     |
-| Research | No level starts (`RETIRED`).                                                 | Finished levels and what they give, also towards `requires`; a running level finishes. |
-| Item     | Nothing live grants it or costs it.                                          | Stacks, and using them; perks already running.                                         |
-| Role     | Can't be picked (`RETIRED`).                                                 | Bases that hold it keep it and what it gives.                                          |
+| Kind        | Nothing new                                                                    | Keeps working                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Resource    | Nothing live grants, costs or produces it; no base starts with it.             | Balances and debt, and spending them.                                                                                                 |
+| Building    | No new slot built, no instance upgraded (`RETIRED`); no base starts with it.   | Built levels and what they give, also towards `requires`; a queued upgrade finishes.                                                  |
+| Unit        | No training (`RETIRED`).                                                       | Units already trained, and a job already training.                                                                                    |
+| Research    | No level starts (`RETIRED`).                                                   | Finished levels and what they give, also towards `requires`; a running level finishes.                                                |
+| Item        | Nothing live grants it or costs it.                                            | Stacks, and using them; perks already running.                                                                                        |
+| Store offer | Left out of the store; can't be bought (`OFFER_UNAVAILABLE`).                  | What bases bought, and their counts towards its limit.                                                                                |
+| Product     | Left out of the catalog; can't be reserved (`OFFER_UNAVAILABLE`).              | A verified receipt for it still grants.                                                                                               |
+| Quest       | Counts no facts that occur from its retirement on; left out of the quest list. | A step reached and not claimed is listed and can be claimed, a reach step only in a quest that never resets; resets still deliver it. |
+| Role        | Can't be picked (`RETIRED`).                                                   | Bases that hold it keep it and what it gives.                                                                                         |
 
-The [base view](../getting-started.md#api) lists what a base holds of retired resources, buildings, units, research, items and roles in `retired`, by kind, so a client can mark them. Clients get the pack's files as they are, `"retired": true` included, so they know every retired entry from the pack too.
+A quest listed for its step carries `retired: true`. The [base view](../getting-started.md#api) lists what a base holds of retired resources, buildings, units, research, items and roles in `retired`, by kind, so a client can mark them. Clients get the pack's files as they are, `"retired": true` included, so they know every retired entry from the pack too.
 
 ### When it was retired
 

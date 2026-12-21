@@ -2,6 +2,7 @@ import type { Base } from "../base/base.js";
 import { creditRewards, type RewardCredit } from "../base/reward.js";
 import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, QuestDef } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { QuestErrors } from "./quest-errors.js";
@@ -82,7 +83,10 @@ export function claimQuestStep(
     return { ...credit, base: scored, quest: questStatus(pack, scored, quest, at) };
 }
 
-/** Use the effective time across a launch this claim can affect; otherwise keep local time. */
+/**
+ * Use the effective time across a launch this claim can affect; otherwise keep local time. A
+ * retired quest scores no claim, so it moves no time.
+ */
 function claimTime(
     pack: ContentPack,
     claimed: Base,
@@ -99,6 +103,7 @@ function claimTime(
     return crossesLaunch(quest) ||
         pack.quests.quests.some(
             (candidate) =>
+                !isRetired(candidate) &&
                 crossesLaunch(candidate) &&
                 candidate.steps.some(
                     (step) => "count" in step && pointsForFact(step.count, claim) > 0
