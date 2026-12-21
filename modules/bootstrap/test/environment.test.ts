@@ -403,6 +403,46 @@ describe("the limits on signing in", () => {
     });
 });
 
+describe("the budgets of each account", () => {
+    it("keep their defaults when unset", () => {
+        expect(appConfigFromEnvironment()).toMatchObject({
+            rateLimitWritesPerSecond: undefined,
+            rateLimitWritesBurst: undefined,
+            rateLimitReadsPerSecond: undefined,
+            rateLimitReadsBurst: undefined,
+        });
+    });
+
+    it("are read as whole numbers, 0 per second turning one off", () => {
+        vi.stubEnv("RATE_LIMIT_WRITES_PER_SECOND", "0");
+        vi.stubEnv("RATE_LIMIT_WRITES_BURST", "1");
+        vi.stubEnv("RATE_LIMIT_READS_PER_SECOND", "1000");
+        vi.stubEnv("RATE_LIMIT_READS_BURST", "1000000");
+
+        expect(appConfigFromEnvironment()).toMatchObject({
+            rateLimitWritesPerSecond: 0,
+            rateLimitWritesBurst: 1,
+            rateLimitReadsPerSecond: 1000,
+            rateLimitReadsBurst: 1_000_000,
+        });
+    });
+
+    it.each([
+        ["RATE_LIMIT_WRITES_PER_SECOND", "-1"],
+        ["RATE_LIMIT_WRITES_PER_SECOND", "2.5"],
+        ["RATE_LIMIT_WRITES_PER_SECOND", "1001"],
+        ["RATE_LIMIT_WRITES_BURST", "0"],
+        ["RATE_LIMIT_WRITES_BURST", " "],
+        ["RATE_LIMIT_READS_PER_SECOND", "many"],
+        ["RATE_LIMIT_READS_BURST", "1000001"],
+        ["RATE_LIMIT_READS_BURST", "1e3x"],
+    ])("stop the boot for %s=%s", (name, value) => {
+        vi.stubEnv(name, value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(`${name} must be a whole number`);
+    });
+});
+
 describe("TRUST_PROXY", () => {
     it.each([
         ["0", undefined],

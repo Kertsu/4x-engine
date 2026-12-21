@@ -31,7 +31,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
-import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -99,7 +99,8 @@ beforeAll(async () => {
                     unitOfWork,
                     domainEvents: new DomainEventBus(() => {}),
                     auth: TEST_AUTH,
-                })
+                }),
+                TEST_API
             )
         );
     app = serve(pack.profile);

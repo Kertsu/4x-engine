@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 
-import type { TrustProxy } from "@4x-engine/api";
+import { MAX_BURST, MAX_REQUESTS_PER_SECOND, type TrustProxy } from "@4x-engine/api";
 import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
@@ -454,6 +454,28 @@ export function appConfigFromEnvironment(): AppConfig {
         authNewAccountsPerHourPerIp: numberEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", {
             max: MAX_AUTH_RATE_LIMIT,
             unit: "accounts",
+            integer: true,
+        }),
+        rateLimitWritesPerSecond: numberEnv("RATE_LIMIT_WRITES_PER_SECOND", {
+            max: MAX_REQUESTS_PER_SECOND,
+            unit: "requests",
+            integer: true,
+        }),
+        rateLimitWritesBurst: numberEnv("RATE_LIMIT_WRITES_BURST", {
+            min: 1,
+            max: MAX_BURST,
+            unit: "requests",
+            integer: true,
+        }),
+        rateLimitReadsPerSecond: numberEnv("RATE_LIMIT_READS_PER_SECOND", {
+            max: MAX_REQUESTS_PER_SECOND,
+            unit: "requests",
+            integer: true,
+        }),
+        rateLimitReadsBurst: numberEnv("RATE_LIMIT_READS_BURST", {
+            min: 1,
+            max: MAX_BURST,
+            unit: "requests",
             integer: true,
         }),
         trustProxy: trustProxyEnv(),

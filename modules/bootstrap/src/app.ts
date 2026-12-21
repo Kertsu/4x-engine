@@ -1,4 +1,10 @@
-import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
+import {
+    buildApi,
+    DEFAULT_PRUNE_MARGIN_MS,
+    DEFAULT_READS_BUDGET,
+    DEFAULT_WRITES_BUDGET,
+    type Budget,
+} from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
 import {
     CommonErrors,
@@ -55,6 +61,19 @@ function analyticsSettings(
     return enabled
         ? { enabled, packVersion, disabledKinds: new Set(disabledKinds.filter(isAnalyticsKind)) }
         : { enabled };
+}
+
+/** A budget per account from its two settings: none for 0 per second, the default's for unset. */
+function budgetOf(
+    perSecond: number | undefined,
+    burst: number | undefined,
+    fallback: Budget
+): Budget | null {
+    if (perSecond === 0) {
+        return null;
+    }
+
+    return { perSecond: perSecond ?? fallback.perSecond, burst: burst ?? fallback.burst };
 }
 
 /**
@@ -175,6 +194,18 @@ export async function createApp(
         authRateLimits: {
             requestsPerMinute: config.authRequestsPerMinutePerIp,
             newAccountsPerHour: config.authNewAccountsPerHourPerIp,
+        },
+        accountRateLimits: {
+            writes: budgetOf(
+                config.rateLimitWritesPerSecond,
+                config.rateLimitWritesBurst,
+                DEFAULT_WRITES_BUDGET
+            ),
+            reads: budgetOf(
+                config.rateLimitReadsPerSecond,
+                config.rateLimitReadsBurst,
+                DEFAULT_READS_BUDGET
+            ),
         },
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,

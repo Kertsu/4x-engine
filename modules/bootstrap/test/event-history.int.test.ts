@@ -37,7 +37,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { copyFixturePack, fixturePack, unbootedPack } from "./content-packs.js";
-import { TEST_AUTH } from "./test-app.js";
+import { TEST_AUTH, TEST_API } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -1743,7 +1743,7 @@ type Page = LeaderboardView & { error?: string };
 /** A page of the leaderboard as the player's client asks for it. */
 async function getPage(player: Player, window: EventWindow, request: Record<string, string>) {
     const server = startServer();
-    const api = buildApi(server);
+    const api = buildApi(server, TEST_API);
     const { accessToken } = await server.sessions.start(player.accountId);
     const answer = await api.inject({
         method: "GET",

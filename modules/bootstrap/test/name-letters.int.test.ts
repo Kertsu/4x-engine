@@ -24,7 +24,7 @@ import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { fixedRandom, type FixedRandom } from "./fixed-random.js";
-import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -123,7 +123,7 @@ function serve(
         domainEvents: new DomainEventBus(() => {}),
         auth: TEST_AUTH,
     });
-    const app = withActionKeys(buildApi(services));
+    const app = withActionKeys(buildApi(services, TEST_API));
     servers.push({ app, services });
     return app;
 }
