@@ -206,20 +206,9 @@ const candidateIn = (profile: object, name: string, attempt: number) =>
 const from = (rules: NameRules, name: string, attempt: NameAttempt, values: Array<number>) =>
     profileNameCandidate(rules, { name, baseId: id, attempt, random: fixedRandom(values) });
 
-it.each([
-    ["🏰 Castle", "an emoji"],
-    ["me@home", "an @"],
-    ["A label much too long", "too many code points"],
-    ["Ab", "too few code points"],
-    ["   ", "a blank label"],
-    ["a bad label", "a banned pattern"],
-])("founds with the fallback name for %j (%s)", (label) => {
-    expect(foundingProfileName(rulesOf({}), id, label)).toBe("Base-0123abcd");
-});
-
-it("founds with a trimmed label a player rename would accept", () => {
-    expect(foundingProfileName(rulesOf({}), id, "  Élan_九-3 ")).toBe("Élan_九-3");
-    expect(foundingProfileName(rulesOf({}), id, "Sixteen chars ok")).toBe("Sixteen chars ok");
+it("founds with the fallback name, fitted to the pack", () => {
+    expect(foundingProfileName(rulesOf({}), id)).toBe("Base-0123abcd");
+    expect(foundingProfileName(rulesOf({ nameMaxLength: 9 }), id)).toBe("Base-0123");
 });
 
 it("fits the fallback name to a small nameMaxLength and avoids a banned id prefix", () => {

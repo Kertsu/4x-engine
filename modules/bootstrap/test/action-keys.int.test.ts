@@ -100,7 +100,7 @@ const isRepeat = ({ headers }: Answer) => headers["idempotent-replayed"] === "tr
 
 /** A player whose base can do each thing in ACTIONS right away. */
 async function player(app: FastifyInstance) {
-    const { accountId, headers } = await createAccount(app, "player");
+    const { accountId, headers } = await createAccount(app);
     const founded = await send(app, headers, { path: "/bases" });
     const id = String(founded.json().id);
     await unitOfWork.run(async ({ bases }) => {
@@ -166,9 +166,7 @@ const ACTIONS: Array<{
 ];
 
 async function actionOf({ request, newAccount }: (typeof ACTIONS)[number], app: FastifyInstance) {
-    const owner = newAccount
-        ? { id: "", ...(await createAccount(app, "player")) }
-        : await player(app);
+    const owner = newAccount ? { id: "", ...(await createAccount(app)) } : await player(app);
 
     return { headers: owner.headers, request: request(owner) };
 }
@@ -281,7 +279,7 @@ describe("an action sent again", () => {
 
     it("gets the base it founded as it is now", async () => {
         const app = await startApp();
-        const { headers } = await createAccount(app, "player");
+        const { headers } = await createAccount(app);
         const key = crypto.randomUUID();
         const first = await send(app, headers, { path: "/bases" }, key);
         const { id } = first.json();
@@ -339,7 +337,7 @@ describe("an action sent again", () => {
     ])("still needs the account to own the base: $name", async ({ request }) => {
         const app = await startApp();
         const owner = await player(app);
-        const { accountId } = await createAccount(app, "player");
+        const { accountId } = await createAccount(app);
         const key = crypto.randomUUID();
         await send(app, owner.headers, request(owner), key);
         await database.execute(
@@ -625,7 +623,13 @@ const ROUTES_WITHOUT_KEY = [
     "POST /auth/logout",
     "POST /auth/refresh",
     "POST /auth/sign-out-everywhere",
+    "POST /auth/sign-in",
+    "POST /accounts/me/deletion",
+    "DELETE /accounts/me/deletion",
     "POST /bases/:baseId/receipts",
+    "POST /admin/accounts/:accountId/ban",
+    "DELETE /admin/accounts/:accountId/ban",
+    "POST /admin/accounts/:accountId/deletion",
     "POST /admin/event-windows",
     "DELETE /admin/event-windows/:windowId",
     "POST /admin/event-schedules",
@@ -669,7 +673,7 @@ it("takes a key on every changing route, but for the ones listed", async () => {
     for (const method of CHANGING_METHODS) {
         for (const route of routes.filter((name) => name.startsWith(`${method} `))) {
             // An account of its own, as a route without a key may end its session.
-            const { headers } = await createAccount(app, "player");
+            const { headers } = await createAccount(app);
             const answer = await app.inject({
                 method,
                 url: route.slice(method.length + 1).replaceAll(/:\w+/g, crypto.randomUUID()),
@@ -774,7 +778,7 @@ describe("maintenance", () => {
 
     it("deletes in batches, beside a request in progress and past a key in use", async () => {
         const app = await startApp({ databaseLimits: { lockMs: 200 } });
-        const { accountId } = await createAccount(app, "player");
+        const { accountId } = await createAccount(app);
         await database.execute(`
             insert into action_keys (account_id, key, request_hash, created_at)
             select '${accountId}', gen_random_uuid(), '', timestamptz '2025-12-01' + n * interval '1 s'

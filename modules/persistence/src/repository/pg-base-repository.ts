@@ -14,6 +14,7 @@ import {
     type ProfileMoment,
     scheduleIdOf,
     type SpawnPoint,
+    type Tile,
     type EventProgress,
     type QuestProgress,
 } from "@4x-engine/core";
@@ -33,9 +34,10 @@ import {
     not,
     or,
     sql,
+    type SQL,
 } from "drizzle-orm";
 
-import { BASE_NAME_LOCK_CLASS } from "../config/advisory-locks.js";
+import { BASE_BLOCK_LOCK_CLASS, BASE_NAME_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import { uniqueViolation } from "../error/postgres-errors.js";
 import {
@@ -77,6 +79,11 @@ const profileColumns = {
     unlocks: schema.bases.unlocks,
     renamedAt: schema.bases.renamedAt,
 };
+
+/** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
+function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
+    return sql`hashtext(${mapWorldId}::text || ' ' || ${x}::int || ' ' || ${y}::int)`;
+}
 
 /** Reached times by id, leaving out rows saved before they were kept. */
 function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date> {
@@ -153,13 +160,21 @@ export class PgBaseRepository implements BaseRepository {
     async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
         const { bases, worlds } = schema;
         const rows = await this.db
-            .select({ id: bases.id, profile: profileColumns, world: worlds })
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                buildings: bases.buildings,
+                world: worlds,
+            })
             .from(bases)
             .innerJoin(worlds, eq(worlds.id, bases.homeWorldId))
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, world }) => ({ base: { id, profile }, world }));
+        return rows.map(({ id, profile, buildings, world }) => ({
+            base: { id, profile, buildings },
+            world,
+        }));
     }
 
     async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
@@ -206,6 +221,16 @@ export class PgBaseRepository implements BaseRepository {
             )
             .innerJoin(bases, eq(bases.id, sql`moments."baseId"`))
             .leftJoinLateral(previous, sql`true`);
+    }
+
+    async forgetProfileHistory(baseIds: ReadonlyArray<string>): Promise<void> {
+        if (baseIds.length === 0) {
+            return;
+        }
+
+        await this.db
+            .delete(schema.baseProfileHistory)
+            .where(inArray(schema.baseProfileHistory.baseId, [...baseIds]));
     }
 
     async recordProfileReplacement(
@@ -445,6 +470,44 @@ export class PgBaseRepository implements BaseRepository {
         return rows.map((row) => row.id);
     }
 
+    async freeBlocks(mapWorldId: string, blocks: ReadonlyArray<Tile>): Promise<Array<Tile>> {
+        // One probe of the position index per block, in the order asked: a lateral subquery with a
+        // limit is never turned into a join that reads the map's bases, however few they are.
+        const { rows } = await this.db.execute<{ x: number; y: number }>(sql`
+            select block.x, block.y
+            from unnest(
+                ${sql.param(blocks.map(({ x }) => x))}::int[],
+                ${sql.param(blocks.map(({ y }) => y))}::int[]
+            ) with ordinality as block(x, y, number)
+            left join lateral (
+                select true as taken from ${schema.bases}
+                where ${schema.bases.mapWorldId} = ${mapWorldId}
+                    and ${schema.bases.x} = block.x
+                    and ${schema.bases.y} = block.y
+                limit 1
+            ) as base on true
+            where base.taken is null
+            order by block.number
+        `);
+        return rows.map(({ x, y }) => ({ x, y }));
+    }
+
+    async tryLockBlock(mapWorldId: string, block: Tile): Promise<boolean> {
+        const {
+            rows: [{ locked }],
+        } = await this.db.execute<{ locked: boolean }>(sql`
+            select pg_try_advisory_xact_lock(${BASE_BLOCK_LOCK_CLASS}, ${blockLockKey(mapWorldId, block)})
+                as locked
+        `);
+        return locked;
+    }
+
+    async lockBlock(mapWorldId: string, block: Tile): Promise<void> {
+        await this.db.execute(sql`
+            select pg_advisory_xact_lock(${BASE_BLOCK_LOCK_CLASS}, ${blockLockKey(mapWorldId, block)})
+        `);
+    }
+
     positions(mapWorldId: string): Promise<Array<BasePosition>> {
         const { bases } = schema;
         return this.db
@@ -455,6 +518,14 @@ export class PgBaseRepository implements BaseRepository {
 
     mapBases(mapWorldId: string, anchors?: AnchorRange): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
+        // Asked of each base on its own, so only the memberships of this map's bases are read,
+        // one probe of the current membership's index each, however many other worlds there are.
+        // Drizzle leaves a select's columns unqualified, so the subquery names its own.
+        const allianceTag = sql<string | null>`(
+            select alliance.tag from ${memberships} as membership
+            join ${alliances} as alliance on alliance.id = membership.alliance_id
+            where membership.base_id = ${bases}.id and membership.left_at is null
+        )`;
         return this.db
             .select({
                 id: bases.id,
@@ -462,21 +533,17 @@ export class PgBaseRepository implements BaseRepository {
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
-                allianceTag: alliances.tag,
+                allianceTag,
             })
             .from(bases)
-            .leftJoin(
-                memberships,
-                and(eq(memberships.baseId, bases.id), isNull(memberships.leftAt))
-            )
-            .leftJoin(alliances, eq(alliances.id, memberships.allianceId))
             .where(
                 and(
                     eq(bases.mapWorldId, mapWorldId),
                     anchors && between(bases.x, anchors.minX, anchors.maxX),
                     anchors && between(bases.y, anchors.minY, anchors.maxY)
                 )
-            );
+            )
+            .orderBy(asc(bases.x), asc(bases.y));
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {

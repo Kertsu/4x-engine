@@ -49,7 +49,7 @@ it("logs no value of a query, however the error is given, also through a child",
         msg: "server busy",
         err: {
             message: 'Failed query: select * from "sessions" where "token_hash" = $1',
-            cause: { code: "55P03", message: "canceling statement due to lock timeout" },
+            cause: { code: "55P03", message: "Postgres error (SQLSTATE 55P03)" },
         },
     });
     expect(JSON.parse(lines[3])).toMatchObject({

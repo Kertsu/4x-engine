@@ -350,7 +350,7 @@ describe("job completion facts", () => {
         const c = withWindows(
             {
                 ...base(),
-                buildQueue: [{ ...job(at(50)), buildingId: "storehouse", targetLevel: 1 }],
+                buildQueue: [{ ...job(at(50)), buildingId: "storehouse", slot: 0, targetLevel: 1 }],
                 trainingQueue: [{ ...job(at(150)), unitId: "unit-a", count: 3 }],
                 researchQueue: [{ ...job(at(250)), researchId: "research-a", targetLevel: 1 }],
             },

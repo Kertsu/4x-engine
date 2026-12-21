@@ -1,0 +1,2 @@
+ALTER TABLE "queue_jobs" ADD COLUMN "slot" integer;--> statement-breakpoint
+ALTER TABLE "queue_jobs" ADD CONSTRAINT "queue_jobs_slot" CHECK ("queue_jobs"."slot" is null or ("queue_jobs"."kind" = 'build' and "queue_jobs"."slot" >= 0));

@@ -4,6 +4,7 @@ import {
     CommonErrors,
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
+    type IdentityProvider,
     type ReceiptProvider,
 } from "@4x-engine/core";
 import {
@@ -24,6 +25,9 @@ import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
 import { freezeLog } from "./event/freeze-log.js";
+import { FakeIdentityProvider } from "./identity/fake-identity-provider.js";
+import { GuestIdentityProvider } from "./identity/guest-identity-provider.js";
+import { idTokenIdentityProvider, type KeysFetchFailed } from "./identity/id-token-providers.js";
 import {
     DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
     DEFAULT_LIVE_PING_INTERVAL_MS,
@@ -86,6 +90,27 @@ export async function createApp(
             new GooglePlayReceiptProvider(config.googlePlay, clock)
         );
     }
+    const identityProviders = new Map<string, IdentityProvider>([
+        ["guest", new GuestIdentityProvider()],
+    ]);
+    if (config.identityFake) {
+        identityProviders.set("fake", new FakeIdentityProvider());
+    }
+    // Only the reason, which holds nothing a client sent.
+    const onKeysFetchFailed: KeysFetchFailed = (provider, reason) =>
+        app?.log.warn({ provider, reason }, "couldn't fetch an identity provider's keys");
+    if (config.googleSignIn) {
+        identityProviders.set(
+            "google",
+            idTokenIdentityProvider("google", config.googleSignIn, clock, onKeysFetchFailed)
+        );
+    }
+    if (config.appleSignIn) {
+        identityProviders.set(
+            "apple",
+            idTokenIdentityProvider("apple", config.appleSignIn, clock, onKeysFetchFailed)
+        );
+    }
 
     const limits = { ...DEFAULT_DATABASE_LIMITS, ...config.databaseLimits };
     let app: FastifyInstance | undefined;
@@ -125,11 +150,14 @@ export async function createApp(
             accessTokenTtlSeconds: config.accessTokenTtlSeconds,
             refreshTokenTtlDays: config.refreshTokenTtlDays,
             maxSessionsPerAccount: config.maxSessionsPerAccount,
+            accountDeletionGraceDays: config.accountDeletionGraceDays,
+            devAuth: config.devAuth,
         },
         eventHistoryMs: config.eventHistoryMs,
         // As long as a request may still save points somewhere for a window that has ended.
         freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
+        identityProviders,
     };
     const services = createServices(dependencies);
     // The same, for the loops: together they hold one connection at a time. On the app's unit
@@ -158,6 +186,12 @@ export async function createApp(
     const stopping = new AbortController();
     app = buildApi(services, {
         logger: config.logger,
+        trustProxy: config.trustProxy,
+        clock,
+        authRateLimits: {
+            requestsPerMinute: config.authRequestsPerMinutePerIp,
+            newAccountsPerHour: config.authNewAccountsPerHourPerIp,
+        },
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,

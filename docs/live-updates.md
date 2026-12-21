@@ -63,7 +63,7 @@ The server drops a socket without a code when it misses two pings in a row (one 
 
 A session may hold `LIVE_CONNECTIONS_PER_SESSION` sockets (default 2) on one server; another one closes its oldest with 4000. Servers don't count each other's.
 
-A session ended by a logout, by signing out everywhere, or because a spent refresh token was sent again keeps its open sockets until their access token expires (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default). Once the event `account.sessions-revoked` exists (#183), a socket closes as soon as its session ends.
+A session that ends keeps its open sockets until their access token expires (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default): by a logout, by signing out everywhere, because a spent refresh token was sent again, by a new session past the limit, by a [ban](content-pack/accounts.md#bans) or by an [account deletion](content-pack/accounts.md#deleting-an-account). A new socket or ticket of that session is refused at once, since the session is read on connect. The sessions publish `account.sessions-revoked`, but the socket doesn't listen to it yet; once it does, a socket closes as soon as its session ends.
 
 ## Between servers
 

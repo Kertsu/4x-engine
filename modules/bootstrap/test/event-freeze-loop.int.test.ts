@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 it("freezes a window and makes its prizes on time with nobody reading", async () => {
-    const { headers } = await createAccount(app, "p");
+    const { headers } = await createAccount(app);
     const base = (await app.inject({ method: "POST", url: "/bases", headers })).json();
     const window = (
         await app.inject({

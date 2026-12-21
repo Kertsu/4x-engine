@@ -15,24 +15,6 @@ const POSTGRES_FIELDS = [
     "position",
 ] as const;
 
-/**
- * The SQLSTATE classes whose messages name things but hold no value: connections (08), integrity
- * constraints (23), transactions (25, 40), syntax and access (42), resources (53), prerequisites
- * (55), operator intervention (57) and system errors (58). Other messages may quote a value, as
- * `invalid input syntax for type uuid: "…"` (22) or the text of a `raise` (P0) does.
- */
-const PLAIN_MESSAGE_CLASSES: ReadonlySet<string> = new Set([
-    "08",
-    "23",
-    "25",
-    "40",
-    "42",
-    "53",
-    "55",
-    "57",
-    "58",
-]);
-
 /** Drizzle's `DrizzleQueryError`: the SQL with its placeholders, and the values of them. */
 type QueryError = Error & { query: string; params: unknown };
 
@@ -41,7 +23,7 @@ type PostgresError = Error & { severity: string; code: string };
 
 /**
  * A copy of `value` that holds no value of a query, for a log line: Drizzle puts the parameters in
- * its message and in `params`, and Postgres the row of a failed constraint in `detail`. Every error
+ * its message and in `params`, and Postgres can quote values in its message and `detail`. Every error
  * in it is copied the same way, wherever it is: in an array or a plain object at any depth, in
  * another error's `cause`, `errors` or fields. Each error's stack loses the message it repeats.
  * What tells one failure from another stays: the class of each error, the SQL with its
@@ -135,11 +117,12 @@ function copyWithoutValues(value: unknown, copies: Map<object, unknown>): unknow
 }
 
 function messageOf(error: Error): string {
+    if (isPostgresError(error)) {
+        // Even a class 42 error can quote a value in its primary message.
+        return `Postgres error (SQLSTATE ${error.code})`;
+    }
     if (isQueryError(error)) {
         return `Failed query: ${error.query}`;
-    }
-    if (isPostgresError(error) && !PLAIN_MESSAGE_CLASSES.has(error.code.slice(0, 2))) {
-        return `a message that may hold values (SQLSTATE ${error.code})`;
     }
 
     return error.message;
