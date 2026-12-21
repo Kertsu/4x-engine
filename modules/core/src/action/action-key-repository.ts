@@ -11,6 +11,11 @@ export type ActionKeyRepository = {
     claim<Result>(action: PlayerAction, at: Date): Promise<SavedAction<Result> | null>;
     /** Adds the result to a key this unit of work claimed. It has to survive JSON. */
     saveResult(action: PlayerAction, result: unknown): Promise<void>;
+    /**
+     * Deletes the account's keys, with what they saved, and returns how many. Passes over those of
+     * actions in progress, which don't commit for an account whose deletion holds its bases.
+     */
+    deleteByAccount(accountId: string): Promise<number>;
     /** Deletes at most `limit` keys claimed before `before`. Returns how many. */
     prune(before: Date, limit: number): Promise<number>;
 };

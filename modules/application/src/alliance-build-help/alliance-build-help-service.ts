@@ -50,6 +50,7 @@ export class AllianceBuildHelpService {
             const now = this.clock.now();
             const settled = await settleBase(this.pack, repositories, base, now);
             const requested = requestBuildHelp(
+                this.pack,
                 settled,
                 target,
                 { requestId: randomUUID(), requesterMembershipId: member.id },

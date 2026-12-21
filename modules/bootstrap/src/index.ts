@@ -5,13 +5,24 @@ import {
     portFromEnvironment,
     shutdownTimeoutFromEnvironment,
 } from "./config/environment.js";
+import { serverLogger } from "./log/server-logger.js";
 import { exitOnSignals } from "./shutdown/shutdown-signals.js";
 
-const config = appConfigFromEnvironment();
+/** The boot failed. */
+const FAILED_EXIT_CODE = 1;
+
+const logger = serverLogger();
+const config = { ...appConfigFromEnvironment(), logger };
 const port = portFromEnvironment();
 const signals = exitOnSignals(shutdownTimeoutFromEnvironment());
 
-const app = await createApp(config);
+try {
+    const app = await createApp(config);
 
-await app.listen({ host: LISTEN_HOST, port });
-signals.serve(app);
+    await app.listen({ host: LISTEN_HOST, port });
+    signals.serve(app);
+} catch (error) {
+    // Through the logger, which leaves out the values of a query that failed.
+    logger.fatal(error, "the server failed to start");
+    process.exit(FAILED_EXIT_CODE);
+}

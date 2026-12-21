@@ -96,7 +96,7 @@ afterAll(async () => {
 });
 
 async function signUp(api = app) {
-    return (await createAccount(api, `tester-${crypto.randomUUID()}`)).headers;
+    return (await createAccount(api)).headers;
 }
 
 /** A new base with 3 unit-a and a storehouse (marchSize 3), ready to march. */
@@ -3207,7 +3207,7 @@ describe("worlds and matches", () => {
 
 describe("receipt persistence", () => {
     it("rolls back receipt inserts and persists the original snapshot per provider transaction", async () => {
-        const { accountId, headers } = await createAccount(app, "buyer");
+        const { accountId, headers } = await createAccount(app);
         const { id: baseId } = (
             await app.inject({ method: "POST", url: "/bases", headers })
         ).json();
@@ -3657,6 +3657,7 @@ describe("receipts", () => {
     ) {
         vi.stubEnv("DATABASE_URL", databaseUrl);
         vi.stubEnv("CONTENT_PACK", directory);
+        vi.stubEnv("DEV_AUTH", "true");
         vi.stubEnv("RECEIPTS_FAKE", fake);
         vi.stubEnv("GOOGLE_PLAY_PACKAGE_NAME", play?.packageName);
         vi.stubEnv("GOOGLE_PLAY_SERVICE_ACCOUNT_KEY", play?.serviceAccountKeyPath);
@@ -3671,7 +3672,6 @@ describe("receipts", () => {
                 eventFreezePollMs: undefined,
                 // The tests go back to the first pack after trying a changed one.
                 allowPackDowngrade: true,
-                logger: false,
             };
         } finally {
             vi.unstubAllEnvs();
@@ -3754,7 +3754,7 @@ describe("receipts", () => {
     });
 
     async function buyer(api = receiptApp) {
-        const { accountId, headers } = await createAccount(api, "buyer");
+        const { accountId, headers } = await createAccount(api);
         const founded = await api.inject({ method: "POST", url: "/bases", headers });
         expect(founded.statusCode).toBe(201);
         const { id } = founded.json<{ id: string }>();
@@ -4097,7 +4097,6 @@ describe("receipts", () => {
             productId,
             accountId: other.accountId,
         };
-        expect(appConfig("true").receiptsFake).toBe(false);
         const disabled = await createApp(
             appConfig(undefined, { serviceAccountKeyPath: "unused.json" })
         );

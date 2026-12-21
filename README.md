@@ -22,6 +22,7 @@ Each file covers one topic, so read only the one you need.
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
+| Building slots: several instances of one building      | [docs/content-pack/building-slots.md](docs/content-pack/building-slots.md)                 |
 | Accounts, sessions and their tokens                    | [docs/content-pack/accounts.md](docs/content-pack/accounts.md)                             |
 | Pack identity and versions                             | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
 | Game days, weeks and months                            | [docs/content-pack/time.md](docs/content-pack/time.md)                                     |

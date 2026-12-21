@@ -148,7 +148,7 @@ async function insertBases(count: number): Promise<Array<string>> {
     }));
     await database
         .insert(schema.accounts)
-        .values(bases.map(({ accountId, name }) => ({ id: accountId, name, createdAt: start })));
+        .values(bases.map(({ accountId }) => ({ id: accountId, createdAt: start })));
     await database.insert(schema.bases).values(bases);
 
     // In id order, as arrivals list them.
@@ -286,6 +286,27 @@ describe("waits for an earlier arrival committed while it waited for its locks",
         expect(pass.applied).toBe(2);
         expect(kind.applied).toEqual([earlier, later]);
     });
+});
+
+it("isn't held back by a name's or a block's lock on its point's key", async () => {
+    const [baseId] = await insertBases(1);
+    const spawn = point("spawn:spawn-1");
+    const kind = testKind();
+    // Gives up on its point after a moment, so a shared lock shows as nothing applied.
+    const worker = startWorker([kind], { lockWaitMs: 100 });
+    const id = await add({ dueAt: now, baseIds: [baseId], point: spawn });
+    const holder = await database.$client.connect();
+    const key = `hashtext('${spawn.worldId}' || '/' || '${spawn.pointId}')`;
+    // BASE_NAME_LOCK_CLASS and BASE_BLOCK_LOCK_CLASS, on the key the point's lock has.
+    await holder.query(`select pg_advisory_lock(2, ${key}), pg_advisory_lock(4, ${key})`);
+
+    try {
+        expect((await worker.processDue()).applied).toBe(1);
+        expect(kind.applied).toEqual([id]);
+    } finally {
+        await holder.query("select pg_advisory_unlock_all()");
+        holder.release();
+    }
 });
 
 it("runs unrelated arrivals while one waits for its base, also at the same point of another world", async () => {

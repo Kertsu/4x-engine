@@ -1,6 +1,7 @@
 import type { BuildHelp } from "../alliance-build-help/alliance-build-help.js";
 import type { Membership } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
+import { slotCount, withSlotLevel } from "../building/building-slots.js";
 import type { Army } from "../combat/combat.js";
 import type { ContentPack } from "../content/content-pack.js";
 import type { DropCount } from "../drop/drop-count.js";
@@ -32,6 +33,8 @@ export type QueuedJob = TimedJob & { id: string };
 
 export type BuildJob = QueuedJob & {
     buildingId: string;
+    /** The instance being built or upgraded; 0 for a building without `slots`. */
+    slot: number;
     targetLevel: number;
     help?: BuildHelp;
 };
@@ -139,8 +142,8 @@ export type Base = {
 
 /**
  * A new base for the account in its home world, on that world's map, with the pack's starting
- * resources and building levels, placed on a tile no base in `occupied` holds (see placeBase):
- * pass the positions of the bases on that map only.
+ * resources and building levels, at `position` when given, else on a tile no base in `occupied`
+ * holds (see placeBase): pass the positions of the bases on that map only.
  */
 export function foundBase(
     pack: ContentPack,
@@ -149,7 +152,8 @@ export function foundBase(
         accountId,
         homeWorldId,
         name = defaultBaseName(pack.profile, id),
-    }: { id: string; accountId: string; homeWorldId: string; name?: string },
+        position,
+    }: { id: string; accountId: string; homeWorldId: string; name?: string; position?: Tile },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {
@@ -159,7 +163,7 @@ export function foundBase(
         homeWorldId,
         mapWorldId: homeWorldId,
         profile: newBaseProfile(name),
-        position: placeBase(pack, id, occupied),
+        position: position ?? placeBase(pack, id, occupied),
         role: null,
         vipPoints: 0,
         vipDailyClaimedAt: null,
@@ -170,7 +174,14 @@ export function foundBase(
         debt: {},
         resourcesAt: now,
         buildings: Object.fromEntries(
-            pack.buildings.map((building) => [building.id, [building.startingLevel]])
+            pack.buildings.map((building) => [
+                building.id,
+                withSlotLevel(
+                    Array.from({ length: slotCount(building) }, () => 0),
+                    0,
+                    building.startingLevel
+                ),
+            ])
         ),
         buildQueue: [],
         units: {},

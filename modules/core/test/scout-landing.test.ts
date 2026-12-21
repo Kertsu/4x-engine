@@ -109,7 +109,14 @@ function targetAtArrival(): Base {
         {
             ...target,
             buildQueue: [
-                { id: "job", buildingId: "mill", targetLevel: 2, startedAt: now, endsAt: at },
+                {
+                    id: "job",
+                    buildingId: "mill",
+                    slot: 0,
+                    targetLevel: 2,
+                    startedAt: now,
+                    endsAt: at,
+                },
             ],
             researchQueue: [
                 { id: "job", researchId: "screen", targetLevel: 1, startedAt: now, endsAt: at },

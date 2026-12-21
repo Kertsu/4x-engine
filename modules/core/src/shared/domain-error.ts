@@ -20,7 +20,7 @@ export class DomainError extends Error {
         readonly kind: ErrorKind,
         message: string = code,
         /** What a client needs besides the code, such as why a session ended. Sent as it is. */
-        readonly details: Readonly<Record<string, string>> = {}
+        readonly details: Readonly<Record<string, unknown>> = {}
     ) {
         super(message);
         this.name = "DomainError";

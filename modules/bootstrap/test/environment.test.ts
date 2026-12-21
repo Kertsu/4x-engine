@@ -1,5 +1,5 @@
 import { DEFAULT_DATABASE_LIMITS } from "@4x-engine/persistence";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
     appConfigFromEnvironment,
@@ -7,9 +7,19 @@ import {
     shutdownTimeoutFromEnvironment,
 } from "../src/config/environment.js";
 
+/** Long enough for a server without DEV_AUTH. */
+const SECRET = "s".repeat(32);
+
 beforeEach(() => {
     vi.stubEnv("DATABASE_URL", "postgres://unused");
     vi.stubEnv("CONTENT_PACK", "unused");
+    vi.stubEnv("AUTH_SECRET", SECRET);
+    vi.stubEnv("DEV_AUTH", undefined);
+    vi.stubEnv("IDENTITY_FAKE", undefined);
+    vi.stubEnv("GOOGLE_CLIENT_IDS", undefined);
+    vi.stubEnv("APPLE_CLIENT_IDS", undefined);
+    vi.stubEnv("RECEIPTS_FAKE", undefined);
+    vi.stubEnv("NODE_ENV", undefined);
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -23,7 +33,8 @@ it("uses the defaults for what is unset or empty", () => {
         pruneIntervalMs: undefined,
         pruneMarginMs: undefined,
         eventHistoryMs: undefined,
-        authSecret: "dev-secret",
+        devAuth: false,
+        authSecret: SECRET,
         accessTokenTtlSeconds: undefined,
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
@@ -48,6 +59,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("ACCESS_TOKEN_TTL_SECONDS", "60");
     vi.stubEnv("REFRESH_TOKEN_TTL_DAYS", "30");
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
+    vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "30");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
     vi.stubEnv("ARRIVALS_POLL_SECONDS", "0.25");
 
@@ -67,9 +79,17 @@ it("reads each limit in seconds", () => {
         accessTokenTtlSeconds: 60,
         refreshTokenTtlDays: 30,
         maxSessionsPerAccount: 3,
+        accountDeletionGraceDays: 30,
         eventFreezePollMs: 500,
         arrivalsPollMs: 250,
     });
+});
+
+it("takes ACCOUNT_DELETION_GRACE_DAYS=0 for no wait, and leaves it unset by default", () => {
+    expect(appConfigFromEnvironment().accountDeletionGraceDays).toBeUndefined();
+    vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "0");
+
+    expect(appConfigFromEnvironment().accountDeletionGraceDays).toBe(0);
 });
 
 it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
@@ -119,6 +139,11 @@ it.each([
     ["MAX_SESSIONS_PER_ACCOUNT", "1.5"],
     ["MAX_SESSIONS_PER_ACCOUNT", "101"],
     ["MAX_SESSIONS_PER_ACCOUNT", "one"],
+    // A deletion is due on a day, and none waits backwards or for years.
+    ["ACCOUNT_DELETION_GRACE_DAYS", "-1"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "0.5"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "366"],
+    ["ACCOUNT_DELETION_GRACE_DAYS", "two weeks"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
     ["ARRIVALS_POLL_SECONDS", "-1"],
@@ -162,6 +187,18 @@ it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value)
     );
 });
 
+it.each(["production", "Production", "PRODUCTION", " production "])(
+    "refuses a pack downgrade with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+        );
+    }
+);
+
 it("refuses a pack downgrade in production", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
@@ -171,6 +208,162 @@ it("refuses a pack downgrade in production", () => {
     expect(() => appConfigFromEnvironment()).toThrow(
         'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
     );
+});
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["false", false],
+    ["true", true],
+])("reads DEV_AUTH=%s", (value, devAuth) => {
+    vi.stubEnv("DEV_AUTH", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ devAuth });
+});
+
+it.each(["1", "yes", "TRUE", " true"])("refuses DEV_AUTH=%s by name", (value) => {
+    vi.stubEnv("DEV_AUTH", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `DEV_AUTH must be "true" or "false"; got "${value}"`
+    );
+});
+
+it.each(["Production", "PRODUCTION", " production\n"])(
+    "refuses DEV_AUTH with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("DEV_AUTH", "true");
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'DEV_AUTH must not be "true" with NODE_ENV=production'
+        );
+    }
+);
+
+it("refuses DEV_AUTH in production", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DEV_AUTH", "false");
+    expect(appConfigFromEnvironment()).toMatchObject({ devAuth: false });
+
+    vi.stubEnv("DEV_AUTH", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'DEV_AUTH must not be "true" with NODE_ENV=production'
+    );
+});
+
+it.each([
+    [undefined, false],
+    ["false", false],
+    ["true", true],
+])("reads IDENTITY_FAKE=%s", (value, identityFake) => {
+    vi.stubEnv("IDENTITY_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ identityFake });
+});
+
+it("refuses IDENTITY_FAKE in production, and anything but true and false", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("IDENTITY_FAKE", "true");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must not be "true" with NODE_ENV=production'
+    );
+
+    vi.stubEnv("IDENTITY_FAKE", "1");
+    expect(() => appConfigFromEnvironment()).toThrow(
+        'IDENTITY_FAKE must be "true" or "false"; got "1"'
+    );
+});
+
+it.each([
+    [undefined, false],
+    ["", false],
+    ["0", false],
+    ["1", true],
+])("reads RECEIPTS_FAKE=%s", (value, receiptsFake) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake });
+});
+
+it.each(["true", "false", "yes", " 1"])("refuses RECEIPTS_FAKE=%s by name", (value) => {
+    vi.stubEnv("RECEIPTS_FAKE", value);
+
+    expect(() => appConfigFromEnvironment()).toThrow(
+        `RECEIPTS_FAKE must be "1" or "0"; got "${value}"`
+    );
+});
+
+it.each(["production", "Production", " production\n"])(
+    "refuses fake receipts with NODE_ENV=%j",
+    (nodeEnv) => {
+        vi.stubEnv("NODE_ENV", nodeEnv);
+        vi.stubEnv("RECEIPTS_FAKE", "0");
+        expect(appConfigFromEnvironment()).toMatchObject({ receiptsFake: false });
+
+        vi.stubEnv("RECEIPTS_FAKE", "1");
+        expect(() => appConfigFromEnvironment()).toThrow(
+            'RECEIPTS_FAKE must not be "1" with NODE_ENV=production'
+        );
+    }
+);
+
+describe("without DEV_AUTH, AUTH_SECRET", () => {
+    it.each([
+        ["unset", undefined, "AUTH_SECRET must be set unless DEV_AUTH is true"],
+        ["empty", "", "AUTH_SECRET must be set unless DEV_AUTH is true"],
+        ["blank", "   ", "AUTH_SECRET must not be blank"],
+        ["blank and long", " ".repeat(40), "AUTH_SECRET must not be blank"],
+        [
+            "31 characters",
+            "x".repeat(31),
+            "AUTH_SECRET must have at least 32 characters besides spaces at its ends unless DEV_AUTH is true",
+        ],
+        [
+            "31 spaces and a letter",
+            `${" ".repeat(31)}x`,
+            "AUTH_SECRET must have at least 32 characters besides spaces at its ends unless DEV_AUTH is true",
+        ],
+    ])("stops the boot when %s", (_case, value, message) => {
+        vi.stubEnv("AUTH_SECRET", value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(message);
+    });
+
+    it("never shows the secret in its message", () => {
+        vi.stubEnv("AUTH_SECRET", "hunter2");
+
+        expect(() => appConfigFromEnvironment()).toThrow(/^AUTH_SECRET must have/);
+        expect(() => appConfigFromEnvironment()).not.toThrow(/hunter2/);
+    });
+
+    it("is taken from 32 characters besides the spaces at its ends on, as it is", () => {
+        vi.stubEnv("AUTH_SECRET", ` ${"x".repeat(32)} `);
+
+        expect(appConfigFromEnvironment().authSecret).toBe(` ${"x".repeat(32)} `);
+    });
+});
+
+describe("with DEV_AUTH, AUTH_SECRET", () => {
+    beforeEach(() => vi.stubEnv("DEV_AUTH", "true"));
+
+    it.each([undefined, ""])("is dev-secret when it is %j", (value) => {
+        vi.stubEnv("AUTH_SECRET", value);
+
+        expect(appConfigFromEnvironment().authSecret).toBe("dev-secret");
+    });
+
+    it("may be short", () => {
+        vi.stubEnv("AUTH_SECRET", "test");
+
+        expect(appConfigFromEnvironment().authSecret).toBe("test");
+    });
+
+    it("stops the boot when it is blank", () => {
+        vi.stubEnv("AUTH_SECRET", "   ");
+
+        expect(() => appConfigFromEnvironment()).toThrow("AUTH_SECRET must not be blank");
+    });
 });
 
 it("writes every analytics kind unless told otherwise", () => {
@@ -191,4 +384,147 @@ it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => 
     vi.stubEnv("ANALYTICS_ENABLED", value);
 
     expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
+});
+
+describe("the limits on signing in", () => {
+    it("keep their defaults when unset, and trust no proxy", () => {
+        expect(appConfigFromEnvironment()).toMatchObject({
+            authRequestsPerMinutePerIp: undefined,
+            authNewAccountsPerHourPerIp: undefined,
+            trustProxy: undefined,
+        });
+    });
+
+    it("are read as whole numbers, 0 turning one off", () => {
+        vi.stubEnv("AUTH_REQUESTS_PER_MINUTE_PER_IP", "0");
+        vi.stubEnv("AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", "500");
+
+        expect(appConfigFromEnvironment()).toMatchObject({
+            authRequestsPerMinutePerIp: 0,
+            authNewAccountsPerHourPerIp: 500,
+        });
+    });
+
+    it.each([
+        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "-1"],
+        ["AUTH_REQUESTS_PER_MINUTE_PER_IP", "2.5"],
+        ["AUTH_NEW_ACCOUNTS_PER_HOUR_PER_IP", "lots"],
+    ])("stop the boot for %s=%s", (name, value) => {
+        vi.stubEnv(name, value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(`${name} must be a whole number`);
+    });
+});
+
+describe("TRUST_PROXY", () => {
+    it.each([
+        ["0", undefined],
+        ["", undefined],
+        ["2", 2],
+        ["loopback", ["loopback"]],
+        [
+            " 10.0.0.0/8, 192.168.1.5 ,fd00::/8,uniquelocal",
+            ["10.0.0.0/8", "192.168.1.5", "fd00::/8", "uniquelocal"],
+        ],
+    ])("reads %j", (value, trustProxy) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(appConfigFromEnvironment().trustProxy).toEqual(trustProxy);
+    });
+
+    it.each([
+        "true",
+        "*",
+        "0.0.0.0/0",
+        "10.0.0.1, ::/0",
+        "::ffff:0.0.0.0/96",
+        "::ffff:0:0/96",
+        "0.0.0.0/1,128.0.0.0/1",
+        "128.0.0.0/1, 0.0.0.0/2, 64.0.0.0/2",
+        "0.0.0.0/1, ::ffff:128.0.0.0/97",
+        "0.0.0.0/1, 128.0.0.0/2, 192.0.0.0/3, 224.0.0.0/3",
+        "::/1, 8000::/1",
+        "2000::/3",
+        "2000::/4, 3000:0:0:0:0:0:0:0/4",
+    ])("refuses %j, which would believe any address a client names", (value) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(() => appConfigFromEnvironment()).toThrow(
+            "TRUST_PROXY must not believe every address"
+        );
+    });
+
+    it.each([
+        "0.0.0.0/1",
+        "0.0.0.0/1, 128.0.0.0/2, 192.0.0.0/3",
+        "::ffff:0.0.0.0/97, 10.0.0.0/8",
+        "::ffff:0:0/95",
+        "::/3",
+        "2000::/4, 3000::/5",
+        "10.0.0.0/8, 172.16.0.0/12, fd00::/8, uniquelocal, loopback",
+    ])("takes %j, which leaves addresses out", (value) => {
+        vi.stubEnv("TRUST_PROXY", value);
+
+        expect(appConfigFromEnvironment().trustProxy).toHaveLength(value.split(",").length);
+    });
+
+    it.each(["false", "11", "proxy.example.com", "10.0.0.0/33", "10.0.0.0/8/1", "1, 10.0.0.1"])(
+        "refuses %j",
+        (value) => {
+            vi.stubEnv("TRUST_PROXY", value);
+
+            expect(() => appConfigFromEnvironment()).toThrow("TRUST_PROXY must be");
+        }
+    );
+});
+
+describe("GOOGLE_CLIENT_IDS and APPLE_CLIENT_IDS", () => {
+    it.each([undefined, "", " ", " , ,"])("leave the providers off as %j", (value) => {
+        vi.stubEnv("GOOGLE_CLIENT_IDS", value);
+        vi.stubEnv("APPLE_CLIENT_IDS", value);
+
+        const config = appConfigFromEnvironment();
+        expect(config.googleSignIn).toBeUndefined();
+        expect(config.appleSignIn).toBeUndefined();
+    });
+
+    it("take every client id, trimmed, once", () => {
+        vi.stubEnv(
+            "GOOGLE_CLIENT_IDS",
+            " 1234-web.apps.googleusercontent.com , 1234-ios.apps.googleusercontent.com,,1234-web.apps.googleusercontent.com"
+        );
+        vi.stubEnv("APPLE_CLIENT_IDS", "com.example.game, com.example.game.web ");
+
+        expect(appConfigFromEnvironment()).toMatchObject({
+            googleSignIn: {
+                clientIds: [
+                    "1234-web.apps.googleusercontent.com",
+                    "1234-ios.apps.googleusercontent.com",
+                ],
+            },
+            appleSignIn: { clientIds: ["com.example.game", "com.example.game.web"] },
+        });
+    });
+
+    it.each([
+        ["GOOGLE_CLIENT_IDS", "com.example.game"],
+        ["GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com;1234-ios"],
+        ["GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com, GOCSPX-secret"],
+        ["GOOGLE_CLIENT_IDS", "1234 web.apps.googleusercontent.com"],
+        ["APPLE_CLIENT_IDS", "game"],
+        ["APPLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com/x"],
+        ["APPLE_CLIENT_IDS", "com.example.game com.example.web"],
+        ["APPLE_CLIENT_IDS", `com.${"x".repeat(300)}`],
+    ])("stop the boot by name for %s=%s", (name, value) => {
+        vi.stubEnv(name, value);
+
+        expect(appConfigFromEnvironment).toThrow(name);
+    });
+
+    it("never repeat an entry, which may be a secret pasted by mistake", () => {
+        vi.stubEnv("GOOGLE_CLIENT_IDS", "1234-web.apps.googleusercontent.com, GOCSPX-secret");
+
+        expect(appConfigFromEnvironment).toThrow("entry 2 isn't one");
+        expect(appConfigFromEnvironment).not.toThrow("GOCSPX");
+    });
 });
