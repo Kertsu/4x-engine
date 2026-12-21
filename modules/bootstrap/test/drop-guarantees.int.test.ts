@@ -12,7 +12,7 @@ import { loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
 import { fixedRandom } from "./fixed-random.js";
-import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
+import { createApp, TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -301,7 +301,7 @@ describe("a guarantee over HTTP", () => {
             domainEvents: new DomainEventBus(() => {}),
             auth: TEST_AUTH,
         });
-        const app = withActionKeys(buildApi(services));
+        const app = withActionKeys(buildApi(services, TEST_API));
         onTestFinished(() => app.close());
         const owner = await player(app);
         await use(app, owner, "golden", 1);

@@ -77,6 +77,24 @@ export type BaseRepository = {
         names: ReadonlyArray<string>;
         exceptBaseId: string;
     }): Promise<Set<string>>;
+    /**
+     * Those of `blocks` (anchors of blocks on the map of `mapWorldId`) that no committed base
+     * holds, in the order given. One probe of the position index per block, however many bases
+     * the map has.
+     */
+    freeBlocks(mapWorldId: string, blocks: ReadonlyArray<Tile>): Promise<Array<Tile>>;
+    /**
+     * Takes the lock of the block anchored at `block` on the map of `mapWorldId` until the
+     * transaction ends, without waiting: false when other work holds it. Work that adds or moves
+     * a base onto a block holds its lock, so others choose another block. Taken after the name's
+     * lock; nothing takes a name's lock after it.
+     */
+    tryLockBlock(mapWorldId: string, block: Tile): Promise<boolean>;
+    /**
+     * Waits for the lock of a block and holds it until the transaction ends. Only for work that
+     * holds no other block's lock, so two never wait for each other.
+     */
+    lockBlock(mapWorldId: string, block: Tile): Promise<void>;
     /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** The id and tile of every base on the map of `mapWorldId`. */
@@ -85,7 +103,7 @@ export type BaseRepository = {
      * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
      * and the tag of each one's alliance now (null in none or in one without a tag), without
      * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
-     * on the map's tile index.
+     * on the map's tile index. In order of `x`, then `y`.
      */
     mapBases(
         mapWorldId: string,

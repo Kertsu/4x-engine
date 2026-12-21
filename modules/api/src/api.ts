@@ -28,6 +28,10 @@ import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
 import {
+    registerAccountRateLimits,
+    type AccountRateLimitOptions,
+} from "./rate-limit/account-rate-limits.js";
+import {
     registerAuthRateLimits,
     type AuthRateLimitOptions,
 } from "./rate-limit/auth-rate-limits.js";
@@ -59,6 +63,11 @@ export type ApiOptions = {
     trustProxy?: TrustProxy;
     /** The limits on signing in per address. On by default (see registerAuthRateLimits). */
     authRateLimits?: Partial<AuthRateLimitOptions>;
+    /**
+     * The budgets of each account on the game's routes. On by default (see
+     * registerAccountRateLimits).
+     */
+    accountRateLimits?: Partial<AccountRateLimitOptions>;
     /** The server's clock, for the windows of the limits. The system's by default. */
     clock?: Clock;
     /**
@@ -119,10 +128,12 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
             : { logger: false, trustProxy }
     );
     const callers = new CallerResolver(services.authenticator);
-    const rateLimits = registerAuthRateLimits(app, {
-        clock: options.clock ?? SYSTEM_CLOCK,
-        ...options.authRateLimits,
-    });
+    const clock = options.clock ?? SYSTEM_CLOCK;
+    const rateLimits = registerAuthRateLimits(app, { clock, ...options.authRateLimits });
+    // On each route's own onRequest, which Fastify runs after the server's: so a server that is
+    // starting or outdated, and the floor of app versions, refuse a request before it takes from
+    // a budget.
+    registerAccountRateLimits(app, callers, { clock, ...options.accountRateLimits });
     const context: RouteContext = { app, services, callers, rateLimits };
 
     if (options.pack) {
