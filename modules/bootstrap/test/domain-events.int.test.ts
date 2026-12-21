@@ -74,13 +74,31 @@ function dispatched(marchId: string): MarchDispatched {
     };
 }
 
-/** Writes an account named `name` in the transaction of `repositories`. */
-const writeAccount = ({ accounts }: Repositories, name: string) =>
-    accounts.create({ id: randomUUID(), name, createdAt: new Date() });
+/**
+ * Writes an account in the transaction of `repositories`, and a session whose device label is
+ * `name` (see slowDownAccounts).
+ */
+async function writeAccount({ accounts, sessions }: Repositories, name: string) {
+    const account = { id: randomUUID(), createdAt: new Date() };
+    await accounts.create(account);
+    await sessions.create(
+        {
+            id: randomUUID(),
+            accountId: account.id,
+            createdAt: account.createdAt,
+            lastRefreshedAt: account.createdAt,
+            revokedAt: null,
+            revokeReason: null,
+            deviceLabel: name,
+        },
+        "unused"
+    );
+}
 
+/** The names `writeAccount` wrote, of the accounts that are saved. */
 async function accountNames(): Promise<Array<string>> {
     const { rows } = await database.execute<{ name: string }>(
-        "select name from accounts order by name"
+        "select device_label as name from sessions order by device_label"
     );
     return rows.map(({ name }) => name);
 }

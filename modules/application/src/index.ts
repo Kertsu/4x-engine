@@ -1,5 +1,11 @@
-import { MS_PER_DAY, type Authenticator } from "@4x-engine/core";
+import {
+    DEFAULT_ACCOUNT_DELETION_GRACE_DAYS,
+    MS_PER_DAY,
+    type Authenticator,
+} from "@4x-engine/core";
 
+import { AccountAdminService } from "./account/account-admin-service.js";
+import { AccountDeletionService } from "./account/account-deletion-service.js";
 import { AccountService } from "./account/account-service.js";
 import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
@@ -14,6 +20,7 @@ import { DropService } from "./drop/drop-service.js";
 import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
+import { IdentityService } from "./identity/identity-service.js";
 import { LiveService } from "./live/live-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
@@ -40,8 +47,13 @@ import { TransferService } from "./transfer/transfer-service.js";
 import { VipService } from "./vip/vip-service.js";
 import { WorldService } from "./world/world-service.js";
 
+export * from "./account/account-admin-service.js";
+export * from "./account/account-admin-view.js";
+export * from "./account/account-ban-view.js";
+export * from "./account/account-deletion-service.js";
 export * from "./account/account-service.js";
 export * from "./account/account-view.js";
+export * from "./account/new-account-limit.js";
 export * from "./action/player-actions.js";
 export * from "./alliance-announcement/alliance-announcement-service.js";
 export * from "./alliance-announcement/alliance-announcement-view.js";
@@ -63,6 +75,8 @@ export * from "./event/event-service.js";
 export * from "./event/event-view.js";
 export * from "./game-time/game-time-service.js";
 export * from "./game-time/game-time-view.js";
+export * from "./identity/identity-service.js";
+export * from "./identity/identity-view.js";
 export * from "./world/world-service.js";
 export * from "./live/live-publisher.js";
 export * from "./live/live-service.js";
@@ -109,7 +123,12 @@ export type Services = {
     /** Tells who sent a request, from its access token. */
     authenticator: Authenticator;
     sessions: SessionService;
+    identities: IdentityService;
     accounts: AccountService;
+    /** Deletions of accounts that their players or operators ask for. */
+    accountDeletions: AccountDeletionService;
+    /** What operators do to accounts, under ADMIN_TOKEN. */
+    accountAdmin: AccountAdminService;
     /** Who may open the live socket, and its hello. */
     live: LiveService;
     bases: BaseService;
@@ -151,13 +170,23 @@ export function createServices({
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
+    identityProviders = new Map(),
 }: ServiceDependencies): Services {
     const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
     const accessTokens = new AccessTokens(auth.secret);
-    const sessions = new SessionService(clock, unitOfWork, accessTokens, auth);
+    const sessions = new SessionService(clock, unitOfWork, domainEvents, accessTokens, auth);
+    const accountDeletions = new AccountDeletionService(
+        pack,
+        clock,
+        random,
+        unitOfWork,
+        domainEvents,
+        sessions,
+        auth.accountDeletionGraceDays ?? DEFAULT_ACCOUNT_DELETION_GRACE_DAYS
+    );
     listenForChat(domainEvents);
     const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
@@ -166,7 +195,30 @@ export function createServices({
         actions,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
-        accounts: new AccountService(clock, unitOfWork, sessions),
+        identities: new IdentityService(
+            pack,
+            clock,
+            unitOfWork,
+            domainEvents,
+            actions,
+            sessions,
+            identityProviders
+        ),
+        accounts: new AccountService(
+            clock,
+            unitOfWork,
+            domainEvents,
+            sessions,
+            auth.devAuth ?? false
+        ),
+        accountDeletions,
+        accountAdmin: new AccountAdminService(
+            clock,
+            unitOfWork,
+            domainEvents,
+            sessions,
+            accountDeletions
+        ),
         live: new LiveService(clock, unitOfWork),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
@@ -202,7 +254,8 @@ export function createServices({
                 unitOfWork,
                 eventHistoryMs,
                 (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY
-            )
+            ),
+            accountDeletions
         ),
     };
 }

@@ -12,6 +12,11 @@ const CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** The changing routes that take no key, each with what makes sending it twice safe without one. */
 const ROUTES_WITHOUT_KEY = new Map([
     ["POST /accounts", "there is no account yet to keep a key for"],
+    // Its answer is new tokens, which must never be saved.
+    [
+        "POST /auth/sign-in",
+        "a second copy signs in again to the same account, as another device would",
+    ],
     // Its answer is new tokens, which must never be saved; a repeat ends the session.
     ["POST /auth/refresh", "the first copy spends the refresh token, so a second ends the session"],
     // A key would never answer a repeat: the session it ended is checked before the key.
@@ -20,6 +25,12 @@ const ROUTES_WITHOUT_KEY = new Map([
         "POST /auth/sign-out-everywhere",
         "a second copy finds the session revoked, and changes nothing",
     ],
+    // As for logout: it ends the session it came with.
+    [
+        "POST /accounts/me/deletion",
+        "a second copy finds the session revoked; asked again later, it keeps the first date",
+    ],
+    ["DELETE /accounts/me/deletion", "a second copy finds no deletion, and changes nothing"],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
     ["POST /live/ticket", "a second ticket changes nothing, and the unused one expires"],
 ]);

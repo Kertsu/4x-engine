@@ -77,11 +77,11 @@ const prune = (app: FastifyInstance) =>
     });
 
 const signUp = (app: FastifyInstance) =>
-    app.inject({ method: "POST", url: "/accounts", payload: { name: "player" } });
+    app.inject({ method: "POST", url: "/accounts", payload: {} });
 
 /** A player with a base. */
 async function player(app: FastifyInstance) {
-    const { accountId, headers } = await createAccount(app, "player");
+    const { accountId, headers } = await createAccount(app);
     const { id } = (await app.inject({ method: "POST", url: "/bases", headers })).json();
 
     return {

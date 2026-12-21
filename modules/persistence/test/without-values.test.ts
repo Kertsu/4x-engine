@@ -67,7 +67,7 @@ describe("withoutValues", () => {
         expect(cause).toBeInstanceOf(DatabaseError);
         expect(cause).toMatchObject({
             code: "57014",
-            message: "canceling statement due to statement timeout",
+            message: "Postgres error (SQLSTATE 57014)",
         });
     });
 
@@ -94,19 +94,23 @@ describe("withoutValues", () => {
             table: "bases",
             schema: "public",
             constraint: "bases_name_check",
-            message: 'new row for relation "bases" violates check constraint "bases_name_check"',
+            message: "Postgres error (SQLSTATE 23514)",
         });
     });
 
-    it("hides a message of Postgres that may quote a value", () => {
+    it("replaces Postgres' primary message regardless of SQLSTATE class", () => {
         for (const [code, message] of [
             ["22P02", `invalid input syntax for type uuid: "${MARKER}"`],
             ["P0001", `told to fail: ${MARKER}`],
+            ["42P01", `database message with marker ${MARKER}`],
         ]) {
-            const copy = withoutValues(postgresError(message, { code }));
+            const original = postgresError(message, { code });
+            const copy = withoutValues(original);
 
             expect(everything(copy)).not.toContain(MARKER);
-            expect(copy).toMatchObject({ code, message: expect.stringContaining(code) });
+            expect(everything(original)).toContain(MARKER);
+            expect(copy).toMatchObject({ code, message: `Postgres error (SQLSTATE ${code})` });
+            expect(copy.stack).toContain("without-values.test.ts");
         }
     });
 

@@ -49,7 +49,7 @@ async function startApp(
 
 /** A new account's headers. */
 async function signUp(app: FastifyInstance) {
-    return (await createAccount(app, "a")).headers;
+    return (await createAccount(app)).headers;
 }
 
 const openWorld = async (app: FastifyInstance) => {
@@ -153,7 +153,7 @@ it("founds each base in the newest world", async () => {
     const database = connectForTest(databaseUrl);
     const app = await startApp(databaseUrl);
     const found = async () => {
-        const { headers } = await createAccount(app, "a");
+        const { headers } = await createAccount(app);
         const base = await app.inject({ method: "POST", url: "/bases", headers });
         expect(base.statusCode).toBe(201);
         const { rows } = await database.execute<{ number: number }>(`

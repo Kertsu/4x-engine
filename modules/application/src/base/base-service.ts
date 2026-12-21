@@ -5,6 +5,7 @@ import {
     chooseRole,
     CommonErrors,
     foundBase,
+    foundingBlocks,
     foundingProfileName,
     setFormation,
     startHeal,
@@ -22,6 +23,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
+import { claimBlock } from "../map/claim-block.js";
 import { withAvailableProfileName, type PickProfileName } from "../profile/profile-name-retry.js";
 import { toProfileView, type ProfileView } from "../profile/profile-view.js";
 import type { BaseCommandRunner } from "./base-commands.js";
@@ -56,8 +58,10 @@ export class BaseService {
 
     /**
      * Founds a base of the account in `worldId`, or the newest world, on a free tile of that
-     * world's map, named after the account's label when a player rename would accept it, else the
-     * fallback name; a taken name gets the next suffix.
+     * world's map. Its fallback name comes from the base id; a taken name gets the next suffix.
+     * Founding claims the first free block in `foundingBlocks` after it picks the name.
+     * Foundings at the same moment take different blocks. When all free blocks are claimed,
+     * the founding waits for another one to finish and tries again.
      *
      * Retries a lost block in a fresh transaction, without changing the profile name candidate.
      * A repeat gets the base that the first request founded, as it is now.
@@ -104,15 +108,19 @@ export class BaseService {
                 if (!world) {
                     throw WorldErrors.UNKNOWN_WORLD("world not found");
                 }
-                const name = await pickName(
-                    foundingProfileName(this.pack.profile, id, account.name),
-                    { homeWorldId: world.id, bases: repositories.bases }
+                const name = await pickName(foundingProfileName(this.pack.profile, id), {
+                    homeWorldId: world.id,
+                    bases: repositories.bases,
+                });
+                const position = await claimBlock(
+                    repositories.bases,
+                    world.id,
+                    foundingBlocks(this.pack, id)
                 );
                 const base = foundBase(
                     this.pack,
-                    { id, accountId, homeWorldId: world.id, name },
-                    this.clock.now(),
-                    await repositories.bases.positions(world.id)
+                    { id, accountId, homeWorldId: world.id, name, position },
+                    this.clock.now()
                 );
 
                 await repositories.bases.insert(base);
@@ -162,10 +170,15 @@ export class BaseService {
         );
     }
 
-    startUpgrade(accountId: string, baseId: string, buildingId: string): Promise<BaseView> {
+    /** Builds or upgrades one instance; `slot` may be left out for a building with one. */
+    startUpgrade(
+        accountId: string,
+        baseId: string,
+        order: { buildingId: string; slot?: number }
+    ): Promise<BaseView> {
         const id = randomUUID();
         return this.commands.run(accountId, baseId, (base, now) =>
-            startUpgrade(this.pack, base, { id, buildingId }, now)
+            startUpgrade(this.pack, base, { id, ...order }, now)
         );
     }
 

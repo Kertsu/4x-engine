@@ -1,0 +1,1 @@
+CREATE INDEX "accounts_refund_count_idx" ON "accounts" USING btree ("refund_count","id") WHERE "accounts"."refund_count" > 0;

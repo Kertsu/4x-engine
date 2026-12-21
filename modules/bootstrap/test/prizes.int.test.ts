@@ -58,7 +58,7 @@ afterAll(async () => {
 type Player = { id: string; root: string; headers: { authorization: string } };
 
 async function found(): Promise<Player> {
-    const { headers } = await createAccount(api, "p");
+    const { headers } = await createAccount(api);
     const base = await api.inject({ method: "POST", url: "/bases", headers });
     expect(base.statusCode).toBe(201);
     const { id } = base.json<{ id: string }>();

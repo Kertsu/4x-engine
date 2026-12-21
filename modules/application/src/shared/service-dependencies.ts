@@ -3,6 +3,7 @@ import {
     MS_PER_SECOND,
     type Clock,
     type ContentPack,
+    type IdentityProvider,
     type PackIdentity,
     type RandomSource,
     type ReceiptProvider,
@@ -34,6 +35,8 @@ export type ServiceDependencies = {
      */
     freezeDelayMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
+    /** The ways players sign in, each under its name, such as "guest". None by default. */
+    identityProviders?: ReadonlyMap<string, IdentityProvider>;
 };
 
 /** The freeze delay with the default transaction limit of 30 seconds. */

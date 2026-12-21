@@ -110,7 +110,7 @@ async function startApp(
 type Player = Awaited<ReturnType<typeof player>>;
 
 async function player(app: FastifyInstance) {
-    const { headers } = await createAccount(app, "buyer");
+    const { headers } = await createAccount(app);
     const founded = await app.inject({ method: "POST", url: "/bases", headers });
     expect(founded.statusCode).toBe(201);
 

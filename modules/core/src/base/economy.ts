@@ -1,6 +1,6 @@
 import { mapValues } from "es-toolkit";
 
-import type { BuildingLevel, ContentPack } from "../content/content-pack.js";
+import type { BuildingDef, BuildingLevel, ContentPack } from "../content/content-pack.js";
 import type { Amounts } from "../shared/amounts.js";
 import { MS_PER_SECOND, SECONDS_PER_HOUR } from "../shared/time.js";
 import type { Base } from "./base.js";
@@ -23,11 +23,17 @@ export function currentBuildingLevels(
     pack: ContentPack,
     buildings: Base["buildings"]
 ): Array<BuildingLevel> {
-    return pack.buildings.flatMap((building) =>
-        (buildings[building.id] ?? [])
-            .filter((level) => level > 0)
-            .map((level) => building.levels[level - 1])
-    );
+    return pack.buildings.flatMap((building) => builtLevelsOf(building, buildings));
+}
+
+/** The current level of every built instance of one building, in slot order. */
+export function builtLevelsOf(
+    building: BuildingDef,
+    buildings: Base["buildings"]
+): Array<BuildingLevel> {
+    return (buildings[building.id] ?? [])
+        .filter((level) => level > 0)
+        .map((level) => building.levels[level - 1]);
 }
 
 /** Storage caps implied by the current building levels. */
