@@ -142,8 +142,8 @@ export type Base = {
 
 /**
  * A new base for the account in its home world, on that world's map, with the pack's starting
- * resources and building levels, placed on a tile no base in `occupied` holds (see placeBase):
- * pass the positions of the bases on that map only.
+ * resources and building levels, at `position` when given, else on a tile no base in `occupied`
+ * holds (see placeBase): pass the positions of the bases on that map only.
  */
 export function foundBase(
     pack: ContentPack,
@@ -152,7 +152,8 @@ export function foundBase(
         accountId,
         homeWorldId,
         name = defaultBaseName(pack.profile, id),
-    }: { id: string; accountId: string; homeWorldId: string; name?: string },
+        position,
+    }: { id: string; accountId: string; homeWorldId: string; name?: string; position?: Tile },
     now: Date,
     occupied: Array<Tile> = []
 ): Base {
@@ -162,7 +163,7 @@ export function foundBase(
         homeWorldId,
         mapWorldId: homeWorldId,
         profile: newBaseProfile(name),
-        position: placeBase(pack, id, occupied),
+        position: position ?? placeBase(pack, id, occupied),
         role: null,
         vipPoints: 0,
         vipDailyClaimedAt: null,

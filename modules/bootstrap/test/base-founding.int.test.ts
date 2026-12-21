@@ -8,7 +8,15 @@ import {
     type BaseView,
     type MapView,
 } from "@4x-engine/application";
-import { CommonErrors, foundBase, placeBase, type Base, type UnitOfWork } from "@4x-engine/core";
+import {
+    CommonErrors,
+    foundBase,
+    foundingBlocks,
+    placeBase,
+    type Base,
+    type Tile,
+    type UnitOfWork,
+} from "@4x-engine/core";
 import {
     connect,
     openFirstWorld,
@@ -52,6 +60,7 @@ let banning69: FastifyInstance;
 /** A server whose name limit cuts both fallback names before their last character. */
 let shortNames: FastifyInstance;
 let beforeInsert: (base: Base) => Promise<void>;
+let beforeTryLock: (block: Tile) => Promise<void>;
 
 beforeAll(async () => {
     container = await new PostgreSqlContainer("postgres:17-alpine").start();
@@ -66,6 +75,11 @@ beforeAll(async () => {
                 repositories.bases.insert = async (base) => {
                     await beforeInsert(base);
                     await insert(base);
+                };
+                const tryLockBlock = repositories.bases.tryLockBlock.bind(repositories.bases);
+                repositories.bases.tryLockBlock = async (mapWorldId, block) => {
+                    await beforeTryLock(block);
+                    return tryLockBlock(mapWorldId, block);
                 };
                 return work(repositories);
             }),
@@ -98,6 +112,7 @@ beforeEach(async () => {
     await database.db.delete(schema.accounts);
     vi.mocked(nodeCrypto.randomUUID).mockReset();
     beforeInsert = async () => {};
+    beforeTryLock = async () => {};
 });
 
 afterAll(async () => {
@@ -128,7 +143,10 @@ async function basesOnMap(headers: PlayerHeaders) {
     return response.json<MapView>().bases;
 }
 
-/** Both transactions pick a block before either is allowed to write. */
+/**
+ * Both transactions choose a block before either is allowed to write, and both want the same
+ * block first.
+ */
 async function raceFoundings(first: PlayerHeaders, second: PlayerHeaders) {
     const attempts: Array<Base> = [];
     const ready = Promise.withResolvers<void>();
@@ -143,7 +161,11 @@ async function raceFoundings(first: PlayerHeaders, second: PlayerHeaders) {
         .mockReturnValueOnce(COLLIDING_IDS[0])
         .mockReturnValueOnce(COLLIDING_IDS[1]);
     const responses = await Promise.all([found(first), found(second)]);
-    expect(attempts[0].position).toEqual(attempts[1].position);
+    const [wanted, alsoWanted] = COLLIDING_IDS.map((id) => [...foundingBlocks(pack, id)[0]][0]);
+    expect(wanted).toEqual(alsoWanted);
+    // The block the other founding has claimed is passed over, so neither loses its block.
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map(({ position }) => position)).toContainEqual(wanted);
     return responses;
 }
 
@@ -213,6 +235,49 @@ it("founds both bases on different blocks when they first pick the same block", 
     expect([left.id, right.id]).toEqual(expect.arrayContaining(COLLIDING_IDS));
     expect(left.position).not.toEqual(right.position);
     expect(await basesOnMap(first)).toHaveLength(2);
+});
+
+it("passes over a block taken after its lookup, without losing the block", async () => {
+    const player = await signUp();
+    const [id] = COLLIDING_IDS;
+    const [wanted] = foundingBlocks(pack, id)[0];
+    // A rival claims and takes the block the founding wants first, and commits once the founding
+    // has found the block free and is about to claim it.
+    const claimed = Promise.withResolvers<void>();
+    const commit = Promise.withResolvers<void>();
+    const rival = transactions.run(async ({ accounts, bases, worlds }) => {
+        const homeWorldId = (await worlds.getNewest()).id;
+        const rivalId = crypto.randomUUID();
+        expect(await bases.tryLockBlock(homeWorldId, wanted)).toBe(true);
+        await accounts.create({ id: rivalId, createdAt: clock.now() });
+        await bases.insert(
+            foundBase(
+                pack,
+                { id: rivalId, accountId: rivalId, homeWorldId, position: wanted },
+                clock.now()
+            )
+        );
+        claimed.resolve();
+        await commit.promise;
+    });
+    await claimed.promise;
+    beforeTryLock = async (block) => {
+        if (block.x === wanted.x && block.y === wanted.y) {
+            commit.resolve();
+            await rival;
+        }
+    };
+    const attempts: Array<Base> = [];
+    beforeInsert = async (base) => {
+        attempts.push(base);
+    };
+    vi.mocked(nodeCrypto.randomUUID).mockReturnValueOnce(id);
+
+    const response = await found(player);
+
+    expect(response.statusCode).toBe(201);
+    expect(response.json<BaseView>().position).not.toEqual(wanted);
+    expect(attempts).toHaveLength(1);
 });
 
 it("keeps the one-base limit when two foundings for the same account race", async () => {
