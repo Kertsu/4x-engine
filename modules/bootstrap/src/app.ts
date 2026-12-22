@@ -222,11 +222,11 @@ export async function createApp(
             intervalMs: config.arrivalsPollMs,
             stopping: stopping.signal,
         };
-        const logPass = arrivalLog(app.log);
+        const report = arrivalLog(app.log);
         loops.push(
-            startLoop(app.log, schedule, async (signal) =>
-                logPass(await arrivals.processDue({ signal }))
-            )
+            startLoop(app.log, schedule, async (signal) => {
+                await arrivals.processDue({ signal, report });
+            })
         );
     }
     if (config.pruneIntervalMs) {

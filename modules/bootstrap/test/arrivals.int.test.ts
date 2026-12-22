@@ -4,6 +4,7 @@ import {
     ArrivalService,
     DomainEventBus,
     mayJoinPlaces,
+    PASS_MS,
     UNKNOWN_KINDS_CHECK_MS,
     type ArrivalKind,
 } from "@4x-engine/application";
@@ -12,6 +13,7 @@ import {
     ARRIVAL_STAGES,
     compareScheduledArrivals,
     scheduleArrival,
+    ServerBusy,
     type Clock,
     type MapPoint,
     type Repositories,
@@ -25,9 +27,10 @@ import {
     type Connection,
     type DatabaseLimits,
 } from "@4x-engine/persistence";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
+import { serverLogger } from "../src/log/server-logger.js";
 import { addArrival, holdings, TEST_REPORT, testArrival, testKind } from "./arrival-kinds.js";
 import { fixturePack } from "./content-packs.js";
 import { expectRowLockWaiters } from "./postgres-locks.js";
@@ -84,11 +87,13 @@ function startWorker(
     options: {
         lockWaitMs?: number;
         batchSize?: number;
+        /** Without it, a pass goes on for as long as it finds something, however slow the machine. */
+        passMs?: number;
         clock?: Clock;
         limits?: Partial<DatabaseLimits>;
     } = {}
 ) {
-    const { lockWaitMs = PATIENT.lockMs, batchSize, clock: ownClock = clock, limits } = options;
+    const { lockWaitMs = PATIENT.lockMs, batchSize, passMs = Infinity, limits } = options;
     const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl, { poolSize: 2 }), {
         ...PATIENT,
         ...limits,
@@ -116,11 +121,11 @@ function startWorker(
 
     const service = new ArrivalService(
         pack,
-        ownClock,
+        options.clock ?? clock,
         counting,
         new DomainEventBus(() => {}),
         kinds,
-        { lockWaitMs, batchSize }
+        { lockWaitMs, batchSize, passMs }
     );
     return Object.assign(service, { dueCalls: () => dueCalls });
 }
@@ -821,7 +826,71 @@ it("goes along the arrivals of one base without searching the list for each", as
     expect(worker.dueCalls()).toBeLessThanOrEqual(201 / 10 + 2);
 });
 
+it("ends a pass after about 10 seconds while others keep coming, and the next one tries an arrival again whose base was busy", async () => {
+    const baseIds = await insertBases(42);
+    // Each takes half a second, by the clock that measures a pass, and then the next one is due.
+    let measuredMs = 0;
+    const measured = vi.spyOn(performance, "now").mockImplementation(() => measuredMs);
+    onTestFinished(() => measured.mockRestore());
+    let added = 1;
+    const kind = testKind({
+        beforeApply: async () => {
+            measuredMs += 500;
+            if (added < 40) {
+                added += 1;
+                await add({ dueAt: now, baseIds: [baseIds[added]] });
+            }
+        },
+    });
+    const worker = startWorker([kind], { lockWaitMs: 50, passMs: PASS_MS });
+    const busy = await add({ dueAt: after(1), baseIds: [baseIds[0]] });
+    await add({ dueAt: after(2), baseIds: [baseIds[1]] });
+
+    const pass = await transaction(async ({ bases }) => {
+        await bases.lockByIds([baseIds[0]]);
+        return worker.processDue();
+    });
+
+    expect(PASS_MS).toBe(10_000);
+    expect(pass.applied).toBe(20);
+    expect(kind.applied).not.toContain(busy);
+    // Its base is free now: first in the next pass, while the others still come.
+    await worker.processDue();
+    expect(kind.applied.indexOf(busy)).toBe(20);
+});
+
 describe("on a server", () => {
+    it("logs what a pass did also when the pass fails", async () => {
+        const baseIds = await insertBases(2);
+        const failing = await add({ dueAt: after(1), baseIds: [baseIds[0]] });
+        await add({ dueAt: after(2), baseIds: [baseIds[1]] });
+        const kind = testKind({
+            beforeApply: ({ arrival }) => {
+                if (arrival.id === failing) {
+                    throw new Error("broken");
+                }
+                throw new ServerBusy("database_unreachable", new Error("gone"));
+            },
+        });
+        const lines: Array<{ msg: string; arrivalId?: string }> = [];
+        const app = await createApp({
+            databaseUrl,
+            authSecret: "test",
+            contentPackDir: fixturePack,
+            clock,
+            logger: serverLogger({ write: (line: string) => void lines.push(JSON.parse(line)) }),
+            arrivalsPollMs: 20,
+            arrivalKinds: [kind],
+        });
+
+        await expect.poll(() => lines.map(({ msg }) => msg), WAIT).toContain("arrivals failed");
+        await app.close();
+
+        expect(lines.filter(({ arrivalId }) => arrivalId === failing)).toMatchObject([
+            { msg: expect.stringContaining("an arrival failed") },
+        ]);
+    });
+
     it("finishes the arrival in progress when it stops, and starts no other", async () => {
         const [baseId, otherId] = await insertBases(2);
         const held = Promise.withResolvers<void>();

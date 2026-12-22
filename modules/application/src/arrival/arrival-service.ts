@@ -58,6 +58,13 @@ const FIRST_RETRY_MS = MS_PER_SECOND;
 /** The longest wait between two tries of a failing arrival. */
 export const LONGEST_RETRY_MS = 60 * MS_PER_SECOND;
 
+/**
+ * How long a pass goes on at most, besides the arrival in progress: what it did is logged when it
+ * ends, and what it left out comes back with the next one. A steady stream of arrivals would keep
+ * it going for as long as it lasts.
+ */
+export const PASS_MS = 10 * MS_PER_SECOND;
+
 /** How the service waits for locks and reads the list. */
 export type ArrivalSettings = {
     /**
@@ -67,6 +74,8 @@ export type ArrivalSettings = {
     lockWaitMs: number;
     /** How many due arrivals one query takes; default 100. */
     batchSize?: number;
+    /** How long a pass goes on at most, besides the arrival in progress; default PASS_MS. */
+    passMs?: number;
 };
 
 /** An arrival whose kind failed on this server, and when it is tried again. */
@@ -147,16 +156,34 @@ export class ArrivalService {
      * pass. Starts no unit of work once `signal` is aborted and throws its reason, but finishes the
      * arrival in progress first.
      *
+     * It returns after PASS_MS at the latest, besides the arrival in progress, and the next pass
+     * goes on. `report` gets what it did when it ends, also when it throws.
+     *
      * Throws `SERVER_BUSY` when the database can't be reached or a limit was hit before an
      * arrival's work started; the arrivals not yet processed wait for the next pass. A limit hit
      * by an arrival's own work leaves it for later, as a failure (see ARRIVAL_LIMITS).
      */
-    async processDue({ signal }: { signal?: AbortSignal } = {}): Promise<ArrivalPass> {
-        signal?.throwIfAborted();
+    async processDue({
+        signal,
+        report,
+    }: { signal?: AbortSignal; report?: (pass: ArrivalPass) => void } = {}): Promise<ArrivalPass> {
         const pass: ArrivalPass = { applied: 0, failures: [], unknownKinds: [] };
-        const startedAt = this.clock.now();
-        pass.unknownKinds = await this.checkUnknownKinds(startedAt);
-        const skipIds = new Set(this.waitingRetries(startedAt));
+        try {
+            await this.runPass(pass, signal);
+            return pass;
+        } finally {
+            report?.(pass);
+        }
+    }
+
+    /** Runs a pass (see processDue) and notes in `pass` what it does. */
+    private async runPass(pass: ArrivalPass, signal: AbortSignal | undefined): Promise<void> {
+        signal?.throwIfAborted();
+        const passMs = this.settings.passMs ?? PASS_MS;
+        const startedAt = performance.now();
+        const passStart = this.clock.now();
+        pass.unknownKinds = await this.checkUnknownKinds(passStart);
+        const skipIds = new Set(this.waitingRetries(passStart));
         const batchSize = this.settings.batchSize ?? DEFAULT_BATCH_SIZE;
 
         // Held back where their bases are involved, which the search can't tell: out of the
@@ -197,10 +224,13 @@ export class ArrivalService {
                 )
             );
             if (queue.length === 0) {
-                return pass;
+                return;
             }
 
             for (let taken = 0; taken < batchSize && queue.length > 0; taken++) {
+                if (performance.now() - startedAt >= passMs) {
+                    return;
+                }
                 signal?.throwIfAborted();
                 const arrival = queue.shift()!;
                 const next: Array<ScheduledArrival> = [];
@@ -209,7 +239,7 @@ export class ArrivalService {
                     pass.failures.push(outcome);
                     skipIds.add(arrival.id);
                     if (skipIds.size + waitingIds.size >= MAX_SKIPPED_IDS) {
-                        return pass;
+                        return;
                     }
                     continue;
                 }
@@ -224,7 +254,7 @@ export class ArrivalService {
                     enqueue(next, true);
                 } else if (outcome === "busy" || outcome === "waiting") {
                     if (skipIds.size + waitingIds.size >= MAX_SKIPPED_IDS) {
-                        return pass;
+                        return;
                     }
                     (outcome === "busy" ? skipIds : waitingIds).add(arrival.id);
                 } else {
