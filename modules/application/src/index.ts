@@ -68,6 +68,7 @@ export * from "./arrival/arrival-guard.js";
 export * from "./arrival/arrival-involvement.js";
 export * from "./arrival/arrival-kinds.js";
 export * from "./arrival/arrival-service.js";
+export * from "./arrival/arrival-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
@@ -123,6 +124,8 @@ export * from "./vip/vip-view.js";
 /** Every service the API calls, one per feature. */
 export type Services = {
     actions: PlayerActions;
+    /** Catches bases up on overdue arrivals, and lets operators see and end failing ones. */
+    arrivals: ArrivalService;
     /** Tells who sent a request, from its access token. */
     authenticator: Authenticator;
     sessions: SessionService;
@@ -205,6 +208,7 @@ export function createServices({
 
     return {
         actions,
+        arrivals,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
         identities: new IdentityService(

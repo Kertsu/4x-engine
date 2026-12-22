@@ -1,7 +1,10 @@
 import {
+    compareScheduledArrivals,
     type ArrivalEnding,
     type ArrivalFailureNote,
+    type ArrivalPageQuery,
     type ArrivalPlace,
+    type ArrivalRecord,
     type ArrivalRepository,
     type DueQuery,
     type FailureGroup,
@@ -111,6 +114,14 @@ const MAX_COUNT = 2_147_483_647;
 /** `count` plus one if `add`, but never past MAX_COUNT. */
 function countedUp(count: SQLWrapper, add: boolean): SQL {
     return add ? sql`least(${count}, ${MAX_COUNT - 1}) + 1` : sql`${count}`;
+}
+
+/** How an ended arrival was ended, as its row says. */
+function toEnding(how: string): ArrivalEnding {
+    if (how !== "failed" && how !== "cancelled") {
+        throw new Error(`an arrival can't have been ended as "${how}"`);
+    }
+    return how;
 }
 
 /** The longest error kept for operators; the log has all of it. */
@@ -556,5 +567,65 @@ export class PgArrivalRepository implements ArrivalRepository {
             endedAt,
         });
         await this.remove(id);
+    }
+
+    async page({ failed, after, limit }: ArrivalPageQuery): Promise<Array<ArrivalRecord>> {
+        const listed = this.db
+            .select(ARRIVAL_COLUMNS)
+            .from(arrivals)
+            .where(
+                and(
+                    failed ? sql`${arrivals.failedAt} is not null` : undefined,
+                    after
+                        ? sql`(${arrivals.dueAt}, ${arrivals.rank}, ${arrivals.id}) > ${rowOf(after)}`
+                        : undefined
+                )
+            )
+            .orderBy(...FIRST_TO_LAST)
+            .limit(limit);
+        const onList: Array<ArrivalRecord> = (await listed).map((row) => {
+            const { failure: _, ...arrival } = toArrival(row);
+            const { tries, lastError, failedAt, retryAt } = row;
+            const failingSince = row.firstFailedAt;
+
+            return { ...arrival, tries, lastError, failedAt, failingSince, retryAt, ended: null };
+        });
+        if (!failed) {
+            return onList;
+        }
+
+        const ended = await this.db
+            .select()
+            .from(endedArrivals)
+            .where(
+                after
+                    ? sql`(${endedArrivals.dueAt}, ${endedArrivals.rank}, ${endedArrivals.id}) > ${rowOf(after)}`
+                    : undefined
+            )
+            .orderBy(asc(endedArrivals.dueAt), asc(endedArrivals.rank), asc(endedArrivals.id))
+            .limit(limit);
+        const endedRecords: Array<ArrivalRecord> = ended.map(
+            ({ worldId, pointId, how, endedAt, ...row }) => ({
+                ...row,
+                point: worldId !== null && pointId !== null ? { worldId, pointId } : null,
+                failingSince: null,
+                retryAt: null,
+                ended: { how: toEnding(how), at: endedAt },
+            })
+        );
+
+        // An arrival is on the list or ended, never both, so the two pages merge into one.
+        return [...onList, ...endedRecords]
+            .toSorted((left, right) => compareScheduledArrivals(left, right))
+            .slice(0, limit);
+    }
+
+    async pruneEnded(before: Date): Promise<number> {
+        const deleted = await this.db
+            .delete(endedArrivals)
+            .where(lt(endedArrivals.endedAt, before))
+            .returning({ id: endedArrivals.id });
+
+        return deleted.length;
     }
 }

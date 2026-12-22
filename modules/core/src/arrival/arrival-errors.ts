@@ -1,4 +1,4 @@
-import { DomainError } from "../shared/domain-error.js";
+import { defineErrors, DomainError } from "../shared/domain-error.js";
 
 /**
  * A base can't be read or changed yet: an arrival involving it is overdue and couldn't be
@@ -27,3 +27,17 @@ export class ArrivalPending extends DomainError {
         this.cause = cause;
     }
 }
+
+/** What an operator's handling of one arrival can refuse. */
+export const ArrivalErrors = defineErrors({
+    /** It is no longer on the list: applied, ended or recalled. */
+    ARRIVAL_NOT_FOUND: "not_found",
+    /** It isn't due yet, so it can't be ended at its time. */
+    ARRIVAL_NOT_DUE: "conflict",
+    /** An earlier arrival involving its bases or map point has to go first. */
+    ARRIVAL_WAITING: "conflict",
+    /** This server doesn't know its kind, so it can't end it. */
+    ARRIVAL_KIND_UNKNOWN: "conflict",
+    /** Its kind's safe ending failed, so it can't be ended until that is fixed. */
+    ARRIVAL_END_FAILED: "conflict",
+});

@@ -27,7 +27,7 @@ export function arrivalLog(log: FastifyBaseLogger): (pass: ArrivalPass) => void 
             if (failure.stuck) {
                 log.error(
                     { ...fields, failingSince: failure.failingSince },
-                    "an arrival keeps running past a time limit; it is never ended for that, and holds back its bases and map point: find out why, and cancel it if it has to go"
+                    "an arrival keeps running past a time limit; it is never ended for that, and holds back its bases and map point: find out why, and cancel it if it has to go; see GET /admin/arrivals?failed=true"
                 );
             } else if (timedOut) {
                 log.warn(
@@ -46,7 +46,7 @@ export function arrivalLog(log: FastifyBaseLogger): (pass: ArrivalPass) => void 
         for (const arrival of ended) {
             log.error(
                 { arrivalId: arrival.id, kind: arrival.kind, dueAt: arrival.dueAt },
-                "an arrival failed too often and was ended safely"
+                "an arrival failed too often and was ended safely; see GET /admin/arrivals?failed=true"
             );
         }
         for (const { kind, failing } of paused) {

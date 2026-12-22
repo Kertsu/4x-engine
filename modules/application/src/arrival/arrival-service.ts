@@ -1,5 +1,6 @@
 import {
     addMilliseconds,
+    ArrivalErrors,
     ArrivalPending,
     compareScheduledArrivals,
     endOf,
@@ -14,6 +15,7 @@ import {
     RetryWork,
     sameInvolvement,
     ServerBusy,
+    type ArrivalPageQuery,
     type ArrivalPlace,
     type ArrivalTries,
     type Base,
@@ -34,6 +36,7 @@ import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { ArrivalGuard, CatchUpNeeded } from "./arrival-guard.js";
 import { involvementOf } from "./arrival-involvement.js";
 import type { ArrivalKind } from "./arrival-kinds.js";
+import { toArrivalCursor, toArrivalView, type ArrivalPageView } from "./arrival-view.js";
 
 /**
  * How long a server waits for the locks of an arrival's bases and map point, unless the ordinary
@@ -143,6 +146,9 @@ export const STUCK_AFTER_MS = 5 * 60 * MS_PER_SECOND;
  */
 export const CATCH_UP_LIMIT = 50;
 
+/** How many arrivals a page for operators holds. */
+const ARRIVAL_PAGE_SIZE = 50;
+
 /** When a request that met a kind this server doesn't know is told to try again. */
 const UNKNOWN_KIND_RETRY_SECONDS = 5;
 
@@ -231,7 +237,7 @@ export type WakeReason = "applied" | "pauseEnded";
 type Outcome =
     /** Applied, saved and removed. */
     | { type: "applied" }
-    /** Ended safely and taken off the list, after failing too often. */
+    /** Ended safely and taken off the list, after failing too often or by an operator. */
     | { type: "ended" }
     /** Removed by someone else meanwhile: applied, ended or recalled. */
     | { type: "gone" }
@@ -240,7 +246,7 @@ type Outcome =
     /** An earlier arrival involving its bases or map point has to go first: `blocker`, if known. */
     | { type: "waiting"; blocker: ListedArrival | null }
     /** Its kind isn't one this server knows. */
-    | { type: "unknown" }
+    | { type: "unknown"; kind: string }
     /** Its locks weren't free within `lockWaitMs`. */
     | { type: "busy" }
     /** It failed before, and its next try isn't due yet. */
@@ -259,7 +265,9 @@ type Purpose =
      */
     | { type: "apply"; dueBy: () => Date; retriesFailing: boolean }
     /** To end it safely, by the worker right after the try that decided so (see mayEnd). */
-    | { type: "end"; ending: Ending };
+    | { type: "end"; ending: Ending }
+    /** To end it by an operator's hand. */
+    | { type: "cancel" };
 
 /** What one try found out besides its outcome, also when it threw. */
 type Trace = {
@@ -276,6 +284,8 @@ type Trace = {
      * kind failed it while the kind is paused. Then the kind's resting arrivals are woken.
      */
     wakes: boolean;
+    /** The kind whose own code (`apply` or `end`) was running, also when that threw. */
+    inKind: string | null;
 };
 
 /** The failure that decided to end an arrival: its ending must follow it, and nothing else. */
@@ -701,6 +711,81 @@ export class ArrivalService {
     }
 
     /**
+     * Ends the arrival safely now, by an operator's hand (see ArrivalKind.end), as it would be
+     * after failing too often, and keeps it among the ended ones. Waits for its locks as long as
+     * for any lock, so one being applied meanwhile is gone by then.
+     *
+     * Throws `ARRIVAL_NOT_FOUND` when it isn't on the list, `ARRIVAL_NOT_DUE` before its time,
+     * `ARRIVAL_WAITING` while an earlier one involving its bases or point is on the list,
+     * `ARRIVAL_KIND_UNKNOWN` for a kind this server doesn't know, and `ARRIVAL_END_FAILED` when
+     * its kind's `end` throws, other than a time limit or a database problem that passes by
+     * itself: nothing changes then. There is no ending without the kind's own.
+     */
+    async cancel(id: string): Promise<void> {
+        const trace: Trace = { ...newTrace(null), ending: true };
+        const outcome = await this.domainEvents
+            .run(this.unitOfWork, (repositories, domainEvents) =>
+                this.process(id, { ...repositories, domainEvents }, { type: "cancel" }, trace)
+            )
+            .catch((error: unknown): Outcome => {
+                // Its kind read a base that has an earlier arrival to process first.
+                if (error instanceof CatchUpNeeded) {
+                    return { type: "waiting", blocker: error.first };
+                }
+                if (
+                    trace.inKind !== null &&
+                    !(error instanceof ServerBusy) &&
+                    !this.settings.isTemporary?.(error)
+                ) {
+                    throw ArrivalErrors.ARRIVAL_END_FAILED(
+                        `its kind "${trace.inKind}" failed to end it safely: ${describe(error)}. ` +
+                            "Nothing changed: fix the kind's ending, deploy it, and cancel again"
+                    );
+                }
+                throw error;
+            });
+
+        switch (outcome.type) {
+            case "ended":
+                return;
+            case "gone":
+                throw ArrivalErrors.ARRIVAL_NOT_FOUND("the arrival is no longer on the list");
+            case "notDue":
+                throw ArrivalErrors.ARRIVAL_NOT_DUE("the arrival isn't due yet");
+            case "waiting":
+                throw ArrivalErrors.ARRIVAL_WAITING(
+                    `an earlier arrival has to go first${outcome.blocker ? `: ${outcome.blocker.id}` : ""}`
+                );
+            case "unknown":
+                throw ArrivalErrors.ARRIVAL_KIND_UNKNOWN(
+                    `this server doesn't know its kind "${outcome.kind}": deploy a version that ` +
+                        "knows it again, and cancel it there, or let it be applied"
+                );
+            default:
+                throw new Error(`cancelling arrival ${id} came to ${outcome.type}`);
+        }
+    }
+
+    /**
+     * A page of arrivals for operators, by due time, then stage and id: those still on the list,
+     * or with `failed` those failing and those ended safely (see ArrivalRepository.page).
+     */
+    async list({
+        failed,
+        after,
+    }: Pick<ArrivalPageQuery, "failed" | "after">): Promise<ArrivalPageView> {
+        const found = await this.unitOfWork.run(({ arrivals }) =>
+            arrivals.page({ failed, after, limit: ARRIVAL_PAGE_SIZE + 1 })
+        );
+        const page = found.slice(0, ARRIVAL_PAGE_SIZE);
+
+        return {
+            arrivals: page.map(toArrivalView),
+            next: found.length > page.length ? toArrivalCursor(page.at(-1)!) : null,
+        };
+    }
+
+    /**
      * Processes `target`, and first the earlier arrivals that hold it back, and those that hold
      * them back, each one earlier than the last, so it ends.
      */
@@ -815,9 +900,10 @@ export class ArrivalService {
     /**
      * Reads the arrival, locks its bases and the points where they are involved, reads it again
      * under its own lock, and processes it if nothing earlier waits: settles its bases to its
-     * time, lets its kind apply it (or end it, right after the try that decided so: `ending`),
-     * saves them and takes it off the list, and puts the next ones of its bases and point in
-     * `trace.next`. Throws RetryWork when the bases it involves, or where, changed meanwhile.
+     * time, lets its kind apply it (or end it: right after the try that decided so, or by an
+     * operator's hand), saves them and takes it off the list, and puts the next ones of its bases
+     * and point in `trace.next`. Throws RetryWork when the bases it involves, or where, changed
+     * meanwhile.
      */
     private async process(
         id: string,
@@ -827,7 +913,11 @@ export class ArrivalService {
     ): Promise<Outcome> {
         const { arrivals, bases } = repositories;
         const { lockWaitMs } = this.settings;
-        const wait = lockWaitMs !== undefined ? { waitMs: lockWaitMs } : undefined;
+        // An operator waits as long as for any lock.
+        const wait =
+            purpose.type !== "cancel" && lockWaitMs !== undefined
+                ? { waitMs: lockWaitMs }
+                : undefined;
 
         const read = await arrivals.findById(id);
         if (!read) {
@@ -836,7 +926,7 @@ export class ArrivalService {
         trace.failure = read.failure;
         const kind = this.kinds.get(read.kind);
         if (!kind) {
-            return { type: "unknown" };
+            return { type: "unknown", kind: read.kind };
         }
         const { retryAt } = read;
         if (purpose.type === "apply" && failingNow(read, purpose, this.clock.now())) {
@@ -882,8 +972,8 @@ export class ArrivalService {
                 // Its next try comes first.
                 return { type: "retryLater", retryAt: retryAtNow ?? now };
             }
-            trace.ending = true;
         }
+        trace.ending = purpose.type !== "apply";
         // Nothing involving its bases comes before it, so they are read and saved at its place.
         const guard = new ArrivalGuard([...this.kinds.values()], repositories, () => arrival);
         guard.knowFirst(involvement.baseIds, arrival);
@@ -897,7 +987,9 @@ export class ArrivalService {
             settled.set(baseId, await settleBase(this.pack, guarded, base, arrival.dueAt));
         }
         const context = { arrival, bases: settled, repositories: guarded };
+        trace.inKind = kind.kind;
         const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
+        trace.inKind = null;
         for (const base of changed) {
             if (!settled.has(base.id)) {
                 throw new Error(
@@ -910,7 +1002,7 @@ export class ArrivalService {
             await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));
         }
         if (trace.ending) {
-            await arrivals.end(arrival, "failed", now);
+            await arrivals.end(arrival, purpose.type === "cancel" ? "cancelled" : "failed", now);
         } else {
             await arrivals.remove(id);
             // A one-off failure in a kind that isn't paused wakes nothing.
@@ -1112,13 +1204,14 @@ export class ArrivalService {
     }
 }
 
-function newTrace(arrival: ListedArrival): Trace {
+function newTrace(arrival: ListedArrival | null): Trace {
     return {
         next: [],
-        failure: arrival.failure,
+        failure: arrival?.failure ?? null,
         ending: false,
         pausedWith: null,
         wakes: false,
+        inKind: null,
     };
 }
 

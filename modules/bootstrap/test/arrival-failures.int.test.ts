@@ -15,6 +15,7 @@ import {
     addMilliseconds,
     LONGEST_RETRY_MS,
     MAX_TRIES,
+    MS_PER_DAY,
     RESTING_RETRY_MS,
     RESTING_SPREAD_MS,
     restingRetryMs,
@@ -34,6 +35,7 @@ import {
     settledAt,
     slowDown,
     speedUp,
+    start,
     startWorker,
     testReports,
     transaction,
@@ -46,6 +48,9 @@ import {
     type TestKind,
     type TestKindOptions,
 } from "./arrival-kinds.js";
+import { fixturePack } from "./content-packs.js";
+import { expectRowLockWaiters } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -2142,4 +2147,262 @@ it("runs an arrival held back at a place in the same pass, once what held it bac
 
     expect(pass.applied).toBe(3);
     expect(kind.applied).toEqual([first, atNode, holders]);
+});
+
+const ADMIN = { authorization: "Bearer admin" };
+
+/** A server with the admin and maintenance routes, and no arrivals worker. */
+async function server(kind: TestKind) {
+    const app = await createApp({
+        databaseUrl: state.databaseUrl,
+        authSecret: "test",
+        contentPackDir: fixturePack,
+        clock: state.clock,
+        adminToken: "admin",
+        maintenanceToken: "maintenance",
+        arrivalKinds: [kind],
+    });
+    onTestFinished(() => app.close());
+
+    return app;
+}
+
+describe("for operators", () => {
+    it("lists failing and ended arrivals, a page at a time, and only for the admin token", async () => {
+        const [baseId, otherId] = await insertBases(state, 2);
+        const broken = new Set<string>();
+        const kind = failingKind(broken);
+        const app = await server(kind);
+        const worker = startWorker(state, [kind]);
+        const failing = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        broken.add(failing);
+        const waiting = Array.from({ length: 60 }, (_, index) => index);
+        const later: Array<string> = [];
+        for (const index of waiting) {
+            later.push(await add(state, { dueAt: after(10 + index), baseIds: [otherId] }));
+        }
+        state.now = after(5);
+        await worker.processDue();
+
+        for (const request of [
+            { method: "GET", url: "/admin/arrivals?failed=true" },
+            { method: "POST", url: `/admin/arrivals/${failing}/cancel` },
+        ] as const) {
+            expect((await app.inject(request)).statusCode).toBe(401);
+        }
+        const failed = await app.inject({ url: "/admin/arrivals?failed=true", headers: ADMIN });
+        expect(failed.json()).toMatchObject({
+            arrivals: [
+                {
+                    id: failing,
+                    state: "failing",
+                    tries: 1,
+                    lastError: "Error: broken",
+                    retryAt: after(1_005).toISOString(),
+                },
+            ],
+            next: null,
+        });
+
+        // Every one on the list, by due time, in pages.
+        const seen: Array<string> = [];
+        let next: string | null = null;
+        do {
+            const query = next ? `?after=${encodeURIComponent(next)}` : "";
+            const page = await app.inject({ url: `/admin/arrivals${query}`, headers: ADMIN });
+            const body = page.json<{ arrivals: Array<{ id: string }>; next: string | null }>();
+            expect(body.arrivals.length).toBeLessThanOrEqual(50);
+            seen.push(...body.arrivals.map(({ id }) => id));
+            next = body.next;
+        } while (next);
+        expect(seen).toEqual([failing, ...later]);
+        // A cursor naming a rank no arrival can have is refused, not an error of the server.
+        const outOfRange = await app.inject({
+            url: `/admin/arrivals?after=${after(0).toISOString()}/99999/${failing}`,
+            headers: ADMIN,
+        });
+        expect(outOfRange.statusCode).toBe(400);
+    });
+
+    it("shows an arrival that keeps running past a time limit, and since when, and ends it by hand", async () => {
+        const [baseId] = await insertBases(state, 1);
+        const kind = testKind();
+        const app = await server(kind);
+        const worker = startWorker(state, [kind], { limits: { queryMs: 300 } });
+        const slow = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        const next = await add(state, { dueAt: after(2), baseIds: [baseId] });
+        await slowDown(state, [slow]);
+        const firstFailure = state.now;
+        while (state.now.getTime() - firstFailure.getTime() <= STUCK_AFTER_MS) {
+            await worker.processDue();
+            state.now = addMilliseconds(state.now, LONGEST_RETRY_MS);
+        }
+
+        const failed = await app.inject({ url: "/admin/arrivals?failed=true", headers: ADMIN });
+        expect(failed.json()).toMatchObject({
+            arrivals: [
+                {
+                    id: slow,
+                    state: "failing",
+                    tries: 0,
+                    lastError: "SERVER_BUSY: query_limit",
+                    failingSince: firstFailure.toISOString(),
+                },
+            ],
+        });
+        const cancelled = await app.inject({
+            method: "POST",
+            url: `/admin/arrivals/${slow}/cancel`,
+            headers: ADMIN,
+        });
+        expect(cancelled.statusCode).toBe(204);
+        // Its base is free: the next one is applied.
+        expect((await worker.processDue()).applied).toBe(1);
+        expect(kind.applied.at(-1)).toBe(next);
+        expect(await endedArrivals(state)).toMatchObject([
+            { id: slow, how: "cancelled", lastError: "SERVER_BUSY: query_limit" },
+        ]);
+    });
+
+    it("ends an arrival by hand, and refuses one not due, held back, unknown or gone", async () => {
+        const [baseId, otherId] = await insertBases(state, 2);
+        const kind = failingKind(new Set());
+        const app = await server(kind);
+        const cancel = (id: string) =>
+            app.inject({ method: "POST", url: `/admin/arrivals/${id}/cancel`, headers: ADMIN });
+        const due = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        const heldBack = await add(state, { dueAt: after(2), baseIds: [baseId] });
+        const later = await add(state, { dueAt: after(120_000), baseIds: [otherId] });
+        const unknown = await add(state, { kind: "newer", dueAt: after(1), baseIds: [otherId] });
+
+        expect((await cancel(heldBack)).json()).toMatchObject({ error: "ARRIVAL_WAITING" });
+        expect((await cancel(later)).json()).toMatchObject({ error: "ARRIVAL_NOT_DUE" });
+        const refusedUnknown = await cancel(unknown);
+        expect(refusedUnknown.statusCode).toBe(409);
+        expect(refusedUnknown.json()).toMatchObject({ error: "ARRIVAL_KIND_UNKNOWN" });
+        expect(refusedUnknown.json<{ message: string }>().message).toContain('"newer"');
+        expect((await cancel(randomUUID())).json()).toMatchObject({ error: "ARRIVAL_NOT_FOUND" });
+
+        expect((await cancel(due)).statusCode).toBe(204);
+        expect(kind.ended).toEqual([due]);
+        expect(await endedArrivals(state)).toMatchObject([{ id: due, how: "cancelled" }]);
+        const failed = await app.inject({ url: "/admin/arrivals?failed=true", headers: ADMIN });
+        expect(failed.json()).toMatchObject({ arrivals: [{ id: due, state: "cancelled" }] });
+        // Its base is free for the next one.
+        expect((await cancel(heldBack)).statusCode).toBe(204);
+        expect((await cancel(due)).statusCode).toBe(404);
+    });
+
+    it("refuses to end an arrival by hand when its kind's safe ending fails, and changes nothing", async () => {
+        const [baseId] = await insertBases(state, 1);
+        const kind = testKind({
+            beforeEnd: () => {
+                throw new Error("the ending is broken");
+            },
+        });
+        const app = await server(kind);
+        const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
+
+        const refused = await app.inject({
+            method: "POST",
+            url: `/admin/arrivals/${id}/cancel`,
+            headers: ADMIN,
+        });
+
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json()).toMatchObject({ error: "ARRIVAL_END_FAILED" });
+        expect(refused.json<{ message: string }>().message).toContain(
+            'kind "test" failed to end it safely: Error: the ending is broken'
+        );
+        expect(await waitingIds(state)).toEqual([id]);
+        expect(await endedArrivals(state)).toEqual([]);
+        expect(await settledAt(state, baseId)).toEqual(start);
+    });
+
+    it("ends a resting arrival by hand while its kind is woken: the wake-up passes over it, and neither waits for the other", async () => {
+        const baseIds = await insertBases(state, 2);
+        const entered = Promise.withResolvers<void>();
+        const held = Promise.withResolvers<void>();
+        const kind = testKind({
+            beforeEnd: async () => {
+                entered.resolve();
+                await held.promise;
+            },
+        });
+        const app = await server(kind);
+        const [cancelled, other] = await insertResting(2, {
+            baseIds,
+            retryAt: addMilliseconds(state.now, 60_000),
+        });
+
+        const cancelling = app.inject({
+            method: "POST",
+            url: `/admin/arrivals/${cancelled}/cancel`,
+            headers: ADMIN,
+        });
+        await entered.promise;
+        const woken = await transaction(state, ({ arrivals }) =>
+            arrivals.wake("test", state.now, {
+                wokenBefore: state.now,
+                pauseEnded: false,
+            })
+        );
+        held.resolve();
+
+        expect(woken).toBe(1);
+        expect((await cancelling).statusCode).toBe(204);
+        expect(kind.ended).toEqual([cancelled]);
+        expect((await listed(state, other))!.retryAt).toEqual(state.now);
+    });
+
+    it("finds an arrival gone that was being applied while it was cancelled", async () => {
+        const [baseId] = await insertBases(state, 1);
+        const entered = Promise.withResolvers<void>();
+        const held = Promise.withResolvers<void>();
+        const kind = testKind({
+            beforeApply: async () => {
+                entered.resolve();
+                await held.promise;
+            },
+        });
+        const app = await server(kind);
+        const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        const applying = startWorker(state, [kind]).processDue();
+        await entered.promise;
+
+        const cancelling = app.inject({
+            method: "POST",
+            url: `/admin/arrivals/${id}/cancel`,
+            headers: ADMIN,
+        });
+        await expectRowLockWaiters(state.database, "bases", 1);
+        held.resolve();
+
+        expect((await applying).applied).toBe(1);
+        expect((await cancelling).json()).toMatchObject({ error: "ARRIVAL_NOT_FOUND" });
+        expect(kind.ended).toEqual([]);
+        expect(await endedArrivals(state)).toEqual([]);
+    });
+
+    it("lets maintenance delete ended arrivals after 30 days", async () => {
+        const [baseId] = await insertBases(state, 1);
+        const app = await server(testKind());
+        const id = await add(state, { dueAt: after(1), baseIds: [baseId] });
+        const cancelledAt = state.now;
+        await app.inject({ method: "POST", url: `/admin/arrivals/${id}/cancel`, headers: ADMIN });
+        const prune = async () =>
+            (
+                await app.inject({
+                    method: "POST",
+                    url: "/maintenance/prune",
+                    headers: { authorization: "Bearer maintenance" },
+                })
+            ).json<{ endedArrivals: number }>().endedArrivals;
+
+        state.now = addMilliseconds(cancelledAt, 30 * MS_PER_DAY - 1);
+        expect(await prune()).toBe(0);
+        state.now = addMilliseconds(cancelledAt, 30 * MS_PER_DAY + 1);
+        expect(await prune()).toBe(1);
+        expect(await endedArrivals(state)).toEqual([]);
+    });
 });

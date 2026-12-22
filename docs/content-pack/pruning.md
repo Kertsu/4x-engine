@@ -76,3 +76,7 @@ The pass deletes a [session](accounts.md), revoked or not, once it was last refr
 ## Account deletions
 
 Before it prunes, the pass carries out every [account deletion](accounts.md#when-it-is-carried-out) that is due, earliest first, one account at a time, each in a transaction of its own that holds that account's alliances, bases, row and sessions while it runs, and nothing of the others. A deletion uses the ordinary work lock and limits, as a player's action does, so it doesn't stop requests. One that fails is counted in `failedAccountDeletions` and stays due: the next pass tries it again, from the start. A deletion settles and saves the account's bases, so it first processes the [arrivals](../arrivals.md#catch-up) of those bases that are due; one that can't be processed now fails it, and its base is named in `pendingBases`. `deletedAccounts` counts the deletions carried out. A server that stops ends the pass after the account in progress. The deletion leaves recalled reinforcements and its sessions' rows behind for the steps below, like any other change.
+
+## Ended arrivals
+
+The pass deletes an [arrival that was ended safely](../arrivals.md#failures) instead of applied, after failing too often or by an operator, 30 days after it ended (`ENDED_ARRIVAL_DAYS`) by the server's clock; the margin doesn't apply. `endedArrivals` in the result counts them. Only operators read them, so this step doesn't take the lock exclusively and never gives up. Arrivals still on the list are never pruned: they go when they are applied or ended.

@@ -47,8 +47,8 @@ export type ArrivalKind = {
      * no losses, loot or intel, a transfer goes back to its sender in full, and the map point and
      * the target stay as they are, and players get a report that it was cancelled. Dated
      * `arrival.dueAt`, with its bases settled to then, as for `apply`. Called after MAX_TRIES
-     * failures (see ArrivalService). Returns the bases it changed. Keep it simpler than `apply`: if
-     * it fails too, the arrival stays and holds its bases.
+     * failures (see ArrivalService), or by an operator's hand. Returns the bases it changed. Keep it
+     * simpler than `apply`: if it fails too, the arrival stays and holds its bases.
      */
     end: (context: ArrivalContext) => Promise<ReadonlyArray<Base>>;
 };

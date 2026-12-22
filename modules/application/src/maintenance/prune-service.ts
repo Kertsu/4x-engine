@@ -2,6 +2,7 @@ import {
     ACTION_KEY_LIFETIME_MS,
     addMilliseconds,
     ArrivalPending,
+    MS_PER_DAY,
     allianceRewardCutoff,
     alliesAt,
     historyEndsAt,
@@ -39,6 +40,9 @@ const SESSION_BATCH_SIZE = 1000;
 /** How many prizes one unit of work deletes, for the same reason. */
 const PRIZE_BATCH_SIZE = 1000;
 
+/** How long an arrival ended instead of applied is kept for operators. */
+export const ENDED_ARRIVAL_DAYS = 30;
+
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
@@ -71,6 +75,8 @@ export type PruneCounts = {
      * (`ARRIVAL_PENDING`): not settled, and the rows of a step that read them not pruned.
      */
     pendingBases: Array<string>;
+    /** Arrivals ended safely instead of applied, ENDED_ARRIVAL_DAYS after they were ended. */
+    endedArrivals: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -150,6 +156,7 @@ export class PruneService {
             ({ sessions: repository }, before) => repository.pruneSpent(before, SESSION_BATCH_SIZE)
         );
         const prizes = await this.prunePrizes(pass);
+        const endedArrivals = await this.pruneEndedArrivals(pass);
 
         return {
             settledBases,
@@ -169,6 +176,7 @@ export class PruneService {
             sessions,
             spentRefreshTokens,
             prizes,
+            endedArrivals,
             pendingBases: [...pass.pendingBases],
             skippedSteps: pass.skippedSteps,
         };
@@ -452,6 +460,17 @@ export class PruneService {
                 return removedCount;
             }
         }
+    }
+
+    /**
+     * Deletes the arrivals ended ENDED_ARRIVAL_DAYS ago, which operators no longer need. Nothing
+     * reads them but operators, so this runs beside requests.
+     */
+    private async pruneEndedArrivals({ signal }: PrunePass): Promise<number> {
+        signal?.throwIfAborted();
+        const before = addMilliseconds(this.clock.now(), -ENDED_ARRIVAL_DAYS * MS_PER_DAY);
+
+        return this.unitOfWork.runLong(({ arrivals }) => arrivals.pruneEnded(before));
     }
 
     /**

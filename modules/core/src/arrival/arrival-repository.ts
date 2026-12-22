@@ -24,6 +24,28 @@ export type SeenFailures = { tries: number; failedAt: Date | null };
 /** How an arrival was ended instead of applied: after failing too often, or by an operator. */
 export type ArrivalEnding = "failed" | "cancelled";
 
+/** An arrival for operators: on the list, failing or not, or ended, with its last error. */
+export type ArrivalRecord = ScheduledArrival & {
+    tries: number;
+    lastError: string | null;
+    failedAt: Date | null;
+    /** While it is on the list and failing: since when, from its first failure. */
+    failingSince: Date | null;
+    /** While it is on the list and failing: not tried again before then. */
+    retryAt: Date | null;
+    /** Once it was ended: how and when. */
+    ended: { how: ArrivalEnding; at: Date } | null;
+};
+
+/** A page of arrivals for operators, first to last; see ArrivalRepository.page. */
+export type ArrivalPageQuery = {
+    /** Only those failing or ended; otherwise those on the list. */
+    failed: boolean;
+    /** After this one, for the next page. */
+    after: ArrivalPlace | null;
+    limit: number;
+};
+
 /** Which due arrivals to take; see ArrivalRepository.due and dueRetries. */
 export type DueQuery = {
     /** By the clock of the server that asks. */
@@ -152,4 +174,8 @@ export type ArrivalRepository = {
      * back from now on. The caller holds its locks, as for applying it.
      */
     end(arrival: ListedArrival, how: ArrivalEnding, endedAt: Date): Promise<void>;
+    /** A page of arrivals for operators, by due time, then rank and id (see ArrivalPageQuery). */
+    page(query: ArrivalPageQuery): Promise<Array<ArrivalRecord>>;
+    /** Deletes the ended arrivals ended before `before`; returns how many. */
+    pruneEnded(before: Date): Promise<number>;
 };
