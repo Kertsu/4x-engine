@@ -1,4 +1,4 @@
-import type { ChatKind } from "./chat-channel.js";
+import type { ChatChannel } from "./chat-channel.js";
 import type { ChatMessage } from "./chat-message.js";
 
 /** A base reading an alliance's channel, which it may while it is a member. */
@@ -22,7 +22,7 @@ export type ChatRepository = {
      * one post that holds the channel too long costs the others a quick SERVER_BUSY, and not every
      * connection; the next statements have the ordinary limits again.
      */
-    advance(key: string, kind: ChatKind, now: Date): Promise<number>;
+    advance(channel: ChatChannel, now: Date): Promise<number>;
     /** When the base last posted in the channel, also if that message is gone. */
     lastPostedAt(key: string, baseId: string): Promise<Date | null>;
     /** Saves the message, and its time as its author's last post in the channel. */

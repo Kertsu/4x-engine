@@ -5,7 +5,8 @@ Optional `chat.json` opens chat channels. Without it there is no chat, and each 
 ```json
 {
     "world": { "maxLength": 300, "postIntervalSeconds": 10 },
-    "alliance": { "keep": 1000, "requires": { "levels": [{ "buildingId": "hall", "level": 3 }] } }
+    "alliance": { "keep": 1000, "requires": { "levels": [{ "buildingId": "hall", "level": 3 }] } },
+    "direct": {}
 }
 ```
 
@@ -13,29 +14,39 @@ Optional `chat.json` opens chat channels. Without it there is no chat, and each 
 | ---------- | ----------------------------------------------------- |
 | `world`    | One per world, for every base whose home world it is. |
 | `alliance` | One per alliance, for its members of the moment.      |
+| `direct`   | One per pair of bases, for the two of them.           |
 
 Each kind takes the same settings, all optional:
 
-| Setting               | Meaning                                                                                                                             | Default                             |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `maxLength`           | The longest message, in code points (an emoji made of several, such as a flag, counts each of them). At most 2000.                  | 500                                 |
-| `postIntervalSeconds` | How long a base waits after its post before it posts again in the same channel. 0 lets it post at once.                             | 5                                   |
-| `keep`                | How many of a channel's newest messages it keeps. At most 5000.                                                                     | 200 for `world`, 500 for `alliance` |
-| `requires`            | What a base needs to post, as for a [store offer](store.md): building or research `levels` and a `vipLevel`. Reading needs nothing. | nothing                             |
+| Setting               | Meaning                                                                                                                             | Default                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `maxLength`           | The longest message, in code points (an emoji made of several, such as a flag, counts each of them). At most 2000.                  | 500                                              |
+| `postIntervalSeconds` | How long a base waits after its post before it posts again in the same channel. 0 lets it post at once.                             | 5                                                |
+| `keep`                | How many of a channel's newest messages it keeps. At most 5000.                                                                     | 200 for `world` and `direct`, 500 for `alliance` |
+| `requires`            | What a base needs to post, as for a [store offer](store.md): building or research `levels` and a `vipLevel`. Reading needs nothing. | nothing                                          |
 
-Any other key, here or at the top, stops the boot. Later kinds (`direct`, `match`) and settings (`filter`, an alliance's `systemMessages`) will join the file.
+Any other key, here or at the top, stops the boot. A later kind (`match`) and settings (`filter`, an alliance's `systemMessages`) will join the file.
 
 `chat.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`. A default counts only through what the file says: the [hash](versioning.md#hashes) is of the JSON, not of the settings it gives. So a pack that leaves out `postIntervalSeconds` let bases post at once until the default became 5 seconds (#327), and makes them wait 5 seconds since, with the same hash: a database that ran it boots it as before.
 
 ## Channels
 
-A base always chats in the channel of its home world, also while its map is another world's, and in the one of its alliance while it is a member. Who may read and post is worked out from the state of the moment, nothing is subscribed: a base that leaves or is kicked can't read or post there from that moment, and one that joins reads the whole history the channel keeps. The routes take the base's id and the kind; a base can't name another world's or alliance's channel.
+A base always chats in the channel of its home world, also while its map is another world's, and in the one of its alliance while it is a member. Who may read and post is worked out from the state of the moment, nothing is subscribed: a base that leaves or is kicked can't read or post there from that moment, and one that joins reads the whole history the channel keeps. The routes take the base's id and the kind, or the other base of a [direct thread](#direct-threads); a base can't name another world's or alliance's channel, nor a thread it isn't in.
 
-A channel starts with its first post. A world's channel stays; an alliance's goes, with all of its messages, when the alliance is disbanded or its last member leaves. A new alliance, also one with the same name, starts a channel of its own.
+A channel starts with its first post. A world's channel stays; an alliance's goes, with all of its messages, when the alliance is disbanded or its last member leaves. A new alliance, also one with the same name, starts a channel of its own. A direct thread stays.
+
+### Direct threads
+
+Two bases share one thread, whichever of them writes: `/bases/:id/chat/direct/:otherBaseId/messages`, with `GET` and `POST` as for the other kinds. Its first post makes it, also when both write first at the same moment; reading an empty one makes nothing.
+
+- **Who reads:** the two bases, and nobody else. The thread stays readable for each of them within `keep` while their own account exists, whatever happens to their alliances or worlds later. Any other account that asks for a base's threads gets `NOT_FOUND`, as for the other kinds.
+- **Who posts:** either of them, while both have the same home world (`WRONG_WORLD` otherwise). `requires` and `postIntervalSeconds` count for the base that posts, the interval in each thread on its own.
+- An `otherBaseId` that is the base itself is `INVALID_RECIPIENT`, and one that no base has is `UNKNOWN_BASE`, for reading too.
+- **A deleted account:** when the account of one of the two is [deleted](accounts.md#when-it-is-carried-out), the other still reads the thread, with the deleted one's messages under its fallback name. A post to it gets `CANNOT_MESSAGE`, which doesn't say why. While the deletion waits for its date, the base takes posts as before. From that date on it takes none, though the next maintenance pass may come later: so direct messages can't hold up the deletion. The thread and its texts [stay](accounts.md#direct-messages-stay), also after the second account is deleted. A player who [takes the deletion back](accounts.md#taking-it-back) meanwhile gets posts again.
 
 ## Posting
 
-`POST /bases/:id/chat/:kind/messages` with `{ text }`. The text is trimmed, and refused with `INVALID_CHAT_TEXT` when nothing is left that shows: only white space, characters that are never drawn (a zero-width space, a Hangul filler) or control and format characters. A NUL, or half of a surrogate pair, is refused anywhere in it, since the database can't store either. More than `maxLength` code points is `CHAT_TEXT_TOO_LONG`. A base without what `requires` asks, counted as of now (an upgrade that has finished counts, also before the base is saved again), gets `CHAT_REQUIREMENTS_NOT_MET`.
+`POST /bases/:id/chat/:kind/messages`, or `…/chat/direct/:otherBaseId/messages`, with `{ text }`. The text is trimmed, and refused with `INVALID_CHAT_TEXT` when nothing is left that shows: only white space, characters that are never drawn (a zero-width space, a Hangul filler) or control and format characters. A NUL, or half of a surrogate pair, is refused anywhere in it, since the database can't store either. More than `maxLength` code points is `CHAT_TEXT_TOO_LONG`. A base without what `requires` asks, counted as of now (an upgrade that has finished counts, also before the base is saved again), gets `CHAT_REQUIREMENTS_NOT_MET`.
 
 A base that posted in the channel less than `postIntervalSeconds` ago gets `CHAT_RATE_LIMITED`, with the time it may post again. Each base's last post in each channel is kept apart from the messages, so the wait holds when the message itself is no longer kept, and two posts of one base at once, also on two servers, wait for each other: one gets through. The wait is timed with the clock of each server: from the time the server that took the last post had, to the time of the one that takes the next. A base waits only while the two times are less than the interval apart. So a server whose clock is off by a little shortens or lengthens the wait by that much. A last post timed further ahead than the interval doesn't hold the base back at first, but does once the clocks come within the interval of that time, before it and after it: a base whose last post went through a server a day ahead can wait up to twice the interval once, about a day later. With `postIntervalSeconds: 0` a base never waits.
 
@@ -45,9 +56,9 @@ The message keeps its author as they were: `author` holds the name, avatar, fram
 
 ## Reading
 
-`GET /bases/:id/chat/:kind/messages?after=<seq>` answers `{ channel, messages, next, lastSeq }`:
+`GET /bases/:id/chat/:kind/messages?after=<seq>`, or `…/chat/direct/:otherBaseId/messages?after=<seq>`, answers `{ channel, messages, next, lastSeq }`:
 
-- `channel` says which channel the page is of: `{ kind: "world", worldId }` or `{ kind: "alliance", allianceId }`. Every message, and the answer to a post, names its channel too. A seq counts within one channel only: when the channel is another than the one a client read before, such as after its base changed alliance, the client drops what it had and starts again without `after`.
+- `channel` says which channel the page is of: `{ kind: "world", worldId }`, `{ kind: "alliance", allianceId }` or `{ kind: "direct", baseIds }`, with the ids of the two bases, the lower one first, so both of them see the same channel. Every message, and the answer to a post, names its channel too. A seq counts within one channel only: when the channel is another than the one a client read before, such as after its base changed alliance, the client drops what it had and starts again without `after`.
 - Every message has a `seq`: 1 for the channel's first, then one more for each. A seq is never given out twice, also when messages go or `keep` changes, and the seqs of a channel's messages have no gaps.
 - A post takes its seq and commits with the channel locked, so no message with a lower seq can appear later: a client that has read up to a seq has seen every message before it.
 - `messages` are those after `after`, oldest first, at most 50. Without `after`, the newest 50.
@@ -61,8 +72,8 @@ The live delivery over WebSocket (#186) sends the same messages with the same `s
 
 ## Keeping
 
-A channel keeps its newest `keep` messages: each post deletes those older, in its own transaction. When a pack update lowers `keep`, reads show only the newest `keep` at once, and the channel's next post deletes the rest, at most 5000 messages. When a pack drops a kind, or chat.json, its routes answer `NOT_ENABLED` and its messages stay, for when the kind comes back.
+A channel keeps its newest `keep` messages: each post deletes those older, in its own transaction. When a pack update lowers `keep`, reads show only the newest `keep` at once, and the channel's next post deletes the rest, at most 5000 messages. In a direct thread with a deleted account no post comes any more, so there they stay, hidden. When a pack drops a kind, or chat.json, its routes answer `NOT_ENABLED` and its messages stay, for when the kind comes back.
 
 ## Locks
 
-A post takes, in this order: the alliance for share (alliance chat), the poster's base for share, then the channel, and saves its message last. A kick, leave or disband takes the alliance for update, so it waits for posts in progress, and a post that waits for it finds the base outside, or no alliance. A save of the poster's base makes its post wait, and the other way round. Posts of one channel take turns, each holding the channel from taking its seq to its commit, a few milliseconds. A post waits at most a second for the channel, also behind other waiting posts: when one post holds it longer, as one that hangs before its commit, the others answer `503 SERVER_BUSY` after that second, and can be sent again with the same key, instead of holding their connections and their bases' share locks for long. They do hold them for up to that second: with a small pool, and many players who send again at once, other requests on that server can slow down until the channel is free. The disband deletes the channel while it holds the alliance. See [the lock order](../conventions.md).
+A post takes, in this order: the alliance for share (alliance chat), the poster's base for share, then the channel, and saves its message last. A direct message takes no lock on the other base, so the other player's saves never wait for direct messages, however many there are (Postgres lets new share locks pass a waiting save, so a stream of messages could otherwise hold it up without end). Between the poster's base and the channel it takes the other base's account for key share, which only the account's [deletion](accounts.md#when-it-is-carried-out) waits for, no save, sign-in or ban: a message comes before the deletion or gets `CANNOT_MESSAGE`. A kick, leave or disband takes the alliance for update, as the deletion of a member's account does, so it waits for posts in progress; posts of the alliance that begin meanwhile can pass it, so very many of them can hold it up ([#405](https://github.com/Kertsu/4x-engine/issues/405)). And a post that waits for it finds the base outside, or no alliance. A save of the poster's base makes its post wait, and the other way round. Posts of one channel take turns, each holding the channel from taking its seq to its commit, a few milliseconds. A post waits at most a second for the channel, also behind other waiting posts: when one post holds it longer, as one that hangs before its commit, the others answer `503 SERVER_BUSY` after that second, and can be sent again with the same key, instead of holding their connections and their bases' share locks for long. They do hold them for up to that second: with a small pool, and many players who send again at once, other requests on that server can slow down until the channel is free. The disband deletes the channel while it holds the alliance. See [the lock order](../conventions.md).

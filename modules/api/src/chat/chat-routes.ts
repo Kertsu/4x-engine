@@ -1,3 +1,4 @@
+import type { ChatAddress } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
@@ -5,6 +6,8 @@ import { BaseParams } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ChatParams = BaseParams.extend({ kind: z.enum(["world", "alliance"]) });
+
+const DirectChatParams = BaseParams.extend({ otherBaseId: z.uuid() });
 
 const ListChatMessagesRequest = z.object({
     after: z
@@ -18,23 +21,38 @@ const ListChatMessagesRequest = z.object({
 const PostChatMessageRequest = z.object({ text: z.string() });
 
 export function registerChatRoutes({ app, services, callers }: RouteContext) {
-    app.get("/bases/:baseId/chat/:kind/messages", async (request, reply) => {
-        const { baseId, kind } = ChatParams.parse(request.params);
-        const { after } = ListChatMessagesRequest.parse(request.query);
-        const accountId = await callers.accountIdOf(request);
+    /** The two routes of a channel, at `path`: `parse` reads whose it is and which from the path. */
+    const registerChannel = (
+        path: string,
+        parse: (params: unknown) => { baseId: string; address: ChatAddress }
+    ) => {
+        app.get(path, async (request, reply) => {
+            const { baseId, address } = parse(request.params);
+            const { after } = ListChatMessagesRequest.parse(request.query);
+            const accountId = await callers.accountIdOf(request);
 
-        return reply
-            .header("Cache-Control", "no-store")
-            .send(await services.chat.listMessages(accountId, baseId, kind, after));
+            return reply
+                .header("Cache-Control", "no-store")
+                .send(await services.chat.listMessages(accountId, baseId, address, after));
+        });
+
+        app.post(path, async (request, reply) => {
+            const { baseId, address } = parse(request.params);
+            const { text } = PostChatMessageRequest.parse(request.body);
+            const accountId = await callers.accountIdOf(request);
+
+            return reply
+                .status(StatusCodes.CREATED)
+                .send(await services.chat.postMessage(accountId, baseId, address, text));
+        });
+    };
+
+    registerChannel("/bases/:baseId/chat/:kind/messages", (params) => {
+        const { baseId, kind } = ChatParams.parse(params);
+        return { baseId, address: { kind } };
     });
-
-    app.post("/bases/:baseId/chat/:kind/messages", async (request, reply) => {
-        const { baseId, kind } = ChatParams.parse(request.params);
-        const { text } = PostChatMessageRequest.parse(request.body);
-        const accountId = await callers.accountIdOf(request);
-
-        return reply
-            .status(StatusCodes.CREATED)
-            .send(await services.chat.postMessage(accountId, baseId, kind, text));
+    registerChannel("/bases/:baseId/chat/direct/:otherBaseId/messages", (params) => {
+        const { baseId, otherBaseId } = DirectChatParams.parse(params);
+        return { baseId, address: { kind: "direct", otherBaseId } };
     });
 }

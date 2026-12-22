@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 
 import {
     CHAT_PAGE_SIZE,
+    chatChannelKey,
     chatPageRange,
     chatText,
+    directChannel,
     requirePostInterval,
     type ChatSettings,
 } from "../src/index.js";
@@ -25,6 +27,14 @@ it.each([
     expect(chatPageRange(lastSeq, keep, after)).toEqual(range);
     const { from, to } = range;
     expect(Math.max(0, to - from + 1)).toBeLessThanOrEqual(CHAT_PAGE_SIZE);
+});
+
+it("gives two bases one direct thread, whichever of them asks", () => {
+    const [lower, higher] = ["0f000000-0000-4000-8000-000000000000", "a0000000-0000-4000-8000-0"];
+    const channel = { kind: "direct", baseIds: [lower, higher] };
+    expect(directChannel(lower, higher)).toEqual(channel);
+    expect(directChannel(higher, lower)).toEqual(channel);
+    expect(chatChannelKey(directChannel(higher, lower))).toBe(`direct:${lower}:${higher}`);
 });
 
 it("trims and counts code points", () => {

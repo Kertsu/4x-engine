@@ -1,6 +1,7 @@
 import {
+    chatChannelKey,
     MS_PER_SECOND,
-    type ChatKind,
+    type ChatChannel,
     type ChatMessage,
     type ChatReader,
     type ChatRepository,
@@ -67,14 +68,22 @@ export class PgChatRepository implements ChatRepository {
         return rows.map(toChatMessage);
     }
 
-    async advance(key: string, kind: ChatKind, now: Date): Promise<number> {
+    async advance(channel: ChatChannel, now: Date): Promise<number> {
         const ordinary = await this.limits();
         await this.db.execute(
             limitsOf(channelWait(ordinary.lockMs), channelWait(ordinary.queryMs))
         );
-        const [channel] = await this.db
+        const [lowerBaseId, higherBaseId] = channel.kind === "direct" ? channel.baseIds : [];
+        const [advanced] = await this.db
             .insert(chatChannels)
-            .values({ key, kind, lastSeq: 1, lastPostedAt: now })
+            .values({
+                key: chatChannelKey(channel),
+                kind: channel.kind,
+                lowerBaseId,
+                higherBaseId,
+                lastSeq: 1,
+                lastPostedAt: now,
+            })
             .onConflictDoUpdate({
                 target: chatChannels.key,
                 set: { lastSeq: sql`${chatChannels.lastSeq} + 1`, lastPostedAt: now },
@@ -82,7 +91,7 @@ export class PgChatRepository implements ChatRepository {
             .returning({ seq: chatChannels.lastSeq });
         await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
 
-        return channel.seq;
+        return advanced.seq;
     }
 
     /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */
