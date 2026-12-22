@@ -1,8 +1,14 @@
 import { PackErrors } from "./pack-errors.js";
+import type { PackShape } from "./pack-shape.js";
 import { definedKeys, type PackVersion } from "./pack-version.js";
 
 /** A pack a database has run. At most one of them is active: the one servers run now. */
-export type BootedPack = PackVersion & { firstBootedAt: Date; active: boolean };
+export type BootedPack = Omit<PackVersion, "shape"> & {
+    firstBootedAt: Date;
+    active: boolean;
+    /** Null for a pack that last became active before its shape was kept. */
+    shape: PackShape | null;
+};
 
 /** What development may allow. Each one turns off one rule, and only that one. */
 export type BootOptions = {
@@ -10,6 +16,8 @@ export type BootOptions = {
     allowDowngrade?: boolean;
     /** Lets a pack leave out ids that earlier packs had. */
     allowIdRemoval?: boolean;
+    /** Lets the game's days and weeks start at another time than before. */
+    allowTimeChange?: boolean;
 };
 
 /** One thing that keeps a valid pack from running on a database. `message` starts with `code`. */
@@ -43,13 +51,15 @@ export function requireBootable(
  *
  * The problems are `PACK_ID_MISMATCH` when the database belongs to another game, which hides all
  * others, `PACK_VERSION_REUSED` when it ran the same version with other files, `PACK_DOWNGRADE`
- * when the pack is older than the active one, and a `PACK_ID_REMOVED` for each id that any pack in
- * `history` had and this one hasn't.
+ * when the pack is older than the active one, a `PACK_ID_REMOVED` for each id that any pack in
+ * `history` had and this one hasn't, a `PACK_LIST_SHRUNK` for each append-only list that is shorter
+ * than the active pack's, and a `PACK_TIME_CHANGED` for each setting of `time.json` that differs
+ * from the active pack's. The last two can't be told of an active pack whose shape isn't known.
  */
 export function findBootProblems(
     pack: PackVersion,
     history: ReadonlyArray<BootedPack>,
-    { allowDowngrade = false, allowIdRemoval = false }: BootOptions = {}
+    { allowDowngrade = false, allowIdRemoval = false, allowTimeChange = false }: BootOptions = {}
 ): Array<BootProblem> {
     const otherGame = history.find(({ packId }) => packId !== pack.packId);
     if (otherGame) {
@@ -71,6 +81,8 @@ export function findBootProblems(
         ...reusedVersion(pack, history),
         ...(allowDowngrade ? [] : downgrade(pack, history, active)),
         ...(allowIdRemoval ? [] : removedIds(pack, history)),
+        ...(active?.shape ? shrunkLists(active.shape, pack.shape) : []),
+        ...(active?.shape && !allowTimeChange ? changedTime(active.shape, pack.shape) : []),
     ];
 }
 
@@ -120,12 +132,33 @@ function removedIds(pack: PackVersion, history: ReadonlyArray<BootedPack>): Arra
     return [...removed].toSorted().map((key) => problem("PACK_ID_REMOVED", key));
 }
 
+/** A list of an entry the pack hasn't got is left to the rule about ids. */
+function shrunkLists(before: PackShape, after: PackShape): Array<BootProblem> {
+    return Object.entries(before.listLengths)
+        .filter(([path, length]) => after.listLengths[path] < length)
+        .map(([path, length]) =>
+            problem("PACK_LIST_SHRUNK", `${path} ${length} → ${after.listLengths[path]}`)
+        )
+        .toSorted((left, right) => (left.message < right.message ? -1 : 1));
+}
+
+function changedTime({ time: before }: PackShape, { time: after }: PackShape): Array<BootProblem> {
+    return (["dayStartsAtHourUtc", "weekStartsOn"] as const)
+        .filter((setting) => before[setting] !== after[setting])
+        .map((setting) =>
+            problem("PACK_TIME_CHANGED", `time.${setting} ${before[setting]} → ${after[setting]}`)
+        );
+}
+
 function problem(code: BootProblem["code"], message: string): BootProblem {
     return { code, message: `${code}: ${message}` };
 }
 
 /** The files that were added, removed or changed between two packs, by path. */
-function changedFiles(before: PackVersion, after: PackVersion): Array<string> {
+function changedFiles(
+    before: Pick<PackVersion, "fileHashes">,
+    after: Pick<PackVersion, "fileHashes">
+): Array<string> {
     const paths = new Set([...Object.keys(before.fileHashes), ...Object.keys(after.fileHashes)]);
 
     return [...paths]

@@ -287,6 +287,7 @@ export async function createApp(
             {
                 allowDowngrade: config.allowPackDowngrade,
                 allowIdRemoval: config.allowPackIdRemoval,
+                allowTimeChange: config.allowPackTimeChange,
             },
             retiredKeys(pack.content)
         );

@@ -425,6 +425,7 @@ export function appConfigFromEnvironment(): AppConfig {
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
         allowPackIdRemoval: developmentSwitchEnv("PACK_ALLOW_ID_REMOVAL"),
+        allowPackTimeChange: developmentSwitchEnv("PACK_ALLOW_TIME_CHANGE"),
         packActiveCheckMs: packActiveCheckSeconds * MS_PER_SECOND,
         devAuth,
         identityFake: developmentSwitchEnv("IDENTITY_FAKE"),

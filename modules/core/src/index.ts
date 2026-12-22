@@ -34,6 +34,7 @@ export * from "./content/content-pack.js";
 export * from "./content/pack-errors.js";
 export * from "./content/pack-history.js";
 export * from "./content/pack-info.js";
+export * from "./content/pack-shape.js";
 export * from "./content/pack-version.js";
 export * from "./content/retired.js";
 export * from "./content/retired-references.js";

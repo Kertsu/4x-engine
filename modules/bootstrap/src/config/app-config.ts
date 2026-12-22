@@ -23,6 +23,8 @@ export type AppConfig = {
     allowPackDowngrade?: boolean;
     /** Lets a pack leave out ids that earlier packs had, for development. */
     allowPackIdRemoval?: boolean;
+    /** Lets a pack start the game's days and weeks at another time, for development. */
+    allowPackTimeChange?: boolean;
     /**
      * If set, the server checks this often that its pack is still the active one, and stops taking
      * requests once it isn't. The environment's default is 5 seconds; unset here, tests may run

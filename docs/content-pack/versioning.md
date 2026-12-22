@@ -62,13 +62,14 @@ Each game has a database of its own, and one pack is active in it: the one its s
 | Ran before the active one                             | Refused with `PACK_DOWNGRADE`.                                                                   |
 | Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                                  |
 | Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.         |
+| A shorter list, or another start of the day           | Refused with `PACK_LIST_SHRUNK` or `PACK_TIME_CHANGED`, compared with the active pack.           |
 | A pack that left out an id of any pack before         | Refused with `PACK_ID_REMOVED`; see [what a patch may not change](#what-a-patch-may-not-change). |
 
 A refused boot leaves the history as it was, and the active pack stays active. Servers that start together take turns, so each is checked against what the one before it left, and the last one's pack is active. Servers that already run with another pack [stop taking requests](#deploying-a-new-pack) within a few seconds, and one that restarts with the old pack is refused.
 
 Which pack is older depends on when the database first ran it, by the database's clock, never on the text of `version`. A pack this database has never run can't be recognised as old.
 
-**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, so one that lacks an id of a newer pack also needs [`PACK_ALLOW_ID_REMOVAL=true`](#ids-are-forever), and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
+**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, so one that lacks an id of a newer pack also needs [`PACK_ALLOW_ID_REMOVAL=true`](#ids-are-forever), and one with a [shorter list](#lists-only-grow) can't boot at all, and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
 
 While you work on a pack locally, change `version` whenever you change a file, or start with an empty database.
 
@@ -83,6 +84,26 @@ Every id that any pack of this database ever had must be in the new one, or the 
 To take something out of the game, [retire](#retiring-an-entry) it. Kinds that can't be retired, such as encounters, drop tables, map spawns and nodes, match formats, alliance ranks and titles, avatars and frames, keep their entries too: leave them in the pack.
 
 While you work on a pack, `PACK_ALLOW_ID_REMOVAL=true` turns this rule off. A later pack without the id needs it again, since the history still has it. The server refuses the variable with `NODE_ENV=production`. A production database whose packs had already lost an id before the server checked this keeps booting its active pack, but its next pack needs the id back, retired where its kind can be.
+
+### Lists only grow
+
+Bases store their place in some lists as a number: a level, a slot, a step, a day. So these lists are append-only: a patch may change what their entries say and add entries at the end, but a list shorter than the active pack's stops the boot with `PACK_LIST_SHRUNK: <path> <old> → <new>`, such as `PACK_LIST_SHRUNK: buildings.hall.levels 10 → 8`:
+
+- `levels` and [`slots`](building-slots.md) of a building. One without `slots` has one, so dropping the field counts as shrinking to one.
+- `levels` of a research, and `steps` of a quest.
+- `levels` in `vip.json` and `days` in `signIn.json`. Without the file the list has no entries, so dropping the file is refused as well.
+
+The server only compares lengths. Removing an entry from the middle and adding another at the end passes, but moves every entry after it. To restructure a list, give the entry a new id with the new list and [retire](#retiring-an-entry) the old one. No variable turns this rule off: while you work on a pack, start with an empty database instead.
+
+### The start of the day stays
+
+The settings of [`time.json`](time.md) can't change once a pack with them has been active. Another start of the day or week would pay a daily reward twice or skip a day. The boot stops with `PACK_TIME_CHANGED: time.<setting> <old> → <new>`. A setting that is left out counts as its default, so adding the file with the defaults is fine.
+
+`PACK_ALLOW_TIME_CHANGE=true` turns this rule off for development. The server refuses it with `NODE_ENV=production`.
+
+### A database from before these checks
+
+The lengths and times of a pack are kept in `pack_versions` (`shape`) when it becomes active. A database whose active pack is from before that has none, so the first new pack isn't checked for shorter lists or another time; its ids are, since those were always kept. To have that first pack checked as well, upgrade the engine with the pack that is active already, and patch the pack after that: a server that boots the active pack fills in what is missing.
 
 ## Deploying a new pack
 

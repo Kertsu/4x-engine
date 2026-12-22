@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
     clientPackInfo,
     isServerOnly,
+    packShape,
     parseContentPack,
     parsePackInfo,
     type ClientPack,
@@ -58,6 +59,7 @@ export function loadPack(directory: string): LoadedPack {
         hash: hashJson(fileHashes),
         fileHashes,
         idManifest,
+        shape: packShape(content),
     };
 
     const client = clientView(info, [

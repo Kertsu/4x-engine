@@ -15,6 +15,7 @@ import type {
     EventClaim,
     EventScope,
     MarchResult,
+    PackShape,
     PackVersion,
     PrizeDetails,
     PrizeKind,
@@ -1321,6 +1322,11 @@ export const packVersions = pgTable(
          * the pack becomes active (see activatePack). Null for a row from before it was kept.
          */
         retiredAt: jsonb("retired_at").$type<Record<string, string>>(),
+        /**
+         * What the next pack is compared with (see packShape). Null for a row that was last made
+         * active before it was kept; it gets one when a server boots that pack again.
+         */
+        shape: jsonb("shape").$type<PackShape>(),
     },
     (t) => [
         uniqueIndex("pack_versions_active_key")

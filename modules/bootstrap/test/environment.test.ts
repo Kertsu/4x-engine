@@ -165,6 +165,7 @@ it("refuses a shutdown without a time limit", () => {
 describe.each([
     ["PACK_ALLOW_DOWNGRADE", "allowPackDowngrade"],
     ["PACK_ALLOW_ID_REMOVAL", "allowPackIdRemoval"],
+    ["PACK_ALLOW_TIME_CHANGE", "allowPackTimeChange"],
 ])("%s", (name, setting) => {
     it.each([
         [undefined, false],
