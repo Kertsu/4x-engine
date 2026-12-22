@@ -42,7 +42,7 @@ A [retired](versioning.md#retiring-an-entry) resource keeps every base's balance
 ```
 
 ```jsonc
-// buildings.json (one level of a building): levels[i] describes level i + 1
+// buildings.json (one level of a building): levels[i] describes level i + 1, and a patch only adds levels at the end
 {
     "cost": { "food": 400 },
     "buildSeconds": 300,

@@ -54,22 +54,84 @@ The server also lists the ids each file defines. Ids in the lists of `base.json`
 
 Each game has a database of its own, and one pack is active in it: the one its servers run. The table `pack_versions` keeps every pack the database has run, with its version, hashes and ids. When a server boots, it checks its pack against that history, then makes it the active one:
 
-| Pack in this database                                 | Result                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Active already                                        | Boots. Nothing changes.                                                                     |
-| A hash it never ran                                   | Boots and becomes active. A new hash always counts as newer, whatever its `version` says.   |
-| A version it ran before, now with other files         | Refused with `PACK_VERSION_REUSED`, which lists the changed files. Give it a new `version`. |
-| Ran before the active one                             | Refused with `PACK_DOWNGRADE`.                                                              |
-| Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                             |
-| Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.    |
+| Pack in this database                                 | Result                                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Active already                                        | Boots. Nothing changes.                                                                          |
+| A hash it never ran                                   | Boots and becomes active. A new hash always counts as newer, whatever its `version` says.        |
+| A version it ran before, now with other files         | Refused with `PACK_VERSION_REUSED`, which lists the changed files. Give it a new `version`.      |
+| Ran before the active one                             | Refused with `PACK_DOWNGRADE`.                                                                   |
+| Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                                  |
+| Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.         |
+| A shorter list, or another start of the day           | Refused with `PACK_LIST_SHRUNK` or `PACK_TIME_CHANGED`, compared with the active pack.           |
+| A pack that left out an id of any pack before         | Refused with `PACK_ID_REMOVED`; see [what a patch may not change](#what-a-patch-may-not-change). |
 
 A refused boot leaves the history as it was, and the active pack stays active. Servers that start together take turns, so each is checked against what the one before it left, and the last one's pack is active. Servers that already run with another pack [stop taking requests](#deploying-a-new-pack) within a few seconds, and one that restarts with the old pack is refused.
 
 Which pack is older depends on when the database first ran it, by the database's clock, never on the text of `version`. A pack this database has never run can't be recognised as old.
 
-**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
+**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, so one that lacks an id of a newer pack also needs [`PACK_ALLOW_ID_REMOVAL=true`](#ids-are-forever), and one with a [shorter list](#lists-only-grow) can't boot at all, and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
 
 While you work on a pack locally, change `version` whenever you change a file, or start with an empty database.
+
+## What a patch may not change
+
+Bases keep the ids of what they own, run and have done, so a patch may add to a pack and change its numbers, but some things have to stay. A pack that breaks one of these rules stops the boot before it becomes active: the active pack stays, and the servers that run it go on. The message lists every place, one per line. The active pack itself can always boot again.
+
+### Ids are forever
+
+Every id that any pack of this database ever had must be in the new one, or the boot stops with `PACK_ID_REMOVED: <kind>.<id>`, such as `PACK_ID_REMOVED: units.archer` or `PACK_ID_REMOVED: map.spawns.north-camp`. It is compared with every earlier pack, not only the last one, so an id removed long ago counts too. An entry may move to another file of its kind, or from `units.json` into a `units/` folder.
+
+To take something out of the game, [retire](#retiring-an-entry) it. Kinds that can't be retired, such as encounters, drop tables, map spawns and nodes, match formats, alliance ranks and titles, avatars and frames, keep their entries too: leave them in the pack.
+
+While you work on a pack, `PACK_ALLOW_ID_REMOVAL=true` turns this rule off. A later pack without the id needs it again, since the history still has it. The server refuses the variable with `NODE_ENV=production`. A production database whose packs had already lost an id before the server checked this keeps booting its active pack, but its next pack needs the id back, retired where its kind can be.
+
+### Lists only grow
+
+Bases store their place in some lists as a number: a level, a slot, a step, a day. So these lists are append-only: a patch may change what their entries say and add entries at the end, but a list shorter than the active pack's stops the boot with `PACK_LIST_SHRUNK: <path> <old> → <new>`, such as `PACK_LIST_SHRUNK: buildings.hall.levels 10 → 8`:
+
+- `levels` and [`slots`](building-slots.md) of a building. One without `slots` has one, so dropping the field counts as shrinking to one.
+- `levels` of a research, and `steps` of a quest.
+- `levels` in `vip.json` and `days` in `signIn.json`. Without the file the list has no entries, so dropping the file is refused as well.
+
+The server only compares lengths. Removing an entry from the middle and adding another at the end passes, but moves every entry after it. To restructure a list, give the entry a new id with the new list and [retire](#retiring-an-entry) the old one. No variable turns this rule off: while you work on a pack, start with an empty database instead.
+
+### The start of the day stays
+
+The settings of [`time.json`](time.md) can't change once a pack with them has been active. Another start of the day or week would pay a daily reward twice or skip a day. The boot stops with `PACK_TIME_CHANGED: time.<setting> <old> → <new>`. A setting that is left out counts as its default, so adding the file with the defaults is fine.
+
+`PACK_ALLOW_TIME_CHANGE=true` turns this rule off for development. The server refuses it with `NODE_ENV=production`.
+
+### A database from before these checks
+
+The lengths and times of a pack are kept in `pack_versions` (`shape`) when it becomes active. A database whose active pack is from before that has none, so the first new pack isn't checked for shorter lists or another time; its ids are, since those were always kept. To have that first pack checked as well, upgrade the engine with the pack that is active already, and patch the pack after that: a server that boots the active pack fills in what is missing.
+
+## Checking a pack before a deploy
+
+`pack:check` tells whether a server would boot with a pack, by the same code as the boot, and what the pack changes. It writes nothing. Build the engine first (`pnpm build`), then run it from the folder the paths start in:
+
+```bash
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game --against ../released/content/my-game
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game --database "$DATABASE_URL"
+```
+
+|                                            | Alone | `--against <previousPackDir>` | `--database <url>`                                            |
+| ------------------------------------------ | ----- | ----------------------------- | ------------------------------------------------------------- |
+| Everything the boot checks in the files    | yes   | yes                           | yes                                                           |
+| `PACK_ID_MISMATCH`                         | no    | yes                           | yes                                                           |
+| `PACK_VERSION_REUSED`, `PACK_ID_REMOVED`   | no    | against that one pack         | against every pack the database has run                       |
+| `PACK_LIST_SHRUNK`, `PACK_TIME_CHANGED`    | no    | yes                           | yes, [once it has them](#a-database-from-before-these-checks) |
+| `PACK_DOWNGRADE`                           | no    | no                            | yes                                                           |
+| Files and ids added, removed and retired   | no    | yes                           | yes                                                           |
+| Changed ids, fields and `minClientVersion` | no    | yes                           | only the changed files                                        |
+
+The report ends with what it couldn't check, then with the verdict. A changed field has its path with its old and new value, such as `buildings.hall.levels[9].cost.food 50000 → 40000`. Ids are compared by kind, so an entry that only moved to another file shows up under the files and nowhere else. The values of hidden files are printed too, so mind who can read the output.
+
+- `--json` prints the report as JSON, with every value in full: `{ boots, pack, comparedWith, violations: [{ code, message }], changes, notChecked }`.
+- It exits with 0 when a server would boot with the pack, 1 when it wouldn't, and 2 when it couldn't check, such as for a folder or database it can't read, or a previous pack that this engine doesn't take.
+- It ignores the `PACK_ALLOW_…` variables, and checks as a production server does.
+
+`--database` opens one connection, takes no lock a server waits for, and needs only a user who may read one table: `grant select on pack_versions to <user>`. Without `-s`, pnpm prints the whole command first, with the password in the URL; the report itself never has any part of the URL, and a URL given in place of a folder is refused without being printed. Without `--fail-if-no-match`, pnpm exits with 0 when it doesn't find the engine, as if the check had passed.
 
 ## Deploying a new pack
 

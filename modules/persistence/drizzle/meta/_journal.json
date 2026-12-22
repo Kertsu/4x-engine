@@ -610,6 +610,13 @@
       "when": 1797822627229,
       "tag": "20261221031027_add_pack_retired_at",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797935425787,
+      "tag": "20261222103025_add_pack_shape",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,5 @@
+import type { PackShape } from "./pack-shape.js";
+
 /** Which pack something ran on: the game, its declared version and the hash of all its files. */
 export type PackIdentity = { packId: string; version: string; hash: string };
 
@@ -7,7 +9,25 @@ export type PackVersion = PackIdentity & {
     fileHashes: Record<string, string>;
     /** The ids every content file defines, by its path. */
     idManifest: Record<string, Array<string>>;
+    shape: PackShape;
 };
+
+/** The kind that the pack file at `path` belongs to: `units` for `units.json` and `units/a.json`. */
+export function kindOfFile(path: string): string {
+    return path.replace(/(\/.*|\.json)$/, "");
+}
+
+/**
+ * Every id the pack defines, as `<kind>.<id>`, such as `units.archer` or `map.spawns.north-camp`.
+ * The file an entry is in doesn't count, so moving it to another one changes nothing here.
+ */
+export function definedKeys({ idManifest }: Pick<PackVersion, "idManifest">): Set<string> {
+    return new Set(
+        Object.entries(idManifest).flatMap(([path, ids]) =>
+            ids.map((id) => `${kindOfFile(path)}.${id}`)
+        )
+    );
+}
 
 /**
  * What a client learns of the pack a server runs. `files` holds the key of every file clients get,

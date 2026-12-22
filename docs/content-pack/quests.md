@@ -35,7 +35,7 @@ A count step can use `resource.transferred` to score the sender when a [transfer
 
 ## Progress and claims
 
-Steps have zero-based indexes and independent goals. Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. Once the base has been settled into a later period, by a server whose clock is ahead, facts, claims and reads use that later period instead, also on a server that is behind ([servers whose clocks differ](time.md#servers-whose-clocks-differ)). A reach goal checks the base's current building and research levels when read or claimed, including levels reached before the quest unlocked.
+Steps have zero-based indexes and independent goals, so a patch [can only add steps at the end](versioning.md#lists-only-grow). Facts use the period containing their occurrence and count only if the quest's `requires` and `after` are satisfied then. Once the base has been settled into a later period, by a server whose clock is ahead, facts, claims and reads use that later period instead, also on a server that is behind ([servers whose clocks differ](time.md#servers-whose-clocks-differ)). A reach goal checks the base's current building and research levels when read or claimed, including levels reached before the quest unlocked.
 
 An unlocked quest's reached steps can be claimed once each, in any order. An `after` gate opens permanently once all steps of the immediate predecessor have been manually claimed. The final claim's fact can score in the newly unlocked quest.
 

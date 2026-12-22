@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
     nextRetiredTimes,
     requireBootable,
@@ -31,8 +33,7 @@ const AFTER_EVERY_OTHER = sql`greatest(
  * others get the moment this pack becomes active, by the database's clock. They are saved with the
  * pack, so a server that boots it later, already active, gets the same ones.
  *
- * Throws `PACK_ID_MISMATCH`, `PACK_VERSION_REUSED` or `PACK_DOWNGRADE` when the pack may not run on
- * this database (see `requireBootable`).
+ * Throws the code of a rule the pack breaks on this database (see `findBootProblems`).
  */
 export async function activatePack(
     db: Db,
@@ -57,11 +58,14 @@ export async function activatePack(
             );
 
             if (known?.active) {
-                // A row from before retirement times were kept gets them now, once.
-                if (!sameTimes(known.retiredAt, stored)) {
+                // A row from before the times or the shape were kept gets them now, once.
+                if (
+                    !sameTimes(known.retiredAt, stored) ||
+                    !isDeepStrictEqual(known.shape, pack.shape)
+                ) {
                     await transaction
                         .update(packVersions)
-                        .set({ retiredAt: stored })
+                        .set({ retiredAt: stored, shape: pack.shape })
                         .where(eq(packVersions.hash, pack.hash));
                 }
                 return times;
@@ -75,7 +79,7 @@ export async function activatePack(
             if (known) {
                 await transaction
                     .update(packVersions)
-                    .set({ active: true, retiredAt: stored })
+                    .set({ active: true, retiredAt: stored, shape: pack.shape })
                     .where(eq(packVersions.hash, pack.hash));
             } else {
                 await transaction.insert(packVersions).values({
