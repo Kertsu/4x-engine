@@ -7,6 +7,8 @@ import { defineErrors } from "../shared/domain-error.js";
 export const PackErrors = defineErrors({
     PACK_DOWNGRADE: "internal",
     PACK_ID_MISMATCH: "internal",
+    /** An id that a pack of this database defined is gone. Ids are retired, never removed. */
+    PACK_ID_REMOVED: "internal",
     PACK_VERSION_REUSED: "internal",
     /** Another server made its pack the active one, so this one only waits to be stopped. */
     PACK_OUTDATED: "unavailable",

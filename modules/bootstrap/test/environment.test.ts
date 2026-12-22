@@ -162,45 +162,41 @@ it("refuses a shutdown without a time limit", () => {
     expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
 });
 
-it.each([
-    [undefined, false],
-    ["", false],
-    ["false", false],
-    ["true", true],
-])("reads PACK_ALLOW_DOWNGRADE=%s", (value, allowPackDowngrade) => {
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+describe.each([
+    ["PACK_ALLOW_DOWNGRADE", "allowPackDowngrade"],
+    ["PACK_ALLOW_ID_REMOVAL", "allowPackIdRemoval"],
+])("%s", (name, setting) => {
+    it.each([
+        [undefined, false],
+        ["", false],
+        ["false", false],
+        ["true", true],
+    ])("reads %j", (value, allowed) => {
+        vi.stubEnv(name, value);
 
-    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade });
-});
+        expect(appConfigFromEnvironment()).toMatchObject({ [setting]: allowed });
+    });
 
-it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value) => {
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
-
-    expect(() => appConfigFromEnvironment()).toThrow(
-        `PACK_ALLOW_DOWNGRADE must be "true" or "false"; got "${value}"`
-    );
-});
-
-it.each(["production", "Production", "PRODUCTION", " production "])(
-    "refuses a pack downgrade with NODE_ENV=%j",
-    (nodeEnv) => {
-        vi.stubEnv("NODE_ENV", nodeEnv);
-        vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+    it.each(["1", "yes", "TRUE"])("refuses %j by name", (value) => {
+        vi.stubEnv(name, value);
 
         expect(() => appConfigFromEnvironment()).toThrow(
-            'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+            `${name} must be "true" or "false"; got "${value}"`
         );
-    }
-);
+    });
 
-it("refuses a pack downgrade in production", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
-    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade: false });
+    it.each(["production", "Production", "PRODUCTION", " production "])(
+        "is refused with NODE_ENV=%j, unless it is off",
+        (nodeEnv) => {
+            vi.stubEnv("NODE_ENV", nodeEnv);
+            vi.stubEnv(name, "false");
+            expect(appConfigFromEnvironment()).toMatchObject({ [setting]: false });
 
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
-    expect(() => appConfigFromEnvironment()).toThrow(
-        'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+            vi.stubEnv(name, "true");
+            expect(() => appConfigFromEnvironment()).toThrow(
+                `${name} must not be "true" with NODE_ENV=production`
+            );
+        }
     );
 });
 

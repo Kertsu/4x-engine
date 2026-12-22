@@ -45,16 +45,17 @@ A small host with one server and Caddy or nginx in front of it on the same machi
 
 The server checks its [content pack](content-pack/versioning.md) while it boots. These errors stop it:
 
-| Error                        | Meaning                                                                                                                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_CONTENT_PACK`       | A file is missing, isn't JSON or breaks a rule. The message lists every problem it found.                                                         |
-| `PACK_DUPLICATE_KIND_SOURCE` | A kind is both a file and a folder, or two files of a folder have the same id.                                                                    |
-| `PACK_RETIRED_REFERENCE`     | Live content depends on a [retired](content-pack/versioning.md#retiring-an-entry) entry. The message names each place as `<from> → <retired id>`. |
-| `PACK_ID_MISMATCH`           | The database belongs to a game with another `id`.                                                                                                 |
-| `PACK_VERSION_REUSED`        | Files changed, but `pack.json` still has a version that this database ran before. Give it a new one.                                              |
-| `PACK_DOWNGRADE`             | The database has run a newer pack. To go back to the old content, give it a new version and deploy that.                                          |
+| Error                        | Meaning                                                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_CONTENT_PACK`       | A file is missing, isn't JSON or breaks a rule. The message lists every problem it found.                                                          |
+| `PACK_DUPLICATE_KIND_SOURCE` | A kind is both a file and a folder, or two files of a folder have the same id.                                                                     |
+| `PACK_RETIRED_REFERENCE`     | Live content depends on a [retired](content-pack/versioning.md#retiring-an-entry) entry. The message names each place as `<from> → <retired id>`.  |
+| `PACK_ID_MISMATCH`           | The database belongs to a game with another `id`.                                                                                                  |
+| `PACK_VERSION_REUSED`        | Files changed, but `pack.json` still has a version that this database ran before. Give it a new one.                                               |
+| `PACK_DOWNGRADE`             | The database has run a newer pack. To go back to the old content, give it a new version and deploy that.                                           |
+| `PACK_ID_REMOVED`            | An [id](content-pack/versioning.md#ids-are-forever) that an earlier pack of this database had is missing. The message names each as `<kind>.<id>`. |
 
-`PACK_ALLOW_DOWNGRADE=true` (default `false`) turns off only the last one, for development. With `NODE_ENV=production` the server refuses to boot with it, so set `NODE_ENV=production` wherever players play.
+For development, `PACK_ALLOW_DOWNGRADE=true` turns off `PACK_DOWNGRADE`, and `PACK_ALLOW_ID_REMOVAL=true` turns off `PACK_ID_REMOVED` (both default `false`). With `NODE_ENV=production` the server refuses to boot with either, so set `NODE_ENV=production` wherever players play.
 
 A server listens before its pack becomes the active one, so that one that can't, such as when its port is taken, exits with 1 and leaves the active pack as it was. Until its pack is active it answers every request but `GET /health` with `503 SERVER_STARTING`. Once a server has booted, it checks every `PACK_ACTIVE_CHECK_SECONDS` (default 5, more than 0) that its pack is still the active one. When another server has made a newer one active, this one is [outdated](#outdated-server): it takes no more requests and waits to be stopped. Each server uses one database connection of its own for the check, besides its pool.
 

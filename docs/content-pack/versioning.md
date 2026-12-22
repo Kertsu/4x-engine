@@ -54,22 +54,35 @@ The server also lists the ids each file defines. Ids in the lists of `base.json`
 
 Each game has a database of its own, and one pack is active in it: the one its servers run. The table `pack_versions` keeps every pack the database has run, with its version, hashes and ids. When a server boots, it checks its pack against that history, then makes it the active one:
 
-| Pack in this database                                 | Result                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Active already                                        | Boots. Nothing changes.                                                                     |
-| A hash it never ran                                   | Boots and becomes active. A new hash always counts as newer, whatever its `version` says.   |
-| A version it ran before, now with other files         | Refused with `PACK_VERSION_REUSED`, which lists the changed files. Give it a new `version`. |
-| Ran before the active one                             | Refused with `PACK_DOWNGRADE`.                                                              |
-| Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                             |
-| Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.    |
+| Pack in this database                                 | Result                                                                                           |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Active already                                        | Boots. Nothing changes.                                                                          |
+| A hash it never ran                                   | Boots and becomes active. A new hash always counts as newer, whatever its `version` says.        |
+| A version it ran before, now with other files         | Refused with `PACK_VERSION_REUSED`, which lists the changed files. Give it a new `version`.      |
+| Ran before the active one                             | Refused with `PACK_DOWNGRADE`.                                                                   |
+| Ran after the active one (after an allowed downgrade) | Boots and becomes active again.                                                                  |
+| Another `id` than the packs before                    | Refused with `PACK_ID_MISMATCH`: this is another game's pack or another game's database.         |
+| A pack that left out an id of any pack before         | Refused with `PACK_ID_REMOVED`; see [what a patch may not change](#what-a-patch-may-not-change). |
 
 A refused boot leaves the history as it was, and the active pack stays active. Servers that start together take turns, so each is checked against what the one before it left, and the last one's pack is active. Servers that already run with another pack [stop taking requests](#deploying-a-new-pack) within a few seconds, and one that restarts with the old pack is refused.
 
 Which pack is older depends on when the database first ran it, by the database's clock, never on the text of `version`. A pack this database has never run can't be recognised as old.
 
-**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
+**Roll forward, not back.** To undo a patch, take the old files, give `pack.json` a new `version` and deploy that. For development, `PACK_ALLOW_DOWNGRADE=true` lets an older pack boot again. The other checks stay, so one that lacks an id of a newer pack also needs [`PACK_ALLOW_ID_REMOVAL=true`](#ids-are-forever), and the server refuses the variable with `NODE_ENV=production`, so set that on every production server.
 
 While you work on a pack locally, change `version` whenever you change a file, or start with an empty database.
+
+## What a patch may not change
+
+Bases keep the ids of what they own, run and have done, so a patch may add to a pack and change its numbers, but some things have to stay. A pack that breaks one of these rules stops the boot before it becomes active: the active pack stays, and the servers that run it go on. The message lists every place, one per line. The active pack itself can always boot again.
+
+### Ids are forever
+
+Every id that any pack of this database ever had must be in the new one, or the boot stops with `PACK_ID_REMOVED: <kind>.<id>`, such as `PACK_ID_REMOVED: units.archer` or `PACK_ID_REMOVED: map.spawns.north-camp`. It is compared with every earlier pack, not only the last one, so an id removed long ago counts too. An entry may move to another file of its kind, or from `units.json` into a `units/` folder.
+
+To take something out of the game, [retire](#retiring-an-entry) it. Kinds that can't be retired, such as encounters, drop tables, map spawns and nodes, match formats, alliance ranks and titles, avatars and frames, keep their entries too: leave them in the pack.
+
+While you work on a pack, `PACK_ALLOW_ID_REMOVAL=true` turns this rule off. A later pack without the id needs it again, since the history still has it. The server refuses the variable with `NODE_ENV=production`. A production database whose packs had already lost an id before the server checked this keeps booting its active pack, but its next pack needs the id back, retired where its kind can be.
 
 ## Deploying a new pack
 

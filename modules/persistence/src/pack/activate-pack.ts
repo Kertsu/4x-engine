@@ -31,8 +31,7 @@ const AFTER_EVERY_OTHER = sql`greatest(
  * others get the moment this pack becomes active, by the database's clock. They are saved with the
  * pack, so a server that boots it later, already active, gets the same ones.
  *
- * Throws `PACK_ID_MISMATCH`, `PACK_VERSION_REUSED` or `PACK_DOWNGRADE` when the pack may not run on
- * this database (see `requireBootable`).
+ * Throws the code of a rule the pack breaks on this database (see `findBootProblems`).
  */
 export async function activatePack(
     db: Db,

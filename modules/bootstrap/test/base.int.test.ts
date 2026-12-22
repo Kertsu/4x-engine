@@ -3418,6 +3418,8 @@ describe("store", () => {
             const api = await createApp({
                 databaseUrl,
                 contentPackDir: directory,
+                // Another pack than the other tests', in their database.
+                allowPackIdRemoval: true,
                 authSecret: "test",
                 clock,
             });
@@ -3674,6 +3676,8 @@ describe("receipts", () => {
                 eventFreezePollMs: undefined,
                 // The tests go back to the first pack after trying a changed one.
                 allowPackDowngrade: true,
+                // Their packs leave out what those of the tests before them had.
+                allowPackIdRemoval: true,
             };
         } finally {
             vi.unstubAllEnvs();

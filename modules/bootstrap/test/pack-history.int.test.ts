@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createServices } from "@4x-engine/application";
@@ -364,4 +364,80 @@ it("forgets a time once an entry is live again, and starts a new one when it is 
     expect(await versions()).toEqual(["1", "2 active", "3"]);
     expect(await activeTimes()).toEqual({ "quests.daily": first["quests.daily"] });
     expect(servedTimes()).toEqual({ rush: undefined, daily: first["quests.daily"] });
+});
+
+/** A pack folder with this version and these units, each in a file of its own when `folder`. */
+async function packWithUnits(version: string, ids: Array<string>, folder = false) {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [{ id: "camp", levels: [{ buildSeconds: 1 }] }],
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id: "my-game", version });
+    const units = ids.map((id) => ({ id, trainedIn: "camp", trainSeconds: 1 }));
+    if (folder) {
+        await mkdir(join(directory, "units"));
+        for (const unit of units) {
+            await writeFile(join(directory, `units/${unit.id}.json`), JSON.stringify(unit));
+        }
+    } else {
+        await writeFile(join(directory, "units.json"), JSON.stringify(units));
+    }
+
+    return directory;
+}
+
+it("refuses a pack without an id that any earlier pack had, not only the last one", async () => {
+    await boot(await packWithUnits("1", ["scout", "archer"]));
+    await boot(await packWithUnits("2", ["archer"]), { allowPackIdRemoval: true });
+    // The active pack always boots again, whatever it once was allowed.
+    await boot(await packWithUnits("2", ["archer"]));
+    const before = await history();
+
+    await expect(boot(await packWithUnits("3", ["archer", "guard"]))).rejects.toThrow(
+        expect.objectContaining({
+            code: "PACK_ID_REMOVED",
+            message: "PACK_ID_REMOVED: units.scout",
+        })
+    );
+    expect(await history()).toEqual(before);
+
+    // Put back, in a folder instead of the one file.
+    await boot(await packWithUnits("3", ["archer", "guard", "scout"], true));
+    expect(await versions()).toEqual(["1", "2", "3 active"]);
+});
+
+it("keeps the servers of the active pack going when a new one breaks a rule", async () => {
+    const old = await createApp({
+        databaseUrl,
+        contentPackDir: await packWithUnits("1", ["scout"]),
+        authSecret: "test",
+        packActiveCheckMs: 20,
+    });
+    onTestFinished(() => old.close());
+
+    await expect(boot(await packWithUnits("2", []))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_ID_REMOVED" })
+    );
+
+    expect(await versions()).toEqual(["1 active"]);
+    // Many checks later.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await old.inject({ method: "GET", url: "/ready" })).statusCode).toBe(200);
+});
+
+it("checks servers that start together against the ids of the one before", async () => {
+    const [more, fewer] = [
+        await packWithUnits("more", ["scout", "archer"]),
+        await packWithUnits("fewer", ["scout"]),
+    ];
+
+    const [first, second] = await bootTogether([more, fewer]);
+
+    // Whichever came first is in the history of the other: only the one with fewer can break it.
+    expect(first).toBe("booted");
+    expect(await versions()).toEqual(
+        second === "booted" ? ["fewer", "more active"] : ["more active"]
+    );
+    expect(["booted", "PACK_ID_REMOVED"]).toContain(second);
 });

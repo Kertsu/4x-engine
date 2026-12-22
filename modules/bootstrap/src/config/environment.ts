@@ -424,6 +424,7 @@ export function appConfigFromEnvironment(): AppConfig {
         databaseLimits: databaseLimitsFromEnvironment(),
         contentPackDir: requireEnv("CONTENT_PACK"),
         allowPackDowngrade: developmentSwitchEnv("PACK_ALLOW_DOWNGRADE"),
+        allowPackIdRemoval: developmentSwitchEnv("PACK_ALLOW_ID_REMOVAL"),
         packActiveCheckMs: packActiveCheckSeconds * MS_PER_SECOND,
         devAuth,
         identityFake: developmentSwitchEnv("IDENTITY_FAKE"),

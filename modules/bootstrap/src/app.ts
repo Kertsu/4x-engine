@@ -284,7 +284,10 @@ export async function createApp(
         const retiredTimes = await activatePack(
             db,
             pack.version,
-            { allowDowngrade: config.allowPackDowngrade },
+            {
+                allowDowngrade: config.allowPackDowngrade,
+                allowIdRemoval: config.allowPackIdRemoval,
+            },
             retiredKeys(pack.content)
         );
         // Before any request or loop: the rules of retired entries read these times.

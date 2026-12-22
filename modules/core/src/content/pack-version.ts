@@ -9,6 +9,23 @@ export type PackVersion = PackIdentity & {
     idManifest: Record<string, Array<string>>;
 };
 
+/** The kind that the pack file at `path` belongs to: `units` for `units.json` and `units/a.json`. */
+export function kindOfFile(path: string): string {
+    return path.replace(/(\/.*|\.json)$/, "");
+}
+
+/**
+ * Every id the pack defines, as `<kind>.<id>`, such as `units.archer` or `map.spawns.north-camp`.
+ * The file an entry is in doesn't count, so moving it to another one changes nothing here.
+ */
+export function definedKeys({ idManifest }: Pick<PackVersion, "idManifest">): Set<string> {
+    return new Set(
+        Object.entries(idManifest).flatMap(([path, ids]) =>
+            ids.map((id) => `${kindOfFile(path)}.${id}`)
+        )
+    );
+}
+
 /**
  * What a client learns of the pack a server runs. `files` holds the key of every file clients get,
  * by its path: the SHA-256 of its bytes. `hash` is the hash of those keys and paths only, so it changes
