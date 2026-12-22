@@ -3668,6 +3668,8 @@ describe("receipts", () => {
                 adminToken: "receipts-admin",
                 maintenanceToken: "receipt-maintenance",
                 clock: receiptClock,
+                // Some tests make another pack active, and the first server has to go on.
+                packActiveCheckMs: undefined,
                 // The tests freeze rankings through maintenance, not behind their back.
                 eventFreezePollMs: undefined,
                 // The tests go back to the first pack after trying a changed one.
