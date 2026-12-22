@@ -7,6 +7,7 @@ export * from "./content/json-hash.js";
 export * from "./error/without-values.js";
 export * from "./pack/activate-pack.js";
 export * from "./pack/active-pack-check.js";
+export * from "./pack/read-pack-history.js";
 export * from "./repository/pg-account-repository.js";
 export * from "./repository/pg-alliance-repository.js";
 export * from "./repository/pg-analytics-repository.js";
