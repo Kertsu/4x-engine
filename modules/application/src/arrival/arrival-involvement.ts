@@ -1,4 +1,4 @@
-import { mergeInvolvement, type Involvement, type Repositories } from "@4x-engine/core";
+import { endOf, mergeInvolvement, type Involvement, type Repositories } from "@4x-engine/core";
 
 import type { ArrivalKind } from "./arrival-kinds.js";
 
@@ -39,7 +39,7 @@ export async function mayJoinPlaces(
     at: Date
 ): Promise<boolean> {
     await repositories.arrivals.lockPoints(places.points);
-    const waiting = await repositories.arrivals.overdueInvolving(places, at, 1);
+    const waiting = await repositories.arrivals.overdueInvolving(places, endOf(at), 1);
 
     return waiting.length === 0;
 }

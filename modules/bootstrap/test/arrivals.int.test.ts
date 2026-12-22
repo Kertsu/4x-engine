@@ -385,7 +385,11 @@ it("lists due arrivals in the same order as compareScheduledArrivals", async () 
         list.due({ now, kinds: ["test"], skipIds: [], limit: 100 })
     );
 
-    expect(due).toEqual(arrivals.toSorted(compareScheduledArrivals));
+    expect(due).toEqual(
+        arrivals
+            .toSorted(compareScheduledArrivals)
+            .map((arrival) => ({ ...arrival, failure: null, retryAt: null }))
+    );
 });
 
 it("orders due times finer than a millisecond as compareScheduledArrivals does", async () => {
@@ -506,8 +510,12 @@ it("leaves a kind it doesn't know for a newer server, which holds back its bases
 
     expect(pass).toEqual({
         applied: 1,
+        ended: [],
         failures: [],
+        paused: [],
+        delayed: [],
         unknownKinds: [{ kind: "newer", count: 1 }],
+        woken: [],
     });
     expect(kind.applied).toEqual([unrelated]);
     expect(await waitingIds()).toEqual([unknown, sameBase, samePoint].toSorted());
@@ -548,7 +556,8 @@ it("goes on with the others when an arrival runs past a time limit, and tries it
 
     expect(pass.applied).toBe(1);
     expect(pass.failures).toMatchObject([
-        { arrival: { id: slow }, error: { reason: "query_limit" }, tries: 1 },
+        // A time limit is noted, but never counts as a try (#256).
+        { arrival: { id: slow }, error: { reason: "query_limit" }, tries: 0 },
     ]);
     expect(await waitingIds()).toEqual([slow]);
     expect((await testReports()).map(({ arrivalId }) => arrivalId)).toEqual([unrelated]);

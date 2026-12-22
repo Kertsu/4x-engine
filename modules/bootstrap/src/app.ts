@@ -18,6 +18,7 @@ import {
     connect,
     DEFAULT_DATABASE_LIMITS,
     openFirstWorld,
+    isTemporaryDatabaseError,
     PgUnitOfWork,
     runMigrations,
     type AnalyticsSettings,
@@ -184,7 +185,10 @@ export async function createApp(
         oneAtATime(unitOfWork),
         domainEvents,
         [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])],
-        { lockWaitMs: Math.min(ARRIVAL_LOCK_WAIT_MS, limits.lockMs) }
+        {
+            lockWaitMs: Math.min(ARRIVAL_LOCK_WAIT_MS, limits.lockMs),
+            isTemporary: isTemporaryDatabaseError,
+        }
     );
 
     const stopping = new AbortController();

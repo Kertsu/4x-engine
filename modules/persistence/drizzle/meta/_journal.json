@@ -603,6 +603,13 @@
       "when": 1797824850944,
       "tag": "20261221034730_scheduled_arrivals",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797971112256,
+      "tag": "20261222202512_arrival_failures",
+      "breakpoints": true
     }
   ]
 }

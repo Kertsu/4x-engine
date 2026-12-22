@@ -1,13 +1,19 @@
 import { randomUUID } from "node:crypto";
 
-import { scheduleArrival } from "@4x-engine/core";
+import { endOf, scheduleArrival, type FailureGroup } from "@4x-engine/core";
 import { PgUnitOfWork, runMigrations, type Connection } from "@4x-engine/persistence";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { connectForTest, startPostgres } from "./test-database.js";
 
+// Stopping a container that holds this much data can take longer than the default.
+vi.setConfig({ hookTimeout: 60_000 });
+
 /** Enough that Postgres reads a table in full only when no index fits the query. */
 const ROWS = 50_000;
+
+/** Arrivals of two kinds, of which one has failing ones. */
+const FAILING_ROWS = 100_000;
 
 /** Due arrivals of one base, waiting one after the other. */
 const CHAIN = 20_000;
@@ -23,6 +29,9 @@ type PlanNode = {
     "Parent Relationship"?: string;
     /** With `analyze`, the rows one loop returned, on average. */
     "Actual Rows"?: number;
+    /** With `analyze`, how often it ran, and the rows its filter removed in all. */
+    "Actual Loops"?: number;
+    "Rows Removed by Filter"?: number;
     "Relation Name"?: string;
     "Index Name"?: string;
     Plans?: Array<PlanNode>;
@@ -71,7 +80,7 @@ it("finds due, earlier and overdue arrivals through their indexes", async () => 
             unitOfWork.run(({ arrivals }) =>
                 arrivals.overdueInvolving(
                     { baseIds: [baseId], points: [{ worldId: pointWorldId, pointId: "spawn:7" }] },
-                    now,
+                    endOf(now),
                     100
                 )
             ),
@@ -79,7 +88,7 @@ it("finds due, earlier and overdue arrivals through their indexes", async () => 
     /** The indexes each one has to use, besides reading no table in full. */
     const indexes: Record<keyof typeof queries, Array<string>> = {
         // Takes them in order, and asks for each whether something earlier holds it back.
-        due: ["arrivals_due_idx", "arrival_bases_order_idx", "arrivals_point_idx"],
+        due: ["arrivals_fresh_idx", "arrival_bases_order_idx", "arrivals_point_idx"],
         earlier: ["arrival_bases_order_idx", "arrivals_point_idx"],
         overdue: ["arrival_bases_order_idx", "arrivals_point_idx"],
     };
@@ -196,6 +205,188 @@ it("asks each due arrival at a busy map point only for the point's first one", a
     }
 }, 300_000);
 
+it("finds the arrivals that never failed, those whose next try has come, and a kind's failing ones through their indexes, at 100,000 arrivals", async () => {
+    const databaseUrl = await postgres.createDatabase();
+    const setup = connectForTest(databaseUrl);
+    await runMigrations(setup);
+    // Every other one of the kind "test", of which the first 11,500 fail: due ahead of all the
+    // others, and resting, all but the first 1,500, whose next try has come. Of the kind "other",
+    // 1,500 failed briefly, and their next try has come too.
+    const now = new Date(start.getTime() + FAILING_ROWS * 1000);
+    await insertFailing(setup, now);
+    await sendPlansAsNotices(setup, { analyze: true });
+    const { database, plans } = connectRecordingPlans(databaseUrl);
+    const unitOfWork = new PgUnitOfWork(database);
+    const dueQuery = { now, kinds: ["test", "other"], skipIds: [], limit: 100 };
+
+    /**
+     * Runs the query, and checks that it reads no table in full, uses `index`, and reads no more
+     * rows of `arrivals` than `rows`, besides the one-row probes of what holds each back.
+     */
+    async function planned<T>(query: () => Promise<T>, index: string, rows: number): Promise<T> {
+        plans.length = 0;
+        const result = await query();
+        const nodes = plans.flatMap(nodesOf);
+        const printed = `${index}: ${JSON.stringify(plans, null, 1)}`;
+        expect(nodes.length, printed).toBeGreaterThan(0);
+        expect(
+            nodes.filter((node) => node["Node Type"] === "Seq Scan"),
+            printed
+        ).toEqual([]);
+        expect(
+            nodes.map((node) => node["Index Name"]),
+            printed
+        ).toContain(index);
+        expect(
+            plans.map(rowsRead).reduce((sum, read) => sum + read, 0),
+            printed
+        ).toBeLessThanOrEqual(rows);
+        return result;
+    }
+
+    // As a failure counts the others.
+    const failing = await planned(
+        () => unitOfWork.run(({ arrivals }) => arrivals.countFailing("test", randomUUID())),
+        "arrivals_retry_idx",
+        RESTING + RETRYING
+    );
+    expect(failing).toBe(RESTING + RETRYING);
+    // Those that never failed, past the 13,000 that did.
+    const fresh = await planned(
+        () => unitOfWork.run(({ arrivals }) => arrivals.due(dueQuery)),
+        "arrivals_fresh_idx",
+        100
+    );
+    expect(fresh).toHaveLength(100);
+    expect(fresh.every(({ failure }) => failure === null)).toBe(true);
+    // Those whose next try has come, of each queue in order: as many as it returns, once from the
+    // index and once as rows, not all 1,500 of each that are due, nor any of the others that failed.
+    const retries = await planned(
+        () => unitOfWork.run(({ arrivals }) => arrivals.dueRetries(dueQuery)),
+        "arrivals_retry_idx",
+        2 * 200
+    );
+    const failures = (group: FailureGroup) =>
+        retries.flatMap(({ failure }) => (failure?.group === group ? [failure.failures] : []));
+    expect(retries).toHaveLength(200);
+    expect(failures("brief")).toEqual(Array.from({ length: 100 }, () => 2));
+    expect(failures("often")).toEqual(Array.from({ length: 100 }, () => 8));
+}, 180_000);
+
+it("wakes 10,000 resting arrivals in one update, reading only them, locking only the pause and their rows", async () => {
+    const databaseUrl = await postgres.createDatabase();
+    const setup = connectForTest(databaseUrl);
+    await runMigrations(setup);
+    const now = new Date(start.getTime() + FAILING_ROWS * 1000);
+    await insertFailing(setup, now);
+    await sendPlansAsNotices(setup, { analyze: true });
+    const { database, plans } = connectRecordingPlans(databaseUrl);
+
+    const started = performance.now();
+    const { woken, locks } = await new PgUnitOfWork(database).run(async (repositories) => {
+        const count = await repositories.arrivals.wake("test", now, {
+            wokenBefore: now,
+            pauseEnded: false,
+        });
+        const db: Connection["db"] = Reflect.get(repositories.accounts, "db");
+        const { rows } = await db.execute<{ relation: string; mode: string }>(`
+            select relation::regclass::text as relation, mode from pg_locks
+            where pid = pg_backend_pid() and locktype = 'relation' and mode <> 'AccessShareLock'
+            order by 1, 2
+        `);
+        return { woken: count, locks: rows };
+    });
+    const elapsedMs = performance.now() - started;
+
+    // The 10,000 resting: not the 1,500 whose next try has come already.
+    expect(woken).toBe(RESTING);
+    // With the ordinary limits, in the time of one request or so.
+    expect(elapsedMs).toBeLessThan(5_000);
+    // Rows of the pause and of arrivals only: no base, nor any other table.
+    expect(locks.map(({ relation }) => relation)).toEqual(
+        expect.arrayContaining(["arrival_pauses", "arrivals"])
+    );
+    for (const { relation } of locks) {
+        expect(relation).toMatch(/^(arrival_pauses|arrivals|arrivals_.*|arrival_pauses_pkey)$/);
+    }
+    const nodes = plans.flatMap(nodesOf);
+    const printed = JSON.stringify(plans, null, 1);
+    expect(
+        nodes.filter(
+            (node) => node["Node Type"] === "Seq Scan" && node["Relation Name"] === "arrivals"
+        ),
+        printed
+    ).toEqual([]);
+    // The resting rows, each found once and updated once: not the 1,500 due already.
+    expect(
+        plans.map(rowsRead).reduce((sum, read) => sum + read, 0),
+        printed
+    ).toBeLessThanOrEqual(2 * RESTING);
+
+    // Then all 11,500 are due: a slice's search for them stays quick.
+    plans.length = 0;
+    const searched = performance.now();
+    const slice = await new PgUnitOfWork(database).run(({ arrivals }) =>
+        arrivals.dueRetries({ now, kinds: ["test", "other"], skipIds: [], limit: 20 })
+    );
+    expect(slice).toHaveLength(40);
+    expect(performance.now() - searched).toBeLessThan(1_000);
+    const searchPlans = JSON.stringify(plans, null, 1);
+    expect(
+        plans.flatMap(nodesOf).filter((node) => node["Node Type"] === "Seq Scan"),
+        searchPlans
+    ).toEqual([]);
+    // As many as it returns from the index, and the rows it returns, not the 13,000 that are due.
+    expect(
+        plans.map(rowsRead).reduce((sum, read) => sum + read, 0),
+        searchPlans
+    ).toBeLessThanOrEqual(2 * 40);
+}, 180_000);
+
+/** How many arrivals insertFailing makes resting, and how many due for their next try. */
+const RESTING = 10_000;
+const RETRYING = 1_500;
+
+/**
+ * FAILING_ROWS arrivals one second apart, every other one of the kind "test", of which the first
+ * RESTING + RETRYING failed 8 times, with the kind paused: those whose next try has come first,
+ * then those resting until a minute after `now`. Of the others, the first RETRYING failed twice,
+ * and their next try has come. Each lists a base of its own.
+ */
+async function insertFailing(database: Connection["db"], now: Date) {
+    await database.execute(`
+        insert into arrivals (id, kind, rank, due_at, retry_at, tries, failures, failure_group,
+                last_error, first_failed_at, failed_at)
+            select md5('arrival ' || n)::uuid, kind, 50,
+                timestamptz '${start.toISOString()}' + n * interval '1 second',
+                case when failures > 0 then
+                    timestamptz '${now.toISOString()}'
+                        + case when n <= ${2 * RETRYING} then interval '0' else interval '1 minute' end
+                end,
+                least(failures, 1), failures,
+                case when failures >= 6 then 'often' when failures > 0 then 'brief' end,
+                case when failures > 0 then 'Error: broken' end,
+                case when failures > 0 then timestamptz '${start.toISOString()}' end,
+                case when failures > 0
+                    then timestamptz '${now.toISOString()}' - interval '1 minute' end
+            from (
+                select n, case when n % 2 = 0 then 'test' else 'other' end as kind,
+                    case
+                        when n % 2 = 0 and n <= ${2 * (RESTING + RETRYING)} then 8
+                        when n % 2 = 1 and n <= ${2 * RETRYING} then 2
+                        else 0
+                    end as failures
+                from generate_series(1, ${FAILING_ROWS}) n
+            ) numbered;
+        insert into arrival_bases (arrival_id, base_id, due_at, rank)
+            select id, md5('base ' || id)::uuid, due_at, rank from arrivals;
+        insert into arrival_pauses (kind, held_until)
+            values ('test', timestamptz '${now.toISOString()}' + interval '15 minutes');
+        analyze arrivals;
+        analyze arrival_bases;
+    `);
+}
+
 /**
  * ROWS arrivals one second apart, each of two bases out of ROWS / 2, and every other one at one of
  * 1000 points; the base looked for has five more of them.
@@ -232,6 +423,27 @@ async function insertChain(database: Connection["db"], baseId: string, count: nu
             select id, '${baseId}', due_at, rank from arrivals
             where id in (select md5('${baseId} ' || n)::uuid from generate_series(1, ${count}) n);
     `);
+}
+
+/**
+ * The rows of `arrivals` the plan read outside its subplans, the probes of what holds each one
+ * back: those it returned from a scan, and those a scan's filter removed. With `analyze` only.
+ */
+function rowsRead(plan: PlanNode): number {
+    const own =
+        plan["Relation Name"] === "arrivals" && /Scan/.test(plan["Node Type"])
+            ? ((plan["Actual Rows"] ?? 0) + (plan["Rows Removed by Filter"] ?? 0)) *
+              (plan["Actual Loops"] ?? 1)
+            : 0;
+    return (
+        own +
+        (plan.Plans ?? [])
+            .filter(
+                (child) => !["SubPlan", "InitPlan"].includes(child["Parent Relationship"] ?? "")
+            )
+            .map(rowsRead)
+            .reduce((sum, read) => sum + read, 0)
+    );
 }
 
 function nodesOf(plan: PlanNode): Array<PlanNode> {

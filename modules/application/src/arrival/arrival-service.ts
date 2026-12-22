@@ -1,15 +1,25 @@
 import {
     addMilliseconds,
+    endOf,
+    FAILURE_GROUPS,
+    failureGroup,
+    isResting,
+    LONGEST_RETRY_MS,
+    MAX_TRIES,
     MS_PER_SECOND,
     mergeInvolvement,
+    restingRetryMs,
     RetryWork,
     sameInvolvement,
     ServerBusy,
+    type ArrivalTries,
     type Base,
     type BusyReason,
     type Clock,
     type ContentPack,
+    type FailureGroup,
     type Involvement,
+    type ListedArrival,
     type ScheduledArrival,
     type UnitOfWork,
 } from "@4x-engine/core";
@@ -29,8 +39,9 @@ export const ARRIVAL_LOCK_WAIT_MS = 500;
 
 /**
  * The limits an arrival hits by itself once its work started: waiting for its locks, which leaves
- * it for the next pass, and a query, its transaction or an idle moment taking too long, which is
- * its failure, as when its kind throws. Other reasons are the database's, and end the pass.
+ * it for the next pass, and a query, its transaction or an idle moment taking too long (also a
+ * query an operator cancelled), which is noted as its failure but never counts as a try: it may
+ * be the database's fault as well as its own. Other reasons are the database's, and end the pass.
  */
 const ARRIVAL_LIMITS: ReadonlySet<BusyReason> = new Set([
     "lock_limit",
@@ -40,23 +51,14 @@ const ARRIVAL_LIMITS: ReadonlySet<BusyReason> = new Set([
 ]);
 
 /**
- * How many arrivals one pass leaves out of its searches at most, because they were busy, held
- * back or failing. A pass that has left out this many ends, and the next one starts again with
- * those failing only: the list goes with each search, so it is kept short.
+ * How many arrivals one pass leaves out of its searches at most, because they were busy or held
+ * back. A pass that has left out this many ends, and the next one starts with none left out:
+ * the list goes with each search, so it is kept short.
  */
 const MAX_SKIPPED_IDS = 1_000;
 
 /** How many due arrivals one query takes. */
 const DEFAULT_BATCH_SIZE = 100;
-
-/** How often a server looks for due arrivals of kinds it doesn't know, and warns of them. */
-export const UNKNOWN_KINDS_CHECK_MS = 60 * MS_PER_SECOND;
-
-/** How long after its first failure an arrival is tried again; it doubles with each try. */
-const FIRST_RETRY_MS = MS_PER_SECOND;
-
-/** The longest wait between two tries of a failing arrival. */
-export const LONGEST_RETRY_MS = 60 * MS_PER_SECOND;
 
 /**
  * How long a pass goes on at most, besides the arrival in progress: what it did is logged when it
@@ -64,6 +66,72 @@ export const LONGEST_RETRY_MS = 60 * MS_PER_SECOND;
  * it going for as long as it lasts.
  */
 export const PASS_MS = 10 * MS_PER_SECOND;
+
+/**
+ * How many tries of arrivals that failed before a pass makes at most between two searches for
+ * those that never failed, and after how long it starts no further one: an arrival that never
+ * failed waits for at most one such slice, about 250 ms, or one try that runs long. It is also how
+ * far ahead the time of tries that fail again is saved up (see RetryCredit).
+ */
+export const RETRY_SLICE_TRIES = 20;
+export const RETRY_SLICE_MS = 250;
+
+/**
+ * How long tries that fail again may take on one credit, against the time that passes otherwise: a
+ * third, so a quarter of a server's time; in tries, a slice is a third of a batch of those that
+ * never failed while they keep coming (and at least one).
+ */
+const RETRY_SHARE = 1 / 3;
+
+/**
+ * How long a batch of those that never failed goes on, besides the last of them, before a slice of
+ * those that failed: slow ones could otherwise hold those up for a batch of any length.
+ */
+const BATCH_MS = 2 * MS_PER_SECOND;
+
+/**
+ * How long after a wake-up of a kind's resting arrivals the next one may come, at the soonest: a
+ * broken kind that applies one now and then wakes them at most this often.
+ */
+export const WAKE_GAP_MS = 30 * MS_PER_SECOND;
+
+/** How often a server looks for due arrivals of kinds it doesn't know, and warns of them. */
+export const UNKNOWN_KINDS_CHECK_MS = 60 * MS_PER_SECOND;
+
+/** How long after its first failure an arrival is tried again; it doubles with each try. */
+const FIRST_RETRY_MS = MS_PER_SECOND;
+
+/** More doublings than LONGEST_RETRY_MS needs, so that a count of many failures stays finite. */
+const MAX_DOUBLINGS = 16;
+
+/**
+ * How soon after the try that decided it an arrival is ended, at most. A server that stopped, or
+ * anything else that came between, leaves it to be tried again first.
+ */
+export const ENDS_WITHIN_MS = 5 * MS_PER_SECOND;
+
+/**
+ * How many different arrivals of one kind failing at the same time mean that the kind is broken,
+ * not the arrivals: then its kind is paused. Their failures count as no try, so none of them is
+ * ended. Each still backs off as ever for its first MAX_TRIES failures; one that has failed that
+ * often rests: it is tried again about every RESTING_RETRY_MS. Its other arrivals are tried as
+ * ever, and before those that failed (see processDue). When the kind works again, its resting
+ * arrivals are woken (see wake), so after a fix they follow within seconds.
+ */
+export const PAUSE_AT_FAILING = 3;
+
+/**
+ * How long a pause holds after it was last in force, also when its arrivals are applied
+ * meanwhile: during a deploy that fixes a kind, servers with the old code still fail its arrivals,
+ * and their failures alone must not end them.
+ */
+export const PAUSE_HOLD_MS = 15 * 60 * MS_PER_SECOND;
+
+/**
+ * How long an arrival keeps running past time limits before it is logged, once, for an operator
+ * to look at: it is never ended for it, and holds its bases meanwhile.
+ */
+export const STUCK_AFTER_MS = 5 * 60 * MS_PER_SECOND;
 
 /** How the service waits for locks and reads the list. */
 export type ArrivalSettings = {
@@ -76,42 +144,140 @@ export type ArrivalSettings = {
     batchSize?: number;
     /** How long a pass goes on at most, besides the arrival in progress; default PASS_MS. */
     passMs?: number;
+    /**
+     * Whether an error is a database problem that passes by itself (see isTemporaryDatabaseError
+     * in persistence), such as a deadlock: no try. `SERVER_BUSY` is decided by ARRIVAL_LIMITS.
+     */
+    isTemporary?: (error: unknown) => boolean;
 };
 
-/** An arrival whose kind failed on this server, and when it is tried again. */
+/** A try of an arrival that failed, saved with it, and when it is tried again. */
 export type ArrivalFailure = {
     arrival: ScheduledArrival;
     error: unknown;
-    /** How many times it failed in a row on this server. */
+    /** How many of its failures counted as tries, on any server, with this one. */
     tries: number;
+    failedAt: Date;
+    /** When it first failed. */
+    failingSince: Date;
     retryAt: Date;
+    /** Whether this was a try to end it safely, which failed too. */
+    ending: boolean;
+    /** Whether it ran past a time limit: never a try. */
+    timedOut: boolean;
+    /** Whether it counted as a try: not a time limit, nor a failure while its kind is paused. */
+    counted: boolean;
+    /**
+     * Whether it rests, about RESTING_RETRY_MS: its kind is paused, and its kind has failed it
+     * MAX_TRIES times, so it would be ended if its kind weren't paused.
+     */
+    resting: boolean;
+    /** Whether it is ended at once, in this pass, because this was its last try. */
+    endsNext: boolean;
+    /**
+     * Whether it has run past time limits for STUCK_AFTER_MS with this failure, for the first time:
+     * an operator should look at it. Once for each arrival, on any server.
+     */
+    stuck: boolean;
 };
 
 /** What a pass did, for the log. */
 export type ArrivalPass = {
     applied: number;
+    /** Arrivals ended safely in this pass after failing too often. */
+    ended: Array<ScheduledArrival>;
     /** Arrivals whose kind failed in this pass. They are tried again later, more and more rarely. */
     failures: Array<ArrivalFailure>;
+    /** Kinds whose arrivals fail too often to be the arrivals' fault: none is ended. */
+    paused: Array<{ kind: string; failing: number }>;
+    /** Arrivals left for later after a database problem that passes by itself: no try. */
+    delayed: Array<{ arrival: ScheduledArrival; error: unknown }>;
     /** Due arrivals of kinds this server doesn't know, when it looked for them in this pass. */
     unknownKinds: Array<{ kind: string; count: number }>;
+    /**
+     * Kinds whose resting arrivals were woken in this pass, how many, and why: one of the kind's
+     * that had failed was applied while it is paused, or the kind's pause ran out.
+     */
+    woken: Array<{ kind: string; count: number; why: WakeReason }>;
 };
+
+/** Why a kind's resting arrivals are woken: it works again, or its pause ran out. */
+export type WakeReason = "applied" | "pauseEnded";
 
 /** What processing one arrival came to. */
 type Outcome =
     /** Applied, saved and removed. */
-    | "applied"
-    /** Removed by someone else meanwhile: applied, or recalled. */
-    | "gone"
+    | { type: "applied" }
+    /** Ended safely and taken off the list, after failing too often. */
+    | { type: "ended" }
+    /** Removed by someone else meanwhile: applied, ended or recalled. */
+    | { type: "gone" }
     /** Moved to a later time meanwhile. */
-    | "notDue"
-    /** An earlier arrival involving its bases or map point has to go first. */
-    | "waiting"
+    | { type: "notDue" }
+    /** An earlier arrival involving its bases or map point has to go first: `blocker`, if known. */
+    | { type: "waiting"; blocker: ListedArrival | null }
     /** Its kind isn't one this server knows. */
-    | "unknown"
+    | { type: "unknown" }
     /** Its locks weren't free within `lockWaitMs`. */
-    | "busy";
+    | { type: "busy" }
+    /** It failed before, and its next try isn't due yet. */
+    | { type: "retryLater"; retryAt: Date }
+    /** A database problem that passes by itself: no try. */
+    | { type: "temporary"; error: unknown }
+    /** Its kind failed, and the try is saved. */
+    | { type: "failed"; failure: ArrivalFailure };
 
-type Retry = { tries: number; retryAt: Date };
+/** What one try found out besides its outcome, also when it threw. */
+type Trace = {
+    /** The due arrivals that come next on its bases and point, once it was applied. */
+    next: Array<ListedArrival>;
+    /** Its failures so far, when it was last read: to note a failure only once (see recordFailure). */
+    failure: ArrivalTries | null;
+    /** Whether it was being ended safely. */
+    ending: boolean;
+    /** How many arrivals of its kind were failing, when its kind was paused. */
+    pausedWith: number | null;
+    /**
+     * Whether applying it showed that its kind works again: it rested (see isResting), or its
+     * kind failed it while the kind is paused. Then the kind's resting arrivals are woken.
+     */
+    wakes: boolean;
+};
+
+/** The failure that decided to end an arrival: its ending must follow it, and nothing else. */
+type Ending = Pick<ArrivalTries, "tries" | "failedAt">;
+
+/**
+ * How long, in milliseconds, tries on this server of arrivals that failed before may still fail:
+ * it grows by a third of the time that passes otherwise (RETRY_SHARE), up to RETRY_SLICE_MS, and
+ * each such try that fails again spends what it took. Nothing else spends it: not the first try of
+ * an arrival, nor one that is applied, busy, held back or gone.
+ *
+ * Such a try starts only while there is some left, so it is never further below 0 than one try
+ * took (and its safe ending, if that fails too), which the time limits of a transaction bound:
+ * three times as long pays it back.
+ *
+ * It grows by the server's clock: one that jumps ahead adds RETRY_SLICE_MS at most, and one that
+ * goes back nothing.
+ */
+class RetryCredit {
+    private ms = RETRY_SLICE_MS;
+    /** When it last grew or was spent; null before then. */
+    private at: number | null = null;
+
+    left(now: Date): number {
+        const passedMs = Math.max(0, now.getTime() - (this.at ?? now.getTime()));
+        this.ms = Math.min(this.ms + passedMs * RETRY_SHARE, RETRY_SLICE_MS);
+        this.at = now.getTime();
+        return this.ms;
+    }
+
+    /** Spends what a try took, which adds nothing itself. */
+    spend(tookMs: number, now: Date): void {
+        this.ms -= tookMs;
+        this.at = now.getTime();
+    }
+}
 
 /**
  * Processes due arrivals on time, each in a transaction of its own, oldest first, so that what
@@ -120,20 +286,32 @@ type Retry = { tries: number; retryAt: Date };
  *
  * An arrival waits while an earlier one involving one of its bases or its map point is still on the
  * list, and unrelated ones go on meanwhile. One of a kind this server doesn't know stays for a
- * server that does, and one whose kind fails is tried again, ever more rarely; both hold back the
- * later arrivals of their bases and map point, and nothing else.
+ * server that does. One whose kind fails is tried again, ever more rarely, and ended safely after
+ * MAX_TRIES, unless PAUSE_AT_FAILING arrivals of its kind fail at once; one that runs past a time
+ * limit is tried again for as long as it takes. Its tries are saved with it, so every server
+ * counts them together. Until it is applied or ended it holds back the later arrivals of its bases
+ * and map point, and nothing else.
  */
 export class ArrivalService {
     private readonly kinds: ReadonlyMap<string, ArrivalKind>;
-    /** Failing arrivals by id, on this server. */
-    private readonly retries = new Map<string, Retry>();
     /** When this server last looked for kinds it doesn't know, by its clock. */
     private lastUnknownCheck: Date | null = null;
+    /** What tries that fail again may still spend on this server, by creditOf. */
+    private readonly retryCredits = new Map<string, RetryCredit>();
+    /** The queues of failed arrivals (see queueOf) with one to try, by whose turn is next. */
+    private retryLine: Array<string> = [];
+    /** Whether the last turn was one of those that ran past a time limit (see nextRetry). */
+    private lastTurnWasSlow = false;
+    /**
+     * How many that never failed were taken since the last slice of failed ones, also in the pass
+     * before: one that ended in between owes them their slice, and the next one starts with it.
+     */
+    private takenSinceSlice = 0;
 
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        /** A lane of its own, so no other background work holds it up. */
+        /** The worker's: a lane of its own, so no other background work holds it up. */
         private readonly unitOfWork: UnitOfWork,
         /** Where the kinds publish their domain events: the server's, with its listeners. */
         private readonly domainEvents: DomainEventBus,
@@ -156,18 +334,36 @@ export class ArrivalService {
      * pass. Starts no unit of work once `signal` is aborted and throws its reason, but finishes the
      * arrival in progress first.
      *
+     * Those that never failed come first: after each batch of them, the pass tries one slice of
+     * those that failed before and whose next try has come, at most RETRY_SLICE_TRIES, and while
+     * those that never failed keep coming, at most a third of the batch before it. The queues they
+     * wait in (each kind's, by how they failed) take turns at it, try by try, and only while the
+     * queue has credit left (see nextRetry).
+     *
+     * The order per base and per map point stays as it is: an arrival behind a failing one waits
+     * for it. First the pass wakes the resting arrivals of kinds whose pause ran out, and after
+     * applying one of a paused kind that its kind had failed, or one that rested, those of its
+     * kind (see wake).
+     *
      * It returns after PASS_MS at the latest, besides the arrival in progress, and the next pass
      * goes on. `report` gets what it did when it ends, also when it throws.
      *
-     * Throws `SERVER_BUSY` when the database can't be reached or a limit was hit before an
-     * arrival's work started; the arrivals not yet processed wait for the next pass. A limit hit
-     * by an arrival's own work leaves it for later, as a failure (see ARRIVAL_LIMITS).
+     * Throws `SERVER_BUSY` when the database can't be reached or a limit was hit outside an
+     * arrival's own locks; the arrivals not yet processed wait for the next pass.
      */
     async processDue({
         signal,
         report,
     }: { signal?: AbortSignal; report?: (pass: ArrivalPass) => void } = {}): Promise<ArrivalPass> {
-        const pass: ArrivalPass = { applied: 0, failures: [], unknownKinds: [] };
+        const pass: ArrivalPass = {
+            applied: 0,
+            ended: [],
+            failures: [],
+            paused: [],
+            delayed: [],
+            unknownKinds: [],
+            woken: [],
+        };
         try {
             await this.runPass(pass, signal);
             return pass;
@@ -181,25 +377,34 @@ export class ArrivalService {
         signal?.throwIfAborted();
         const passMs = this.settings.passMs ?? PASS_MS;
         const startedAt = performance.now();
-        const passStart = this.clock.now();
-        pass.unknownKinds = await this.checkUnknownKinds(passStart);
-        const skipIds = new Set(this.waitingRetries(passStart));
+        pass.unknownKinds = await this.checkUnknownKinds(this.clock.now());
+        for (const kind of await this.unitOfWork.run(({ arrivals }) =>
+            arrivals.endedPauses(this.clock.now())
+        )) {
+            await this.wake(kind, "pauseEnded", pass);
+        }
+        // Left alone for the rest of the pass.
+        const skipIds = new Set<string>();
         const batchSize = this.settings.batchSize ?? DEFAULT_BATCH_SIZE;
 
         // Held back where their bases are involved, which the search can't tell: out of the
         // searches for the rest of the pass, or it would return them again before the others.
         // They come back as the next of an arrival applied meanwhile.
         const waitingIds = new Set<string>();
-        const queue: Array<ScheduledArrival> = [];
+        // By the arrival that held them back, when known: they come back once it is processed.
+        const waitingFor = new Map<string, Array<ListedArrival>>();
+        const queue: Array<ListedArrival> = [];
         // Taken since the last one applied without being applied: not again until one is.
         let tried = new Set<string>();
-        const enqueue = (arrivals: ReadonlyArray<ScheduledArrival>, followers = false) => {
+        // Those that never failed: one that failed is found by the search for its next try.
+        const enqueue = (arrivals: ReadonlyArray<ListedArrival>, followers = false) => {
             for (const arrival of arrivals) {
                 const { id } = arrival;
                 if (followers) {
                     waitingIds.delete(id);
                 }
                 if (
+                    !arrival.failure &&
                     !skipIds.has(id) &&
                     !waitingIds.has(id) &&
                     !tried.has(id) &&
@@ -210,75 +415,230 @@ export class ArrivalService {
             }
         };
 
-        for (;;) {
+        const tryOne = async (arrival: ListedArrival, ending: Ending | null = null) => {
             signal?.throwIfAborted();
-            const now = this.clock.now();
-            enqueue(
-                await this.unitOfWork.run(({ arrivals }) =>
-                    arrivals.due({
-                        now,
-                        kinds: [...this.kinds.keys()],
-                        skipIds: [...skipIds, ...waitingIds],
-                        limit: batchSize,
-                    })
-                )
-            );
-            if (queue.length === 0) {
-                return;
+            const trace = newTrace(arrival);
+            const started = performance.now();
+            const outcome = await this.tryToProcess(arrival, trace, ending);
+            if (trace.pausedWith !== null) {
+                notePaused(pass, arrival.kind, trace.pausedWith);
             }
 
-            for (let taken = 0; taken < batchSize && queue.length > 0; taken++) {
-                if (performance.now() - startedAt >= passMs) {
+            switch (outcome.type) {
+                case "applied":
+                case "ended":
+                    if (outcome.type === "applied") {
+                        pass.applied += 1;
+                    } else {
+                        pass.ended.push(arrival);
+                    }
+                    tried = new Set();
+                    // The next of its bases and point, without looking through the whole list,
+                    // and those it held back through the places where their bases are involved.
+                    enqueue([...trace.next, ...(waitingFor.get(arrival.id) ?? [])], true);
+                    waitingFor.delete(arrival.id);
+                    if (outcome.type === "applied" && trace.wakes) {
+                        // Its kind works again: the others resting needn't wait for their rest.
+                        await this.wake(arrival.kind, "applied", pass);
+                    }
+                    break;
+                case "failed":
+                    pass.failures.push(outcome.failure);
+                    if (arrival.failure) {
+                        this.creditOf(arrival.kind, arrival.failure.group).spend(
+                            performance.now() - started,
+                            this.clock.now()
+                        );
+                    }
+                    if (outcome.failure.endsNext) {
+                        // Its last try failed just now: its ending comes next, or not at all.
+                        await tryOne(arrival, outcome.failure);
+                    } else {
+                        // It comes back at its next try, if this pass is still going then.
+                        tried.add(arrival.id);
+                    }
+                    break;
+                case "temporary":
+                    pass.delayed.push({ arrival, error: outcome.error });
+                    skipIds.add(arrival.id);
+                    break;
+                case "busy":
+                    skipIds.add(arrival.id);
+                    break;
+                case "waiting":
+                    waitingIds.add(arrival.id);
+                    if (outcome.blocker) {
+                        const { id } = outcome.blocker;
+                        waitingFor.set(id, [...(waitingFor.get(id) ?? []), arrival]);
+                    }
+                    break;
+                default:
+                    tried.add(arrival.id);
+            }
+        };
+        /** Tries one; false when the pass has had its time or left out as many as it may, and ends. */
+        const take = async (arrival: ListedArrival) => {
+            await tryOne(arrival);
+            return (
+                performance.now() - startedAt < passMs &&
+                skipIds.size + waitingIds.size < MAX_SKIPPED_IDS
+            );
+        };
+
+        // Taken since the last search for those that never failed.
+        let searchedAgo = 0;
+        for (;;) {
+            signal?.throwIfAborted();
+            if (queue.length === 0 || searchedAgo >= batchSize) {
+                const query = {
+                    now: this.clock.now(),
+                    kinds: [...this.kinds.keys()],
+                    skipIds: [...skipIds, ...waitingIds],
+                    limit: batchSize,
+                };
+                enqueue(await this.unitOfWork.run(({ arrivals }) => arrivals.due(query)));
+                searchedAgo = 0;
+            }
+            // Not if the pass before ended before its slice: that comes first.
+            if (this.takenSinceSlice === 0) {
+                const batchStarted = performance.now();
+                while (
+                    queue.length > 0 &&
+                    searchedAgo < batchSize &&
+                    performance.now() - batchStarted < BATCH_MS
+                ) {
+                    searchedAgo += 1;
+                    this.takenSinceSlice += 1;
+                    if (!(await take(queue.shift()!))) {
+                        return;
+                    }
+                }
+            }
+
+            // Then a slice of those that failed: as many as nothing else waits for, a share of the
+            // batch while others keep coming.
+            const batch = this.takenSinceSlice;
+            const sliceTries =
+                batch > 0
+                    ? Math.max(1, Math.min(RETRY_SLICE_TRIES, Math.floor(batch * RETRY_SHARE)))
+                    : RETRY_SLICE_TRIES;
+            const retries = await this.dueRetries([...skipIds, ...waitingIds, ...tried]);
+            this.takenSinceSlice = 0;
+            const sliceStarted = performance.now();
+            let slice = 0;
+            while (slice < sliceTries && performance.now() - sliceStarted < RETRY_SLICE_MS) {
+                const arrival = this.nextRetry(retries);
+                if (!arrival) {
+                    break;
+                }
+                slice += 1;
+                if (!(await take(arrival))) {
                     return;
                 }
-                signal?.throwIfAborted();
-                const arrival = queue.shift()!;
-                const next: Array<ScheduledArrival> = [];
-                const outcome = await this.tryToProcess(arrival, next);
-                if (typeof outcome === "object") {
-                    pass.failures.push(outcome);
-                    skipIds.add(arrival.id);
-                    if (skipIds.size + waitingIds.size >= MAX_SKIPPED_IDS) {
-                        return;
-                    }
-                    continue;
-                }
-
-                if (outcome !== "busy") {
-                    this.retries.delete(arrival.id);
-                }
-                if (outcome === "applied") {
-                    pass.applied += 1;
-                    tried = new Set();
-                    // The next of its bases and point, without looking through the whole list.
-                    enqueue(next, true);
-                } else if (outcome === "busy" || outcome === "waiting") {
-                    if (skipIds.size + waitingIds.size >= MAX_SKIPPED_IDS) {
-                        return;
-                    }
-                    (outcome === "busy" ? skipIds : waitingIds).add(arrival.id);
-                } else {
-                    tried.add(arrival.id);
-                }
+            }
+            if (batch === 0 && slice === 0 && queue.length === 0) {
+                return;
             }
         }
     }
 
     /**
-     * Processes one arrival; a failure of its kind comes back as an ArrivalFailure. Once it is
-     * applied, `next` gets the due arrivals that come next on its bases and point.
+     * Those that failed before and whose next try has come: the first RETRY_SLICE_TRIES of each
+     * queue. Of those their kind failed, it starts anywhere among them, so that servers that search
+     * at the same time don't go along the same ones side by side, each trying what the other does.
+     */
+    private async dueRetries(
+        skipIds: ReadonlyArray<string>
+    ): Promise<Map<string, Array<ListedArrival>>> {
+        const query = {
+            now: this.clock.now(),
+            kinds: [...this.kinds.keys()],
+            skipIds,
+            limit: RETRY_SLICE_TRIES,
+        };
+        const found = await this.unitOfWork.run(({ arrivals }) => arrivals.dueRetries(query));
+
+        const queues = new Map<string, Array<ListedArrival>>();
+        for (const arrival of found) {
+            if (arrival.failure) {
+                const queue = queueOf(arrival.kind, arrival.failure.group);
+                queues.set(queue, [...(queues.get(queue) ?? []), arrival]);
+            }
+        }
+        for (const [queue, due] of queues) {
+            if (!isSlow(due[0].failure!.group)) {
+                const from = Math.floor(Math.random() * due.length);
+                queues.set(queue, [...due.slice(from), ...due.slice(0, from)]);
+            }
+        }
+        return queues;
+    }
+
+    /**
+     * Takes the next one to try out of `queues`: of the first queue in line, which then goes to its
+     * end. Only queues with credit left are in line, and one that comes back joins at the end; so
+     * no kind and no group of failures holds up the next tries of another for longer than one try
+     * of each. After one that ran past a time limit before, whose try may take that long again, it
+     * is the turn of one that didn't, if any.
+     */
+    private nextRetry(queues: Map<string, Array<ListedArrival>>): ListedArrival | null {
+        const now = this.clock.now();
+        const ready = new Map<string, FailureGroup>();
+        for (const [queue, [first]] of queues) {
+            if (first?.failure && this.creditOf(first.kind, first.failure.group).left(now) > 0) {
+                ready.set(queue, first.failure.group);
+            }
+        }
+        const joining = [...ready.keys()].toSorted(
+            (left, right) =>
+                FAILURE_GROUPS.indexOf(ready.get(left)!) - FAILURE_GROUPS.indexOf(ready.get(right)!)
+        );
+        const line = [...new Set([...this.retryLine, ...joining])].filter((queue) =>
+            ready.has(queue)
+        );
+        const isSlowQueue = (queue: string) => isSlow(ready.get(queue)!);
+        const next =
+            (this.lastTurnWasSlow ? line.find((queue) => !isSlowQueue(queue)) : undefined) ??
+            line[0];
+        if (next === undefined) {
+            this.retryLine = [];
+            return null;
+        }
+
+        this.retryLine = [...line.filter((queue) => queue !== next), next];
+        this.lastTurnWasSlow = isSlowQueue(next);
+        return queues.get(next)?.shift() ?? null;
+    }
+
+    /**
+     * What tries of these that fail again spend. Those that ran past a time limit share one credit
+     * for all kinds, so that however many kinds do, their long tries take no more of a server's
+     * time; only those that have for long have one of their own, so they hold up no others. The
+     * failures of a kind's own code are charged to that kind alone.
+     */
+    private creditOf(kind: string, group: FailureGroup): RetryCredit {
+        const key = group === "slowForLong" ? group : isSlow(group) ? "slow" : queueOf(kind, group);
+        const credit = this.retryCredits.get(key) ?? new RetryCredit();
+        this.retryCredits.set(key, credit);
+        return credit;
+    }
+
+    /**
+     * Processes one arrival in a unit of work of its own. A failure of its kind is saved with it,
+     * and a database problem that passes by itself comes back as `temporary`.
      */
     private async tryToProcess(
-        arrival: ScheduledArrival,
-        next: Array<ScheduledArrival>
-    ): Promise<Outcome | ArrivalFailure> {
+        arrival: ListedArrival,
+        trace: Trace,
+        ending: Ending | null = null
+    ): Promise<Outcome> {
         // Set once the unit of work holds the work lock: a lock limit hit later is the arrival's own.
         let started = false;
         try {
             return await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) => {
                 started = true;
-                next.length = 0;
-                return this.process(arrival.id, { ...repositories, domainEvents }, next);
+                trace.next.length = 0;
+                return this.process(arrival.id, { ...repositories, domainEvents }, trace, ending);
             });
         } catch (error) {
             // Before the work started, or with the database out of reach, it is no arrival's
@@ -287,35 +647,46 @@ export class ArrivalService {
                 throw error;
             }
             if (error instanceof ServerBusy && error.reason === "lock_limit") {
-                return "busy";
+                return { type: "busy" };
+            }
+            // A deadlock, a serialisation failure, a commit whose connection was lost: no try.
+            if (!(error instanceof ServerBusy) && this.settings.isTemporary?.(error)) {
+                return { type: "temporary", error };
             }
 
-            // A kind that throws, or a time limit its work ran past: try it again later.
-            return this.failed(arrival, error);
+            // A kind that throws, or a time limit its work ran past: noted, and tried again later.
+            return { type: "failed", failure: await this.failed(arrival, error, trace) };
         }
     }
 
     /**
      * Reads the arrival, locks its bases and the points where they are involved, reads it again
-     * under its own lock, and applies it if nothing earlier waits: settles its bases to its time,
-     * lets its kind apply it, saves them and removes it, and puts the next ones of its bases and
-     * point in `next`. Throws RetryWork when the bases it involves, or where, changed meanwhile.
+     * under its own lock, and processes it if nothing earlier waits: settles its bases to its
+     * time, lets its kind apply it (or end it, right after the try that decided so: `ending`),
+     * saves them and takes it off the list, and puts the next ones of its bases and point in
+     * `trace.next`. Throws RetryWork when the bases it involves, or where, changed meanwhile.
      */
     private async process(
         id: string,
         repositories: ActionRepositories,
-        next: Array<ScheduledArrival>
+        trace: Trace,
+        ending: Ending | null
     ): Promise<Outcome> {
         const { arrivals, bases } = repositories;
         const wait = { waitMs: this.settings.lockWaitMs };
 
         const read = await arrivals.findById(id);
         if (!read) {
-            return "gone";
+            return { type: "gone" };
         }
+        trace.failure = read.failure;
         const kind = this.kinds.get(read.kind);
         if (!kind) {
-            return "unknown";
+            return { type: "unknown" };
+        }
+        const { retryAt } = read;
+        if (!ending && retryAt && retryAt > this.clock.now()) {
+            return { type: "retryLater", retryAt };
         }
         const baseIds = await involvedBaseIds(kind, read, repositories);
         const involvement = await this.involvementOf(read, baseIds, repositories);
@@ -324,8 +695,9 @@ export class ArrivalService {
         await arrivals.lockPoints(involvement.points, wait);
         const arrival = await arrivals.lockById(id);
         if (!arrival) {
-            return "gone";
+            return { type: "gone" };
         }
+        trace.failure = arrival.failure;
         const baseIdsNow = await involvedBaseIds(kind, arrival, repositories);
         if (
             !samePlace(arrival, read) ||
@@ -337,14 +709,27 @@ export class ArrivalService {
         ) {
             throw new RetryWork();
         }
-        if (arrival.dueAt > this.clock.now()) {
-            return "notDue";
+        const now = this.clock.now();
+        if (arrival.dueAt > now) {
+            return { type: "notDue" };
+        }
+        const retryAtNow = arrival.retryAt;
+        if (!ending && retryAtNow && retryAtNow > now) {
+            return { type: "retryLater", retryAt: retryAtNow };
         }
         // Only now: one added while this waited for the locks is committed by then.
         if (await arrivals.hasEarlier(arrival, involvement)) {
-            return "waiting";
+            const [blocker] = await arrivals.overdueInvolving(involvement, arrival, 1);
+            return { type: "waiting", blocker: blocker ?? null };
         }
 
+        if (ending) {
+            if (!(await this.mayEnd(arrival, ending, repositories, trace))) {
+                // Its next try comes first.
+                return { type: "retryLater", retryAt: retryAtNow ?? now };
+            }
+            trace.ending = true;
+        }
         const settled = new Map<string, Base>();
         for (const baseId of baseIds) {
             const base = await bases.findById(baseId);
@@ -353,7 +738,8 @@ export class ArrivalService {
             }
             settled.set(baseId, await settleBase(this.pack, repositories, base, arrival.dueAt));
         }
-        const changed = await kind.apply({ arrival, bases: settled, repositories });
+        const context = { arrival, bases: settled, repositories };
+        const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
         for (const base of changed) {
             if (!settled.has(base.id)) {
                 throw new Error(
@@ -365,19 +751,70 @@ export class ArrivalService {
         for (const base of settled.values()) {
             await bases.update(await snapshotReportProfiles(this.pack, repositories, base));
         }
-        await arrivals.remove(id);
+        if (trace.ending) {
+            await arrivals.end(arrival, "failed", now);
+        } else {
+            await arrivals.remove(id);
+            // A one-off failure in a kind that isn't paused wakes nothing.
+            trace.wakes =
+                isResting(arrival) ||
+                ((arrival.failure?.failures ?? 0) > 0 &&
+                    (await this.paused(arrival.kind, now, repositories)));
+        }
 
         // One step into each index, so a base's chain is followed without searching the list.
         const points = arrival.point ? [arrival.point] : [];
-        next.push(
+        trace.next.push(
             ...(await arrivals.overdueInvolving(
                 { baseIds: arrival.baseIds, points },
-                this.clock.now(),
+                endOf(this.clock.now()),
                 arrival.baseIds.length + points.length
             ))
         );
 
-        return "applied";
+        return { type: trace.ending ? "ended" : "applied" };
+    }
+
+    /**
+     * Whether the arrival is ended safely now, after `ending` decided so: only while that failure
+     * is its last one, at most ENDS_WITHIN_MS old, and nothing has paused its kind since (not
+     * PAUSE_AT_FAILING arrivals of its kind failing now, itself included, nor a pause that holds).
+     * Otherwise it is tried again first, and a pause is noted in `trace`.
+     */
+    private async mayEnd(
+        arrival: ListedArrival,
+        ending: Ending,
+        { arrivals }: ActionRepositories,
+        trace: Trace
+    ): Promise<boolean> {
+        const { failure } = arrival;
+        const now = this.clock.now();
+        if (
+            !failure ||
+            failure.tries !== ending.tries ||
+            failure.failedAt.getTime() !== ending.failedAt.getTime() ||
+            now.getTime() - failure.failedAt.getTime() > ENDS_WITHIN_MS
+        ) {
+            return false;
+        }
+
+        const failing = await arrivals.countFailing(arrival.kind);
+        if (failing >= PAUSE_AT_FAILING) {
+            trace.pausedWith = failing;
+            return false;
+        }
+        const pausedUntil = await arrivals.pausedUntil(arrival.kind);
+        return !pausedUntil || pausedUntil <= now;
+    }
+
+    /** Whether a pause of the kind holds at `now` (see PAUSE_HOLD_MS). Takes no lock. */
+    private async paused(
+        kind: string,
+        now: Date,
+        { arrivals }: ActionRepositories
+    ): Promise<boolean> {
+        const pausedUntil = await arrivals.pausedUntil(kind);
+        return pausedUntil !== null && pausedUntil > now;
     }
 
     /**
@@ -394,30 +831,112 @@ export class ArrivalService {
         });
     }
 
-    private failed(arrival: ScheduledArrival, error: unknown): ArrivalFailure {
-        const tries = (this.retries.get(arrival.id)?.tries ?? 0) + 1;
-        const delayMs = Math.min(FIRST_RETRY_MS * 2 ** (tries - 1), LONGEST_RETRY_MS);
-        const retryAt = addMilliseconds(this.clock.now(), delayMs);
-        this.retries.set(arrival.id, { tries, retryAt });
+    /**
+     * Saves a failure with the arrival, in a transaction of its own, and says when it is tried
+     * again: after 1 second, then 2, 4 and so on, at most LONGEST_RETRY_MS.
+     *
+     * A time limit never counts as a try, nor as a failure of its kind: it is tried again, after as
+     * long as it has been failing and at most every LONGEST_RETRY_MS, for as long as it takes,
+     * and noted once as stuck after STUCK_AFTER_MS. Its kind is paused while PAUSE_AT_FAILING of
+     * its arrivals are failing: the pause holds for PAUSE_HOLD_MS after that, and none of its
+     * failures counts as a try meanwhile. An arrival still retries by its own backoff then, by its
+     * failures, for its first MAX_TRIES; one that has failed that often, and would be ended if its
+     * kind weren't paused, rests: it is tried again after about RESTING_RETRY_MS (see
+     * restingRetryMs), unless its kind is woken sooner. After MAX_TRIES counted tries, the failure
+     * decides that the arrival is ended, at once (see mayEnd).
+     */
+    private async failed(
+        arrival: ListedArrival,
+        error: unknown,
+        trace: Trace
+    ): Promise<ArrivalFailure> {
+        const timedOut = error instanceof ServerBusy;
+        const failedAt = this.clock.now();
+        const { failure, ending } = trace;
+        const seen = { tries: failure?.tries ?? 0, failedAt: failure?.failedAt ?? null };
+        // Of its kind, with this one; a time limit isn't.
+        const failures = (failure?.failures ?? 0) + (timedOut ? 0 : 1);
+        const firstFailedAt = failure?.firstFailedAt ?? failedAt;
+        const failingForMs = failedAt.getTime() - firstFailedAt.getTime();
+        const lastError = `${ending ? "ending: " : ""}${describe(error)}`;
 
-        return { arrival, error, tries, retryAt };
+        return this.unitOfWork.run(async ({ arrivals }) => {
+            // The others, and itself once, whoever noted its failures so far.
+            const failing = (await arrivals.countFailing(arrival.kind, arrival.id)) + 1;
+            if (failing >= PAUSE_AT_FAILING) {
+                await arrivals.holdPause(arrival.kind, addMilliseconds(failedAt, PAUSE_HOLD_MS));
+            }
+            // Locked before the arrival's row: a wake-up of its kind comes before or after this.
+            const pausedUntil = await arrivals.lockPause(arrival.kind);
+            const paused = pausedUntil !== null && pausedUntil > failedAt;
+            if (paused) {
+                trace.pausedWith = failing;
+            }
+
+            const counted = !timedOut && !paused;
+            const tries = seen.tries + (counted ? 1 : 0);
+            // While its kind is paused, one that its kind has failed as often as it may rests.
+            const resting = paused && !timedOut && !ending && failures >= MAX_TRIES;
+            const retryAt = addMilliseconds(
+                failedAt,
+                resting
+                    ? restingRetryMs(arrival.id)
+                    : retryDelayMs({ ending, timedOut, counted, tries, failures }, failingForMs)
+            );
+            const noted = await arrivals.recordFailure(arrival.id, seen, {
+                group: failureGroup({
+                    timedOut,
+                    failures,
+                    failingForMs: failure ? failingForMs : null,
+                }),
+                lastError,
+                failedAt,
+                retryAt,
+                counted,
+                timedOut,
+            });
+            // Not if another server noted a failure meanwhile: that one decides.
+            const endsNext = noted && counted && !ending && tries >= MAX_TRIES;
+            const stuck =
+                noted &&
+                timedOut &&
+                failingForMs >= STUCK_AFTER_MS &&
+                failure !== null &&
+                failure.failedAt.getTime() - firstFailedAt.getTime() < STUCK_AFTER_MS;
+
+            return {
+                arrival,
+                error,
+                tries,
+                failedAt,
+                failingSince: firstFailedAt,
+                retryAt,
+                ending,
+                timedOut,
+                counted,
+                resting,
+                endsNext,
+                stuck,
+            };
+        });
     }
 
     /**
-     * The failing arrivals whose next try isn't due yet. Forgets those whose try is long overdue:
-     * they were applied or removed elsewhere, or are held back, and start over when they come back.
+     * Wakes the kind's resting arrivals, in a unit of work of its own, if they weren't woken in the
+     * last WAKE_GAP_MS, and for `pauseEnded` only once its pause ran out (see
+     * ArrivalRepository.wake). Notes it in `pass`.
      */
-    private waitingRetries(now: Date): Array<string> {
-        const waiting: Array<string> = [];
-        for (const [id, { retryAt }] of this.retries) {
-            if (retryAt > now) {
-                waiting.push(id);
-            } else if (now.getTime() - retryAt.getTime() > LONGEST_RETRY_MS) {
-                this.retries.delete(id);
-            }
+    private async wake(kind: string, why: WakeReason, pass: ArrivalPass): Promise<void> {
+        const now = this.clock.now();
+        const count = await this.unitOfWork.run(({ arrivals }) =>
+            arrivals.wake(kind, now, {
+                wokenBefore: addMilliseconds(now, -WAKE_GAP_MS),
+                pauseEnded: why === "pauseEnded",
+            })
+        );
+        if (count !== null) {
+            pass.woken.push({ kind, count, why });
         }
-
-        return waiting;
     }
 
     /** Due arrivals of kinds this server doesn't know, at most every UNKNOWN_KINDS_CHECK_MS. */
@@ -433,6 +952,78 @@ export class ArrivalService {
         this.lastUnknownCheck = now;
         return unknown;
     }
+}
+
+function newTrace(arrival: ListedArrival): Trace {
+    return {
+        next: [],
+        failure: arrival.failure,
+        ending: false,
+        pausedWith: null,
+        wakes: false,
+    };
+}
+
+/** The queue a failed arrival waits in for its next try: each kind has one for each group. */
+function queueOf(kind: string, group: FailureGroup): string {
+    return `${group} ${kind}`;
+}
+
+/** Whether it ran past a time limit when it last failed. */
+function isSlow(group: FailureGroup): boolean {
+    return group === "slowOnce" || group === "slow" || group === "slowForLong";
+}
+
+function notePaused(pass: ArrivalPass, kind: string, failing: number) {
+    const known = pass.paused.find((paused) => paused.kind === kind);
+    if (known) {
+        known.failing = Math.max(known.failing, failing);
+    } else {
+        pass.paused.push({ kind, failing });
+    }
+}
+
+/**
+ * How long a failure that doesn't rest waits for its next try: a safe ending that failed waits
+ * LONGEST_RETRY_MS; a time limit as long as it has been failing; a counted try by the number of
+ * counted tries, and a failure while its kind is paused by its failures, as if they counted: 1
+ * second, then 2, 4 and so on. Never less than 1 second, nor more than LONGEST_RETRY_MS.
+ */
+function retryDelayMs(
+    {
+        ending,
+        timedOut,
+        counted,
+        tries,
+        failures,
+    }: Pick<ArrivalFailure, "ending" | "timedOut" | "counted" | "tries"> & { failures: number },
+    failingForMs: number
+): number {
+    if (ending) {
+        return LONGEST_RETRY_MS;
+    }
+    const backoffMs = timedOut
+        ? failingForMs
+        : FIRST_RETRY_MS * 2 ** Math.min((counted ? tries : failures) - 1, MAX_DOUBLINGS);
+    return Math.min(Math.max(backoffMs, FIRST_RETRY_MS), LONGEST_RETRY_MS);
+}
+
+/**
+ * An error as operators read it: a limit by its reason, an error of the database by its code and
+ * reason up to the first colon, without the query or any value it quotes, and anything else by
+ * its name and message.
+ */
+function describe(error: unknown): string {
+    if (error instanceof ServerBusy) {
+        return `SERVER_BUSY: ${error.reason}`;
+    }
+    for (let current = error; current instanceof Error; current = current.cause) {
+        const code = "code" in current ? current.code : undefined;
+        if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) {
+            return `${code}: ${current.message.split(": ")[0]}`;
+        }
+    }
+    return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
 /** The bases an arrival involves: those it lists, and those its kind adds, ascending and once. */
