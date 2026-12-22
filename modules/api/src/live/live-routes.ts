@@ -10,6 +10,7 @@ import type { RouteContext } from "../shared/route-context.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
+import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -37,6 +38,10 @@ function ticketsIn(query: unknown): Array<string> {
 export type LiveOptions = LiveConnectionLimits & {
     /** Carries live messages between the servers. */
     relay: LiveRelay;
+    /** Which sessions have ended, read as background work: after the relay missed messages. */
+    endedSessions: ReadEndedSessions;
+    /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
+    sessionCheckRetryMs?: number;
 };
 
 /** Who opened a socket, for which base: settled before the upgrade, used after it. */
@@ -49,19 +54,37 @@ type Admission = { caller: VerifiedAccess; baseId: string };
  */
 export function registerLiveRoutes({ app, services, callers }: RouteContext, options: LiveOptions) {
     const connections = new LiveConnections(options);
+    const sessionEnds = new LiveSessionEnds(
+        options.relay,
+        connections,
+        (sessionIds) => services.live.endedSessions(sessionIds),
+        options.endedSessions,
+        (problem, error) => app.log.warn({ err: error }, problem),
+        options.sessionCheckRetryMs
+    );
     const admissions = new WeakMap<FastifyRequest, Admission>();
-    const stopListening = options.relay.onMissed(() => connections.broadcast({ type: "resync" }));
+    const stopListening = options.relay.onMissed(() => {
+        connections.broadcast({ type: "resync" });
+        sessionEnds.missed();
+    });
 
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
+        // The server still accepts connections meanwhile, and Fastify gives a hook 10 seconds here,
+        // so a check of the sessions that is in progress is only told to stop.
         preClose: async () => {
             stopListening();
+            void sessionEnds.stop();
             await connections.closeAll();
         },
     });
 
     app.register(async (live) => {
+        // Once nothing connects anymore, and before the app's own hook closes the database pool:
+        // the hooks of a plugin run before those of the app around it.
+        live.addHook("onClose", () => sessionEnds.stop());
+
         // Takes no Idempotency-Key: a second ticket changes nothing (see action-keys.ts).
         live.post("/live/ticket", async (request, reply) => {
             const ticket = await services.live.issueTicket(await callers.callerOf(request));
@@ -111,9 +134,6 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                 connection.after(services.live.millisecondsUntil(caller.expiresAt), () =>
                     connection.close(LiveCloseCodes.EXPIRED, "access token expired")
                 );
-                // Once sessions can be revoked (#183), the socket also subscribes to a topic of its
-                // session here, which closes it when a listener of `account.sessions-revoked`
-                // publishes there.
                 // Before the hello is read, so that nothing falls between the two.
                 for (const topic of liveTopicsOf(baseId)) {
                     connection.onClose(
@@ -122,7 +142,11 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                 }
 
                 try {
-                    connection.open(await services.live.hello(baseId));
+                    // Its session may have ended since the check before the upgrade.
+                    await sessionEnds.follow(connection, caller.accountId);
+                    if (!connection.isEnding) {
+                        connection.open(await services.live.hello(baseId));
+                    }
                 } catch (error) {
                     request.log.warn({ err: error }, "couldn't say hello on a live socket");
                     connection.close(LiveCloseCodes.TRY_AGAIN_LATER, "try again later");

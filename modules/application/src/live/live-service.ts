@@ -9,6 +9,7 @@ import {
 } from "@4x-engine/core";
 
 import { requireOwnedBase } from "../base/base-settlement.js";
+import type { EndedSession } from "./live-session-ends.js";
 import { hashOfLiveTicket, newLiveTicket } from "./live-ticket-secret.js";
 import { toLiveHello, type LiveHello } from "./live-view.js";
 
@@ -104,6 +105,23 @@ export class LiveService {
             }
 
             return toLiveHello(base, await reports.inbox(baseId));
+        });
+    }
+
+    /**
+     * Those of the sessions that have ended, with why, in one read that takes no work lock, as
+     * the check of a request's session does. A session that is gone ended with its account's
+     * deletion: only that deletes the row of a session whose access token may still work.
+     */
+    async endedSessions(sessionIds: ReadonlyArray<string>): Promise<Array<EndedSession>> {
+        const found = await this.unitOfWork.runWithoutWorkLock(({ sessions }) =>
+            sessions.listByIds(sessionIds)
+        );
+        const reasons = new Map(found.map((session) => [session.id, session.revokeReason]));
+
+        return sessionIds.flatMap((sessionId) => {
+            const reason = reasons.has(sessionId) ? reasons.get(sessionId) : "deletion";
+            return reason ? [{ sessionId, reason }] : [];
         });
     }
 
