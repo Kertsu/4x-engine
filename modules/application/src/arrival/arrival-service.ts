@@ -1,5 +1,7 @@
 import {
     addMilliseconds,
+    ArrivalPending,
+    compareScheduledArrivals,
     endOf,
     FAILURE_GROUPS,
     failureGroup,
@@ -12,6 +14,7 @@ import {
     RetryWork,
     sameInvolvement,
     ServerBusy,
+    type ArrivalPlace,
     type ArrivalTries,
     type Base,
     type BusyReason,
@@ -28,6 +31,7 @@ import type { ActionRepositories } from "../action/player-actions.js";
 import { settleBase } from "../base/base-settlement.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import { snapshotReportProfiles } from "../report/report-profiles.js";
+import { ArrivalGuard, CatchUpNeeded } from "./arrival-guard.js";
 import { involvementOf } from "./arrival-involvement.js";
 import type { ArrivalKind } from "./arrival-kinds.js";
 
@@ -133,13 +137,32 @@ export const PAUSE_HOLD_MS = 15 * 60 * MS_PER_SECOND;
  */
 export const STUCK_AFTER_MS = 5 * 60 * MS_PER_SECOND;
 
+/**
+ * How many arrivals one request processes to catch its bases up, and how often it starts its work
+ * again for them, before it answers `ARRIVAL_PENDING`. What it processed stays processed.
+ */
+export const CATCH_UP_LIMIT = 50;
+
+/** When a request that met a kind this server doesn't know is told to try again. */
+const UNKNOWN_KIND_RETRY_SECONDS = 5;
+
+/**
+ * The longest a request is told to wait before it tries again for a failing arrival: a resting one
+ * may be minutes away, and its kind may be woken sooner.
+ */
+export const MAX_RETRY_AFTER_SECONDS = LONGEST_RETRY_MS / MS_PER_SECOND;
+
+/** When a request that met a temporary failure or its catch-up limit is told to try again. */
+const SOON_RETRY_SECONDS = 1;
+
 /** How the service waits for locks and reads the list. */
 export type ArrivalSettings = {
     /**
-     * How long to wait for the locks of an arrival's bases and map point. Then it is left for the
-     * next pass, and the others go on: a player's long action can't hold up unrelated arrivals.
+     * How long the worker waits for the locks of an arrival's bases and map point. Then it is left
+     * for the next pass, and the others go on: a player's long action can't hold up unrelated
+     * arrivals. Without it, as long as for any lock, as a request catching up does.
      */
-    lockWaitMs: number;
+    lockWaitMs?: number;
     /** How many due arrivals one query takes; default 100. */
     batchSize?: number;
     /** How long a pass goes on at most, besides the arrival in progress; default PASS_MS. */
@@ -227,6 +250,17 @@ type Outcome =
     /** Its kind failed, and the try is saved. */
     | { type: "failed"; failure: ArrivalFailure };
 
+/** What a try of one arrival is for. */
+type Purpose =
+    /**
+     * To apply it when its time has come: by the worker, or by a request catching up. Only the
+     * worker tries a failing arrival again: a request leaves it to the worker and answers at once,
+     * so it doesn't wait for a try that may run past a time limit again.
+     */
+    | { type: "apply"; dueBy: () => Date; retriesFailing: boolean }
+    /** To end it safely, by the worker right after the try that decided so (see mayEnd). */
+    | { type: "end"; ending: Ending };
+
 /** What one try found out besides its outcome, also when it threw. */
 type Trace = {
     /** The due arrivals that come next on its bases and point, once it was applied. */
@@ -282,7 +316,8 @@ class RetryCredit {
 /**
  * Processes due arrivals on time, each in a transaction of its own, oldest first, so that what
  * players share happens once, in the decided order (see compareScheduledArrivals), whether anyone
- * reads it or not. Every server runs it; they share the work through the locks.
+ * reads it or not. Every server runs it; they share the work through the locks. Requests use it
+ * too, to catch their bases up (see catchUp).
  *
  * An arrival waits while an earlier one involving one of its bases or its map point is still on the
  * list, and unrelated ones go on meanwhile. One of a kind this server doesn't know stays for a
@@ -316,7 +351,7 @@ export class ArrivalService {
         /** Where the kinds publish their domain events: the server's, with its listeners. */
         private readonly domainEvents: DomainEventBus,
         kinds: ReadonlyArray<ArrivalKind>,
-        private readonly settings: ArrivalSettings
+        private readonly settings: ArrivalSettings = {}
     ) {
         const byName = new Map<string, ArrivalKind>();
         for (const kind of kinds) {
@@ -386,6 +421,11 @@ export class ArrivalService {
         // Left alone for the rest of the pass.
         const skipIds = new Set<string>();
         const batchSize = this.settings.batchSize ?? DEFAULT_BATCH_SIZE;
+        const apply: Purpose = {
+            type: "apply",
+            dueBy: () => this.clock.now(),
+            retriesFailing: true,
+        };
 
         // Held back where their bases are involved, which the search can't tell: out of the
         // searches for the rest of the pass, or it would return them again before the others.
@@ -419,7 +459,11 @@ export class ArrivalService {
             signal?.throwIfAborted();
             const trace = newTrace(arrival);
             const started = performance.now();
-            const outcome = await this.tryToProcess(arrival, trace, ending);
+            const outcome = await this.tryToProcess(
+                arrival,
+                ending ? { type: "end", ending } : apply,
+                trace
+            );
             if (trace.pausedWith !== null) {
                 notePaused(pass, arrival.kind, trace.pausedWith);
             }
@@ -624,13 +668,114 @@ export class ArrivalService {
     }
 
     /**
+     * Processes the arrivals that involve these bases (see involvementOf) and come before
+     * `before`, or are due by this server's clock, first to last, each in a transaction of its own,
+     * and those that hold them back first, until none is left. One may add another, which is
+     * processed too if it is due. `budget` is what the request may still process.
+     *
+     * Throws `ARRIVAL_PENDING` when one can't be processed now (it fails and waits for its next
+     * try, its kind is one this server doesn't know, or a database problem that passes by itself
+     * stopped it) or the budget is spent; what it processed stays processed. Throws `SERVER_BUSY`
+     * as any unit of work does, also when the locks of an arrival weren't free in time.
+     */
+    async catchUp(
+        baseIds: ReadonlyArray<string>,
+        before: ArrivalPlace,
+        budget: { left: number }
+    ): Promise<void> {
+        const dueBy = () => later(this.clock.now(), before.dueAt);
+        for (;;) {
+            const [first] = await this.unitOfWork.run(async (repositories) =>
+                repositories.arrivals.overdueInvolving(
+                    await involvementOf(this.kinds.values(), baseIds, repositories),
+                    endOf(dueBy()),
+                    1
+                )
+            );
+            if (!first) {
+                return;
+            }
+
+            await this.catchUpTo(first, { type: "apply", dueBy, retriesFailing: false }, budget);
+        }
+    }
+
+    /**
+     * Processes `target`, and first the earlier arrivals that hold it back, and those that hold
+     * them back, each one earlier than the last, so it ends.
+     */
+    private async catchUpTo(
+        target: ListedArrival,
+        purpose: Purpose,
+        budget: { left: number }
+    ): Promise<void> {
+        const stack = [target];
+        while (stack.length > 0) {
+            if (budget.left <= 0) {
+                throw new ArrivalPending(
+                    SOON_RETRY_SECONDS,
+                    "this request has processed as many overdue arrivals as it may; try again"
+                );
+            }
+            budget.left -= 1;
+
+            const arrival = stack.at(-1)!;
+            const outcome = await this.tryToProcess(arrival, purpose, newTrace(arrival));
+            const pending = (retryAfterSeconds: number, reason?: string, cause?: unknown) =>
+                Object.assign(new ArrivalPending(retryAfterSeconds, reason, cause), {
+                    arrivalId: arrival.id,
+                });
+            switch (outcome.type) {
+                case "applied":
+                case "ended":
+                case "gone":
+                case "notDue":
+                    stack.pop();
+                    break;
+                case "waiting": {
+                    const { blocker } = outcome;
+                    // Each one is earlier than the one it holds back, so this can't go round.
+                    if (blocker && compareScheduledArrivals(blocker, arrival) < 0) {
+                        stack.push(blocker);
+                    }
+                    break;
+                }
+                case "retryLater":
+                    throw pending(
+                        retryAfter(this.clock.now(), outcome.retryAt),
+                        `arrival ${arrival.id} is failing; the worker tries it again`
+                    );
+                case "failed":
+                    throw pending(
+                        retryAfter(this.clock.now(), outcome.failure.retryAt),
+                        `arrival ${arrival.id} failed and waits for its next try`,
+                        outcome.failure.error
+                    );
+                case "unknown":
+                    throw pending(
+                        UNKNOWN_KIND_RETRY_SECONDS,
+                        `arrival ${arrival.id} is of a kind this server doesn't know`
+                    );
+                case "temporary":
+                    throw pending(
+                        SOON_RETRY_SECONDS,
+                        `arrival ${arrival.id} met a database problem`,
+                        outcome.error
+                    );
+                case "busy":
+                    throw pending(SOON_RETRY_SECONDS);
+            }
+        }
+    }
+
+    /**
      * Processes one arrival in a unit of work of its own. A failure of its kind is saved with it,
      * and a database problem that passes by itself comes back as `temporary`.
      */
     private async tryToProcess(
         arrival: ListedArrival,
-        trace: Trace,
-        ending: Ending | null = null
+        purpose: Purpose,
+        trace: Trace
     ): Promise<Outcome> {
         // Set once the unit of work holds the work lock: a lock limit hit later is the arrival's own.
         let started = false;
@@ -638,15 +783,23 @@ export class ArrivalService {
             return await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) => {
                 started = true;
                 trace.next.length = 0;
-                return this.process(arrival.id, { ...repositories, domainEvents }, trace, ending);
+                return this.process(arrival.id, { ...repositories, domainEvents }, purpose, trace);
             });
         } catch (error) {
+            if (error instanceof CatchUpNeeded) {
+                // Its kind read a base that has an earlier arrival to process first.
+                return { type: "waiting", blocker: error.first };
+            }
             // Before the work started, or with the database out of reach, it is no arrival's
             // fault: the pass ends, and the next one tries again.
             if (error instanceof ServerBusy && (!started || !ARRIVAL_LIMITS.has(error.reason))) {
                 throw error;
             }
             if (error instanceof ServerBusy && error.reason === "lock_limit") {
+                // A request catching up waited as long as for any lock: it gets SERVER_BUSY.
+                if (this.settings.lockWaitMs === undefined) {
+                    throw error;
+                }
                 return { type: "busy" };
             }
             // A deadlock, a serialisation failure, a commit whose connection was lost: no try.
@@ -669,11 +822,12 @@ export class ArrivalService {
     private async process(
         id: string,
         repositories: ActionRepositories,
-        trace: Trace,
-        ending: Ending | null
+        purpose: Purpose,
+        trace: Trace
     ): Promise<Outcome> {
         const { arrivals, bases } = repositories;
-        const wait = { waitMs: this.settings.lockWaitMs };
+        const { lockWaitMs } = this.settings;
+        const wait = lockWaitMs !== undefined ? { waitMs: lockWaitMs } : undefined;
 
         const read = await arrivals.findById(id);
         if (!read) {
@@ -685,8 +839,8 @@ export class ArrivalService {
             return { type: "unknown" };
         }
         const { retryAt } = read;
-        if (!ending && retryAt && retryAt > this.clock.now()) {
-            return { type: "retryLater", retryAt };
+        if (purpose.type === "apply" && failingNow(read, purpose, this.clock.now())) {
+            return { type: "retryLater", retryAt: retryAt ?? this.clock.now() };
         }
         const baseIds = await involvedBaseIds(kind, read, repositories);
         const involvement = await this.involvementOf(read, baseIds, repositories);
@@ -710,12 +864,12 @@ export class ArrivalService {
             throw new RetryWork();
         }
         const now = this.clock.now();
-        if (arrival.dueAt > now) {
+        if (arrival.dueAt > (purpose.type === "apply" ? later(now, purpose.dueBy()) : now)) {
             return { type: "notDue" };
         }
         const retryAtNow = arrival.retryAt;
-        if (!ending && retryAtNow && retryAtNow > now) {
-            return { type: "retryLater", retryAt: retryAtNow };
+        if (purpose.type === "apply" && failingNow(arrival, purpose, now)) {
+            return { type: "retryLater", retryAt: retryAtNow ?? now };
         }
         // Only now: one added while this waited for the locks is committed by then.
         if (await arrivals.hasEarlier(arrival, involvement)) {
@@ -723,22 +877,26 @@ export class ArrivalService {
             return { type: "waiting", blocker: blocker ?? null };
         }
 
-        if (ending) {
-            if (!(await this.mayEnd(arrival, ending, repositories, trace))) {
+        if (purpose.type === "end") {
+            if (!(await this.mayEnd(arrival, purpose.ending, repositories, trace))) {
                 // Its next try comes first.
                 return { type: "retryLater", retryAt: retryAtNow ?? now };
             }
             trace.ending = true;
         }
+        // Nothing involving its bases comes before it, so they are read and saved at its place.
+        const guard = new ArrivalGuard([...this.kinds.values()], repositories, () => arrival);
+        guard.knowFirst(involvement.baseIds, arrival);
+        const guarded = guard.guard(repositories);
         const settled = new Map<string, Base>();
         for (const baseId of baseIds) {
-            const base = await bases.findById(baseId);
+            const base = await guarded.bases.findById(baseId);
             if (!base) {
                 throw new Error(`the base ${baseId} of arrival ${id} doesn't exist`);
             }
-            settled.set(baseId, await settleBase(this.pack, repositories, base, arrival.dueAt));
+            settled.set(baseId, await settleBase(this.pack, guarded, base, arrival.dueAt));
         }
-        const context = { arrival, bases: settled, repositories };
+        const context = { arrival, bases: settled, repositories: guarded };
         const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
         for (const base of changed) {
             if (!settled.has(base.id)) {
@@ -749,7 +907,7 @@ export class ArrivalService {
             settled.set(base.id, base);
         }
         for (const base of settled.values()) {
-            await bases.update(await snapshotReportProfiles(this.pack, repositories, base));
+            await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));
         }
         if (trace.ending) {
             await arrivals.end(arrival, "failed", now);
@@ -1006,6 +1164,36 @@ function retryDelayMs(
         ? failingForMs
         : FIRST_RETRY_MS * 2 ** Math.min((counted ? tries : failures) - 1, MAX_DOUBLINGS);
     return Math.min(Math.max(backoffMs, FIRST_RETRY_MS), LONGEST_RETRY_MS);
+}
+
+/**
+ * Whether the arrival waits for its next try, or for the worker: a request leaves every failing
+ * one to it (see Purpose).
+ */
+function failingNow(
+    arrival: ListedArrival,
+    { retriesFailing }: { retriesFailing: boolean },
+    now: Date
+): boolean {
+    return (
+        (arrival.retryAt !== null && arrival.retryAt > now) ||
+        (!retriesFailing && arrival.failure !== null)
+    );
+}
+
+/** The later of the two. */
+function later(left: Date, right: Date): Date {
+    return left >= right ? left : right;
+}
+
+/**
+ * When a request is told to try again for a failing arrival: whole seconds until its next try, at
+ * least 1 and at most MAX_RETRY_AFTER_SECONDS, since it may be applied sooner (its kind woken, a
+ * fix, a cancel).
+ */
+function retryAfter(now: Date, then: Date): number {
+    const seconds = Math.ceil((then.getTime() - now.getTime()) / MS_PER_SECOND);
+    return Math.min(Math.max(1, seconds), MAX_RETRY_AFTER_SECONDS);
 }
 
 /**

@@ -143,6 +143,7 @@ export async function createApp(
 
     const { packId, version, hash } = pack.version;
     const unitOfWork = new PgUnitOfWork(db, limits, analytics);
+    const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {
         pack: pack.content,
         packIdentity: { packId, version, hash },
@@ -163,6 +164,9 @@ export async function createApp(
         freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
         identityProviders,
+        // Kinds publish on the app's bus, which has the listeners, also when a background loop
+        // catches a base up.
+        arrivals: { kinds: arrivalKinds, domainEvents, isTemporary: isTemporaryDatabaseError },
     };
     const services = createServices(dependencies);
     // The same, for the loops but arrivals: together they hold one connection at a time. On the
@@ -184,7 +188,7 @@ export async function createApp(
         clock,
         oneAtATime(unitOfWork),
         domainEvents,
-        [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])],
+        arrivalKinds,
         {
             lockWaitMs: Math.min(ARRIVAL_LOCK_WAIT_MS, limits.lockMs),
             isTemporary: isTemporaryDatabaseError,
@@ -244,6 +248,12 @@ export async function createApp(
             startLoop(log, schedule, async (signal) => {
                 const counts = await background.maintenance.run(pruneMarginMs, signal);
                 log.info({ counts }, "maintenance complete");
+                if (counts.pendingBases.length > 0) {
+                    log.warn(
+                        { baseIds: counts.pendingBases },
+                        "maintenance left bases with an arrival that can't be processed now for its next pass"
+                    );
+                }
             })
         );
     }

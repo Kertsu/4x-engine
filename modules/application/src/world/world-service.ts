@@ -178,7 +178,7 @@ export class WorldService {
      * windows of its matches that are due, so it never closes on provisional points; windows not
      * due yet count as they stand. Throws `UNKNOWN_SEASON` for an unknown season, `SEASON_CLOSED`
      * for a closed one, and `CONFLICT` when a due window can't be frozen yet (see
-     * EventFreezeService.freezeWindows).
+     * EventFreezeService.freezeWindows), naming the arrival that a refund it waits for waits for.
      */
     async closeSeason(seasonId: string): Promise<SeasonStandingsView> {
         const open = await this.getSeason(seasonId);

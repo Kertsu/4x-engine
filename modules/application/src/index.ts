@@ -12,6 +12,9 @@ import { AllianceAnnouncementService } from "./alliance-announcement/alliance-an
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
+import { catchingUp } from "./arrival/arrival-catch-up.js";
+import { ARRIVAL_KINDS } from "./arrival/arrival-kinds.js";
+import { ArrivalService } from "./arrival/arrival-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
 import { listenForChat } from "./chat/chat-listeners.js";
@@ -60,6 +63,8 @@ export * from "./alliance-build-help/alliance-build-help-service.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
+export * from "./arrival/arrival-catch-up.js";
+export * from "./arrival/arrival-guard.js";
 export * from "./arrival/arrival-involvement.js";
 export * from "./arrival/arrival-kinds.js";
 export * from "./arrival/arrival-service.js";
@@ -167,8 +172,19 @@ export function createServices({
     freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
     identityProviders = new Map(),
+    arrivals: { kinds = ARRIVAL_KINDS, isTemporary, ...arrivalOptions } = {},
 }: ServiceDependencies): Services {
-    const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
+    // On the unit of work as it is: it checks for itself which arrivals it may process.
+    const arrivals = new ArrivalService(
+        pack,
+        clock,
+        anyWork,
+        arrivalOptions.domainEvents ?? domainEvents,
+        kinds,
+        { isTemporary }
+    );
+    const caughtUpWork = catchingUp(anyWork, { clock, kinds, arrivals });
+    const actions = new PlayerActions(pack, clock, caughtUpWork, domainEvents);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);

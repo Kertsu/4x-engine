@@ -1,6 +1,7 @@
 import {
     ACTION_KEY_LIFETIME_MS,
     addMilliseconds,
+    ArrivalPending,
     allianceRewardCutoff,
     alliesAt,
     historyEndsAt,
@@ -65,6 +66,11 @@ export type PruneCounts = {
     spentRefreshTokens: number;
     /** Prizes claimed or expired before the margin. */
     prizes: number;
+    /**
+     * Bases left for the next pass, because an arrival involving them can't be processed now
+     * (`ARRIVAL_PENDING`): not settled, and the rows of a step that read them not pruned.
+     */
+    pendingBases: Array<string>;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -74,6 +80,7 @@ type PrunePass = {
     /** Rows needed after this are kept. */
     horizon: Date;
     skippedSteps: number;
+    pendingBases: Set<string>;
     signal?: AbortSignal;
 };
 
@@ -103,6 +110,7 @@ export class PruneService {
         const pass: PrunePass = {
             horizon: addMilliseconds(this.clock.now(), -marginMs),
             skippedSteps: 0,
+            pendingBases: new Set(),
             signal,
         };
         const { horizon } = pass;
@@ -161,6 +169,7 @@ export class PruneService {
             sessions,
             spentRefreshTokens,
             prizes,
+            pendingBases: [...pass.pendingBases],
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -170,10 +179,13 @@ export class PruneService {
         return (await this.tryStep(pass, step)) ?? 0;
     }
 
-    /** Runs one step alone and returns its result, or null when it gave way. */
+    /**
+     * Runs one step alone and returns its result, or null when it gave way, or when it read a base
+     * with an arrival that can't be processed now: its rows stay for the next pass.
+     */
     private async tryStep<Result>(pass: PrunePass, step: Work<Result>): Promise<Result | null> {
         pass.signal?.throwIfAborted();
-        const result = await this.unitOfWork.tryAlone(step);
+        const result = await this.leavingPending(pass, () => this.unitOfWork.tryAlone(step));
         if (result === null) {
             pass.skippedSteps += 1;
         }
@@ -186,7 +198,8 @@ export class PruneService {
      * row at their targets forever. Settles and saves each such base, exactly as its player's
      * next request would: the same results, saved now instead. Returns how many.
      */
-    private async settleStaleBases({ horizon, signal }: PrunePass): Promise<number> {
+    private async settleStaleBases(pass: PrunePass): Promise<number> {
+        const { horizon, signal } = pass;
         signal?.throwIfAborted();
         const staleIds = await this.unitOfWork.runLong((repositories) =>
             repositories.bases.staleIds(horizon)
@@ -196,17 +209,20 @@ export class PruneService {
         for (const baseId of staleIds) {
             signal?.throwIfAborted();
             // Locked for update, as a player's write path does, so no save races it.
-            settledCount += await this.unitOfWork.runLong(async (repositories) => {
-                const base = await repositories.bases.findByIdForUpdate(baseId);
-                if (!base) {
-                    return 0;
-                }
+            const settled = await this.leavingPending(pass, () =>
+                this.unitOfWork.runLong(async (repositories) => {
+                    const base = await repositories.bases.findByIdForUpdate(baseId);
+                    if (!base) {
+                        return 0;
+                    }
 
-                await repositories.bases.update(
-                    await settleBase(this.pack, repositories, base, this.clock.now())
-                );
-                return 1;
-            });
+                    await repositories.bases.update(
+                        await settleBase(this.pack, repositories, base, this.clock.now())
+                    );
+                    return 1;
+                })
+            );
+            settledCount += settled ?? 0;
         }
 
         return settledCount;
@@ -435,6 +451,25 @@ export class PruneService {
             if (removed < PRIZE_BATCH_SIZE) {
                 return removedCount;
             }
+        }
+    }
+
+    /**
+     * Runs `work`, or notes the base of an arrival that can't be processed now and returns null,
+     * so that one base doesn't stop maintenance for every other.
+     */
+    private async leavingPending<Result>(
+        pass: PrunePass,
+        work: () => Promise<Result | null>
+    ): Promise<Result | null> {
+        try {
+            return await work();
+        } catch (error) {
+            if (!(error instanceof ArrivalPending)) {
+                throw error;
+            }
+            pass.pendingBases.add(error.baseId ?? "unknown");
+            return null;
         }
     }
 

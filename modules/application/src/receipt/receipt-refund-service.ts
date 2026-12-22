@@ -1,5 +1,7 @@
 import {
     addAmounts,
+    addMilliseconds,
+    ArrivalPending,
     clawBackEventTiers,
     CommonErrors,
     recordReceiptVoid,
@@ -17,6 +19,17 @@ import {
 
 import { settleBase } from "../base/base-settlement.js";
 
+/** A refund left for the next pass: an arrival of `baseId` can't be processed now. */
+export type PendingRefund = {
+    baseId: string;
+    /** The event windows the receipt scored in: a freeze of them waits for the refund. */
+    windowIds: Array<string>;
+    error: ArrivalPending;
+};
+
+/** What reconciling refunds came to; see ReceiptRefundService.reconcile. */
+export type Reconciled = { refunded: number; pending: Array<PendingRefund> };
+
 export class ReceiptRefundService {
     constructor(
         private readonly pack: ContentPack,
@@ -28,9 +41,15 @@ export class ReceiptRefundService {
     /**
      * Polls outside transactions and advances each cursor only after applying its voids. Throws the
      * reason of `signal` before the next refund once that is aborted.
+     *
+     * A refund whose base has an arrival that can't be processed now (`ARRIVAL_PENDING`) is left
+     * for the next pass, and the others go on: the cursor stops before it, so it is polled again,
+     * and those after it, already applied, are found voided then and counted once. Returns how
+     * many it refunded, and the refunds that wait, with the windows each one scored in.
      */
-    async reconcile(signal?: AbortSignal): Promise<number> {
+    async reconcile(signal?: AbortSignal): Promise<Reconciled> {
         let refunded = 0;
+        const pending: Reconciled["pending"] = [];
         for (const [provider, adapter] of this.providers) {
             signal?.throwIfAborted();
             const since = await this.unitOfWork.run(({ receipts }) =>
@@ -42,20 +61,42 @@ export class ReceiptRefundService {
                     left.voidedAt.getTime() - right.voidedAt.getTime() ||
                     left.transactionId.localeCompare(right.transactionId)
             );
+            // Up to just before the first refund left for later.
+            let cursor = through;
             for (const { transactionId, voidedAt } of voids) {
                 signal?.throwIfAborted();
-                if (
-                    voidedAt <= through &&
-                    (await this.refund({ provider, transactionId }, voidedAt))
-                ) {
-                    refunded += 1;
+                if (voidedAt > through) {
+                    continue;
+                }
+                try {
+                    if (await this.refund({ provider, transactionId }, voidedAt)) {
+                        refunded += 1;
+                    }
+                } catch (error) {
+                    if (!(error instanceof ArrivalPending)) {
+                        throw error;
+                    }
+                    // It loads no base, so no arrival holds it up.
+                    const receipt = await this.unitOfWork.run(({ receipts }) =>
+                        receipts.find({ provider, transactionId })
+                    );
+                    const baseId = error.baseId ?? receipt?.baseId;
+                    if (!receipt || !baseId) {
+                        throw error;
+                    }
+                    const windowIds = receipt.eventPoints.map(({ windowId }) => windowId);
+                    pending.push({ baseId, windowIds, error });
+                    const before = addMilliseconds(voidedAt, -1);
+                    cursor = before < cursor ? before : cursor;
                 }
             }
-            await this.unitOfWork.run(({ receipts }) =>
-                receipts.advanceVoidCursor(provider, through)
-            );
+            if (since === null || cursor > since) {
+                await this.unitOfWork.run(({ receipts }) =>
+                    receipts.advanceVoidCursor(provider, cursor)
+                );
+            }
         }
-        return refunded;
+        return { refunded, pending };
     }
 
     /**

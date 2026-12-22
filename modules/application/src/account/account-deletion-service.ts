@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     addMilliseconds,
+    ArrivalPending,
     CommonErrors,
     defaultBaseName,
     isDeletionDue,
@@ -43,6 +44,11 @@ export type DeletionCounts = {
     deletedAccounts: number;
     /** Accounts whose deletion failed; the next pass tries them again. */
     failedAccountDeletions: number;
+    /**
+     * Bases whose account's deletion failed because an arrival involving them can't be processed
+     * now (see docs/arrivals.md#catch-up): the next pass tries again.
+     */
+    pendingBases: Array<string>;
 };
 
 /** How many due deletions one read lists. */
@@ -146,11 +152,16 @@ export class AccountDeletionService {
     /**
      * Carries out every deletion that is due (see `isDeletionDue`), one account at a time, each in
      * a transaction of its own (see `deleteAccount`), earliest first. One that fails is counted,
-     * and stays due for the next pass; the others go on. Once `signal` is aborted, it throws its
-     * reason before the next account.
+     * and stays due for the next pass; the others go on. A base held up by an arrival that can't
+     * be processed now is named in `pendingBases`. Once `signal` is aborted, it throws its reason
+     * before the next account.
      */
     async deleteDue(signal?: AbortSignal): Promise<DeletionCounts> {
-        const counts: DeletionCounts = { deletedAccounts: 0, failedAccountDeletions: 0 };
+        const counts: DeletionCounts = {
+            deletedAccounts: 0,
+            failedAccountDeletions: 0,
+            pendingBases: [],
+        };
         // Due by every server's clock: the latest date this one may delete at.
         const dueBy = addMilliseconds(this.clock.now(), -MAX_CLOCK_DIFFERENCE_MS);
         let after: DueDeletion | null = null;
@@ -164,8 +175,11 @@ export class AccountDeletionService {
                 signal?.throwIfAborted();
                 try {
                     counts.deletedAccounts += (await this.deleteAccount(due.id)) ? 1 : 0;
-                } catch {
+                } catch (error) {
                     counts.failedAccountDeletions += 1;
+                    if (error instanceof ArrivalPending && error.baseId) {
+                        counts.pendingBases.push(error.baseId);
+                    }
                 }
             }
             if (page.length < DUE_PAGE_SIZE) {

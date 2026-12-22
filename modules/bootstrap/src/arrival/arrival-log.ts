@@ -38,7 +38,7 @@ export function arrivalLog(log: FastifyBaseLogger): (pass: ArrivalPass) => void 
                 log.error(
                     fields,
                     ending
-                        ? "an arrival failed to end safely; it holds back its bases until it does"
+                        ? "an arrival failed to end safely; its bases get ARRIVAL_PENDING until it does"
                         : "an arrival failed; it and the later arrivals of its bases and map point wait"
                 );
             }

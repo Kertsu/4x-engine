@@ -15,6 +15,9 @@ const ROWS = 50_000;
 /** Arrivals of two kinds, of which one has failing ones. */
 const FAILING_ROWS = 100_000;
 
+/** As many arrivals as a busy world may have waiting, for the check every base read makes. */
+const MANY_ROWS = 100_000;
+
 /** Due arrivals of one base, waiting one after the other. */
 const CHAIN = 20_000;
 
@@ -387,11 +390,41 @@ async function insertFailing(database: Connection["db"], now: Date) {
     `);
 }
 
+it(`checks a base for an arrival to catch up with one step into an index, at ${MANY_ROWS} arrivals`, async () => {
+    const databaseUrl = await postgres.createDatabase();
+    const setup = connectForTest(databaseUrl);
+    await runMigrations(setup);
+    const { baseId } = await insertArrivals(setup, MANY_ROWS);
+    await sendPlansAsNotices(setup, { analyze: true });
+    const { database, plans } = connectRecordingPlans(databaseUrl);
+    const unitOfWork = new PgUnitOfWork(database);
+
+    // What the guard asks for each base a request loads: its first arrival, whenever it is due.
+    for (const checked of [baseId, randomUUID()]) {
+        plans.length = 0;
+        const found = await unitOfWork.run(({ arrivals }) =>
+            arrivals.overdueInvolving({ baseIds: [checked], points: [] }, null, 1)
+        );
+
+        expect(found).toHaveLength(checked === baseId ? 1 : 0);
+        const nodes = plans.flatMap(nodesOf);
+        const printed = JSON.stringify(plans, null, 1);
+        expect(plans, printed).toHaveLength(1);
+        expect(
+            nodes.filter((node) => node["Node Type"] === "Seq Scan"),
+            printed
+        ).toEqual([]);
+        const probes = nodes.filter((node) => node["Index Name"] === "arrival_bases_order_idx");
+        expect(probes, printed).toHaveLength(1);
+        expect(probes[0]["Actual Rows"], printed).toBeLessThanOrEqual(1);
+    }
+}, 300_000);
+
 /**
- * ROWS arrivals one second apart, each of two bases out of ROWS / 2, and every other one at one of
- * 1000 points; the base looked for has five more of them.
+ * `rows` arrivals one second apart, each of two bases out of `rows` / 2, and every other one at one
+ * of 1000 points; the base looked for has five more of them, an hour apart.
  */
-async function insertArrivals(database: Connection["db"]) {
+async function insertArrivals(database: Connection["db"], rows = ROWS) {
     const baseId = randomUUID();
     const pointWorldId = randomUUID();
     await database.execute(`
@@ -400,11 +433,11 @@ async function insertArrivals(database: Connection["db"]) {
                 timestamptz '${start.toISOString()}' + n * interval '1 second',
                 case when n % 2 = 0 then '${pointWorldId}'::uuid end,
                 case when n % 2 = 0 then 'spawn:' || n % 1000 end
-            from generate_series(1, ${ROWS}) n;
+            from generate_series(1, ${rows}) n;
         insert into arrival_bases (arrival_id, base_id, due_at, rank)
-            select distinct md5('arrival ' || n)::uuid, md5((other % ${ROWS / 2})::text)::uuid,
+            select distinct md5('arrival ' || n)::uuid, md5((other % ${rows / 2})::text)::uuid,
                 timestamptz '${start.toISOString()}' + n * interval '1 second', 50
-            from generate_series(1, ${ROWS}) n, unnest(array[n, n * 7]) other;
+            from generate_series(1, ${rows}) n, unnest(array[n, n * 7]) other;
     `);
     await insertChain(database, baseId, 5, 3600);
     await database.execute("analyze arrivals; analyze arrival_bases");

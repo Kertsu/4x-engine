@@ -3,7 +3,8 @@ import type { FastifyBaseLogger } from "fastify";
 
 /**
  * Logs what passes of the freeze did, each problem once: a base that fails to settle when it first
- * fails (on any server, see EventFreezeService), a window frozen without some bases when it is
+ * fails, or whose refund a window waits for when it first does (on any server, see
+ * EventFreezeService), a window frozen without some bases when it is
  * frozen, a window whose freeze fails, or refunds that can't be reconciled, when the reason is
  * new on this server, and a window that waits for its template when a sweep first finds it. A pass that froze nothing and met nothing new logs nothing.
  */
@@ -21,6 +22,12 @@ export function freezeLog(log: FastifyBaseLogger): (pass: FreezePass) => void {
             log.warn(
                 { err: error, windowId, baseId },
                 "a base failed to settle before an event ranking froze; it is tried again"
+            );
+        }
+        for (const { windowId, baseId, error } of pass.refundWaits) {
+            log.warn(
+                { err: error, windowId, baseId },
+                "an event ranking waits for a refund that waits for an arrival of its base, for as long as that takes; the error names the arrival"
             );
         }
         for (const { windowId, baseIds } of pass.skippedBases) {

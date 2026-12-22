@@ -10,6 +10,7 @@ import {
     type UnitOfWork,
 } from "@4x-engine/core";
 
+import type { ArrivalKind } from "../arrival/arrival-kinds.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
 import type { AuthSettings } from "../session/auth-settings.js";
 
@@ -37,6 +38,21 @@ export type ServiceDependencies = {
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
     /** The ways players sign in, each under its name, such as "guest". None by default. */
     identityProviders?: ReadonlyMap<string, IdentityProvider>;
+    /** How requests catch their bases up on overdue arrivals (see catchingUp). */
+    arrivals?: ArrivalDependencies;
+};
+
+/** What the services process overdue arrivals with. */
+export type ArrivalDependencies = {
+    /** The kinds this server applies; default ARRIVAL_KINDS. */
+    kinds?: ReadonlyArray<ArrivalKind>;
+    /**
+     * Where the kinds publish their domain events: the server's, with its listeners, also for
+     * services with a bus of their own. Default `domainEvents`.
+     */
+    domainEvents?: DomainEventBus;
+    /** See ArrivalSettings.isTemporary. */
+    isTemporary?: (error: unknown) => boolean;
 };
 
 /** The freeze delay with the default transaction limit of 30 seconds. */

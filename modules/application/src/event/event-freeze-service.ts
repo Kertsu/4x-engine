@@ -27,7 +27,7 @@ import {
 } from "@4x-engine/core";
 
 import { settleBase } from "../base/base-settlement.js";
-import type { ReceiptRefundService } from "../receipt/receipt-refund-service.js";
+import type { PendingRefund, ReceiptRefundService } from "../receipt/receipt-refund-service.js";
 import { windowsIn } from "./event-windows.js";
 
 /** Before any window: where the first freeze looks from. */
@@ -64,6 +64,11 @@ export type FreezePass = {
     waitingWindows: number;
     /** Bases that failed to settle for a window for the first time. */
     newFailures: Array<SettleFailure>;
+    /**
+     * Bases whose refund a window that scores receipts waits for, for the first time: an arrival
+     * of the base can't be processed now. It waits however long that takes.
+     */
+    refundWaits: Array<SettleFailure>;
     /** Windows frozen without bases that still failed after SETTLE_PATIENCE_SECONDS. */
     skippedBases: Array<{ windowId: string; baseIds: Array<string> }>;
     /** Windows whose freeze failed, with why. They are tried again by the next pass. */
@@ -89,6 +94,21 @@ export type FreezeOptions = {
     sweep?: boolean;
 };
 
+/**
+ * How refunds were reconciled in this pass: done, or the error that stopped it, and the refunds
+ * that wait for an arrival (see ReceiptRefundService.reconcile).
+ */
+type Receipts = { reconciled: boolean; error: unknown; pending: Array<PendingRefund> };
+
+/**
+ * A due window that a season can't close on yet, and the refunds it waits for, if that is why: by
+ * their base, and the arrival of the base that holds each up, when known.
+ */
+export type BlockedWindow = {
+    windowId: string;
+    refundWaits: Array<{ baseId: string; arrivalId: string | null }>;
+};
+
 /** A window to freeze, with the end the cursor found it by; null when only a sweep found it. */
 type Candidate = { window: EventWindow; searchEnd: Date | null };
 
@@ -109,7 +129,7 @@ type PassedLook = {
  */
 type WindowFreeze =
     | { frozen: true; here: boolean; skippedBaseIds: Array<string> }
-    | { frozen: false };
+    | { frozen: false; refundWaits?: BlockedWindow["refundWaits"] };
 
 /**
  * Freezes event rankings on time: every window once `endsAt + settleSeconds` and `delayMs` have
@@ -127,7 +147,8 @@ type WindowFreeze =
  * Exactly one transaction freezes a window, under the window's lock, which a refund of points in
  * it takes too. A window waits while a base fails to settle, at most SETTLE_PATIENCE_SECONDS from
  * its first failure on any server; a window that scores receipts waits until refunds are
- * reconciled; and a window whose template is missing from the pack waits for it.
+ * reconciled, also for a refund of points in it that waits for an arrival of its base, however
+ * long that takes; and a window whose template is missing from the pack waits for it.
  */
 export class EventFreezeService {
     /** When this server last swept (see UNFROZEN_SWEEP_MS), by its clock. */
@@ -174,7 +195,7 @@ export class EventFreezeService {
         }
 
         const pass: FreezePass = { ...emptyPass(), swept: sweeping, missingTemplates };
-        const receipts = { reconciled, error: undefined as unknown };
+        const receipts: Receipts = { reconciled, error: undefined, pending: [] };
         // Where the next pass has to look from: the earliest window this one leaves unfrozen.
         let frozenThrough = upTo;
         const unfrozenIds = new Set<string>();
@@ -226,11 +247,14 @@ export class EventFreezeService {
 
     /**
      * Freezes these windows now if they are due, as a pass would, for a season that is about to
-     * close. Returns the ids of those it can't freeze yet: due and still not frozen, or ended
-     * with their template missing from the pack. Throws the reason of `signal` once that is
-     * aborted.
+     * close. Returns those it can't freeze yet: due and still not frozen, with the refunds they
+     * wait for, or ended with their template missing from the pack. Throws the reason of `signal`
+     * once that is aborted.
      */
-    async freezeWindows(windows: Array<EventWindow>, signal?: AbortSignal): Promise<Array<string>> {
+    async freezeWindows(
+        windows: Array<EventWindow>,
+        signal?: AbortSignal
+    ): Promise<Array<BlockedWindow>> {
         const now = this.clock.now();
         const frozenIds = new Set(
             await this.unitOfWork.run(({ events }) =>
@@ -238,19 +262,20 @@ export class EventFreezeService {
             )
         );
         const pass: FreezePass = { ...emptyPass(), swept: false, missingTemplates: [] };
-        const receipts = { reconciled: false, error: undefined as unknown };
+        const receipts: Receipts = { reconciled: false, error: undefined, pending: [] };
 
-        const unfrozen: Array<string> = [];
+        const unfrozen: Array<BlockedWindow> = [];
         for (const window of windows.filter(({ id }) => !frozenIds.has(id))) {
             if (isFreezeDue(this.pack, window, now, this.delayMs)) {
-                if (!(await this.tryFreeze(window, pass, receipts, signal)).frozen) {
-                    unfrozen.push(window.id);
+                const outcome = await this.tryFreeze(window, pass, receipts, signal);
+                if (!outcome.frozen) {
+                    unfrozen.push({ windowId: window.id, refundWaits: outcome.refundWaits ?? [] });
                 }
             } else if (
                 !templateOf(this.pack, window) &&
                 now >= addMilliseconds(window.endsAt, this.delayMs)
             ) {
-                unfrozen.push(window.id);
+                unfrozen.push({ windowId: window.id, refundWaits: [] });
             }
         }
 
@@ -261,9 +286,9 @@ export class EventFreezeService {
     private async tryFreeze(
         window: EventWindow,
         pass: FreezePass,
-        receipts: { reconciled: boolean; error: unknown },
+        receipts: Receipts,
         signal?: AbortSignal
-    ): Promise<{ frozen: boolean }> {
+    ): Promise<WindowFreeze> {
         try {
             const outcome = await this.freezeWindow(window, pass, receipts, signal);
             if (outcome.frozen && outcome.here) {
@@ -292,12 +317,12 @@ export class EventFreezeService {
     /**
      * Settles the bases whose work may still score in the window, then freezes it, unless a base
      * that failed hasn't run out of patience yet, or refunds can't be reconciled for a window that
-     * scores receipts.
+     * scores receipts, or one of points in it waits for an arrival.
      */
     private async freezeWindow(
         window: EventWindow,
         pass: FreezePass,
-        receipts: { reconciled: boolean; error: unknown },
+        receipts: Receipts,
         signal?: AbortSignal
     ): Promise<WindowFreeze> {
         const template = templateOf(this.pack, window);
@@ -306,18 +331,44 @@ export class EventFreezeService {
         }
         const failed = await this.settleUnsettled(window, signal);
 
+        if (scoresReceipts(template) && !receipts.reconciled) {
+            if (receipts.error !== undefined) {
+                return { frozen: false };
+            }
+            try {
+                receipts.pending = (await this.refunds.reconcile(signal)).pending;
+                receipts.reconciled = true;
+            } catch (error) {
+                if (signal?.aborted && error === signal.reason) {
+                    throw error;
+                }
+                receipts.error = error;
+                return { frozen: false };
+            }
+        }
+        // A refund of points in it, left for later because an arrival of its base is pending:
+        // a player's goods come first, so it waits for that however long it takes.
+        const refundWaits = new Map(
+            scoresReceipts(template)
+                ? receipts.pending
+                      .filter(({ windowIds }) => windowIds.includes(window.id))
+                      .map(({ baseId, error }) => [baseId, error])
+                : []
+        );
+        const waitsFor = new Map([...failed, ...refundWaits]);
+
         signal?.throwIfAborted();
         const now = this.clock.now();
         const patienceSince = addSeconds(now, -SETTLE_PATIENCE_SECONDS);
         // Failures noted before are forgotten when the window freezes.
         const noFailures = { waitingIds: [], skippedBaseIds: [], newIds: [] };
         const { waitingIds, skippedBaseIds, newIds } =
-            failed.size === 0
+            waitsFor.size === 0
                 ? noFailures
                 : await this.unitOfWork.run(async ({ events }) => {
                       const known = await events.settleFailures(window.id);
                       const recorded: Array<string> = [];
-                      for (const baseId of failed.keys()) {
+                      for (const baseId of waitsFor.keys()) {
                           if (
                               !known.has(baseId) &&
                               (await events.recordSettleFailure(window.id, baseId, now))
@@ -327,40 +378,31 @@ export class EventFreezeService {
                       }
                       await events.clearSettleFailures(
                           window.id,
-                          [...known.keys()].filter((baseId) => !failed.has(baseId))
+                          [...known.keys()].filter((baseId) => !waitsFor.has(baseId))
                       );
                       const failedIds = [...failed.keys()];
 
                       return {
-                          waitingIds: failedIds.filter(
-                              (id) => (known.get(id) ?? now) > patienceSince
-                          ),
+                          waitingIds: [
+                              ...failedIds.filter((id) => (known.get(id) ?? now) > patienceSince),
+                              ...refundWaits.keys(),
+                          ],
                           skippedBaseIds: failedIds,
                           newIds: recorded,
                       };
                   });
         // Only once that is saved: one server reports each failure, once.
         for (const baseId of newIds) {
-            pass.newFailures.push({ windowId: window.id, baseId, error: failed.get(baseId) });
+            const failure = { windowId: window.id, baseId, error: waitsFor.get(baseId) };
+            (refundWaits.has(baseId) ? pass.refundWaits : pass.newFailures).push(failure);
         }
         if (waitingIds.length > 0) {
-            return { frozen: false };
-        }
-
-        if (scoresReceipts(template) && !receipts.reconciled) {
-            if (receipts.error !== undefined) {
-                return { frozen: false };
-            }
-            try {
-                await this.refunds.reconcile(signal);
-                receipts.reconciled = true;
-            } catch (error) {
-                if (signal?.aborted && error === signal.reason) {
-                    throw error;
-                }
-                receipts.error = error;
-                return { frozen: false };
-            }
+            return {
+                frozen: false,
+                refundWaits: receipts.pending
+                    .filter(({ baseId }) => refundWaits.has(baseId))
+                    .map(({ baseId, error }) => ({ baseId, arrivalId: error.arrivalId })),
+            };
         }
 
         signal?.throwIfAborted();
@@ -725,17 +767,40 @@ function emptyPass(): Omit<FreezePass, "swept" | "missingTemplates"> {
         frozenWindows: 0,
         waitingWindows: 0,
         newFailures: [],
+        refundWaits: [],
         skippedBases: [],
         failedWindows: [],
     };
 }
 
-/** Throws `CONFLICT` when windows that are due can't be frozen yet; see freezeWindows. */
-export function requireFrozen(unfrozenIds: Array<string>): void {
-    if (unfrozenIds.length > 0) {
-        throw CommonErrors.CONFLICT(
-            `event windows ${unfrozenIds.join(", ")} have ended but can't be frozen yet (a base ` +
-                "fails to settle, refunds can't be read, or the template is missing); try again"
-        );
+/**
+ * Throws `CONFLICT` when windows that are due can't be frozen yet (see freezeWindows), naming the
+ * arrivals that the refunds they wait for wait for: an operator ends that wait.
+ */
+export function requireFrozen(unfrozen: Array<BlockedWindow>): void {
+    if (unfrozen.length === 0) {
+        return;
     }
+
+    const refundWaits = unfrozen.flatMap(({ windowId, refundWaits: waits }) =>
+        waits.map(
+            ({ baseId, arrivalId }) =>
+                `event window ${windowId} waits for a refund of base ${baseId}, which waits for ` +
+                (arrivalId ? `arrival ${arrivalId}` : "an arrival of the base")
+        )
+    );
+    const others = unfrozen.filter(({ refundWaits: waits }) => waits.length === 0);
+    const reasons = [
+        ...refundWaits.map(
+            (wait) => `${wait}: apply it (fix what holds it up) or cancel it, then try again`
+        ),
+        ...(others.length > 0
+            ? [
+                  `event windows ${others.map(({ windowId }) => windowId).join(", ")} have ` +
+                      "ended but can't be frozen yet (a base fails to settle, refunds can't be " +
+                      "read, or the template is missing); try again",
+              ]
+            : []),
+    ];
+    throw CommonErrors.CONFLICT(reasons.join("; "));
 }
