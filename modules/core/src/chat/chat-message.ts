@@ -76,8 +76,9 @@ export function requireChatRequirements(
 /**
  * Throws `CHAT_RATE_LIMITED`, with when it may post again, while the base's last post in the
  * channel and `now` are less than `postIntervalSeconds` apart. Each time is that of the server that
- * took it, so a server whose clock is off shortens or lengthens the wait by the difference, and a
- * last post stored by a clock far ahead holds nobody back for longer than the interval.
+ * took it, so a server whose clock is off shortens or lengthens the wait by the difference. A last
+ * post stored by a clock far ahead holds the base back only near that time: once, for up to twice
+ * the interval.
  */
 export function requirePostInterval(
     { postIntervalSeconds }: ChatSettings,
