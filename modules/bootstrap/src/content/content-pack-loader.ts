@@ -16,7 +16,7 @@ import {
 import { canonicalJson, hashJson } from "@4x-engine/persistence";
 
 import { definedIds, mergeKind } from "./kind-entries.js";
-import { readPackFiles, type KindSource, type PackFile } from "./pack-files.js";
+import { readPackFiles, type KindSource, type PackFile, type PackFiles } from "./pack-files.js";
 
 /** A content pack that passed validation. */
 export type LoadedPack = {
@@ -35,7 +35,11 @@ export type LoadedPack = {
  * for one that defines something in two places, so a broken pack stops the boot.
  */
 export function loadPack(directory: string): LoadedPack {
-    const pack = readPackFiles(directory);
+    return validatePack(readPackFiles(directory));
+}
+
+/** Validates a pack whose files are already read. Throws like `loadPack`. */
+export function validatePack(pack: PackFiles): LoadedPack {
     const files = pack.kinds.flatMap((source) => source.files);
 
     const info = parsePackInfo(

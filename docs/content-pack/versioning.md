@@ -105,6 +105,34 @@ The settings of [`time.json`](time.md) can't change once a pack with them has be
 
 The lengths and times of a pack are kept in `pack_versions` (`shape`) when it becomes active. A database whose active pack is from before that has none, so the first new pack isn't checked for shorter lists or another time; its ids are, since those were always kept. To have that first pack checked as well, upgrade the engine with the pack that is active already, and patch the pack after that: a server that boots the active pack fills in what is missing.
 
+## Checking a pack before a deploy
+
+`pack:check` tells whether a server would boot with a pack, by the same code as the boot, and what the pack changes. It writes nothing. Build the engine first (`pnpm build`), then run it from the folder the paths start in:
+
+```bash
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game --against ../released/content/my-game
+pnpm -s --filter @4x-engine/bootstrap --fail-if-no-match pack:check ./content/my-game --database "$DATABASE_URL"
+```
+
+|                                            | Alone | `--against <previousPackDir>` | `--database <url>`                                            |
+| ------------------------------------------ | ----- | ----------------------------- | ------------------------------------------------------------- |
+| Everything the boot checks in the files    | yes   | yes                           | yes                                                           |
+| `PACK_ID_MISMATCH`                         | no    | yes                           | yes                                                           |
+| `PACK_VERSION_REUSED`, `PACK_ID_REMOVED`   | no    | against that one pack         | against every pack the database has run                       |
+| `PACK_LIST_SHRUNK`, `PACK_TIME_CHANGED`    | no    | yes                           | yes, [once it has them](#a-database-from-before-these-checks) |
+| `PACK_DOWNGRADE`                           | no    | no                            | yes                                                           |
+| Files and ids added, removed and retired   | no    | yes                           | yes                                                           |
+| Changed ids, fields and `minClientVersion` | no    | yes                           | only the changed files                                        |
+
+The report ends with what it couldn't check, then with the verdict. A changed field has its path with its old and new value, such as `buildings.hall.levels[9].cost.food 50000 → 40000`. Ids are compared by kind, so an entry that only moved to another file shows up under the files and nowhere else. The values of hidden files are printed too, so mind who can read the output.
+
+- `--json` prints the report as JSON, with every value in full: `{ boots, pack, comparedWith, violations: [{ code, message }], changes, notChecked }`.
+- It exits with 0 when a server would boot with the pack, 1 when it wouldn't, and 2 when it couldn't check, such as for a folder or database it can't read, or a previous pack that this engine doesn't take.
+- It ignores the `PACK_ALLOW_…` variables, and checks as a production server does.
+
+`--database` opens one connection, takes no lock a server waits for, and needs only a user who may read one table: `grant select on pack_versions to <user>`. Without `-s`, pnpm prints the whole command first, with the password in the URL; the report itself never has any part of the URL, and a URL given in place of a folder is refused without being printed. Without `--fail-if-no-match`, pnpm exits with 0 when it doesn't find the engine, as if the check had passed.
+
 ## Deploying a new pack
 
 A new pack goes live when a server boots with it: once it has passed every check and listens for players, it becomes the active pack, in one step. Until then the new server takes no player (`503 SERVER_STARTING`, and `GET /ready` fails), and the servers with the old pack go on as before. If the new one is refused, or can't listen, such as when its port is taken, it exits and they never notice.
