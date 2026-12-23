@@ -33,7 +33,8 @@ export type AllianceRepository = {
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(baseId: string): Promise<CurrentMembership | null>;
     /**
-     * Saves the name, tag (keeping the replaced one through `at`), leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
+     * Saves the name, tag (keeping the replaced one through `at`), leader, description, join
+     * policy, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one. Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
@@ -46,6 +47,8 @@ export type AllianceRepository = {
     requestsTo(allianceId: string): Promise<Array<JoinRequest>>;
     /** Deletes the base's request; returns whether it had one. */
     deleteRequest(baseId: string): Promise<boolean>;
+    /** Deletes every request to join the alliance; returns the bases that had asked. */
+    deleteRequestsTo(allianceId: string): Promise<Array<string>>;
     /** The bases in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */
     membersAt(
         allianceIds: Array<string>,

@@ -188,6 +188,7 @@ export class PgAllianceRepository implements AllianceRepository {
                 identityChangedAt: alliance.identityChangedAt,
                 leaderBaseId: alliance.leaderBaseId,
                 description: alliance.description,
+                joinPolicy: alliance.joinPolicy,
             })
             .where(eq(schema.alliances.id, alliance.id))
             .catch(rethrowIdentityConflict);
@@ -206,9 +207,7 @@ export class PgAllianceRepository implements AllianceRepository {
     async remove(id: string, at: Date): Promise<void> {
         await this.keepTagThrough(id, at);
         await this.endStints(id, at);
-        await this.db
-            .delete(schema.allianceJoinRequests)
-            .where(eq(schema.allianceJoinRequests.allianceId, id));
+        await this.deleteRequestsTo(id);
         const roles = schema.allianceRoleStints;
         await this.db
             .update(roles)
@@ -253,6 +252,18 @@ export class PgAllianceRepository implements AllianceRepository {
             .returning({ baseId: requests.baseId });
 
         return removed.length > 0;
+    }
+
+    async deleteRequestsTo(allianceId: string): Promise<Array<string>> {
+        // Waits for a base that is asking another alliance instead: its request isn't one of these
+        // any more then, and Postgres checks that again before it deletes.
+        const requests = schema.allianceJoinRequests;
+        const removed = await this.db
+            .delete(requests)
+            .where(eq(requests.allianceId, allianceId))
+            .returning({ baseId: requests.baseId });
+
+        return removed.map(({ baseId }) => baseId);
     }
 
     async memberships(baseIds: Array<string>): Promise<Array<Membership>> {

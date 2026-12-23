@@ -4,8 +4,10 @@ import {
     AllianceErrors,
     joinAlliance,
     memberJoinedReport,
+    requireCooldownOver,
     requireSameWorld,
     type Alliance,
+    type AllianceRepository,
     type ContentPack,
     type JoinedBy,
     type RallyRepository,
@@ -20,6 +22,16 @@ export type Admission = {
     baseId: string;
     joinedBy: JoinedBy;
 };
+
+/** Throws `ALREADY_IN_ALLIANCE` for a base in one. The caller holds the base's lock. */
+export async function requireNoAlliance(
+    alliances: AllianceRepository,
+    baseId: string
+): Promise<void> {
+    if (await alliances.allianceOf(baseId)) {
+        throw AllianceErrors.ALREADY_IN_ALLIANCE();
+    }
+}
 
 /**
  * The bases an admission needs locked: the one that joins, and those of the outbound rallies that
@@ -41,7 +53,11 @@ export async function admissionLockIds(
  * a member, starts its stint, which drops its request to join, and tells every member, the new
  * one included. The caller holds the locks of `admissionLockIds` and has checked its own way in.
  *
- * Throws `ALREADY_IN_ALLIANCE`, `WRONG_WORLD`, `ALLIANCE_FULL` and `RANK_FULL`.
+ * An approval needs no cooldown check: the base can't have left an alliance while its request
+ * waited, since joining or founding one drops the request.
+ *
+ * Throws `ALREADY_IN_ALLIANCE`, `WRONG_WORLD`, `ALLIANCE_COOLDOWN`, `ALLIANCE_FULL` and
+ * `RANK_FULL`.
  */
 export async function admitBase(
     pack: ContentPack,
@@ -49,10 +65,11 @@ export async function admitBase(
     { alliance, baseId, joinedBy }: Admission,
     now: Date
 ): Promise<Alliance> {
-    if (await alliances.allianceOf(baseId)) {
-        throw AllianceErrors.ALREADY_IN_ALLIANCE();
-    }
+    await requireNoAlliance(alliances, baseId);
     requireSameWorld(alliance, (await bases.findIdentity(baseId))!.homeWorldId);
+    if (joinedBy !== "request") {
+        requireCooldownOver(pack, await alliances.memberships([baseId]), baseId, now);
+    }
 
     const joined = joinAlliance(pack, alliance, baseId, now);
     await alliances.update(joined, now);

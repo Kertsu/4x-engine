@@ -53,6 +53,30 @@ export function behindAllianceLock<Result>(
     );
 }
 
+/**
+ * Holds the alliance's row until each of `starts` waits for it, one after the other, so that they
+ * get it in that order. Returns their results, also in that order.
+ */
+export async function inAllianceLockOrder<Result>(
+    database: Connection["db"],
+    heldId: string,
+    starts: ReadonlyArray<() => PromiseLike<Result>>
+): Promise<Array<Result>> {
+    const started: Array<Promise<Result>> = [];
+    try {
+        await new PgUnitOfWork(database).run(async ({ alliances }) => {
+            expect(await alliances.lockById(heldId)).toBe(true);
+            for (const start of starts) {
+                started.push((async () => start())());
+                await expectRowLockWaiters(database, "alliances", started.length);
+            }
+        });
+    } finally {
+        await Promise.allSettled(started);
+    }
+    return Promise.all(started);
+}
+
 async function behindRowLock<Result>(
     database: Connection["db"],
     table: LockTable,

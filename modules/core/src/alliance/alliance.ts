@@ -41,6 +41,7 @@ export type Alliance = {
     /** Set by the leader; empty at first. */
     description: string;
     leaderBaseId: string;
+    joinPolicy: JoinPolicy;
     members: Array<AllianceMember>;
     createdAt: Date;
 };
@@ -59,7 +60,7 @@ export type Membership = {
 /**
  * A base's ask to join an alliance, waiting for its leader. A base has at most one; it goes
  * when approved, rejected or cancelled, when the base joins or founds any alliance, and when the
- * alliance disbands.
+ * alliance closes (see JoinPolicy) or disbands.
  */
 export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Date };
 
@@ -69,8 +70,11 @@ export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Dat
  */
 export type Allied = (baseId: string, otherBaseId: string, at: Date) => boolean;
 
-/** How a base came into an alliance that it didn't found: a member approved its request. */
-export type JoinedBy = "request";
+/**
+ * How a base came into an alliance that it didn't found: a member approved its request, or it
+ * joined one that is `open`.
+ */
+export type JoinedBy = "request" | "open";
 
 /** No alliances: a base is only on its own side. */
 export const sameBase: Allied = (baseId, otherBaseId) => baseId === otherBaseId;
@@ -254,6 +258,7 @@ export function createAlliance(
         identityChangedAt: null,
         description: "",
         leaderBaseId: founderBaseId,
+        joinPolicy: "request",
         members: [{ baseId: founderBaseId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
     };
@@ -487,6 +492,45 @@ export function requireSameWorld(alliance: Alliance, worldId: string): void {
     if (alliance.worldId !== worldId) {
         throw AllianceErrors.WRONG_WORLD("the alliance is in another world");
     }
+}
+
+/** Throws `ALLIANCE_CLOSED` when the alliance takes no requests to join. */
+export function requireRequestsTaken({ joinPolicy }: Alliance): void {
+    if (joinPolicy === "closed") {
+        throw AllianceErrors.ALLIANCE_CLOSED("only invited bases join it");
+    }
+}
+
+/**
+ * Throws `ALLIANCE_CLOSED` when only invited bases join the alliance, and `ALLIANCE_NOT_OPEN` when
+ * others have to ask first.
+ */
+export function requireOpen(alliance: Alliance): void {
+    requireRequestsTaken(alliance);
+    if (alliance.joinPolicy !== "open") {
+        throw AllianceErrors.ALLIANCE_NOT_OPEN("ask to join it instead");
+    }
+}
+
+/** What a change of who may join an alliance asks for; a field left out stays as it is. */
+export type JoinSettingsChanges = { joinPolicy?: JoinPolicy };
+
+/**
+ * The leader, or a member whose rank has `editJoinSettings`, changes who may join. Returns
+ * `alliance` itself when nothing changes. Members stay, and so does whoever may decide on
+ * requests: opening admits nobody by itself, and for closing the caller drops the requests.
+ *
+ * Throws `NOT_PERMITTED` for anyone else.
+ */
+export function changeJoinSettings(
+    pack: ContentPack,
+    alliance: Alliance,
+    byBaseId: string,
+    { joinPolicy = alliance.joinPolicy }: JoinSettingsChanges
+): Alliance {
+    requirePermission(pack, alliance, byBaseId, "editJoinSettings");
+
+    return joinPolicy === alliance.joinPolicy ? alliance : { ...alliance, joinPolicy };
 }
 
 /** What a change of an alliance's identity asks for; a field left out stays as it is. */

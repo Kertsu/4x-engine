@@ -80,3 +80,20 @@ export function memberJoinedReport(details: {
         read: false,
     };
 }
+
+/** Tells a base that its request to join the alliance is gone, because the alliance closed. */
+export function requestDroppedReport(details: {
+    reportId: string;
+    allianceId: string;
+    at: Date;
+}): Report {
+    const { reportId, allianceId, at } = details;
+
+    return {
+        id: reportId,
+        type: "alliance.requestDropped",
+        at,
+        payload: { allianceId },
+        read: false,
+    };
+}

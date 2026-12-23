@@ -10,6 +10,9 @@ import type { Executor } from "../config/database.js";
 import { fromReportRow, toReportRow } from "../mapper/report-mapper.js";
 import { reports } from "../schema.js";
 
+/** One statement takes 65,535 parameters at most, and a report has six. */
+const ROWS_PER_INSERT = 5000;
+
 export class PgReportRepository implements ReportRepository {
     constructor(private readonly db: Executor) {}
 
@@ -34,7 +37,12 @@ export class PgReportRepository implements ReportRepository {
         const rows = filed
             .map(({ baseId, report }) => toReportRow(baseId, report))
             .toSorted((left, right) => compareIds(left.baseId, right.baseId));
-        await this.db.insert(reports).values(rows).onConflictDoNothing();
+        for (let start = 0; start < rows.length; start += ROWS_PER_INSERT) {
+            await this.db
+                .insert(reports)
+                .values(rows.slice(start, start + ROWS_PER_INSERT))
+                .onConflictDoNothing();
+        }
     }
 
     async markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void> {

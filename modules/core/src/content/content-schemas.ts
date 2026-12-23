@@ -319,6 +319,7 @@ export const ALLIANCE_PERMISSIONS = [
     "kick",
     "postAnnouncements",
     "editIdentity",
+    "editJoinSettings",
 ] as const;
 
 export const AllianceRewardSchema = z
@@ -341,8 +342,8 @@ export const AllianceRankSchema = z.object({
     /** Most members one alliance may have at this rank; no cap if unset. */
     cap: z.number().int().positive().optional(),
     /**
-     * Actions this rank can take: decide join requests, kick lower ranks, post announcements, or
-     * change the alliance's name.
+     * Actions this rank can take: decide join requests, kick lower ranks, post announcements,
+     * change the alliance's name and tag, or change who may join it.
      */
     permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
     reward: AllianceRewardSchema.optional(),
