@@ -40,6 +40,27 @@ it("logs a window that keeps failing once, and again only when the reason change
     expect(error).toHaveBeenCalledTimes(4);
 });
 
+it("warns of a refund that a window waits for when it first meets it", () => {
+    const { log } = Fastify();
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    const logPass = freezeLog(log);
+    const waits = ["a", "b"].map((baseId) => ({ windowId: "w", baseId, error: new Error("held") }));
+
+    for (let pass = 0; pass < 10; pass++) {
+        logPass({ ...empty, waitingWindows: 1, refundWaits: waits });
+    }
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(
+        { err: waits[1].error, windowId: "w", baseId: "b" },
+        expect.stringContaining("waits for a refund")
+    );
+
+    // Refunded, then another one waits: news again.
+    logPass(empty);
+    logPass({ ...empty, waitingWindows: 1, refundWaits: waits.slice(0, 1) });
+    expect(warn).toHaveBeenCalledTimes(3);
+});
+
 it("logs nothing for a pass that met nothing new", () => {
     const { log } = Fastify();
     const levels = ["info", "warn", "error"] as const;

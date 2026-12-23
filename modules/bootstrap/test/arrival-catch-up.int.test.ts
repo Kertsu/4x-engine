@@ -841,7 +841,7 @@ describe("background work", () => {
         expect(rows.map(({ status }) => status)).toEqual(["voided", "voided"]);
     });
 
-    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says once why it waits", async () => {
+    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says why it waits", async () => {
         const fakeReceipts = new FakeReceiptProvider();
         // A kind that fails, so the refund's base can't be caught up until it is fixed.
         let broken = true;
@@ -885,22 +885,16 @@ describe("background work", () => {
                 })
             ).json<{ frozenWindows: number; waitingWindows: number; refundedReceipts: number }>();
 
-        // Well past its end: it waits for the refund, which waits for the arrival, and says so once.
+        // Well past its end: it waits for the refund, which waits for the arrival, also far past the
+        // patience for a base that fails to settle, on the loop and in maintenance.
         state.now = addSeconds(new Date(endsAt), 3600);
-        const first = await app.freezer.freezeDue();
-        expect(first).toMatchObject({
-            frozenWindows: 0,
-            waitingWindows: 1,
-            refundWaits: [{ windowId, baseId: held.id }],
-        });
-        // Far past the patience for a base that fails to settle, on the loop and in maintenance.
-        for (let step = 0; step < 3; step++) {
+        for (let step = 0; step < 4; step++) {
             state.now = addSeconds(state.now, SETTLE_PATIENCE_SECONDS);
             expect(await app.freezer.freezeDue()).toMatchObject({
                 frozenWindows: 0,
                 waitingWindows: 1,
                 newFailures: [],
-                refundWaits: [],
+                refundWaits: [{ windowId, baseId: held.id, error: { arrivalId } }],
                 skippedBases: [],
             });
             expect(await maintain()).toMatchObject({ frozenWindows: 0, waitingWindows: 1 });
