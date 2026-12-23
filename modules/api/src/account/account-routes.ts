@@ -2,6 +2,7 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import { adminActorOf, type RequireAdmin } from "../security/admin-access.js";
+import { TimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Longest device label. */
@@ -87,10 +88,7 @@ const ListByRefundsRequest = z.object({
 });
 
 const BanAccountRequest = z.object({
-    until: z.iso
-        .datetime({ offset: true })
-        .transform((time) => new Date(time))
-        .nullish(),
+    until: TimeSchema.nullish(),
     reasonCode: z
         .string()
         .max(MAX_REASON_CODE_LENGTH)

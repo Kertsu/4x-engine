@@ -9,19 +9,51 @@ export type ChatSettings = NonNullable<ChatPack[ChatKind]>;
 
 /**
  * A place where messages are posted, read in the order of their `seq`. Who may read and post is
- * worked out from the state of the moment, never stored: the bases whose home world it is, or the
- * members of the alliance now.
+ * worked out from the state of the moment, never stored: the bases whose home world it is, the
+ * members of the alliance now, or the two bases of a direct thread, lower id first (see
+ * `directChannel`).
  */
 export type ChatChannel =
     | { kind: "world"; worldId: string }
-    | { kind: "alliance"; allianceId: string };
+    | { kind: "alliance"; allianceId: string }
+    | { kind: "direct"; baseIds: [string, string] };
+
+/**
+ * How a base names a channel of its own: its world's, its alliance's, or its direct thread with
+ * another base.
+ */
+export type ChatAddress =
+    | { kind: "world" }
+    | { kind: "alliance" }
+    | { kind: "direct"; otherBaseId: string };
 
 /** The most messages one read returns. */
 export const CHAT_PAGE_SIZE = 50;
 
-/** The channel's key in storage: `world:<worldId>` or `alliance:<allianceId>`. */
+/** The most direct threads one page of a base's list has. */
+export const CHAT_THREADS_PAGE_SIZE = 50;
+
+/** The one direct thread of two bases, whichever of them asks. Takes ids as they are stored. */
+export function directChannel(baseId: string, otherBaseId: string): ChatChannel {
+    return {
+        kind: "direct",
+        baseIds: baseId < otherBaseId ? [baseId, otherBaseId] : [otherBaseId, baseId],
+    };
+}
+
+/**
+ * The channel's key in storage: `world:<worldId>`, `alliance:<allianceId>` or
+ * `direct:<lower base id>:<higher base id>`.
+ */
 export function chatChannelKey(channel: ChatChannel): string {
-    return channel.kind === "world" ? `world:${channel.worldId}` : `alliance:${channel.allianceId}`;
+    if (channel.kind === "world") {
+        return `world:${channel.worldId}`;
+    }
+    if (channel.kind === "alliance") {
+        return `alliance:${channel.allianceId}`;
+    }
+
+    return `direct:${channel.baseIds.join(":")}`;
 }
 
 /** The pack's rules for `kind`. Throws `NOT_ENABLED` when the pack has no such channels. */

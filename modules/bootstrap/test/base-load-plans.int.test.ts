@@ -14,6 +14,12 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
+import {
+    connectRecordingPlans,
+    nodesOf,
+    sendPlansAsNotices,
+    type PlanNode,
+} from "./query-plans.js";
 import { TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres } from "./test-database.js";
 
@@ -104,14 +110,6 @@ const READ_IN_FULL = [
  */
 const READ_BY_TIME = ["event_windows_ends_at_idx", "event_results_ends_at_idx"];
 
-type PlanNode = {
-    "Node Type": string;
-    "Relation Name"?: string;
-    "Index Name"?: string;
-    "Index Cond"?: string;
-    Plans?: Array<PlanNode>;
-};
-
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 
 beforeAll(async () => {
@@ -156,10 +154,6 @@ it("loads a base without reading a table in full", async () => {
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
 }, 120_000);
 
-function nodesOf(plan: PlanNode): Array<PlanNode> {
-    return [plan, ...(plan.Plans ?? []).flatMap(nodesOf)];
-}
-
 /**
  * An index without a value to look up is no better than no index: Postgres then walks all of it, or
  * all rows in a stretch of time, whoever they belong to.
@@ -174,31 +168,6 @@ function readsInFull(node: PlanNode): boolean {
             !READ_BY_TIME.includes(node["Index Name"]!) &&
             !node["Index Cond"]?.includes(" = "))
     );
-}
-
-/** Every later connection gets the plan Postgres used for each of its queries as a notice. */
-async function sendPlansAsNotices(database: Connection["db"]) {
-    const name = new URL(database.$client.options.connectionString!).pathname.slice(1);
-    await database.execute(`
-        alter database ${name} set session_preload_libraries = 'auto_explain';
-        alter database ${name} set auto_explain.log_min_duration = 0;
-        alter database ${name} set auto_explain.log_level = 'notice';
-        alter database ${name} set auto_explain.log_format = 'json';
-    `);
-}
-
-function connectRecordingPlans(databaseUrl: string) {
-    const database = connectForTest(databaseUrl);
-    const plans: Array<PlanNode> = [];
-    database.$client.on("connect", (client) =>
-        client.on("notice", ({ message = "" }) => {
-            if (message.startsWith("duration: ")) {
-                plans.push(JSON.parse(message.slice(message.indexOf("{"))).Plan);
-            }
-        })
-    );
-
-    return { database, plans };
 }
 
 /** Fills the tables and lets Postgres count them, as it does by itself on a running server. */

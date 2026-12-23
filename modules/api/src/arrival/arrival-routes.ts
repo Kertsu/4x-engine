@@ -1,6 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { CursorTimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** The largest rank a cursor may name: the largest `smallint`, which ranks are saved as. */
@@ -16,7 +17,7 @@ const ArrivalCursor = z
     })
     .pipe(
         z.object({
-            dueAt: z.iso.datetime().transform((time) => new Date(time)),
+            dueAt: CursorTimeSchema,
             rank: z
                 .string()
                 .regex(/^\d{1,5}$/)

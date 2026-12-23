@@ -8,6 +8,14 @@ export function vipStatus(pack: ContentPack, base: Pick<Base, "vipPoints">) {
     return { level, current: levels?.[level], next: levels?.[level + 1] };
 }
 
+/**
+ * What other players see of the base's VIP: its level now, or nothing in a pack without VIP or one
+ * that doesn't make it public. Never the points.
+ */
+export function publicVip(pack: ContentPack, base: Pick<Base, "vipPoints">): { vipLevel?: number } {
+    return pack.vip?.public ? { vipLevel: vipStatus(pack, base).level } : {};
+}
+
 /** Whether the daily reward was claimed this game day, or on a later one (see doneInPeriodOrLater). */
 export function hasClaimedVipDaily(
     pack: ContentPack,

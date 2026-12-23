@@ -14,7 +14,8 @@
             "dailyReward": { "items": { "food-crate": 1 } }
         }
     ],
-    "pointsPerPremiumSpent": { "gems": 2 }
+    "pointsPerPremiumSpent": { "gems": 2 },
+    "public": true
 }
 ```
 
@@ -25,6 +26,16 @@ Bases start at 0 VIP points. Use a [`vipPoints` item](items.md), claim configure
 Only the current level contributes `grants`, combat `modifiers` and [effects](roles.md). List the full set at each level, including level 0; levels do not stack with one another, but their bonuses stack with other base sources.
 
 An award that raises the level records one `vip.levelUp` report and [fact](events.md#facts) for the final reached level, in the same write. Both carry `previousLevel`, `level` and the new total `points`. A count quest for reaching VIP N should filter with `where: { "level": { "min": N } }` so it also counts an award that skips past N. Extending the ladder recalculates bonuses without generating a player-action fact or report.
+
+## Public level
+
+With `public: true`, other players see a base's level: its [public profile](profiles.md#public-display) has `vipLevel`, the level its points reach on the current ladder at the time of the read, 0 for a base without points. A pack update that changes the thresholds changes it at once. A [chat message](chat.md#posting) keeps the level its author had when it was posted. `public` is `false` by default, and then, as without `vip.json`, profiles and messages have no `vipLevel` and only the owner knows the level.
+
+Only the level is ever public. The points, and how many are left to the next level, stay with the owner, though a player who knows the pack's thresholds knows the least points a level takes. Battle and scout reports have no level either way.
+
+`public` can be turned on and off by a pack update, with a new [`version`](versioning.md#history-and-new-versions) as for any change. Turned off, it also hides the levels kept in chat messages, which show again if it is turned back on. While it is off, only the answer to a request [sent twice](../getting-started.md#sending-a-request-twice) may still show a level: it is the first one's, until [maintenance deletes its key](pruning.md#action-keys) after 24 hours.
+
+## Status and daily reward
 
 `GET /bases/:id/vip` shows the owner's current VIP status. `nextLevelPoints` is the total needed for the next level, or `null` at the maximum or without a ladder. `bonuses` contains only the current VIP level's bonuses, not other sources. `dailyClaimed` reflects the current game day.
 

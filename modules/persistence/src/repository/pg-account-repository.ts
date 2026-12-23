@@ -5,7 +5,7 @@ import type {
     DueDeletion,
     RefundListing,
 } from "@4x-engine/core";
-import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import * as schema from "../schema.js";
@@ -97,6 +97,25 @@ export class PgAccountRepository implements AccountRepository {
             .for("update");
 
         return row ? toAccount(row) : null;
+    }
+
+    async holdOffDeletion(id: string, now: Date): Promise<boolean> {
+        const { accounts } = schema;
+        // The conditions are part of the locking query: Postgres checks them again on the row as
+        // it is after a wait, and takes no lock on a row that doesn't meet them.
+        const [row] = await this.db
+            .select({ id: accounts.id })
+            .from(accounts)
+            .where(
+                and(
+                    eq(accounts.id, id),
+                    isNull(accounts.deletedAt),
+                    or(isNull(accounts.deletesAt), gt(accounts.deletesAt, now))
+                )
+            )
+            .for("key share");
+
+        return row !== undefined;
     }
 
     async markDeleted(id: string, at: Date): Promise<void> {

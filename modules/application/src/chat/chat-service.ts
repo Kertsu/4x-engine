@@ -2,19 +2,24 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
+    CHAT_THREADS_PAGE_SIZE,
     chatChannelKey,
+    ChatErrors,
     chatPageRange,
     chatText,
+    directChannel,
     equippedCosmetic,
     getChatSettings,
     profileIdentity,
+    publicVip,
     requireChatRequirements,
     requirePostInterval,
     type Base,
+    type ChatAddress,
     type ChatChannel,
-    type ChatKind,
     type ChatReader,
     type ChatSettings,
+    type ChatThreadCursor,
     type Clock,
     type ContentPack,
     type Repositories,
@@ -23,17 +28,27 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { toChatMessageView, type ChatMessageView, type ChatPage } from "./chat-view.js";
+import { toProfileView } from "../profile/profile-view.js";
+import {
+    toChatMessageView,
+    toChatThreadCursor,
+    toChatThreadView,
+    type ChatMessageView,
+    type ChatPage,
+    type ChatThreadsPage,
+} from "./chat-view.js";
 
-type Identity = Pick<Base, "id" | "homeWorldId">;
+type Identity = Pick<Base, "id" | "accountId" | "homeWorldId">;
 
 /**
- * Responsible for the world's and the alliance's chat of a base. A base reads and posts in the
- * channel of its home world, wherever its map is, and in the one of its alliance while it is a
- * member.
+ * Responsible for the chat of a base. A base reads and posts in the channel of its home world,
+ * wherever its map is, in the one of its alliance while it is a member, and in its direct threads
+ * with other bases.
  *
- * Both throw `NOT_FOUND` for a base the account doesn't own, `NOT_ENABLED` for a kind the pack
- * doesn't open, and `NOT_IN_ALLIANCE` for the alliance's chat of a base in none.
+ * All throw `NOT_FOUND` for a base the account doesn't own, `NOT_ENABLED` for a kind the pack
+ * doesn't open, `NOT_IN_ALLIANCE` for the alliance's chat of a base in none, and, for a direct
+ * thread, `UNKNOWN_BASE` when there is no such other base and `INVALID_RECIPIENT` when it is the
+ * base itself.
  */
 export class ChatService {
     constructor(
@@ -47,13 +62,13 @@ export class ChatService {
     listMessages(
         accountId: string,
         baseId: string,
-        kind: ChatKind,
+        address: ChatAddress,
         after?: number
     ): Promise<ChatPage> {
         return this.unitOfWork.run(async (repositories) => {
             const base = requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId);
-            const { keep } = getChatSettings(this.pack, kind);
-            const { channel, reader } = await this.readableChannel(repositories, base, kind);
+            const { keep } = getChatSettings(this.pack, address.kind);
+            const { channel, reader } = await this.readableChannel(repositories, base, address);
             const key = chatChannelKey(channel);
 
             const lastSeq = await repositories.chat.findLastSeq(key, reader);
@@ -65,7 +80,7 @@ export class ChatService {
 
             return {
                 channel,
-                messages: messages.map((message) => toChatMessageView(message, channel)),
+                messages: messages.map((message) => toChatMessageView(this.pack, message, channel)),
                 next,
                 lastSeq,
             };
@@ -73,35 +88,70 @@ export class ChatService {
     }
 
     /**
+     * A page of the base's direct threads, newest activity first, each with the other base's
+     * profile as it is now. A thread that gets a message while the caller pages moves to the top:
+     * it may be missing from the pages after, and is on the first page read again.
+     */
+    listThreads(
+        accountId: string,
+        baseId: string,
+        after?: ChatThreadCursor
+    ): Promise<ChatThreadsPage> {
+        return this.unitOfWork.run(async ({ alliances, bases, chat }) => {
+            const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            getChatSettings(this.pack, "direct");
+
+            const found = await chat.threads(base.id, { after, limit: CHAT_THREADS_PAGE_SIZE + 1 });
+            const page = found.slice(0, CHAT_THREADS_PAGE_SIZE);
+            const otherIds = page.map(({ otherBaseId }) => otherBaseId);
+            const others = new Map(
+                (await bases.profilesByIds(otherIds)).map((other) => [other.id, other])
+            );
+            const tags = await alliances.currentTags(otherIds);
+
+            return {
+                threads: page.map((thread) => {
+                    const other = others.get(thread.otherBaseId)!;
+                    const tag = tags.get(other.id) ?? null;
+                    return toChatThreadView(thread, toProfileView(this.pack, other, tag));
+                }),
+                next: found.length > page.length ? toChatThreadCursor(page.at(-1)!) : null,
+            };
+        });
+    }
+
+    /**
      * Posts `text` and returns the message; a repeat returns it again, also once it is trimmed.
-     * Locks, in this order, the alliance for share (alliance chat), the base for share, then the
-     * channel. Settles the base without saving it when the kind has `requires`.
+     * Locks, in this order, the base, the other base's account against its deletion (direct chat),
+     * then the channel; waits for the base and for the channel about a second each at most, and then
+     * throws `SERVER_BUSY`. Settles the base without saving it when the kind has `requires`.
      *
      * Also throws `INVALID_CHAT_TEXT` for a text that is blank once trimmed or has a NUL or half of
      * a surrogate pair, `CHAT_TEXT_TOO_LONG` above `maxLength` code points,
-     * `CHAT_REQUIREMENTS_NOT_MET` for a base without what `requires` asks, and `CHAT_RATE_LIMITED`
-     * within `postIntervalSeconds` of the base's last post in the channel.
+     * `CHAT_REQUIREMENTS_NOT_MET` for a base without what `requires` asks, `CHAT_RATE_LIMITED`
+     * within `postIntervalSeconds` of the base's last post in the channel, and, for a direct thread,
+     * `WRONG_WORLD` when the other base has another home world and `CANNOT_MESSAGE` when its account
+     * was deleted or the date of its deletion has come.
      */
     postMessage(
         accountId: string,
         baseId: string,
-        kind: ChatKind,
+        address: ChatAddress,
         sent: string
     ): Promise<ChatMessageView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { bases, chat } = repositories;
             const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
-            const settings = getChatSettings(this.pack, kind);
+            const settings = getChatSettings(this.pack, address.kind);
             const text = chatText(settings, sent);
 
-            const channel = await this.lockedChannel(repositories, base, kind);
-            await bases.shareLockById(base.id);
+            const channel = await this.lockedChannel(repositories, base, address);
             const now = this.clock.now();
             await this.requireRequirements(repositories, base.id, settings, now);
             const author = await this.author(repositories, base.id);
 
             const key = chatChannelKey(channel);
-            const seq = await chat.advance(key, kind, now);
+            const seq = await chat.advance(channel, now);
             requirePostInterval(settings, await chat.lastPostedAt(key, base.id), now);
             const message = {
                 id: randomUUID(),
@@ -118,45 +168,87 @@ export class ChatService {
                 await chat.trimThrough(key, seq - settings.keep);
             }
 
-            return toChatMessageView(message, channel);
+            return toChatMessageView(this.pack, message, channel);
         });
     }
 
-    /** The channel of `kind` the base may read, and who to check membership for in the read. */
+    /** The channel the base may read, and who to check membership for in the read. */
     private async readableChannel(
-        { alliances }: Repositories,
+        repositories: Repositories,
         base: Identity,
-        kind: ChatKind
+        address: ChatAddress
     ): Promise<{ channel: ChatChannel; reader?: ChatReader }> {
-        if (kind === "world") {
-            return { channel: { kind, worldId: base.homeWorldId } };
+        if (address.kind === "world") {
+            return { channel: { kind: "world", worldId: base.homeWorldId } };
+        }
+        if (address.kind === "direct") {
+            const other = await this.otherBase(repositories, base, address.otherBaseId);
+            return { channel: directChannel(base.id, other.id) };
         }
 
-        const allianceId = await alliances.allianceOf(base.id);
+        const allianceId = await repositories.alliances.allianceOf(base.id);
         if (!allianceId) {
             throw AllianceErrors.NOT_IN_ALLIANCE();
         }
-        return { channel: { kind, allianceId }, reader: { baseId: base.id, allianceId } };
+        return {
+            channel: { kind: "alliance", allianceId },
+            reader: { baseId: base.id, allianceId },
+        };
     }
 
     /**
-     * The channel of `kind` the base posts in. For an alliance's, locks the alliance for share, so
-     * that the base stays a member and the alliance stays until the post commits.
+     * The channel the base posts in, with the base locked. That lock is enough for an alliance's
+     * channel: whatever takes a base out of its alliance, a disband too, locks that base first, so
+     * the base stays a member and the alliance stays until the post commits. For a direct thread,
+     * locks the other base's account after it, so that its deletion comes before the post or after
+     * it. Never locks the alliance or the other base, which many posters would share: Postgres
+     * lets new share locks pass a waiting save or kick, so posts could hold it up without end.
      */
     private async lockedChannel(
-        { alliances }: Repositories,
+        repositories: Repositories,
         base: Identity,
-        kind: ChatKind
+        address: ChatAddress
     ): Promise<ChatChannel> {
-        if (kind === "world") {
-            return { kind, worldId: base.homeWorldId };
+        const { accounts, alliances, bases } = repositories;
+        if (address.kind === "world") {
+            await bases.lockForPost(base.id);
+            return { kind: "world", worldId: base.homeWorldId };
+        }
+        if (address.kind === "alliance") {
+            await bases.lockForPost(base.id);
+            const allianceId = await alliances.allianceOf(base.id);
+            if (!allianceId) {
+                throw AllianceErrors.NOT_IN_ALLIANCE();
+            }
+            return { kind: "alliance", allianceId };
         }
 
-        const membership = await alliances.lockCurrentMembership(base.id);
-        if (!membership) {
-            throw AllianceErrors.NOT_IN_ALLIANCE();
+        const other = await this.otherBase(repositories, base, address.otherBaseId);
+        // A base's home world never changes, so this needs no lock.
+        if (other.homeWorldId !== base.homeWorldId) {
+            throw ChatErrors.WRONG_WORLD("the other base is in another world");
         }
-        return { kind, allianceId: membership.allianceId };
+        await bases.lockForPost(base.id);
+        if (!(await accounts.holdOffDeletion(other.accountId, this.clock.now()))) {
+            throw ChatErrors.CANNOT_MESSAGE("the other base takes no messages");
+        }
+        return directChannel(base.id, other.id);
+    }
+
+    /** The other base of a direct thread, with its id as it is stored. */
+    private async otherBase(
+        { bases }: Repositories,
+        base: Identity,
+        otherBaseId: string
+    ): Promise<Identity> {
+        const other = await bases.findIdentity(otherBaseId);
+        if (!other) {
+            throw ChatErrors.UNKNOWN_BASE(`unknown base "${otherBaseId}"`);
+        }
+        if (other.id === base.id) {
+            throw ChatErrors.INVALID_RECIPIENT("a base can't message itself");
+        }
+        return other;
     }
 
     /** Levels count as of `now`, also those of jobs that finished after the base's last save. */
@@ -182,12 +274,13 @@ export class ChatService {
         { bases, alliances }: Repositories,
         baseId: string
     ): Promise<ChatMessageView["author"]> {
-        const { profile } = (await bases.findProfile(baseId))!;
+        const { profile, vipPoints } = (await bases.findProfile(baseId))!;
 
         return {
             ...profileIdentity(this.pack, profile),
             frame: equippedCosmetic(this.pack, profile, "frame"),
             allianceTag: await alliances.currentTag(baseId),
+            ...publicVip(this.pack, { vipPoints }),
         };
     }
 }

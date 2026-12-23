@@ -1,4 +1,12 @@
-import type { ChatChannel, ChatMessage } from "@4x-engine/core";
+import type {
+    ChatAuthor,
+    ChatChannel,
+    ChatMessage,
+    ChatThread,
+    ContentPack,
+} from "@4x-engine/core";
+
+import type { ProfileView } from "../profile/profile-view.js";
 
 /**
  * A message with the channel it belongs to. A seq counts within its channel only, so a client that
@@ -20,15 +28,55 @@ export type ChatPage = {
     lastSeq: number;
 };
 
-export function toChatMessageView(message: ChatMessage, channel: ChatChannel): ChatMessageView {
+/** A direct thread in a base's list: the other base as it is now, and the newest message. */
+export type ChatThreadView = {
+    otherBaseId: string;
+    profile: ProfileView;
+    lastSeq: number;
+    lastMessage: { text: string; authorBaseId: string; postedAt: string };
+};
+
+/** `next` is the cursor of the next page, or null on the last one. */
+export type ChatThreadsPage = { threads: Array<ChatThreadView>; next: string | null };
+
+/** The text form of a page's place: `<time of the last message>/<other base id>`. */
+export function toChatThreadCursor({ lastPostedAt, otherBaseId }: ChatThread): string {
+    return `${lastPostedAt.toISOString()}/${otherBaseId}`;
+}
+
+export function toChatThreadView(thread: ChatThread, profile: ProfileView): ChatThreadView {
+    const { otherBaseId, lastSeq, lastMessage } = thread;
+    return {
+        otherBaseId,
+        profile,
+        lastSeq,
+        lastMessage: { ...lastMessage, postedAt: lastMessage.postedAt.toISOString() },
+    };
+}
+
+export function toChatMessageView(
+    pack: ContentPack,
+    message: ChatMessage,
+    channel: ChatChannel
+): ChatMessageView {
     return {
         id: message.id,
         channel,
         seq: message.seq,
         kind: message.kind,
         authorBaseId: message.authorBaseId,
-        author: message.author,
+        author: shownAuthor(pack, message.author),
         text: message.text,
         postedAt: message.postedAt.toISOString(),
     };
+}
+
+/** The author as posted, without the VIP level while the pack doesn't make levels public. */
+function shownAuthor(pack: ContentPack, author: ChatAuthor): ChatAuthor {
+    if (pack.vip?.public) {
+        return author;
+    }
+
+    const { vipLevel: _, ...shown } = author;
+    return shown;
 }

@@ -32,6 +32,7 @@ it("verifies a purchased SKU using a signed service-account assertion and a read
             transactionId: "GPA.1234-5678-9012-34567",
             productId: "starter.pack",
             accountId,
+            environment: "production",
         });
 
         expect(play.requests.map(({ method, url }) => [method, url.pathname])).toEqual([

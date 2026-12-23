@@ -56,7 +56,7 @@ Who is owed what after a window ends, and what it is paid from:
 
 ## Reports
 
-The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter, so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
+The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter (a report that is [replaced](map-encounters-marches.md#report-inbox) goes in the transaction that adds the next one, dated no earlier), so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
 
 ## Action keys
 
@@ -65,6 +65,14 @@ The pass deletes the [keys of actions](../getting-started.md#sending-a-request-t
 ## Prizes
 
 The pass deletes a [prize](prizes.md) once it was claimed, or expired, more than the margin ago. `prizes` in the result counts them. A prize without an expiry that nobody claimed stays for good. A claim only reads prizes it can still credit, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own.
+
+## Alliance invites
+
+The pass deletes an [invite to join an alliance](alliances.md#invites) once it expired more than the margin ago. `allianceInvites` in the result counts them. An expired invite counts for nothing and is in no list, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own, and leaves one that an action is changing, such as a new invite in its place, for the next pass. Without maintenance, expired invites stay in the database until the base joins an alliance or is invited again, or the alliance disbands.
+
+## Live tickets
+
+The pass deletes a [ticket for the live socket](../live-updates.md#connecting) once it expired, unused, more than the margin ago; a used one is gone already. `liveTickets` in the result counts them. A ticket works for 30 seconds at most, and a connect takes only one that still works, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own. Without maintenance, every unused ticket stays in the database, and still works for nobody.
 
 ## Product reservations
 
@@ -76,7 +84,7 @@ The pass deletes a [session](accounts.md), revoked or not, once it was last refr
 
 ## Account deletions
 
-Before it prunes, the pass carries out every [account deletion](accounts.md#when-it-is-carried-out) that is due, earliest first, one account at a time, each in a transaction of its own that holds that account's alliances, bases, row and sessions while it runs, and nothing of the others. A deletion uses the ordinary work lock and limits, as a player's action does, so it doesn't stop requests. One that fails is counted in `failedAccountDeletions` and stays due: the next pass tries it again, from the start. A deletion settles and saves the account's bases, so it first processes the [arrivals](../arrivals.md#catch-up) of those bases that are due; one that can't be processed now fails it, and its base is named in `pendingBases`. `deletedAccounts` counts the deletions carried out. A server that stops ends the pass after the account in progress. The deletion leaves recalled reinforcements and its sessions' rows behind for the steps below, like any other change.
+Before it prunes, the pass carries out every [account deletion](accounts.md#when-it-is-carried-out) that is due, earliest first, one account at a time, each in a transaction of its own that holds that account's alliances, bases, row, sessions and direct threads while it runs, and nothing of the others. A deletion uses the ordinary work lock, as a player's action does, so it doesn't stop requests. It has the long limits of maintenance, since it takes longer the more its bases wrote in chat: about 11 seconds for 500,000 messages. Meanwhile a change of its bases' alliances, such as a join or a kick, waits or gets `503 SERVER_BUSY`, and so does a save of the few other bases it locks: a new leader, and those with a reinforcement or a rally in common. The other background work of that server waits until the deletion is over. A [refund](receipts.md#refunds) on another server waits for it only as long as for any lock, 5 seconds by default, and leaves the rest to the next pass; new requests wait behind it for that time. One that fails is counted in `failedAccountDeletions` and stays due: the next pass tries it again, from the start. A deletion settles and saves the account's bases, so it first processes the [arrivals](../arrivals.md#catch-up) of those bases that are due; one that can't be processed now fails it, and its base is named in `pendingBases`. `deletedAccounts` counts the deletions carried out. A server that stops ends the pass after the account in progress. The deletion leaves recalled reinforcements and its sessions' rows behind for the steps below, like any other change.
 
 ## Ended arrivals
 

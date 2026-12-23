@@ -1,11 +1,16 @@
-import { randomBytes } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
 import { join } from "node:path";
 
-import { DomainEventBus, type SessionsRevoked } from "@4x-engine/application";
-import { approveRequest } from "@4x-engine/core";
-import { schema, type Connection } from "@4x-engine/persistence";
+import {
+    DomainEventBus,
+    type ChatPage,
+    type ChatThreadsPage,
+    type SessionsRevoked,
+} from "@4x-engine/application";
+import { chatChannelKey, joinAlliance, type ChatChannel } from "@4x-engine/core";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -48,7 +53,10 @@ beforeAll(async () => {
             grants: { marches: 2, marchSize: 5, garrisonCapacity: 6, rename: 1 },
         })
     );
-    await writeFile(join(contentPackDir, "chat.json"), JSON.stringify({ world: {}, alliance: {} }));
+    await writeFile(
+        join(contentPackDir, "chat.json"),
+        JSON.stringify({ world: {}, alliance: {}, direct: {} })
+    );
     await writeFile(
         join(contentPackDir, "products.json"),
         JSON.stringify([{ id: "starter.pack", reward: { resources: { alpha: 100 } } }])
@@ -612,7 +620,12 @@ describe("carrying a deletion out", () => {
         await deleteDue(app);
 
         expect(await database.select().from(schema.receipts)).toEqual([
-            expect.objectContaining({ accountId: player.accountId, transactionId: "t-1" }),
+            expect.objectContaining({
+                accountId: player.accountId,
+                transactionId: "t-1",
+                // A row from before the column, as this one without it, is a real purchase.
+                environment: "production",
+            }),
         ]);
         expect(await accountRow(player.accountId)).toBeDefined();
     });
@@ -643,6 +656,202 @@ describe("carrying a deletion out", () => {
         expect((await signIn(app, "player")).statusCode).toBe(201);
         // The ban stays as the old account's history.
         expect(await database.select().from(schema.accountBans)).toHaveLength(1);
+    });
+});
+
+const threadKey = (baseIds: ReadonlyArray<string>) => `direct:${baseIds.toSorted().join(":")}`;
+
+/** The keys of the threads that are still there; fails when another one left rows behind. */
+async function threadsLeft(): Promise<Array<string>> {
+    const channels = await database.select().from(schema.chatChannels);
+    const keys = channels.map(({ key }) => key).toSorted();
+    for (const table of [schema.chatMessages, schema.chatPosters]) {
+        const rows = await database.select({ key: table.channelKey }).from(table);
+        expect([...new Set(rows.map(({ key }) => key))].toSorted()).toEqual(keys);
+    }
+    return keys;
+}
+
+describe("the direct threads of a deleted account's base", () => {
+    it("stay readable for the other base, under the fallback name, and take no more posts", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        expect((await rename(app, player, baseId, "Rivertown")).statusCode).toBe(200);
+        expect((await post(app, player, baseId, `direct/${otherId}`)).statusCode).toBe(201);
+        await askToDelete(app, player.headers);
+
+        // While the deletion waits, the base is as it was.
+        expect((await post(app, other, otherId, `direct/${baseId}`)).statusCode).toBe(201);
+        now = DELETES_AT;
+        expect((await post(app, other, otherId, `direct/${baseId}`)).json().error).toBe(
+            "CANNOT_MESSAGE"
+        );
+        now = DUE;
+        expect(await deleteDue(app)).toMatchObject({ deletedAccounts: 1 });
+
+        const refused = await post(app, other, otherId, `direct/${baseId}`);
+        expect({ status: refused.statusCode, error: refused.json().error }).toEqual({
+            status: 409,
+            error: "CANNOT_MESSAGE",
+        });
+        const thread = await app.inject({
+            method: "GET",
+            url: `/bases/${otherId}/chat/direct/${baseId}/messages`,
+            headers: other.headers,
+        });
+        const { messages } = thread.json<ChatPage>();
+        expect(
+            messages.map(({ author, authorBaseId, text }) => [authorBaseId, author.name, text])
+        ).toEqual([
+            [baseId, fallbackName(baseId), "hello"],
+            [otherId, fallbackName(otherId), "hello"],
+        ]);
+        const list = await app.inject({
+            method: "GET",
+            url: `/bases/${otherId}/chat/direct`,
+            headers: other.headers,
+        });
+        expect(list.json<ChatThreadsPage>().threads).toEqual([
+            {
+                otherBaseId: baseId,
+                profile: expect.objectContaining({ baseId, name: fallbackName(baseId) }),
+                lastSeq: 2,
+                lastMessage: expect.objectContaining({ authorBaseId: otherId }),
+            },
+        ]);
+    });
+
+    it("take posts again when the deletion is taken back after its date", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        await askToDelete(app, player.headers);
+        now = DUE;
+        const back = await device(app, "player");
+        expect((await post(app, other, otherId, `direct/${baseId}`)).statusCode).toBe(409);
+
+        const cancelled = await app.inject({
+            method: "DELETE",
+            url: "/accounts/me/deletion",
+            headers: back.headers,
+        });
+        expect(cancelled.statusCode).toBe(204);
+        expect((await post(app, other, otherId, `direct/${baseId}`)).statusCode).toBe(201);
+    });
+
+    it("don't keep a deletion waiting: once its date has come, only for posts before it", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        // The lock of a post that began before the date, and still runs.
+        const early = await database.$client.connect();
+        onTestFinished(() => early.release());
+        await early.query("begin");
+        await early.query("select id from accounts where id = $1 for key share", [
+            player.accountId,
+        ]);
+        const deleted = deleteDue(app);
+        await expectSessions(
+            database,
+            `wait_event_type = 'Lock' and query like '%from "accounts"%for update'`,
+            1
+        );
+
+        // A later one would pass the waiting deletion: it gets its answer and takes no lock.
+        const late = await post(app, other, otherId, `direct/${baseId}`);
+        expect({ status: late.statusCode, error: late.json().error }).toEqual({
+            status: 409,
+            error: "CANNOT_MESSAGE",
+        });
+        await early.query("rollback");
+        expect(await deleted).toMatchObject({ deletedAccounts: 1 });
+    });
+
+    it.each([
+        ["lower", "higher"],
+        ["higher", "lower"],
+    ])("go when the other account is deleted too, first the %s base's", async (...order) => {
+        const app = await startApp();
+        const players = [];
+        for (const subject of ["one", "two"]) {
+            const player = await device(app, subject);
+            players.push({ player, baseId: await found(app, player) });
+        }
+        const [lower, higher] = players.toSorted((a, b) => (a.baseId < b.baseId ? -1 : 1));
+        const [first, second] = order.map((name) => (name === "lower" ? lower : higher));
+        const other = await device(app, "other");
+        const otherId = await found(app, other);
+        for (const [{ player, baseId }, to] of [
+            [first, second.baseId],
+            [second, first.baseId],
+            [first, otherId],
+            [second, otherId],
+        ] as const) {
+            expect((await post(app, player, baseId, `direct/${to}`)).statusCode).toBe(201);
+        }
+        await askToDelete(app, first.player.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await threadsLeft()).toEqual(
+            [
+                [first.baseId, second.baseId],
+                [first.baseId, otherId],
+                [second.baseId, otherId],
+            ]
+                .map(threadKey)
+                .toSorted()
+        );
+        const again = await device(app, second === players[0] ? "one" : "two");
+        const read = await app.inject({
+            url: `/bases/${second.baseId}/chat/direct/${first.baseId}/messages`,
+            headers: again.headers,
+        });
+        expect(read.json<ChatPage>().messages).toHaveLength(2);
+
+        await askToDelete(app, again.headers);
+        now = new Date(DUE.getTime() + 15 * DAY_MS);
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        // The threads with the player who is still there stay.
+        const kept = [
+            [first.baseId, otherId],
+            [second.baseId, otherId],
+        ];
+        expect(await threadsLeft()).toEqual(kept.map(threadKey).toSorted());
+    });
+
+    it("between two bases of the account go with it", async () => {
+        const app = await startApp();
+        await app.inject({ method: "POST", url: "/admin/worlds", headers: ADMIN });
+        const player = await device(app, "player");
+        const baseIds: Array<string> = [];
+        for (const { id } of await database.select().from(schema.worlds)) {
+            baseIds.push(await found(app, player, id));
+        }
+        // No route makes such a thread today: an account has one base in a world.
+        const [lower, higher] = baseIds.toSorted();
+        const channel: ChatChannel = { kind: "direct", baseIds: [lower, higher] };
+        await new PgUnitOfWork(database).run(async ({ chat }) => {
+            await chat.insert({
+                id: randomUUID(),
+                channelKey: chatChannelKey(channel),
+                seq: await chat.advance(channel, now),
+                kind: "text",
+                authorBaseId: lower,
+                author: { name: "Rivertown", avatar: "basic", frame: null, allianceTag: null },
+                text: "hello",
+                postedAt: now,
+            });
+        });
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await threadsLeft()).toEqual([]);
     });
 });
 
@@ -772,12 +981,8 @@ describe("the alliances of a deleted account's bases", () => {
             () => [deleteDue(app)],
             async (_bases, { alliances }) => {
                 const alliance = (await alliances.findByIdForUpdate(allianceId))!;
-                const request = await alliances.findRequest(own.baseId);
                 const pack = loadContentPack(contentPackDir);
-                await alliances.update(
-                    approveRequest(pack, alliance, theirs.baseId, request, now),
-                    now
-                );
+                await alliances.update(joinAlliance(pack, alliance, own.baseId, now), now);
                 await alliances.deleteRequest(own.baseId);
             }
         );
@@ -826,6 +1031,27 @@ describe("a pass", () => {
         await database.execute("drop trigger fail_deletion on accounts");
         expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await database.select().from(schema.accountIdentities)).toEqual([]);
+    });
+
+    it("has the long limits of maintenance for an account with many chat messages", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const baseId = await found(app, player);
+        expect((await post(app, player, baseId, "world")).statusCode).toBe(201);
+        await askToDelete(app, player.headers);
+        // As when there are hundreds of thousands of them to rename.
+        await database.execute(`
+            create function slow_rename() returns trigger language plpgsql as $$ begin
+                perform pg_sleep(3);
+                return new;
+            end $$;
+            create trigger slow_rename before update of author on chat_messages
+                for each row execute function slow_rename();
+        `);
+        now = DUE;
+
+        const limited = await startApp({ databaseLimits: { queryMs: 2000 } });
+        expect(await deleteDue(limited)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
     });
 
     it("on two servers at once deletes once", async () => {
@@ -1012,6 +1238,177 @@ describe("at the same moment as the pass, on two servers", () => {
         const base = (await database.select().from(schema.bases)).find((row) => row.id === baseId)!;
         expect(base.name).toBe(fallbackName(baseId));
         expect(await database.select().from(schema.actionKeys)).toEqual([]);
+    });
+
+    it("a direct message that waits for the pass is refused, and saves nothing", async () => {
+        const recorder = recordingBus();
+        // By the clock of the sender's server, the date of the deletion hasn't come yet.
+        const behind = { now: () => new Date(now.getTime() - (DUE.getTime() - START.getTime())) };
+        const [app, other] = [
+            await startApp({ domainEvents: recorder.bus }),
+            await startApp({ clock: behind }),
+        ];
+        const sender = await device(app, "sender");
+        const senderBase = await found(app, sender);
+        const baseId = await found(app, await waitingPlayer(app, "player"));
+        now = DUE;
+        const pass = recorder.hold();
+        const deleted = deleteDue(app);
+        await pass.inside;
+
+        const message = post(other, sender, senderBase, `direct/${baseId}`);
+        await expectSessions(
+            database,
+            `wait_event_type = 'Lock' and query like '%from "accounts"%for key share'`,
+            1
+        );
+        pass.release();
+
+        expect(await deleted).toMatchObject({ deletedAccounts: 1 });
+        const refused = await message;
+        expect({ status: refused.statusCode, error: refused.json().error }).toEqual({
+            status: 409,
+            error: "CANNOT_MESSAGE",
+        });
+        expect(await database.select().from(schema.chatChannels)).toEqual([]);
+    });
+
+    it("the deletion of the other account of a thread waits, and takes the thread along", async () => {
+        const recorder = recordingBus();
+        let laterNow = START;
+        const [one, other] = [
+            await startApp({ domainEvents: recorder.bus }),
+            // Its clock is behind when it is asked for the second deletion, so that one is due first.
+            await startApp({ accountDeletionGraceDays: 0, clock: { now: () => laterNow } }),
+        ];
+        const [first, second] = [await device(one, "first"), await device(one, "second")];
+        const [firstId, secondId] = [await found(one, first), await found(one, second)];
+        expect((await post(one, first, firstId, `direct/${secondId}`)).statusCode).toBe(201);
+        await askToDelete(one, first.headers);
+        // A session to end, whose event holds the deletion.
+        await device(one, "first");
+        now = DUE;
+
+        // The first deletion has done everything but commit, and saw the second account there.
+        const held = recorder.hold();
+        const deletingFirst = deleteDue(one);
+        await held.inside;
+        await askToDelete(other, second.headers);
+        laterNow = DUE;
+        const deletingSecond = deleteDue(other);
+        await expectSessions(
+            database,
+            `wait_event_type = 'Lock' and query like '%from "chat_channels"%for update'`,
+            1
+        );
+        held.release();
+
+        const once = { deletedAccounts: 1, failedAccountDeletions: 0 };
+        expect([await deletingFirst, await deletingSecond]).toEqual([once, once]);
+        expect(await threadsLeft()).toEqual([]);
+    });
+
+    it("both deletions wait for the post that makes their thread, and then delete it", async () => {
+        const [one, other] = [await startApp(), await startApp()];
+        const [author, recipient] = [await device(one, "author"), await device(one, "recipient")];
+        const [authorId, recipientId] = [await found(one, author), await found(one, recipient)];
+        await database.execute(`
+            create function hold_message() returns trigger language plpgsql as $$ begin
+                perform pg_advisory_xact_lock_shared(7, 7);
+                return new;
+            end $$;
+            create trigger hold_message before insert on chat_messages
+                for each row execute function hold_message();
+        `);
+        const holder = await database.$client.connect();
+        onTestFinished(() => holder.release());
+        await holder.query("select pg_advisory_lock(7, 7)");
+        const posting = post(one, author, authorId, `direct/${recipientId}`);
+        await expectSessions(database, "wait_event = 'advisory'", 1);
+
+        // The recipient's deletion waits for its account, then the author's for its base.
+        await askToDelete(one, recipient.headers);
+        now = DUE;
+        const deletingRecipient = deleteDue(one);
+        await expectSessions(
+            database,
+            `wait_event_type = 'Lock' and query like '%from "accounts"%for update'`,
+            1
+        );
+        await database.execute(
+            `update accounts set deletion_requested_at = '${START.toISOString()}',
+                deletes_at = '${START.toISOString()}' where id = '${author.accountId}'`
+        );
+        const deletingAuthor = deleteDue(other);
+        await expectRowLockWaiters(database, "bases", 1);
+        await holder.query("select pg_advisory_unlock(7, 7)");
+
+        expect((await posting).statusCode).toBe(201);
+        const once = { deletedAccounts: 1, failedAccountDeletions: 0 };
+        expect([await deletingRecipient, await deletingAuthor]).toEqual([once, once]);
+        expect(await threadsLeft()).toEqual([]);
+    });
+
+    it("a post into a thread that the pass deletes is refused, and doesn't bring it back", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const [first, second] = [await device(one, "first"), await device(one, "second")];
+        const [firstId, secondId] = [await found(one, first), await found(one, second)];
+        expect((await post(one, first, firstId, `direct/${secondId}`)).statusCode).toBe(201);
+        await askToDelete(one, first.headers);
+        now = DUE;
+        expect(await deleteDue(one)).toMatchObject({ deletedAccounts: 1 });
+        await askToDelete(one, second.headers);
+        const poster = await device(one, "second");
+        now = new Date(DUE.getTime() + 15 * DAY_MS);
+
+        const held = recorder.hold();
+        const deleting = deleteDue(one);
+        await held.inside;
+        const posting = post(other, poster, secondId, `direct/${firstId}`);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect((await posting).statusCode).not.toBe(201);
+        expect(await threadsLeft()).toEqual([]);
+    });
+
+    it("posts in world chat go on when the oldest message is the account's", async () => {
+        const keepsOne = await copyFixturePack();
+        onTestFinished(() => rm(keepsOne, { recursive: true, force: true }));
+        await cp(contentPackDir, keepsOne, { recursive: true });
+        await writeFile(join(keepsOne, "chat.json"), JSON.stringify({ world: { keep: 1 } }));
+        const recorder = recordingBus();
+        const [one, other] = [
+            await startApp({ contentPackDir: keepsOne, domainEvents: recorder.bus }),
+            await startApp({ contentPackDir: keepsOne }),
+        ];
+        const [player, poster] = [await device(one, "player"), await device(one, "poster")];
+        const [baseId, posterId] = [await found(one, player), await found(one, poster)];
+        expect((await post(one, player, baseId, "world")).statusCode).toBe(201);
+        await askToDelete(one, player.headers);
+        // A session to end, whose event holds the deletion.
+        await device(one, "player");
+        now = DUE;
+        const again = await device(other, "poster");
+
+        // The deletion has renamed the message, and commits only after the first post's answer.
+        const held = recorder.hold();
+        const deleting = deleteDue(one);
+        await held.inside;
+        const posted = await post(other, again, posterId, "world");
+        held.release();
+
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(posted.statusCode, posted.body).toBe(201);
+        // The post left the held message, and the next one deletes it.
+        const { seq } = schema.chatMessages;
+        const kept = () => database.select({ seq }).from(schema.chatMessages).orderBy(seq);
+        expect(await kept()).toEqual([{ seq: 1 }, { seq: 2 }]);
+        now = new Date(DUE.getTime() + 60_000);
+        expect((await post(other, again, posterId, "world")).statusCode).toBe(201);
+        expect(await kept()).toEqual([{ seq: 3 }]);
     });
 
     it("a founding that waits for the pass founds nothing", async () => {
