@@ -2,13 +2,14 @@ import type { GamePeriodKind, ProductEntry, PurchaseRequirements } from "@4x-eng
 
 type ProductView = Omit<
     ProductEntry,
-    "requires" | "limit" | "limitResets" | "limitResetsAt" | "reservedUntil"
+    "requires" | "limit" | "limitResets" | "limitResetsAt" | "reservedUntil" | "availableFrom"
 > & {
     requires: PurchaseRequirements | null;
     limit: number | null;
     limitResets: GamePeriodKind | null;
     limitResetsAt: string | null;
     reservedUntil: string | null;
+    availableFrom: string | null;
 };
 
 export type ProductCatalogView = { products: Array<ProductView> };
@@ -25,6 +26,7 @@ export function toProductCatalogView(entries: Array<ProductEntry>): ProductCatal
             limitResets: entry.limitResets ?? null,
             limitResetsAt: entry.limitResetsAt?.toISOString() ?? null,
             reservedUntil: entry.reservedUntil?.toISOString() ?? null,
+            availableFrom: entry.availableFrom?.toISOString() ?? null,
         })),
     };
 }

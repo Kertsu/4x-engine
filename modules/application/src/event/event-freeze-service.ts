@@ -4,6 +4,7 @@ import {
     addMilliseconds,
     addSeconds,
     CommonErrors,
+    definitionOf,
     frozenClaimEndsAt,
     isFreezeDue,
     MS_PER_SECOND,
@@ -13,6 +14,7 @@ import {
     scoresReceipts,
     SETTLE_PATIENCE_SECONDS,
     templateOf,
+    windowRuns,
     windowsWithoutTemplate,
     type Clock,
     type ContentPack,
@@ -241,7 +243,9 @@ export class EventFreezeService {
         const receipts = { reconciled: false, error: undefined as unknown };
 
         const unfrozen: Array<string> = [];
-        for (const window of windows.filter(({ id }) => !frozenIds.has(id))) {
+        // A window that doesn't run is never frozen, and nothing waits for it.
+        const running = windows.filter((window) => windowRuns(this.pack, window));
+        for (const window of running.filter(({ id }) => !frozenIds.has(id))) {
             if (isFreezeDue(this.pack, window, now, this.delayMs)) {
                 if (!(await this.tryFreeze(window, pass, receipts, signal)).frozen) {
                     unfrozen.push(window.id);
@@ -427,10 +431,13 @@ export class EventFreezeService {
             return false;
         }
 
+        // Taken here if nothing scored in the window before.
+        const definition = await events.takeSnapshot(window.id, definitionOf(template));
+        const snapshotted = { ...window, snapshot: { definition, saved: true } };
         const won = rankPrizes(
             this.pack,
-            window,
-            await this.placesOf(repositories, window, template),
+            snapshotted,
+            await this.placesOf(repositories, snapshotted, templateOf(this.pack, snapshotted)!),
             now,
             randomUUID
         );
@@ -507,7 +514,11 @@ export class EventFreezeService {
                 ...schedules.flatMap((schedule) =>
                     scheduledWindows(this.pack, schedule, after, upTo)
                 ),
-            ].filter((window) => templateOf(this.pack, window) !== undefined);
+            ].filter(
+                // A window that doesn't run has nothing to freeze, and holds back no cursor.
+                (window) =>
+                    templateOf(this.pack, window) !== undefined && windowRuns(this.pack, window)
+            );
             withoutTemplate = oneOff.filter((window) => !templateOf(this.pack, window));
             const ids = found.map((window) => window.id);
             const saved = new Map(
@@ -625,7 +636,7 @@ export class EventFreezeService {
             if (!templateOf(this.pack, window)) {
                 return null;
             }
-            found = window.endsAt <= bound ? [window] : [];
+            found = window.endsAt <= bound && windowRuns(this.pack, window) ? [window] : [];
         } else {
             const schedule = await events.findSchedule(passed.id);
             if (!schedule) {
@@ -638,7 +649,10 @@ export class EventFreezeService {
                 limit = addMilliseconds(first, -1);
             }
             found = scheduledWindows(this.pack, schedule, passed.since, limit).filter(
-                (window) => window.endsAt <= limit && templateOf(this.pack, window) !== undefined
+                (window) =>
+                    window.endsAt <= limit &&
+                    templateOf(this.pack, window) !== undefined &&
+                    windowRuns(this.pack, window)
             );
         }
         if (limit <= passed.since) {

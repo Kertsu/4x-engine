@@ -137,18 +137,54 @@ describe("product reservations", () => {
             expect.objectContaining({ code: "NOT_FOUND" })
         );
         const gatedProduct = getReservableProduct(pack, "gated");
-        expect(() => requireReservable(pack, base, gatedProduct, 0)).toThrow(
+        expect(() => requireReservable(pack, base, gatedProduct, 0, now)).toThrow(
             expect.objectContaining({ code: "OFFER_LOCKED" })
         );
         expect(() =>
-            requireReservable(pack, { ...base, research: { r: 1 } }, gatedProduct, 50)
+            requireReservable(pack, { ...base, research: { r: 1 } }, gatedProduct, 50, now)
         ).not.toThrow();
 
         const limitedProduct = getReservableProduct(pack, "limited");
-        expect(() => requireReservable(pack, base, limitedProduct, 1)).not.toThrow();
-        expect(() => requireReservable(pack, base, limitedProduct, 2)).toThrow(
+        expect(() => requireReservable(pack, base, limitedProduct, 1, now)).not.toThrow();
+        expect(() => requireReservable(pack, base, limitedProduct, 2, now)).toThrow(
             expect.objectContaining({ code: "PURCHASE_LIMIT_REACHED" })
         );
+    });
+
+    it("hides a product and refuses to reserve it until the instant of its availableFrom", () => {
+        const startsAt = new Date("2026-01-02T12:00:00Z");
+        const before = new Date(startsAt.getTime() - 1);
+        const after = new Date(startsAt.getTime() + 1);
+        const later = { ...product, id: "later", availableFrom: "2026-01-02T12:00:00Z" };
+        const timed = parseContentPack({ ...files, products: [product, later] });
+        const ids = (at: Date) =>
+            productsOf(timed, base, new Map(), [], new Map(), at).map(({ id }) => id);
+
+        expect(ids(before)).toEqual([product.id]);
+        expect(ids(startsAt)).toEqual([product.id, "later"]);
+        expect(ids(after)).toEqual([product.id, "later"]);
+        expect(productsOf(timed, base, new Map(), [], new Map(), startsAt)[1]).toMatchObject({
+            availableFrom: startsAt,
+        });
+
+        const laterProduct = getReservableProduct(timed, "later");
+        expect(() => requireReservable(timed, base, laterProduct, 0, before)).toThrow(
+            expect.objectContaining({ code: "OFFER_UNAVAILABLE" })
+        );
+        expect(() => requireReservable(timed, base, laterProduct, 0, startsAt)).not.toThrow();
+        // A receipt still finds it, since the player paid.
+        expect(getProduct(timed, "later")).toBe(laterProduct);
+    });
+
+    it("reads availableFrom with its zone and refuses a time without one at boot", () => {
+        for (const availableFrom of ["2026-01-02T12:00:00Z", "2026-01-02T14:00:00+02:00"]) {
+            expect(parseProducts([{ ...product, availableFrom }]).products[0]).toMatchObject({
+                availableFrom: new Date("2026-01-02T12:00:00Z"),
+            });
+        }
+        for (const availableFrom of ["2026-01-02T12:00:00", "2026-01-02", "2026-02-30T00:00:00Z"]) {
+            expect(() => parseProducts([{ ...product, availableFrom }])).toThrow(/availableFrom/);
+        }
     });
 
     it("lets a receipt use a reservation made up to 7 days before it arrives", () => {

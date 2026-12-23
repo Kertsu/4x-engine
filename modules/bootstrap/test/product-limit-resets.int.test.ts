@@ -573,8 +573,12 @@ const withDaily = (extra: Record<string, unknown>, time: unknown = files.time) =
 });
 
 /** `daily` as `buyer` sees it under `packFiles`. */
-async function entryUnder(packFiles: Record<string, unknown>, buyer: Player) {
-    const app = await startApp({ packFiles });
+async function entryUnder(
+    packFiles: Record<string, unknown>,
+    buyer: Player,
+    config: Partial<AppConfig> = {}
+) {
+    const app = await startApp({ packFiles }, config);
     const entry = await productOf(app, buyer, "daily");
     await app.close();
 
@@ -654,7 +658,8 @@ describe("a pack update", () => {
         await app.close();
 
         now = at("2026-03-18T03:59:59.999Z");
-        expect(await entryUnder(withDaily(daily), buyer)).toMatchObject({
+        const allowed = { allowPackTimeChange: true };
+        expect(await entryUnder(withDaily(daily), buyer, allowed)).toMatchObject({
             soldOut: true,
             limitResetsAt: "2026-03-18T04:00:00.000Z",
         });

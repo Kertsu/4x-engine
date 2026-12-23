@@ -8,6 +8,7 @@ const countStep = { count: { on: "attack.won", points: 1 }, target: 1, reward };
 const quest = (id: string, after?: string) => ({ id, after, reset: "none", steps: [countStep] });
 const withQuests = (quests: Array<unknown>) => () =>
     parseContentPack({ ...files, quests: { quests } });
+const timed = (availableFrom: string) => withQuests([{ ...quest("task"), availableFrom }]);
 
 describe("quests in the pack", () => {
     it("is optional and parses activity scoring", () => {
@@ -66,6 +67,15 @@ describe("quests in the pack", () => {
         expect(parse).toThrow(/unknown research "absent-research"/);
         expect(parse).toThrow(/unknown resource "absent-resource"/);
         expect(withQuests([{ ...quest("task"), steps: [{ ...countStep, reach: [] }] }])).toThrow();
+    });
+
+    it("reads availableFrom with its zone and refuses a time without one", () => {
+        expect(timed("2026-01-02T14:00:00+02:00")().quests.quests[0].availableFrom).toEqual(
+            new Date("2026-01-02T12:00:00Z")
+        );
+        for (const availableFrom of ["2026-01-02T12:00:00", "2026-01-02", "2026-02-30T00:00:00Z"]) {
+            expect(timed(availableFrom)).toThrow(/availableFrom/);
+        }
     });
 
     it("rejects duplicate ids, missing predecessors and cycles", () => {
