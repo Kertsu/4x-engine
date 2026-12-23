@@ -63,6 +63,13 @@ export type Formation = { army: Army; defends: boolean };
 export type Base = {
     id: string;
     accountId: string;
+    /** Null for a base from before foundings were recorded. */
+    foundedAt: Date | null;
+    /**
+     * When the base first acted against another one, which ends its beginner protection for good
+     * (see endShields); null while it never has.
+     */
+    beginnerProtectionForfeitedAt: Date | null;
     /** The world the base belongs to, for good: its alliance, name and points are of that world. */
     homeWorldId: string;
     /**
@@ -160,6 +167,8 @@ export function foundBase(
     return {
         id,
         accountId,
+        foundedAt: now,
+        beginnerProtectionForfeitedAt: null,
         homeWorldId,
         mapWorldId: homeWorldId,
         profile: newBaseProfile(name),

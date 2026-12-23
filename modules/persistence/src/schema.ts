@@ -342,6 +342,12 @@ export const bases = pgTable(
         x: integer("x").notNull(),
         y: integer("y").notNull(),
         version: integer("version").notNull(),
+        /** Null for a base from before this column, which never has beginner protection. */
+        foundedAt: timestamp("founded_at", { withTimezone: true, mode: "date" }),
+        beginnerProtectionForfeitedAt: timestamp("beginner_protection_forfeited_at", {
+            withTimezone: true,
+            mode: "date",
+        }),
     },
     // One base per tile of a map; two bases founded at once on the same tile: one fails, retries.
     (t) => [

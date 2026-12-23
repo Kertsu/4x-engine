@@ -99,7 +99,10 @@ describe("base rally dispatch", () => {
             )
         ).toThrow(expect.objectContaining({ code: "TARGET_SHIELDED" }));
         const started = startBaseRally(pack, sending, request, army, allianceId, at(1));
-        expect(started.base.perks).toEqual([]);
+        expect(started.base).toMatchObject({
+            perks: [],
+            beginnerProtectionForfeitedAt: at(1),
+        });
         const joined = joinRally(
             pack,
             { ...joiner(), perks },
@@ -109,7 +112,10 @@ describe("base rally dispatch", () => {
             allianceId,
             at(5)
         );
-        expect(joined.base.perks).toEqual([]);
+        expect(joined.base).toMatchObject({
+            perks: [],
+            beginnerProtectionForfeitedAt: at(5),
+        });
     });
 });
 const leader = () => base("leader", 4);

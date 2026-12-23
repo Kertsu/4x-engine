@@ -533,6 +533,22 @@ it("saves every change when a base is saved twice in one transaction", async () 
     expect((await load(base.id)).marches).toEqual([recalled]);
 });
 
+it("keeps when a base was founded, and when it first acted against another", async () => {
+    const { id } = await player();
+    const savedBase = () => unitOfWork.run(({ bases }) => bases.findById(id));
+    expect(await savedBase()).toMatchObject({
+        foundedAt: start,
+        beginnerProtectionForfeitedAt: null,
+    });
+
+    const beginnerProtectionForfeitedAt = addSeconds(start, 5);
+    await unitOfWork.run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(id))!;
+        await bases.update({ ...base, beginnerProtectionForfeitedAt });
+    });
+    expect(await savedBase()).toMatchObject({ foundedAt: start, beginnerProtectionForfeitedAt });
+});
+
 it("compares with the saved rows, not with the base it was given to change", async () => {
     const base = await player();
     const sent = march(0);

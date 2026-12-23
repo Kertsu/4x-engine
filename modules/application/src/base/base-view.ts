@@ -1,16 +1,17 @@
 import {
     activePerks,
+    beginnerProtectionAt,
     economy,
     formationsAt,
-    grantsFor,
+    grantsAt,
     hospitalFor,
     marchPhase,
-    perkGrants,
     retiredHoldings,
     SECONDS_PER_HOUR,
     slotLevels,
     slotsUnlocked,
     type Base,
+    type BeginnerProtection,
     type ContentPack,
     type DropOpening,
     type Formation,
@@ -78,6 +79,14 @@ export type IncomingAttackView =
     | { marchId: string; attackerBaseId: string; arrivesAt: string }
     | RallyStatusView;
 
+/** What the owner sees of the base's beginner protection; see beginnerProtectionAt. */
+export type BeginnerProtectionView = {
+    active: boolean;
+    endsAt: string;
+    untilBuilding: BeginnerProtection["untilBuilding"];
+    forfeitedAt: string | null;
+};
+
 /** The base as a client sees it, settled to `now`. */
 export type BaseView = {
     id: string;
@@ -119,6 +128,8 @@ export type BaseView = {
     items: Record<string, number>;
     /** Perks active now. */
     perks: Array<PerkView>;
+    /** Null when the pack has none, or the base is from before foundings were recorded. */
+    beginnerProtection: BeginnerProtectionView | null;
     queueLimits: QueueLimits;
     /** Oldest first: marches out now, then the last few returned ones as battle reports. */
     marches: Array<MarchView>;
@@ -151,7 +162,7 @@ export type ItemUseView = BaseView & { opened?: DropOpening };
 export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: number): BaseView {
     const asOf = base.resourcesAt;
     const { ratePerSecond, caps } = economy(pack, base.buildings, base.resources, base.debt);
-    const grants = grantsFor(pack, base, perkGrants(pack, base, asOf));
+    const grants = grantsAt(pack, base, asOf);
     const retired = retiredHoldings(pack, base);
 
     return {
@@ -213,6 +224,7 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
             itemId: perk.itemId,
             ...toTimesView(perk),
         })),
+        beginnerProtection: toBeginnerProtectionView(beginnerProtectionAt(pack, base, asOf)),
         queueLimits: {
             build: grants.buildQueues,
             training: grants.trainingQueues,
@@ -231,6 +243,19 @@ export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: numbe
         unclaimedPrizes,
         ...(Object.keys(retired).length > 0 && { retired }),
     };
+}
+
+function toBeginnerProtectionView(
+    protection: BeginnerProtection | null
+): BeginnerProtectionView | null {
+    return (
+        protection && {
+            active: protection.active,
+            endsAt: protection.endsAt.toISOString(),
+            untilBuilding: protection.untilBuilding,
+            forfeitedAt: protection.forfeitedAt?.toISOString() ?? null,
+        }
+    );
 }
 
 function toMarchView(march: March, asOf: Date): MarchView {

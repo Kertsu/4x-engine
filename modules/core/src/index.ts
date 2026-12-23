@@ -79,6 +79,7 @@ export * from "./live/live-ticket-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";
+export * from "./base/beginner-protection.js";
 export * from "./base/base-repository.js";
 export * from "./base/economy.js";
 export * from "./base/effects.js";
@@ -88,6 +89,7 @@ export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
 export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
+export * from "./base/shield.js";
 export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";
 export * from "./drop/drop.js";
