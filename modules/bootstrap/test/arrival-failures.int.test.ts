@@ -51,6 +51,7 @@ import {
 import { fixturePack } from "./content-packs.js";
 import { expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { terminateSessions } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -891,10 +892,12 @@ describe("a kind whose arrivals fail", () => {
 
     it("applies a healthy arrival that failed once within seconds, while broken ones keep coming and keep its kind paused", async () => {
         const baseIds = await insertBases(state, 40);
+        const pass = virtualTime();
         const broken = new Set<string>();
         const once = new Set<string>();
         const kind = testKind({
             beforeApply: ({ arrival }) => {
+                pass(20);
                 if (broken.has(arrival.id) || once.delete(arrival.id)) {
                     throw new Error("broken");
                 }
@@ -913,8 +916,10 @@ describe("a kind whose arrivals fail", () => {
         // base of its own, and halfway through a healthy one that fails once.
         let healthy: { id: string; dueAt: Date; appliedAt: Date | null } | null = null;
         let failures = 0;
+        const startedAt = state.now;
         for (let step = 1; step <= 120; step++) {
-            state.now = addMilliseconds(state.now, 5_000);
+            pass(startedAt.getTime() + step * 5_000 - state.now.getTime());
+            const passAt = state.now;
             if (step % 4 === 0) {
                 await brokenOnNewBase();
             }
@@ -923,11 +928,11 @@ describe("a kind whose arrivals fail", () => {
                 once.add(id);
                 healthy = { id, dueAt: state.now, appliedAt: null };
             }
-            const pass = await worker.processDue();
-            expect(pass.ended).toEqual([]);
-            failures += pass.failures.length;
+            const result = await worker.processDue();
+            expect(result.ended).toEqual([]);
+            failures += result.failures.length;
             if (healthy && healthy.appliedAt === null && kind.applied.includes(healthy.id)) {
-                healthy.appliedAt = state.now;
+                healthy.appliedAt = passAt;
             }
         }
 
@@ -1022,10 +1027,12 @@ describe("a kind whose arrivals fail", () => {
 
     it("applies a healthy arrival that fails twice within seconds, while broken ones keep coming and keep its kind paused", async () => {
         const baseIds = await insertBases(state, 60);
+        const pass = virtualTime();
         const broken = new Set<string>();
         const failing = new Map<string, number>();
         const kind = testKind({
             beforeApply: ({ arrival }) => {
+                pass(20);
                 const left = failing.get(arrival.id) ?? 0;
                 if (left > 0) {
                     failing.set(arrival.id, left - 1);
@@ -1048,8 +1055,10 @@ describe("a kind whose arrivals fail", () => {
         // Fifteen minutes of a pass every 5 seconds, with a broken arrival due every 20 seconds
         // on a base of its own, and at ten minutes a healthy one that fails twice.
         let healthy: { id: string; dueAt: Date; appliedAt: Date | null } | null = null;
+        const startedAt = state.now;
         for (let step = 1; step <= 180; step++) {
-            state.now = addMilliseconds(state.now, 5_000);
+            pass(startedAt.getTime() + step * 5_000 - state.now.getTime());
+            const passAt = state.now;
             if (step % 4 === 0) {
                 await brokenOnNewBase();
             }
@@ -1060,7 +1069,7 @@ describe("a kind whose arrivals fail", () => {
             }
             expect((await worker.processDue()).ended).toEqual([]);
             if (healthy && healthy.appliedAt === null && kind.applied.includes(healthy.id)) {
-                healthy.appliedAt = state.now;
+                healthy.appliedAt = passAt;
             }
         }
 
@@ -1611,6 +1620,42 @@ describe("a kind whose arrivals fail", () => {
         // A second after it failed, or after the long try in progress; not after their payback.
         expect(appliedAt.size).toBe(20);
         expect(quantile([...appliedAt.values()], 0.5)).toBeLessThanOrEqual(3_000);
+    });
+
+    it("tries the other failed ones on time while the tries of one lose their connection", async () => {
+        const baseIds = await insertBases(state, 3);
+        const failed = new Set<string>();
+        const beforeApply: TestKindOptions["beforeApply"] = async ({ arrival }) => {
+            if (!failed.has(arrival.id)) {
+                failed.add(arrival.id);
+                throw new Error("failed once");
+            }
+            if (arrival.kind === "test") {
+                await terminateSessions(state.database, "state = 'idle in transaction'");
+            }
+        };
+        const other = testKind({ kind: "other", beforeApply });
+        const worker = startWorker(state, [testKind({ beforeApply }), other]);
+        // It fails a pass before the others, so its next try is due before theirs.
+        const lost = await add(state, { dueAt: after(1), baseIds: [baseIds[0]] });
+        await worker.processDue();
+        state.now = addMilliseconds(state.now, 1);
+        for (const baseId of baseIds.slice(1)) {
+            await add(state, { kind: "other", dueAt: after(2), baseIds: [baseId] });
+        }
+        await worker.processDue();
+        expect(failed.size).toBe(3);
+
+        // A lost connection ends the pass, and is no failure: each next one meets it again.
+        let endedPasses = 0;
+        for (let passes = 0; passes < 5; passes++) {
+            state.now = addMilliseconds(state.now, 1_000);
+            await worker.processDue().catch(() => (endedPasses += 1));
+        }
+
+        expect(endedPasses).toBeGreaterThanOrEqual(2);
+        expect(other.applied).toHaveLength(2);
+        expect(await listed(state, lost)).toMatchObject({ failures: 1 });
     });
 
     it("gives the failed ones their turn also when each pass ends within a batch of the others", async () => {

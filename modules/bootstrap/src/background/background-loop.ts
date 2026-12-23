@@ -22,8 +22,9 @@ export type LoopPass = (stopping: AbortSignal) => Promise<void>;
  * one that ends because the loop stops is logged as that, with the reason when it isn't the
  * server's shutdown. The timer is unref'd, so it never holds the process open.
  *
- * Every loop of a server shares one database connection: give its pass services built on the
- * server's background work (see oneAtATime).
+ * Give its pass the `background` services, which share one database connection (see oneAtATime). A
+ * loop that can't wait behind maintenance has a lane of its own, as the arrivals worker does (see
+ * "Connections" in docs/conventions.md).
  */
 export function startLoop(
     log: FastifyBaseLogger,
