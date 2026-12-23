@@ -17,6 +17,7 @@ import type { AppConfig } from "../src/app.js";
 import { allianceOf, foundPlayer, memberIds, type Player } from "./alliance-players.js";
 import { createPack } from "./content-packs.js";
 import { behindBaseLock, inAllianceLockOrder, inBaseLockOrder } from "./postgres-locks.js";
+import { pruneHiddenReports } from "./report-pruning.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, startPostgres } from "./test-database.js";
 
@@ -395,7 +396,8 @@ async function fileOthers(target: Player, count: number) {
     );
 }
 
-const pruneReports = () => new PgUnitOfWork(database).run(({ reports }) => reports.pruneHidden());
+const pruneReports = () =>
+    new PgUnitOfWork(database).run(({ reports }) => pruneHiddenReports(reports));
 
 describe("the report of an invite", () => {
     it("pushes no other out, however often the alliance invites and revokes", async () => {

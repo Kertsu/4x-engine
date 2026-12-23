@@ -6,6 +6,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createAccount } from "./accounts.js";
+import { pruneHiddenReports } from "./report-pruning.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
@@ -375,10 +376,125 @@ it("passes over a report that is being marked read, without waiting for it", asy
 
     await unitOfWork.run(async (repositories) => {
         await repositories.reports.markRead(base.id, ["r00"]);
-        expect(await unitOfWork.run((others) => others.reports.pruneHidden())).toBe(1);
+        expect(await unitOfWork.run((others) => pruneHiddenReports(others.reports))).toBe(1);
     });
 
     expect(await writesOf(prune)).toEqual(["reports delete"]);
+});
+
+/** Files `each` reports of long ago for every base, as if maintenance had never run. */
+const addBacklog = (baseIds: Array<string>, each: number) =>
+    database.execute(`
+        insert into reports (base_id, id, type, at, payload, read)
+        select base_id, 'old-' || number, 'test.old',
+            timestamptz '${start.toISOString()}' - number * interval '1 minute', '{}', false
+        from generate_series(1, ${each}) number, unnest('{${baseIds.join()}}'::uuid[]) base_id
+    `);
+
+const newIds = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+
+/** How many reports each base has left. */
+async function reportCounts(baseIds: Array<string>): Promise<Array<number>> {
+    const rows = await database.select().from(schema.reports);
+    return baseIds.map((id) => rows.filter(({ baseId }) => baseId === id).length);
+}
+
+/** As many reports as maintenance deletes in one transaction. */
+const BATCH_SIZE = 1000;
+
+it("deletes hidden reports in short transactions, which small inboxes share", async () => {
+    const [crowded, small] = [newIds(2), newIds(20)];
+    await addBacklog(crowded, KEPT_REPORTS + 2 * BATCH_SIZE + 1);
+    await addBacklog(small, KEPT_REPORTS + 1);
+    await database.execute(`
+        create table deletions (work xid8 default pg_current_xact_id());
+        create function note_deletion() returns trigger language plpgsql as
+            'begin insert into deletions default values; return null; end';
+        create trigger note_deletion after delete on reports
+            for each row execute function note_deletion();
+    `);
+
+    await prune();
+
+    const { rows } = await database.execute<{ count: number }>(
+        "select count(*)::int as count from deletions group by work"
+    );
+    const counts = rows.map(({ count }) => count);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(2 * (2 * BATCH_SIZE + 1) + 20);
+    expect(Math.max(...counts)).toBe(BATCH_SIZE);
+    // Three for each crowded inbox, and one for all the others.
+    expect(counts).toHaveLength(7);
+    expect(new Set(await reportCounts([...crowded, ...small]))).toEqual(new Set([KEPT_REPORTS]));
+});
+
+it("deletes every hidden report but those a reader holds, however many there are", async () => {
+    const [baseId] = newIds(1);
+    await addBacklog([baseId], KEPT_REPORTS + BATCH_SIZE + 5);
+    // From both ends, so that the first batch comes upon some, whichever way it goes.
+    const held = [1, 2, BATCH_SIZE + 4, BATCH_SIZE + 5].map(
+        (index) => `old-${KEPT_REPORTS + index}`
+    );
+
+    await unitOfWork.run(async (repositories) => {
+        await repositories.reports.markRead(baseId, held);
+        await prune();
+        expect(await reportCounts([baseId])).toEqual([KEPT_REPORTS + held.length]);
+    });
+
+    await prune();
+    expect(await reportCounts([baseId])).toEqual([KEPT_REPORTS]);
+});
+
+it("keeps to the limit, also when Postgres takes the table for empty", async () => {
+    const baseIds = newIds(20);
+    // An analyze during a bulk load, such as a restore, sees its pages but none of its rows.
+    await database.transaction(async (bulk) => {
+        await bulk.execute(`
+            insert into reports (base_id, id, type, at, payload, read)
+            select base_id, 'old-' || number, 'test.old', now() - number * interval '1 minute',
+                '{}', false
+            from generate_series(1, 150) number, unnest('{${baseIds.join()}}'::uuid[]) base_id
+        `);
+        await database.execute("analyze reports");
+    });
+
+    const removed = await unitOfWork.run((repositories) =>
+        repositories.reports.pruneHidden(baseIds, BATCH_SIZE)
+    );
+
+    expect(removed).toBe(BATCH_SIZE);
+});
+
+it("reads little more than the batch it deletes from a crowded inbox", async () => {
+    const [baseId] = newIds(1);
+    await addBacklog([baseId], 20 * BATCH_SIZE);
+    // Most inboxes hold little, so Postgres expects little in this one too.
+    await database.execute(`
+        insert into reports (base_id, id, type, at, payload, read)
+        select gen_random_uuid(), 'few', 'test.few', now(), '{}', false
+        from generate_series(1, 50000)
+    `);
+    // Without a vacuum, or a read of the whole inbox could come from its index and not count.
+    await database.execute("analyze reports");
+    const rowsRead = async () => {
+        // The pool hands out the connection that came back last, so this one's reads count.
+        await database.execute("select pg_stat_force_next_flush()");
+        const { rows } = await database.execute<{ count: number }>(`
+            select (seq_tup_read + idx_tup_fetch)::int as count
+            from pg_stat_user_tables where relname = 'reports'
+        `);
+        return rows[0].count;
+    };
+    const before = await rowsRead();
+
+    const removed = await unitOfWork.run(({ reports: repository }) =>
+        repository.pruneHidden([baseId], BATCH_SIZE)
+    );
+
+    expect(removed).toBe(BATCH_SIZE);
+    // Each deleted row is found once by the inbox's index and once by its key, and the last one
+    // shown takes a few more.
+    expect((await rowsRead()) - before).toBeLessThan(3 * BATCH_SIZE);
 });
 
 it("writes only the marches that changed, and keeps their order", async () => {

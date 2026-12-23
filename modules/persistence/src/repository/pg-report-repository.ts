@@ -2,6 +2,7 @@ import {
     KEPT_REPEATED_REPORTS,
     KEPT_REPORTS,
     type FiledReport,
+    type HiddenReports,
     type Report,
     type ReportRepository,
 } from "@4x-engine/core";
@@ -104,34 +105,47 @@ export class PgReportRepository implements ReportRepository {
             );
     }
 
+    async hiddenCounts(): Promise<Array<HiddenReports>> {
+        return this.db
+            .select({
+                baseId: reports.baseId,
+                count: sql<number>`count(*) - ${KEPT_REPORTS}`.mapWith(Number),
+            })
+            .from(reports)
+            .groupBy(reports.baseId)
+            .having(gt(count(), KEPT_REPORTS));
+    }
+
     /**
      * Runs beside requests, so it passes over rows one of them has locked (it is marking them
      * read) instead of waiting, and leaves them for the next pass.
      */
-    async pruneHidden(): Promise<number> {
-        const crowded = this.db
-            .select({ baseId: reports.baseId })
-            .from(reports)
-            .groupBy(reports.baseId)
-            .having(gt(count(), KEPT_REPORTS))
-            .as("crowded");
-        const hidden = this.db
-            .select({ baseId: reports.baseId, id: reports.id })
-            .from(reports)
-            .where(eq(reports.baseId, crowded.baseId))
-            .orderBy(desc(reports.at), desc(reports.id))
-            .offset(KEPT_REPORTS)
-            .as("hidden");
-        const removable = this.db
-            .select({ baseId: reports.baseId, id: reports.id })
-            .from(crowded)
-            .innerJoinLateral(hidden, sql`true`)
-            .innerJoin(reports, and(eq(reports.baseId, hidden.baseId), eq(reports.id, hidden.id)))
-            .for("update", { of: reports, skipLocked: true });
+    async pruneHidden(baseIds: ReadonlyArray<string>, limit: number): Promise<number> {
+        // An inbox hides what comes before the last report it shows. To find that one, Postgres is
+        // asked for a range of "base_id": for a single one it expects an inbox of average size, and
+        // may read and sort all of a crowded one. The hidden ones are in no order, so that it can
+        // stop at the limit, which counts only rows that could be locked. Materialized, so that it
+        // runs once: when Postgres takes the table for empty, it may else run it again for every
+        // report there, and each run finds other ones to delete.
+        const { rowCount } = await this.db.execute(sql`
+            with batch as materialized (
+                select hidden.base_id, hidden.id
+                from unnest(${sql.param(baseIds)}::uuid[]) as inbox (base_id)
+                cross join lateral (
+                    select at, id from ${reports}
+                    where base_id between inbox.base_id and inbox.base_id
+                    order by base_id desc, at desc, id desc offset ${KEPT_REPORTS - 1} limit 1
+                ) last_shown
+                cross join lateral (
+                    select base_id, id from ${reports}
+                    where base_id = inbox.base_id and (at, id) < (last_shown.at, last_shown.id)
+                    limit ${limit} for update skip locked
+                ) hidden
+                limit ${limit}
+            )
+            delete from ${reports} where (base_id, id) in (select base_id, id from batch)
+        `);
 
-        const { rowCount } = await this.db
-            .delete(reports)
-            .where(sql`(${reports.baseId}, ${reports.id}) in ${removable}`);
         return rowCount ?? 0;
     }
 }
