@@ -18,6 +18,7 @@ import {
     type FailureGroup,
     type JoinPolicy,
     type MarchResult,
+    type NotificationData,
     type PackShape,
     type PackVersion,
     type PrizeDetails,
@@ -383,6 +384,55 @@ export const bases = pgTable(
         unique("bases_position_key").on(t.mapWorldId, t.x, t.y),
         unique(BASE_ACCOUNT_WORLD_KEY).on(t.accountId, t.homeWorldId),
         uniqueIndex(BASE_NAME_INDEX).on(t.homeWorldId, baseNameKey(t.name)),
+    ]
+);
+
+/** Where a push is: waiting or sending, or ended one of three ways. */
+export type NotificationStatus = "pending" | "sending" | "sent" | "skipped" | "failed";
+
+/**
+ * The notification outbox (see docs/content-pack/notifications.md): one row per source key, the
+ * newest push asked for it, written in the transaction of the change that asks for it.
+ *
+ * No foreign keys: a listener's write must never lock or wait for a base or an account row.
+ * `due_at` is when a dispatcher may claim it: its time, a retry's time, or when a claim's lease
+ * ends. `claim_id` names the claim that is sending it; an outcome with another one is old.
+ */
+export const notificationIntents = pgTable(
+    "notification_intents",
+    {
+        id: uuid("id").primaryKey(),
+        sourceKey: text("source_key").notNull(),
+        trigger: text("trigger").notNull(),
+        accountId: uuid("account_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        worldId: uuid("world_id").notNull(),
+        data: jsonb("data").$type<NotificationData>().notNull(),
+        status: text("status").$type<NotificationStatus>().notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date" }).notNull(),
+        attempts: integer("attempts").notNull().default(0),
+        claimId: uuid("claim_id"),
+        /** The last time a push of this key was sent, kept when the key is asked for again. */
+        lastSentAt: timestamp("last_sent_at", { withTimezone: true, mode: "date" }),
+        finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        unique("notification_intents_source_key_key").on(t.sourceKey),
+        index("notification_intents_due_at_idx")
+            .on(t.dueAt)
+            .where(sql`${t.status} in ('pending', 'sending')`),
+        index("notification_intents_finished_at_idx")
+            .on(t.finishedAt)
+            .where(sql`${t.finishedAt} is not null`),
+        check(
+            "notification_intents_status_check",
+            sql`${t.status} in ('pending', 'sending', 'sent', 'skipped', 'failed')`
+        ),
+        check(
+            "notification_intents_finished_check",
+            sql`(${t.finishedAt} is null) = (${t.status} in ('pending', 'sending'))`
+        ),
     ]
 );
 

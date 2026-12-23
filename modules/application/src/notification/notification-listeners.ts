@@ -1,0 +1,153 @@
+import type { NotificationChange, Repositories } from "@4x-engine/core";
+
+import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
+import type { NotificationOutbox } from "./notification-outbox.js";
+
+/**
+ * What one event asks of pushes. It reads what it needs, and writes nothing itself. When it
+ * throws, the event asks for no push and the action goes on, unless one of its reads failed. A
+ * failed query fails the action, since Postgres has given up on the transaction; and a base with an
+ * overdue arrival (`CatchUpNeeded`) makes the action run again once that is processed. So a source
+ * never catches the error of a read.
+ */
+export type NotificationSource<Type extends DomainEventType> = (
+    event: DomainEvent<Type>,
+    repositories: Repositories
+) => ReadonlyArray<NotificationChange> | Promise<ReadonlyArray<NotificationChange>>;
+
+/** The events that ask for pushes, each with what it asks for. */
+export type NotificationSources = { [Type in DomainEventType]?: NotificationSource<Type> };
+
+/** Reports a source that threw, with the type of its event. A lost push changes no game. */
+export type NotificationSourceFailure = (error: unknown, type: DomainEventType) => void;
+
+/**
+ * The engine's triggers, by the event that causes each. None yet: the actions that cause them
+ * publish their events in a later slice (#132).
+ */
+export const NOTIFICATION_SOURCES: NotificationSources = {};
+
+/**
+ * Listens to the events of `sources` and writes what they ask for into the outbox, in the action's
+ * transaction. What all the events of one action ask for is written at once, before the commit,
+ * so the rows of the outbox are locked in one order (see NotificationOutbox.apply). A source that
+ * throws is reported to `onSourceFailure`, and only its event's pushes are lost.
+ */
+export function listenForNotifications(
+    domainEvents: DomainEventBus,
+    outbox: NotificationOutbox,
+    sources: NotificationSources = NOTIFICATION_SOURCES,
+    onSourceFailure: NotificationSourceFailure = () => {}
+): void {
+    const pending = new WeakMap<Repositories, Array<NotificationChange>>();
+
+    const listen = <Type extends DomainEventType>(
+        type: Type,
+        source: NotificationSource<Type> | undefined
+    ) => {
+        if (!source) {
+            return;
+        }
+        domainEvents.listen(type, async (event, { repositories, beforeCommit }) => {
+            const watched = watchingQueries(repositories);
+            let changes: ReadonlyArray<NotificationChange>;
+            try {
+                changes = await source(event, watched.repositories);
+            } catch (error) {
+                if (watched.failed()) {
+                    throw error;
+                }
+                onSourceFailure(error, type);
+                return;
+            }
+            if (changes.length === 0) {
+                return;
+            }
+
+            const collected = pending.get(repositories);
+            if (collected) {
+                collected.push(...changes);
+                return;
+            }
+            pending.set(repositories, [...changes]);
+            beforeCommit(async () => {
+                const all = pending.get(repositories) ?? [];
+                pending.delete(repositories);
+                await outbox.apply(repositories, all);
+            });
+        });
+    };
+
+    // Every event, so that a new one fails to compile until it is listed here.
+    const everyEvent: { [Type in DomainEventType]: () => void } = {
+        "base.founded": () => listen("base.founded", sources["base.founded"]),
+        "march.dispatched": () => listen("march.dispatched", sources["march.dispatched"]),
+        "alliance.invite-sent": () =>
+            listen("alliance.invite-sent", sources["alliance.invite-sent"]),
+        "alliance.invite-ended": () =>
+            listen("alliance.invite-ended", sources["alliance.invite-ended"]),
+        "alliance.member-joined": () =>
+            listen("alliance.member-joined", sources["alliance.member-joined"]),
+        "alliance.member-left": () =>
+            listen("alliance.member-left", sources["alliance.member-left"]),
+        "alliance.disbanded": () => listen("alliance.disbanded", sources["alliance.disbanded"]),
+        "account.sessions-revoked": () =>
+            listen("account.sessions-revoked", sources["account.sessions-revoked"]),
+        "alliance.announcement-posted": () =>
+            listen("alliance.announcement-posted", sources["alliance.announcement-posted"]),
+    };
+    for (const listenToEvent of Object.values(everyEvent)) {
+        listenToEvent();
+    }
+}
+
+/**
+ * `repositories` as a source gets them, and whether one of their calls failed: the call of a
+ * repository is a query, unless it fails before it sends one, which counts all the same.
+ */
+function watchingQueries(repositories: Repositories) {
+    let failed = false;
+    const fail = (error: unknown): never => {
+        failed = true;
+        throw error;
+    };
+    const watch = (repository: object): object =>
+        new Proxy(repository, {
+            get(target, key, receiver) {
+                const value: unknown = Reflect.get(target, key, receiver);
+                if (typeof value !== "function") {
+                    return value;
+                }
+
+                return (...args: Array<unknown>): unknown => {
+                    try {
+                        const result: unknown = Reflect.apply(value, target, args);
+                        // Drizzle's builders are thenables, not promises: each one is a query too.
+                        return isThenable(result) ? Promise.resolve(result).catch(fail) : result;
+                    } catch (error) {
+                        return fail(error);
+                    }
+                };
+            },
+        });
+    const watched = new Proxy(repositories, {
+        get(target, key, receiver) {
+            const repository: unknown = Reflect.get(target, key, receiver);
+            return typeof repository === "object" && repository !== null
+                ? watch(repository)
+                : repository;
+        },
+    });
+
+    return { repositories: watched, failed: () => failed };
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+    return (
+        (typeof value === "object" || typeof value === "function") &&
+        value !== null &&
+        "then" in value &&
+        typeof value.then === "function"
+    );
+}

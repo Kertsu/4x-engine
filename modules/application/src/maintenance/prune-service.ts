@@ -6,7 +6,9 @@ import {
     allianceRewardCutoff,
     alliesAt,
     historyEndsAt,
+    MAX_COLLAPSE_SECONDS,
     membershipPruneBefore,
+    MS_PER_SECOND,
     nodePruneBefore,
     rallyReplaysFor,
     scheduleIdOf,
@@ -50,6 +52,9 @@ const REPORT_BATCH_SIZE = 1000;
 /** How many live tickets one unit of work deletes, for the same reason. */
 const LIVE_TICKET_BATCH_SIZE = 1000;
 
+/** How many pushes one unit of work deletes, for the same reason. */
+const NOTIFICATION_BATCH_SIZE = 1000;
+
 /** How long an arrival ended instead of applied is kept for operators. */
 export const ENDED_ARRIVAL_DAYS = 30;
 
@@ -91,6 +96,8 @@ export type PruneCounts = {
     pendingBases: Array<string>;
     /** Arrivals ended safely instead of applied, ENDED_ARRIVAL_DAYS after they were ended. */
     endedArrivals: number;
+    /** Pushes that ended, or were due, before the margin. */
+    notifications: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -173,6 +180,7 @@ export class PruneService {
         const allianceInvites = await this.pruneAllianceInvites(pass);
         const liveTickets = await this.pruneLiveTickets(pass);
         const endedArrivals = await this.pruneEndedArrivals(pass);
+        const notifications = await this.pruneNotifications(pass);
 
         return {
             settledBases,
@@ -196,6 +204,7 @@ export class PruneService {
             liveTickets,
             endedArrivals,
             pendingBases: [...pass.pendingBases],
+            notifications,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -441,6 +450,34 @@ export class PruneService {
             );
             removedCount += removed;
             if (removed < RESERVATION_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes the pushes that ended (sent, skipped, failed) before the margin, and at least the
+     * longest collapse ago, since a sent one holds back the next of its key. Deletes too a push
+     * that was due as long ago and never ended: no server sent it then, and it is too late now.
+     * So with a margin of 0, a push not sent yet still has a day. No replay reads a push, so this
+     * runs beside requests, a batch at a time, and passes over one that a dispatcher or an action
+     * holds.
+     */
+    private async pruneNotifications({ horizon, signal }: PrunePass): Promise<number> {
+        const collapseEnd = addMilliseconds(
+            this.clock.now(),
+            -MAX_COLLAPSE_SECONDS * MS_PER_SECOND
+        );
+        const finishedBefore = collapseEnd < horizon ? collapseEnd : horizon;
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ notifications }) =>
+                notifications.prune(finishedBefore, finishedBefore, NOTIFICATION_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < NOTIFICATION_BATCH_SIZE) {
                 return removedCount;
             }
         }

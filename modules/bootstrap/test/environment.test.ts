@@ -70,6 +70,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
     vi.stubEnv("ARRIVALS_POLL_SECONDS", "0.25");
     vi.stubEnv("PACK_ACTIVE_CHECK_SECONDS", "2.5");
+    vi.stubEnv("NOTIFICATIONS_POLL_SECONDS", "0.25");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -90,6 +91,7 @@ it("reads each limit in seconds", () => {
         accountDeletionGraceDays: 30,
         eventFreezePollMs: 500,
         arrivalsPollMs: 250,
+        notificationPollMs: 250,
         packActiveCheckMs: 2500,
     });
 });
@@ -99,6 +101,14 @@ it("takes ACCOUNT_DELETION_GRACE_DAYS=0 for no wait, and leaves it unset by defa
     vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "0");
 
     expect(appConfigFromEnvironment().accountDeletionGraceDays).toBe(0);
+});
+
+it("looks for pushes to send every 2 seconds unless NOTIFICATIONS_POLL_SECONDS says, 0 never", () => {
+    expect(appConfigFromEnvironment().notificationPollMs).toBe(2000);
+    vi.stubEnv("NOTIFICATIONS_POLL_SECONDS", "0.25");
+    expect(appConfigFromEnvironment().notificationPollMs).toBe(250);
+    vi.stubEnv("NOTIFICATIONS_POLL_SECONDS", "0");
+    expect(appConfigFromEnvironment().notificationPollMs).toBeUndefined();
 });
 
 it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
@@ -116,7 +126,7 @@ it("turns the arrivals worker off with ARRIVALS_POLL_SECONDS=0", () => {
 it.each([
     ["DATABASE_POOL_SIZE", "ten"],
     ["DATABASE_POOL_SIZE", "1"],
-    // Background work may hold two connections, one for arrivals and one for the other loops.
+    // Background work may hold two connections, one in each of its lanes.
     ["DATABASE_POOL_SIZE", "2"],
     ["DATABASE_POOL_SIZE", "2.5"],
     ["DATABASE_QUERY_TIMEOUT_SECONDS", "abc"],
@@ -161,6 +171,8 @@ it.each([
     ["PACK_ACTIVE_CHECK_SECONDS", "0"],
     ["PACK_ACTIVE_CHECK_SECONDS", "5s"],
     ["PACK_ACTIVE_CHECK_SECONDS", "-1"],
+    ["NOTIFICATIONS_POLL_SECONDS", "-1"],
+    ["NOTIFICATIONS_POLL_SECONDS", "often"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 

@@ -20,13 +20,25 @@ export function registerMaintenanceRoutes(
     { app, services }: RouteContext,
     options: MaintenanceOptions
 ) {
-    app.post("/maintenance/prune", async (request) => {
-        if (
-            !safeEquals(`Bearer ${options.maintenanceToken}`, request.headers.authorization ?? "")
-        ) {
+    const requireMaintenance = (authorization: string | undefined) => {
+        if (!safeEquals(`Bearer ${options.maintenanceToken}`, authorization ?? "")) {
             throw CommonErrors.UNAUTHORIZED();
         }
+    };
+
+    app.post("/maintenance/prune", async (request) => {
+        requireMaintenance(request.headers.authorization);
 
         return services.maintenance.run(options.pruneMarginMs, options.stopping);
     });
+
+    // Only with an adapter: without one, there is nothing to send.
+    const dispatcher = services.notificationDispatcher;
+    if (dispatcher) {
+        app.post("/maintenance/notifications", async (request) => {
+            requireMaintenance(request.headers.authorization);
+
+            return dispatcher.dispatch(options.stopping);
+        });
+    }
 }
