@@ -5,6 +5,7 @@ import type {
     ReceiptRefund,
     ReceiptRepository,
     ReservationChange,
+    VoidCursor,
 } from "@4x-engine/core";
 import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
 
@@ -151,23 +152,42 @@ export class PgReceiptRepository implements ReceiptRepository {
             .where(matchingReceipt(key, unmatchedReceiptVoids));
     }
 
-    async voidCursor(poll: string): Promise<Date | null> {
-        const [row] = await this.db
-            .select({ through: receiptVoidCursors.through })
+    async voidCursor(poll: string): Promise<VoidCursor | null> {
+        const [cursor] = await this.db
+            .select({ through: receiptVoidCursors.through, answers: receiptVoidCursors.answers })
             .from(receiptVoidCursors)
             .where(eq(receiptVoidCursors.provider, poll));
 
-        return row?.through ?? null;
+        return cursor ?? null;
     }
 
-    async advanceVoidCursor(poll: string, through: Date): Promise<void> {
-        await this.db
-            .insert(receiptVoidCursors)
-            .values({ provider: poll, through })
-            .onConflictDoUpdate({
-                target: receiptVoidCursors.provider,
-                set: { through: sql`greatest(${receiptVoidCursors.through}, excluded.through)` },
-            });
+    async advanceVoidCursor(
+        poll: string,
+        from: VoidCursor | null,
+        through: Date
+    ): Promise<boolean> {
+        const moved = from
+            ? await this.db
+                  .update(receiptVoidCursors)
+                  .set({
+                      through: through > from.through ? through : from.through,
+                      answers: from.answers + 1,
+                  })
+                  .where(
+                      and(
+                          eq(receiptVoidCursors.provider, poll),
+                          eq(receiptVoidCursors.through, from.through),
+                          eq(receiptVoidCursors.answers, from.answers)
+                      )
+                  )
+                  .returning({ provider: receiptVoidCursors.provider })
+            : await this.db
+                  .insert(receiptVoidCursors)
+                  .values({ provider: poll, through, answers: 1 })
+                  .onConflictDoNothing()
+                  .returning({ provider: receiptVoidCursors.provider });
+
+        return moved.length > 0;
     }
 
     async reservationsOf(baseId: string): Promise<Array<ProductReservation>> {

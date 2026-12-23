@@ -1,4 +1,9 @@
-import { addMilliseconds, MS_PER_SECOND, type ReceiptProvider } from "@4x-engine/core";
+import {
+    addMilliseconds,
+    MS_PER_SECOND,
+    type ReceiptProvider,
+    type VoidCursor,
+} from "@4x-engine/core";
 
 /** Ten minutes: how old an answer may be to count without what the store told since. */
 const MAX_ANSWER_AGE_MS = 600 * MS_PER_SECOND;
@@ -9,7 +14,7 @@ type Listed = Awaited<ReturnType<ListVoids>>;
 /** Everything a store told up to `through`. */
 export type RefundAnswer = {
     /** The saved cursor when the store was asked. The answer counts while it is still there. */
-    cursor: Date | null;
+    cursor: VoidCursor | null;
     through: Date;
     /** Null when the store can't be asked. */
     voids: Listed;
@@ -22,8 +27,9 @@ export function isOldAnswer({ through }: Pick<RefundAnswer, "through">, now: Dat
     return through < addMilliseconds(now, -MAX_ANSWER_AGE_MS);
 }
 
-export function isSameCursor(left: Date | null, right: Date | null): boolean {
-    return left?.getTime() === right?.getTime();
+/** Whether nobody has used an answer of the store between the two. */
+export function isSameCursor(left: VoidCursor | null, right: VoidCursor | null): boolean {
+    return left?.answers === right?.answers && left?.through.getTime() === right?.through.getTime();
 }
 
 /**
@@ -39,7 +45,7 @@ export class RefundReading {
      * that isn't answered. An answer that no pass has used is taken if it belongs to this cursor;
      * once it is old, only together with what the store tells since. Never rejects.
      */
-    read(cursor: Date | null, now: Date, list: ListVoids): Promise<RefundOutcome> {
+    read(cursor: VoidCursor | null, now: Date, list: ListVoids): Promise<RefundOutcome> {
         if (this.question) {
             return this.question;
         }
@@ -65,13 +71,13 @@ export class RefundReading {
 
     /** A question that fails leaves the earlier answer for the next one. */
     private async ask(
-        cursor: Date | null,
+        cursor: VoidCursor | null,
         now: Date,
         list: ListVoids,
         earlier?: RefundAnswer
     ): Promise<RefundOutcome> {
         try {
-            const voids = await list(earlier ? earlier.through : cursor);
+            const voids = await list((earlier ?? cursor)?.through ?? null);
             const answer = { cursor, through: now, voids: withLater(earlier?.voids, voids) };
             this.answer = answer;
 

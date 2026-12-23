@@ -3325,15 +3325,22 @@ describe("receipt persistence", () => {
                 expect(await receipts.voidCursor(key.provider)).toBeNull();
                 await receipts.recordUnmatchedVoid(key, first);
                 await receipts.recordUnmatchedVoid(key, first);
-                await receipts.advanceVoidCursor(key.provider, second);
-                await receipts.advanceVoidCursor(key.provider, first);
+                expect(await receipts.advanceVoidCursor(key.provider, null, second)).toBe(true);
+                const cursor = await receipts.voidCursor(key.provider);
+                expect(await receipts.advanceVoidCursor(key.provider, cursor, first)).toBe(true);
+                // It was used, so it isn't the saved one any more, although the time stayed.
+                expect(await receipts.advanceVoidCursor(key.provider, cursor, first)).toBe(false);
+                expect(await receipts.advanceVoidCursor(key.provider, null, first)).toBe(false);
             });
             await unitOfWork.run(async ({ receipts }) => {
                 expect(await receipts.hasUnmatchedVoid(key)).toBe(true);
                 expect(await receipts.hasUnmatchedVoid({ ...key, provider: "different" })).toBe(
                     false
                 );
-                expect(await receipts.voidCursor(key.provider)).toEqual(second);
+                expect(await receipts.voidCursor(key.provider)).toEqual({
+                    through: second,
+                    answers: 2,
+                });
                 expect(await receipts.voidCursor("different")).toBeNull();
             });
         } finally {
