@@ -780,8 +780,10 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         /**
-         * Rises by one with each change of the members, in the transaction that makes it: a join,
-         * a leave or a kick. Live updates read it to know whose sockets may get a message.
+         * Rises by one with each statement that begins or ends stints of members, in its
+         * transaction. Triggers on `alliance_memberships` raise it, whichever server version
+         * writes there, so no code does. Live updates read it to know whose sockets may get a
+         * message.
          */
         membershipVersion: integer("membership_version").notNull().default(0),
     },
@@ -934,6 +936,10 @@ export const allianceRoleStints = pgTable(
  * Every stint of a base in an alliance, kept after it ends: node replays ask who was allied at
  * each arrival. `left_at` is null while the base is still a member, and at most one such row
  * per base keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ *
+ * Triggers, written by hand in the migration `alliance_membership_version`, raise the alliance's
+ * `membership_version` when an open stint begins or ends. Drizzle doesn't know of them: whoever
+ * renames a column they use, or makes this table anew, must carry them over.
  */
 export const allianceMemberships = pgTable(
     "alliance_memberships",

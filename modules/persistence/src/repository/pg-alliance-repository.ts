@@ -233,17 +233,13 @@ export class PgAllianceRepository implements AllianceRepository {
             .catch(rethrowIdentityConflict);
 
         const memberIds = alliance.members.map((member) => member.baseId);
-        const ended = await this.endStints(alliance.id, at, memberIds);
+        await this.endStints(alliance.id, at, memberIds);
 
         const formerMemberIds = new Set(openStints.map((stint) => stint.baseId));
-        const joined = alliance.members.filter((member) => !formerMemberIds.has(member.baseId));
-        await this.startStints(alliance.id, joined);
-        if (ended > 0 || joined.length > 0) {
-            await this.db
-                .update(schema.alliances)
-                .set({ membershipVersion: sql`${schema.alliances.membershipVersion} + 1` })
-                .where(eq(schema.alliances.id, alliance.id));
-        }
+        await this.startStints(
+            alliance.id,
+            alliance.members.filter((member) => !formerMemberIds.has(member.baseId))
+        );
         await this.saveRoles(alliance, at, await this.activeRoleStints(alliance.id));
     }
 
@@ -536,18 +532,11 @@ export class PgAllianceRepository implements AllianceRepository {
         );
     }
 
-    /**
-     * Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`, and
-     * returns how many it ended.
-     */
-    private async endStints(
-        allianceId: string,
-        at: Date,
-        keepBaseIds: Array<string> = []
-    ): Promise<number> {
+    /** Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`. */
+    private async endStints(allianceId: string, at: Date, keepBaseIds: Array<string> = []) {
         const memberships = schema.allianceMemberships;
 
-        const { rowCount } = await this.db
+        await this.db
             .update(memberships)
             .set({ leftAt: at })
             .where(
@@ -557,7 +546,5 @@ export class PgAllianceRepository implements AllianceRepository {
                     keepBaseIds.length > 0 ? notInArray(memberships.baseId, keepBaseIds) : undefined
                 )
             );
-
-        return rowCount ?? 0;
     }
 }
