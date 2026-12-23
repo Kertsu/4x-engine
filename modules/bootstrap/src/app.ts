@@ -99,11 +99,11 @@ function budgetOf(
  * `GET /health` gets `SERVER_STARTING`, and no background work starts.
  *
  * With `packActiveCheckMs`, once another server has made its pack the active one, this one answers
- * every new request but `GET /health` with `PACK_OUTDATED`, starts no other unit of work, and stops
- * its background work after the step in progress, for good: it waits to be stopped. Closing the app
- * closes the live sockets and finishes the requests in progress, then stops the background work,
- * then lets the after-commit work of domain events finish, then closes the live relay's connection
- * and the connection pools.
+ * every new request but `GET /health` with `PACK_OUTDATED`, closes its live sockets, starts no other
+ * unit of work, and stops its background work after the step in progress, for good: it waits to be
+ * stopped. Closing the app closes the live sockets and finishes the requests in progress, then
+ * stops the background work, then lets the after-commit work of domain events finish, then closes
+ * the live relay's connection and the connection pools.
  *
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
  * broken pack, those of `activatePack` for one that this database refuses, and an error for an
@@ -275,6 +275,7 @@ export async function createApp(
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
                   endedSessions: (sessionIds) => background.live.endedSessions(sessionIds),
                   sessionCheckRetryMs: config.live?.sessionCheckRetryMs,
+                  outdated: outdated.signal,
               }
             : undefined,
     });

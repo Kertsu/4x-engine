@@ -53,7 +53,7 @@ The client sends nothing. It answers the server's pings, which browsers and WebS
 | ---- | --------------------------------------------------- | -------------------------------------------------- |
 | 1008 | It sent a message.                                  | Stops: it has a bug.                               |
 | 1009 | It sent a message over 1 KiB.                       | Stops: it has a bug.                               |
-| 1012 | The server stops.                                   | Connects again after a short random pause.         |
+| 1012 | The server stops, or its pack is outdated.          | Connects again after a short random pause.         |
 | 1013 | The server couldn't read the hello.                 | Connects again after a pause.                      |
 | 4000 | A newer socket of the same session took its place.  | Doesn't connect again by itself.                   |
 | 4001 | The access token it connected with has expired.     | Refreshes the session, then connects again.        |
@@ -96,5 +96,7 @@ A message is published once the action that caused it has committed, never when 
 | `LIVE_CONNECTIONS_PER_SESSION` | 2       | Sockets one session may hold on one server, from 1 to 100.                          |
 
 When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way. A [check of their sessions](#when-its-session-ends) in progress isn't tried again. The server waits for it only after the requests in progress, when it accepts no more connections, and before it closes its database connections.
+
+A server whose pack is [outdated](content-pack/versioning.md#deploying-a-new-pack) closes its sockets the same way as soon as it notices, and stops checking their sessions: it reads nothing more from the database, so it couldn't tell which have ended. It gives no tickets and takes no sockets either (`503 PACK_OUTDATED`), so the clients end up on a server with the new pack. One that reaches an outdated server first tries again.
 
 Maintenance deletes [tickets that expired unused](content-pack/pruning.md#live-tickets).
