@@ -22,7 +22,7 @@ export type LiveAllianceReads = Pick<LiveService, "allianceFeedOf" | "alliancesO
 
 /**
  * What a connecting socket waits for. Give it the request's services: background work may take
- * minutes, and no hello should wait for that.
+ * minutes, and no hello should wait for its turn behind that.
  */
 export type LiveConnectReads = Pick<LiveService, "alliancesOf" | "hello">;
 
@@ -135,8 +135,8 @@ export class LiveAlliances {
 
     /**
      * Has the socket follow its base's alliance, and its base's membership topic, until it starts
-     * to close, and says hello once it does. Waits for no background work. Throws when the hello
-     * couldn't be read, or newer notices kept overtaking it.
+     * to close, and says hello once it does. Takes no turn in the queue of the other reads. Throws
+     * when the hello couldn't be read, or newer notices kept overtaking it.
      */
     async open(connection: LiveConnection, baseId: string): Promise<void> {
         const follower: Follower = {

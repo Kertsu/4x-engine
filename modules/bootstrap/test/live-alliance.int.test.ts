@@ -1482,7 +1482,87 @@ describe("when a base moves while its server reads", () => {
     });
 });
 
+/**
+ * A server with an open socket and one that connects for the same base, whose first hello is
+ * read and held back; another server where the rest happens.
+ */
+async function connectingWithHeldHello({ joined }: { joined: boolean }) {
+    const [server, other] = [await startServer(), await startServer()];
+    const leader = await player(other.app);
+    const member = await player(other.app);
+    const allianceId = await alliance(other, leader, ...(joined ? [member] : []));
+    const open = await connectLive(server, member);
+    const hello = heldRead((baseId: string) => ownReads().hello(baseId));
+    vi.spyOn(LiveService.prototype, "hello").mockImplementationOnce(hello.answer);
+    const connecting = await openLive(server, member);
+    await hello.taken;
+
+    return { server, other, leader, member, allianceId, open, connecting, hello };
+}
+
+/** The leader kicks a member, who may join again at once. */
+async function kickMember(server: Server, leader: Player, { baseId }: Player): Promise<void> {
+    const kicked = await act(server, leader, "POST", "/alliance/kick", { baseId });
+    expect(kicked.statusCode).toBe(200);
+    // As in a pack without a wait between two alliances.
+    await database.$client.query("delete from alliance_memberships where left_at is not null");
+}
+
 describe("a socket that connects", () => {
+    it("reads its hello again when messages were missed meanwhile, such as of its join", async () => {
+        const quiet = await startServer({ live: false });
+        const { leader, member, allianceId, open, connecting, hello } =
+            await connectingWithHeldHello({ joined: false });
+
+        // Only the gap tells the server of the join, which the hello it is reading doesn't know.
+        await admit(quiet, leader, member, allianceId);
+        await database.$client.query(`select pg_notify($1, '{"missed":true}')`, [LIVE_CHANNEL]);
+        expect(await open.next(ofType("alliance"))).toMatchObject({ alliance: { id: allianceId } });
+        hello.release();
+
+        expect(await connecting.next(() => true)).toMatchObject({
+            type: "hello",
+            alliance: { id: allianceId },
+        });
+    });
+
+    it("isn't told that it left an alliance which its hello says it is in again", async () => {
+        const { other, leader, member, allianceId, open, connecting, hello } =
+            await connectingWithHeldHello({ joined: true });
+
+        await kickMember(other, leader, member);
+        expect(await open.next(ofType("alliance"))).toMatchObject({ alliance: null });
+        await admit(other, leader, member, allianceId);
+        expect(await open.next(ofType("alliance"))).toMatchObject({ alliance: { id: allianceId } });
+        hello.release();
+        await connecting.next(ofType("hello"));
+        // Whatever was held for it comes before this.
+        await announce(other, leader, "hi");
+        await connecting.next((message) => isPost(message, "hi"));
+
+        expect(lastTold(connecting)).toMatchObject({ id: allianceId });
+        expect(connecting.messages.filter(ofType("alliance"))).toEqual([]);
+    });
+
+    it("isn't told of an alliance which its hello says it left again", async () => {
+        const { other, leader, member, allianceId, open, connecting, hello } =
+            await connectingWithHeldHello({ joined: false });
+        const relay = await startRelay();
+
+        await admit(other, leader, member, allianceId);
+        expect(await open.next(ofType("alliance"))).toMatchObject({ alliance: { id: allianceId } });
+        await kickMember(other, leader, member);
+        expect(await open.next(ofType("alliance"))).toMatchObject({ alliance: null });
+        hello.release();
+        await connecting.next(ofType("hello"));
+        // Whatever was held for it comes before this.
+        await relay.publish(baseTopic(member.baseId), { type: "test.heard", cursor: 1 });
+        await connecting.next(ofType("test.heard"));
+
+        expect(lastTold(connecting)).toBeNull();
+        expect(connecting.messages.filter(ofType("alliance"))).toEqual([]);
+    });
+
     it("gets its hello while background work runs and its base's alliance waits to be read", async () => {
         const server = await startServer({
             pruneIntervalMs: 50,
