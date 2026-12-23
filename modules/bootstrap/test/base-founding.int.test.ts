@@ -24,7 +24,6 @@ import {
     runMigrations,
     schema,
 } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -32,7 +31,7 @@ import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
-import { WAIT } from "./test-database.js";
+import { startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -51,7 +50,7 @@ const COLLIDING_IDS = [
     "0000001c-0000-4000-8000-000000000046",
 ] as const;
 
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 let app: FastifyInstance;
@@ -63,8 +62,8 @@ let beforeInsert: (base: Base) => Promise<void>;
 let beforeTryLock: (block: Tile) => Promise<void>;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    database = connect(container.getConnectionUri());
+    postgres = await startPostgres();
+    database = connect(await postgres.createDatabase());
     await runMigrations(database.db);
     await openFirstWorld(database.db, clock.now());
     transactions = new PgUnitOfWork(database.db);
@@ -121,7 +120,7 @@ afterAll(async () => {
     await banning69?.close();
     await shortNames?.close();
     await database?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function signUp(server = app): Promise<PlayerHeaders> {
