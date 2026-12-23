@@ -1,4 +1,4 @@
-import type { ChatChannel, ChatMessage } from "@4x-engine/core";
+import type { ChatAuthor, ChatChannel, ChatMessage, ContentPack } from "@4x-engine/core";
 
 /**
  * A message with the channel it belongs to. A seq counts within its channel only, so a client that
@@ -20,15 +20,29 @@ export type ChatPage = {
     lastSeq: number;
 };
 
-export function toChatMessageView(message: ChatMessage, channel: ChatChannel): ChatMessageView {
+export function toChatMessageView(
+    pack: ContentPack,
+    message: ChatMessage,
+    channel: ChatChannel
+): ChatMessageView {
     return {
         id: message.id,
         channel,
         seq: message.seq,
         kind: message.kind,
         authorBaseId: message.authorBaseId,
-        author: message.author,
+        author: shownAuthor(pack, message.author),
         text: message.text,
         postedAt: message.postedAt.toISOString(),
     };
+}
+
+/** The author as posted, without the VIP level while the pack doesn't make levels public. */
+function shownAuthor(pack: ContentPack, author: ChatAuthor): ChatAuthor {
+    if (pack.vip?.public) {
+        return author;
+    }
+
+    const { vipLevel: _, ...shown } = author;
+    return shown;
 }
