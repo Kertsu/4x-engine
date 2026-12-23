@@ -10,6 +10,7 @@ import {
     type AllianceMemberView,
     type LiveAllianceView,
     type LiveHello,
+    type RallyView,
 } from "@4x-engine/application";
 import type { LiveEnvelope } from "@4x-engine/core";
 import {
@@ -563,6 +564,35 @@ describe("the feed", () => {
         await database.$client.query("delete from base_attacks");
         await database.$client.query("delete from rallies");
         expect(await helloCursors()).toEqual([2, 2]);
+    });
+
+    it("lists a rally and a join that the hello counts, though their server's clock is ahead", async () => {
+        const ahead = await startServer({ clock: { now: () => new Date(Date.now() + 30_000) } });
+        const behind = await startServer();
+        const leader = await player(behind.app);
+        const joiner = await player(behind.app);
+        const target = await player(behind.app);
+        await alliance(behind, leader, joiner);
+        await startRally(ahead, leader, target);
+
+        // The hello counts it, so the client reads the route, and skips the rally's own message.
+        const { hello } = await connectLive(behind, leader);
+        expect(hello.alliance).toMatchObject({ feedCursor: { rallies: 1 } });
+        const listed = async () => {
+            const answer = await act(behind, leader, "GET", "/rallies");
+            return answer.json<{ rallies: Array<RallyView> }>().rallies;
+        };
+        const [rally, ...others] = await listed();
+        expect(others).toEqual([]);
+        expect(rally).toMatchObject({ phase: "gathering", participantBaseIds: [leader.baseId] });
+
+        const joined = await act(ahead, joiner, "POST", `/rallies/${rally.rallyId}/join`, {
+            army: { "unit-a": 1 },
+        });
+        expect(joined.statusCode, joined.body).toBe(201);
+        expect(await listed()).toEqual([
+            { ...rally, participantBaseIds: [leader.baseId, joiner.baseId] },
+        ]);
     });
 
     it("tells the members when the account of one is deleted, and its base leaves", async () => {

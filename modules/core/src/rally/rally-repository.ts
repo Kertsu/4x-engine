@@ -7,7 +7,10 @@ export type RallyRepository = {
     addJoin(rallyId: string, join: RallyDeployment): Promise<void>;
     recall(rallyId: string, baseId: string, at: Date): Promise<void>;
     findByIds(ids: Array<string>): Promise<Array<Rally>>;
-    /** Potentially active rallies in one alliance, before applying recalls and launch history. */
+    /**
+     * The alliance's rallies that haven't landed by `now`, before applying recalls and launch
+     * history. One that starts later is among them: a server whose clock is ahead took it.
+     */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     earliestLaunch(): Promise<Date | null>;
 };
