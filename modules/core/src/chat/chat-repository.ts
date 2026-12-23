@@ -4,6 +4,18 @@ import type { ChatMessage } from "./chat-message.js";
 /** A base reading an alliance's channel, which it may while it is a member. */
 export type ChatReader = { baseId: string; allianceId: string };
 
+/** A direct thread as one of its two bases lists it, with its newest message. */
+export type ChatThread = {
+    otherBaseId: string;
+    lastSeq: number;
+    /** The time of the newest message, which the list is ordered by. */
+    lastPostedAt: Date;
+    lastMessage: Pick<ChatMessage, "text" | "authorBaseId" | "postedAt">;
+};
+
+/** A place in a base's list of threads: that of the last thread on the page before. */
+export type ChatThreadCursor = Pick<ChatThread, "lastPostedAt" | "otherBaseId">;
+
 /**
  * Chat channels and their messages. A channel's row is made by its first post and holds the seq of
  * its newest message; it is locked, in the lock order, after every alliance and base row.
@@ -16,6 +28,14 @@ export type ChatRepository = {
     findLastSeq(key: string, reader?: ChatReader): Promise<number | null>;
     /** The messages with a seq from `from` through `to`, in order. */
     messages(key: string, from: number, to: number): Promise<Array<ChatMessage>>;
+    /**
+     * The base's direct threads after `after`, newest activity first and, at the same time, the
+     * higher other base id first. Reads no more threads than twice `limit`, however many there are.
+     */
+    threads(
+        baseId: string,
+        page: { limit: number; after?: ChatThreadCursor }
+    ): Promise<Array<ChatThread>>;
     /**
      * Locks the channel's row until the transaction ends, making it if this is the first post, and
      * counts its last seq up; returns that seq. Waits about a second at most for the row, so that

@@ -1,8 +1,13 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus, type ChatMessageView } from "@4x-engine/application";
-import { addSeconds, SECONDS_PER_DAY } from "@4x-engine/core";
+import {
+    createServices,
+    DomainEventBus,
+    type ChatMessageView,
+    type ChatThreadsPage,
+} from "@4x-engine/application";
+import { addSeconds, CHAT_THREADS_PAGE_SIZE, SECONDS_PER_DAY } from "@4x-engine/core";
 import {
     connect,
     openFirstWorld,
@@ -76,6 +81,8 @@ async function serverWith(
         const server = withActionKeys(
             buildApi(services, {
                 ...TEST_API,
+                // Every player of a test comes from the same address.
+                authRateLimits: { requestsPerMinute: 0, newAccountsPerHour: 0 },
                 adminToken: "admin",
                 maintenanceToken: "maintenance",
             })
@@ -122,6 +129,14 @@ async function foundPlayer(server: FastifyInstance) {
             on.inject({
                 method: "GET",
                 url: `/bases/${id}/chat/${kind}/messages${after === undefined ? "" : `?after=${after}`}`,
+                headers,
+            }),
+        /** Reads a page of the base's direct threads. */
+        threads: (after?: string | null, on = server) =>
+            on.inject({
+                method: "GET",
+                url: `/bases/${id}/chat/direct`,
+                ...(after ? { query: { after } } : {}),
                 headers,
             }),
         post: (
@@ -203,6 +218,12 @@ const range = (from: number, to: number) =>
 const channelOf = (allianceId: string) => ({ kind: "alliance", allianceId });
 const texts = ({ messages }: Page) => messages.map(({ text }) => text);
 const seqs = ({ messages }: Page) => messages.map(({ seq }) => seq);
+
+async function threadsOf(response: Promise<LightMyRequestResponse>): Promise<ChatThreadsPage> {
+    const read = await response;
+    expect(read.statusCode, read.body).toBe(200);
+    return read.json<ChatThreadsPage>();
+}
 
 async function posted(response: Promise<LightMyRequestResponse>): Promise<ChatMessageView> {
     const post = await response;
@@ -298,6 +319,7 @@ describe("chat.json", () => {
             await refused(player.read(kind, undefined, server), 409, "NOT_ENABLED");
             await refused(player.post(kind, "Hello", { on: server }), 409, "NOT_ENABLED");
         }
+        await refused(player.threads(null, worldOnly), 409, "NOT_ENABLED");
 
         expect(texts(await page(player.read("world", undefined, worldOnly)))).toContain(
             "Before the update"
@@ -1304,6 +1326,9 @@ describe("direct chat", () => {
                 "As allies",
                 "As strangers",
             ]);
+            expect((await threadsOf(reader.threads())).threads).toMatchObject([
+                { otherBaseId: writer.id, lastSeq: 2, lastMessage: { text: "As strangers" } },
+            ]);
         }
     });
 
@@ -1413,6 +1438,166 @@ describe("direct chat", () => {
             }
         }
         expect(await storedSeqs(directKey(player, other))).toEqual(range(1, 40));
+    });
+});
+
+/** The thread with `base` as a list shows it, whatever the profile, with `message` its newest. */
+const threadView = (base: Player, lastSeq: number, message: ChatMessageView) => ({
+    otherBaseId: base.id,
+    profile: expect.objectContaining({ baseId: base.id }),
+    lastSeq,
+    lastMessage: {
+        text: message.text,
+        authorBaseId: message.authorBaseId,
+        postedAt: message.postedAt,
+    },
+});
+
+const otherIds = ({ threads }: ChatThreadsPage) => threads.map(({ otherBaseId }) => otherBaseId);
+
+describe("the list of direct threads", () => {
+    it("shows each with the other base as it is now, and the newest message", async () => {
+        const server = await serverWith({ direct: {} });
+        const [player, other, third] = await Promise.all([1, 2, 3].map(() => foundPlayer(server)));
+        expect(await threadsOf(player.threads())).toEqual({ threads: [], next: null });
+
+        await posted(player.post(threadWith(other), "Hello"));
+        now = addSeconds(now, 5);
+        const newest = await posted(player.post(threadWith(other), "Anyone there?"));
+        now = addSeconds(now, 1);
+        const reply = await posted(third.post(threadWith(player), "I am"));
+        const renamed = await server.inject({
+            method: "PATCH",
+            url: `/bases/${other.id}/profile`,
+            headers: other.headers,
+            payload: { name: `Now ${other.id.slice(0, 8)}` },
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        const { tag } = await allianceOf(other);
+
+        const { threads, next } = await threadsOf(player.threads());
+        expect(threads).toEqual([threadView(third, 1, reply), threadView(other, 2, newest)]);
+        expect(next).toBeNull();
+        expect(threads[1].profile).toEqual({
+            baseId: other.id,
+            name: `Now ${other.id.slice(0, 8)}`,
+            avatar: "basic",
+            frame: null,
+            motto: null,
+            allianceTag: tag,
+        });
+        expect(threads[0].profile.allianceTag).toBeNull();
+        expect((await threadsOf(other.threads())).threads).toEqual([threadView(player, 2, newest)]);
+
+        // A new message in the older thread takes it to the top.
+        now = addSeconds(now, 1);
+        const latest = await posted(other.post(threadWith(player), "Here"));
+        expect((await threadsOf(player.threads())).threads).toEqual([
+            threadView(other, 3, latest),
+            threadView(third, 1, reply),
+        ]);
+    });
+
+    it("is the base's own, and takes only a cursor it gave", async () => {
+        const server = await serverWith({ direct: {} });
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        await posted(player.post(threadWith(other), "Hello"));
+
+        const url = `/bases/${player.id}/chat/direct`;
+        await refused(
+            server.inject({ method: "GET", url, headers: other.headers }),
+            404,
+            "NOT_FOUND"
+        );
+        expect((await server.inject({ method: "GET", url })).statusCode).toBe(401);
+        const at = now.toISOString();
+        for (const after of [
+            "1",
+            at,
+            `x/${other.id}`,
+            `${at}/x`,
+            `${at}/${other.id}/1`,
+            // A time that Postgres doesn't have.
+            `0000-01-01T00:00:00Z/${other.id}`,
+        ]) {
+            expect((await player.threads(after)).statusCode, after).toBe(400);
+        }
+        for (const time of ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999Z"]) {
+            await threadsOf(player.threads(`${time}/${other.id}`));
+        }
+    });
+
+    describe("in pages", () => {
+        const COUNT = CHAT_THREADS_PAGE_SIZE + 5;
+
+        /**
+         * A base with COUNT threads, listed newest first: one alone, then two at each time, so a
+         * page ends between two of the same time. The other bases' ids are on both sides of its own.
+         */
+        async function busyBase(server: FastifyInstance) {
+            const players = byId(
+                ...(await Promise.all(Array.from({ length: COUNT + 1 }, () => foundPlayer(server))))
+            );
+            const [reader] = players.splice(COUNT / 2, 1);
+            // Places in the list from the last to the first, mixed over the ids.
+            const others = players.map((_, index) => players[(index * 7) % COUNT]);
+            const listed: Array<{ other: Player; at: Date }> = [];
+            for (const [index, other] of others.entries()) {
+                if (index % 2 === 0) {
+                    now = addSeconds(now, 1);
+                }
+                await posted(other.post(threadWith(reader), "Hello"));
+                listed.push({ other, at: now });
+            }
+            listed.sort(
+                (left, right) =>
+                    right.at.getTime() - left.at.getTime() ||
+                    (left.other.id < right.other.id ? 1 : -1)
+            );
+            now = addSeconds(now, 60);
+            return { reader, others: listed.map(({ other }) => other) };
+        }
+
+        it("gives each thread once, also those of the same time, and what moves on top", async () => {
+            const settings = { direct: { postIntervalSeconds: 0 } };
+            const server = await serverWith(settings);
+            const { reader, others } = await busyBase(server);
+            const order = others.map(({ id }) => id);
+
+            const first = await threadsOf(reader.threads());
+            const second = await threadsOf(reader.threads(first.next));
+            expect(first.threads).toHaveLength(CHAT_THREADS_PAGE_SIZE);
+            const [last, next] = [first.threads.at(-1)!, second.threads[0]];
+            expect(last.lastMessage.postedAt).toBe(next.lastMessage.postedAt);
+            expect([...otherIds(first), ...otherIds(second)]).toEqual(order);
+            expect(second.next).toBeNull();
+            // A last page that is full says so too.
+            const fifth = first.threads[4];
+            const full = await threadsOf(
+                reader.threads(`${fifth.lastMessage.postedAt}/${fifth.otherBaseId}`)
+            );
+            expect(otherIds(full)).toEqual(order.slice(5));
+            expect(full.next).toBeNull();
+
+            // Between the two pages, a thread of the second page and one of the first get a message.
+            const [unread, read] = [others.at(-2)!, others[3]];
+            await posted(unread.post(threadWith(reader), "Me too"));
+            now = addSeconds(now, 1);
+            await posted(reader.post(threadWith(read), "Again"));
+            const rest = await threadsOf(reader.threads(first.next));
+            expect(otherIds(rest)).toEqual(otherIds(second).filter((id) => id !== unread.id));
+            const again = await threadsOf(reader.threads());
+            expect(otherIds(again).slice(0, 2)).toEqual([read.id, unread.id]);
+            // The place of the thread the first page ended with is still a cursor when it moves.
+            await posted(others[CHAT_THREADS_PAGE_SIZE - 1].post(threadWith(reader), "And me"));
+            expect(await threadsOf(reader.threads(first.next))).toEqual(rest);
+
+            // A server whose clock is behind can move a thread down: then it comes twice.
+            const behind = await serverWith(settings, -SECONDS_PER_DAY);
+            await posted(others[0].post(threadWith(reader), "From yesterday", { on: behind }));
+            const down = await threadsOf(reader.threads(first.next));
+            expect(down.threads.at(-1)).toMatchObject({ otherBaseId: others[0].id, lastSeq: 2 });
+        });
     });
 });
 

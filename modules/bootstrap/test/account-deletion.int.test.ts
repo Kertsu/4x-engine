@@ -3,7 +3,12 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
 import { join } from "node:path";
 
-import { DomainEventBus, type ChatPage, type SessionsRevoked } from "@4x-engine/application";
+import {
+    DomainEventBus,
+    type ChatPage,
+    type ChatThreadsPage,
+    type SessionsRevoked,
+} from "@4x-engine/application";
 import { approveRequest } from "@4x-engine/core";
 import { schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -675,7 +680,7 @@ describe("the direct threads of a deleted account's base", () => {
         const thread = await app.inject({
             method: "GET",
             url: `/bases/${otherId}/chat/direct/${baseId}/messages`,
-            headers: (await device(app, "other")).headers,
+            headers: other.headers,
         });
         const { messages } = thread.json<ChatPage>();
         expect(
@@ -683,6 +688,19 @@ describe("the direct threads of a deleted account's base", () => {
         ).toEqual([
             [baseId, fallbackName(baseId), "hello"],
             [otherId, fallbackName(otherId), "hello"],
+        ]);
+        const list = await app.inject({
+            method: "GET",
+            url: `/bases/${otherId}/chat/direct`,
+            headers: other.headers,
+        });
+        expect(list.json<ChatThreadsPage>().threads).toEqual([
+            {
+                otherBaseId: baseId,
+                profile: expect.objectContaining({ baseId, name: fallbackName(baseId) }),
+                lastSeq: 2,
+                lastMessage: expect.objectContaining({ authorBaseId: otherId }),
+            },
         ]);
     });
 

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
+    CHAT_THREADS_PAGE_SIZE,
     chatChannelKey,
     ChatErrors,
     chatPageRange,
@@ -17,6 +18,7 @@ import {
     type ChatChannel,
     type ChatReader,
     type ChatSettings,
+    type ChatThreadCursor,
     type Clock,
     type ContentPack,
     type Repositories,
@@ -25,7 +27,15 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { toChatMessageView, type ChatMessageView, type ChatPage } from "./chat-view.js";
+import { toProfileView } from "../profile/profile-view.js";
+import {
+    toChatMessageView,
+    toChatThreadCursor,
+    toChatThreadView,
+    type ChatMessageView,
+    type ChatPage,
+    type ChatThreadsPage,
+} from "./chat-view.js";
 
 type Identity = Pick<Base, "id" | "accountId" | "homeWorldId">;
 
@@ -72,6 +82,39 @@ export class ChatService {
                 messages: messages.map((message) => toChatMessageView(message, channel)),
                 next,
                 lastSeq,
+            };
+        });
+    }
+
+    /**
+     * A page of the base's direct threads, newest activity first, each with the other base's
+     * profile as it is now. A thread that gets a message while the caller pages moves to the top:
+     * it may be missing from the pages after, and is on the first page read again.
+     */
+    listThreads(
+        accountId: string,
+        baseId: string,
+        after?: ChatThreadCursor
+    ): Promise<ChatThreadsPage> {
+        return this.unitOfWork.run(async ({ alliances, bases, chat }) => {
+            const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            getChatSettings(this.pack, "direct");
+
+            const found = await chat.threads(base.id, { after, limit: CHAT_THREADS_PAGE_SIZE + 1 });
+            const page = found.slice(0, CHAT_THREADS_PAGE_SIZE);
+            const otherIds = page.map(({ otherBaseId }) => otherBaseId);
+            const others = new Map(
+                (await bases.profilesByIds(otherIds)).map((other) => [other.id, other])
+            );
+            const tags = await alliances.currentTags(otherIds);
+
+            return {
+                threads: page.map((thread) => {
+                    const other = others.get(thread.otherBaseId)!;
+                    const tag = tags.get(other.id) ?? null;
+                    return toChatThreadView(thread, toProfileView(this.pack, other, tag));
+                }),
+                next: found.length > page.length ? toChatThreadCursor(page.at(-1)!) : null,
             };
         });
     }

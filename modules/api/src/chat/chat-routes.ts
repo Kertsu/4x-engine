@@ -2,7 +2,7 @@ import type { ChatAddress } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ChatParams = BaseParams.extend({ kind: z.enum(["world", "alliance"]) });
@@ -15,6 +15,15 @@ const ListChatMessagesRequest = z.object({
         .regex(/^\d+$/, "after is a seq: a whole number")
         .transform(Number)
         .pipe(z.number().max(Number.MAX_SAFE_INTEGER))
+        .optional(),
+});
+
+/** The `next` of a page of threads: the last message's time and the other base of its last one. */
+const ListChatThreadsRequest = z.object({
+    after: z
+        .string()
+        .transform((cursor) => cursor.split("/"))
+        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
         .optional(),
 });
 
@@ -54,5 +63,21 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
     registerChannel("/bases/:baseId/chat/direct/:otherBaseId/messages", (params) => {
         const { baseId, otherBaseId } = DirectChatParams.parse(params);
         return { baseId, address: { kind: "direct", otherBaseId } };
+    });
+
+    app.get("/bases/:baseId/chat/direct", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const { after } = ListChatThreadsRequest.parse(request.query);
+        const accountId = await callers.accountIdOf(request);
+
+        return reply
+            .header("Cache-Control", "no-store")
+            .send(
+                await services.chat.listThreads(
+                    accountId,
+                    baseId,
+                    after && { lastPostedAt: after[0], otherBaseId: after[1] }
+                )
+            );
     });
 }

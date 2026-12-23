@@ -39,10 +39,10 @@ A channel starts with its first post. A world's channel stays; an alliance's goe
 
 Two bases share one thread, whichever of them writes: `/bases/:id/chat/direct/:otherBaseId/messages`, with `GET` and `POST` as for the other kinds. Its first post makes it, also when both write first at the same moment; reading an empty one makes nothing.
 
-- **Who reads:** the two bases, and nobody else. The thread stays readable for each of them within `keep` while their own account exists, whatever happens to their alliances or worlds later. Any other account that asks for a base's threads gets `NOT_FOUND`, as for the other kinds.
+- **Who reads:** the two bases, and nobody else. Each finds it in its [list of threads](#the-list-of-direct-threads). The thread stays readable for each of them within `keep` while their own account exists, whatever happens to their alliances or worlds later. Any other account that asks for a base's threads gets `NOT_FOUND`, as for the other kinds.
 - **Who posts:** either of them, while both have the same home world (`WRONG_WORLD` otherwise). `requires` and `postIntervalSeconds` count for the base that posts, the interval in each thread on its own.
 - An `otherBaseId` that is the base itself is `INVALID_RECIPIENT`, and one that no base has is `UNKNOWN_BASE`, for reading too.
-- **A deleted account:** when the account of one of the two is [deleted](accounts.md#when-it-is-carried-out), the other still reads the thread, with the deleted one's messages under its fallback name. A post to it gets `CANNOT_MESSAGE`, which doesn't say why. While the deletion waits for its date, the base takes posts as before. From that date on it takes none, though the next maintenance pass may come later: so direct messages can't hold up the deletion. The thread and its texts [stay](accounts.md#direct-messages-stay), also after the second account is deleted. A player who [takes the deletion back](accounts.md#taking-it-back) meanwhile gets posts again.
+- **A deleted account:** when the account of one of the two is [deleted](accounts.md#when-it-is-carried-out), the other still reads the thread and finds it in its list, with the deleted one's messages and profile under its fallback name. A post to it gets `CANNOT_MESSAGE`, which doesn't say why. While the deletion waits for its date, the base takes posts as before. From that date on it takes none, though the next maintenance pass may come later: so direct messages can't hold up the deletion. The thread and its texts [stay](accounts.md#direct-messages-stay), also after the second account is deleted. A player who [takes the deletion back](accounts.md#taking-it-back) meanwhile gets posts again.
 
 ## Posting
 
@@ -69,6 +69,21 @@ The message keeps its author as they were: `author` holds the name, avatar, fram
 Texts are stored as players sent them, apart from the trim. They may hold characters that change the direction of the text around them, such as U+202E, or marks without a letter to sit on. A client shows each message, and each author's name, isolated from what follows (`<bdi>`, or the isolates U+2068 and U+2069), so one message can't turn others around.
 
 The live delivery over WebSocket (#186) sends the same messages with the same `seq`, so a client can mix both and go on from the highest seq it has.
+
+## The list of direct threads
+
+`GET /bases/:id/chat/direct?after=<cursor>` answers `{ threads, next }`: the base's direct threads, the one with the newest message first, at most 50 on a page. Each is `{ otherBaseId, profile, lastSeq, lastMessage }`. `profile` is the other base as it is now, unlike the `author` of a message, and `lastMessage` is `{ text, authorBaseId, postedAt }`. `next` is what to send as `after` for the following page, or null on the last one. Listing makes nothing, and a base that never wrote or got a direct message has no threads.
+
+Threads are ordered by the time of their newest message, and at the same time by the other base's id, so no two share a place. The cursor names a place in that order, `<time>/<other base id>`, not a page number or a thread: it works on when the thread it came from has moved.
+
+A new message moves its thread to the top, also while a player pages. Following `next` to the end:
+
+- gives every thread that got no message meanwhile exactly once;
+- may leave out a thread that got one, when it moved from a page not read yet to above the place read. It is not lost: it is on the pages before now.
+
+So a client that has reached the end, or comes back to the list later, reads again from the start, page by page, until a page has nothing new, and keeps for each `otherBaseId` the entry with the highest `lastSeq`. `postedAt` is the time of the server that took the message. So a server whose clock is behind can move a thread down, and then it can come twice; or it puts a new message below threads that were active in that difference, where a read of the whole list still finds it.
+
+A thread never leaves the list, also when the other account is deleted. The list needs the kind `direct` (`NOT_ENABLED` otherwise).
 
 ## Keeping
 

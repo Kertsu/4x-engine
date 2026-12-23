@@ -5,8 +5,11 @@ import {
     type ChatMessage,
     type ChatReader,
     type ChatRepository,
+    type ChatThread,
+    type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, eq, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, between, desc, eq, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
 import { allianceMemberships, chatChannels, chatMessages, chatPosters } from "../schema.js";
@@ -66,6 +69,58 @@ export class PgChatRepository implements ChatRepository {
             .orderBy(asc(chatMessages.seq));
 
         return rows.map(toChatMessage);
+    }
+
+    async threads(
+        baseId: string,
+        { limit, after }: { limit: number; after?: ChatThreadCursor }
+    ): Promise<Array<ChatThread>> {
+        /** The threads in which the base is `own`, along the index of that column. */
+        const threadsAs = (own: PgColumn, other: PgColumn) =>
+            this.db
+                .select({
+                    key: chatChannels.key,
+                    otherBaseId: sql<string>`${other}`.as("other_base_id"),
+                    lastSeq: chatChannels.lastSeq,
+                    lastPostedAt: chatChannels.lastPostedAt,
+                })
+                .from(chatChannels)
+                .where(
+                    and(
+                        eq(own, baseId),
+                        after &&
+                            sql`(${chatChannels.lastPostedAt}, ${other}) < (${after.lastPostedAt.toISOString()}::timestamptz, ${after.otherBaseId}::uuid)`
+                    )
+                )
+                .orderBy(desc(chatChannels.lastPostedAt), desc(other))
+                .limit(limit);
+        // Each half stops after `limit` threads, so the union sorts few, however many there are.
+        const threads = unionAll(
+            threadsAs(chatChannels.lowerBaseId, chatChannels.higherBaseId),
+            threadsAs(chatChannels.higherBaseId, chatChannels.lowerBaseId)
+        ).as("threads");
+
+        // The newest message is always kept, so the join loses no thread.
+        const rows = await this.db
+            .select({
+                otherBaseId: threads.otherBaseId,
+                lastSeq: threads.lastSeq,
+                lastPostedAt: threads.lastPostedAt,
+                lastMessage: {
+                    text: chatMessages.text,
+                    authorBaseId: chatMessages.authorBaseId,
+                    postedAt: chatMessages.postedAt,
+                },
+            })
+            .from(threads)
+            .innerJoin(
+                chatMessages,
+                and(eq(chatMessages.channelKey, threads.key), eq(chatMessages.seq, threads.lastSeq))
+            )
+            .orderBy(desc(threads.lastPostedAt), desc(threads.otherBaseId))
+            .limit(limit);
+
+        return rows;
     }
 
     async advance(channel: ChatChannel, now: Date): Promise<number> {

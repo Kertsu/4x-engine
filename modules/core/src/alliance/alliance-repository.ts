@@ -30,6 +30,8 @@ export type AllianceRepository = {
     tagsAt(moments: Array<ProfileMoment>): Promise<Array<ProfileMoment & { tag: string | null }>>;
     /** The tag of the base's alliance now; null in none or in one without a tag. */
     currentTag(baseId: string): Promise<string | null>;
+    /** The tags of these bases' alliances now, by base id, without the bases that have none. */
+    currentTags(baseIds: ReadonlyArray<string>): Promise<Map<string, string>>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(baseId: string): Promise<CurrentMembership | null>;
     /**

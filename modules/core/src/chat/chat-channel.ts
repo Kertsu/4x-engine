@@ -30,6 +30,9 @@ export type ChatAddress =
 /** The most messages one read returns. */
 export const CHAT_PAGE_SIZE = 50;
 
+/** The most direct threads one page of a base's list has. */
+export const CHAT_THREADS_PAGE_SIZE = 50;
+
 /** The one direct thread of two bases, whichever of them asks. Takes ids as they are stored. */
 export function directChannel(baseId: string, otherBaseId: string): ChatChannel {
     return {
