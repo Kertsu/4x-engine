@@ -8,6 +8,13 @@ export type LiveEnvelope = {
     type: string;
     cursor: string | number;
     data?: unknown;
+    /**
+     * For a topic whose readers change, such as an alliance's: the version of that set of readers
+     * when the message was published. A server passes the message only to readers it knows to be
+     * in the set at that version or later, and never sends this field to a client. It stays when
+     * the message goes out as a doorbell.
+     */
+    audience?: number;
 };
 
 /** What a publisher sends to a topic; the relay adds the topic. */

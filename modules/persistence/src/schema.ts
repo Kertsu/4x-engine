@@ -779,6 +779,11 @@ export const alliances = pgTable(
         description: text("description").notNull().default(""),
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * Rises by one with each change of the members, in the transaction that makes it: a join,
+         * a leave or a kick. Live updates read it to know whose sockets may get a message.
+         */
+        membershipVersion: integer("membership_version").notNull().default(0),
     },
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(

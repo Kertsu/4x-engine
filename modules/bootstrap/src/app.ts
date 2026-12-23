@@ -10,6 +10,7 @@ import {
     DomainEventBus,
     listenForSessionEnds,
     LivePublisher,
+    LiveService,
 } from "@4x-engine/application";
 import {
     applyRetiredTimes,
@@ -36,7 +37,7 @@ import {
 import type { FastifyInstance } from "fastify";
 
 import { startLoop, type LoopPass } from "./background/background-loop.js";
-import { oneAtATime } from "./background/one-at-a-time.js";
+import { oneAtATime, queue } from "./background/one-at-a-time.js";
 import { refuseWork } from "./background/refuse-work.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
@@ -171,6 +172,16 @@ export async function createApp(
             app?.log.error({ err: error, type }, "after-commit work failed")
         );
 
+    // Its own connection, outside the pool: a listening connection is never given back.
+    const relay =
+        config.live &&
+        new PgLiveRelay(config.databaseUrl, {
+            timeoutMs: limits.queryMs,
+            retryMs: config.live.relayRetryMs,
+            onProblem: (problem, error) => app?.log.warn({ err: error }, problem),
+        });
+    await relay?.start();
+
     const { packId, version, hash } = pack.version;
     const outdated = new AbortController();
     // Aborts `outdated` too, so that a loop that gets it from its work knows it was stopped.
@@ -204,31 +215,25 @@ export async function createApp(
         freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
         identityProviders,
+        liveRelay: relay || undefined,
     };
     const services = createServices(dependencies);
     // The same, for the loops: together they hold one connection at a time. On the app's unit
     // of work, so the bases they settle write analytics as a request's would.
     // With a bus of their own: the services register their listeners on the bus they get. The
-    // loops carry out no player's action, but maintenance ends the sessions of accounts it deletes.
+    // loops carry out no player's action, but maintenance ends the sessions of accounts it deletes,
+    // whose bases leave their alliances.
     const backgroundEvents = new DomainEventBus((error, type) =>
         app?.log.error({ err: error, type }, "after-commit work failed")
     );
+    const inTurn = queue();
     const background = createServices({
         ...dependencies,
-        unitOfWork: oneAtATime(unitOfWork),
+        unitOfWork: oneAtATime(unitOfWork, inTurn),
         domainEvents: backgroundEvents,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
 
-    // Its own connection, outside the pool: a listening connection is never given back.
-    const relay =
-        config.live &&
-        new PgLiveRelay(config.databaseUrl, {
-            timeoutMs: limits.queryMs,
-            retryMs: config.live.relayRetryMs,
-            onProblem: (problem, error) => app?.log.warn({ err: error }, problem),
-        });
-    await relay?.start();
     if (relay) {
         // On both buses: maintenance ends the sessions of the accounts it deletes.
         for (const bus of [domainEvents, backgroundEvents]) {
@@ -240,6 +245,17 @@ export async function createApp(
     // Every loop and maintenance pass stops with the others: when the server stops, and for good
     // once its pack is outdated.
     const halted = AbortSignal.any([stopping.signal, outdated.signal]);
+    // Background work in the same queue. One that waits for its turn when the server stops does
+    // nothing: its sockets are gone.
+    const liveReads = new LiveService(
+        clock,
+        oneAtATime(
+            refuseWork(unitOfWork, () =>
+                stopping.signal.aborted ? CommonErrors.SERVER_STOPPING() : undefined
+            ),
+            inTurn
+        )
+    );
     app = buildApi(services, {
         logger: config.logger,
         trustProxy: config.trustProxy,
@@ -270,6 +286,7 @@ export async function createApp(
         live: relay
             ? {
                   relay,
+                  reads: liveReads,
                   connectionsPerSession:
                       config.live?.connectionsPerSession ?? DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
@@ -311,7 +328,8 @@ export async function createApp(
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
     // runs onClose. One onClose hook, because several would run last to first. The live sockets
     // close in a preClose hook of their own (see live-routes.ts): the server waits for them too.
-    // A check of their sessions ends in an onClose hook there, which runs before this one.
+    // Their reads, of sessions and of alliances, end in an onClose hook there, which runs before
+    // this one.
     app.addHook("preClose", async () => stopping.abort(CommonErrors.SERVER_STOPPING()));
     app.addHook("onClose", async () => {
         await Promise.all(loops.map((stop) => stop()));

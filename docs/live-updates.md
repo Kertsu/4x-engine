@@ -2,7 +2,7 @@
 
 A WebSocket that tells an online player when something changes for them, so that a client doesn't poll. It only rings: the client still reads everything through the HTTP routes, and polling always keeps working without it. The decisions behind it are in [#186](https://github.com/Kertsu/4x-engine/issues/186).
 
-This is the core: connecting, the relay between servers, and the hello. What rings on each topic comes with later slices (base and inbox doorbells, the alliance feed, chat).
+This is the core: connecting, the relay between servers, and the hello, and the [alliance feed](#the-alliance-feed). What rings on the base and inbox topics, and chat, come with later slices.
 
 ## Connecting
 
@@ -33,10 +33,18 @@ Connect on a new connection, or on one whose earlier requests all have their ans
 The first message on every socket is the hello, where each topic stands:
 
 ```json
-{ "type": "hello", "base": { "id": "…", "version": 12 }, "inbox": { "unread": 2, "latestId": "…" } }
+{
+    "type": "hello",
+    "base": { "id": "…", "version": 12 },
+    "inbox": { "unread": 2, "latestId": "…" },
+    "alliance": {
+        "id": "…",
+        "feedCursor": { "members": 7, "announcements": "…/…", "rallies": null }
+    }
+}
 ```
 
-`inbox.unread` counts the unread reports the inbox shows, and `latestId` is its newest report, or null. Later slices add fields.
+`inbox.unread` counts the unread reports the inbox shows, and `latestId` is its newest report, or null. `alliance` is the base's alliance and where [its feed](#the-alliance-feed) stands, or null when it is in none. Later slices add fields.
 
 **After every hello, the client reads its base again**, whatever `version` says: the version rises only when the base itself is saved, so a march sent at it while the player was away changes nothing there. For the other topics it fetches only what changed since what it has. The server keeps no messages for a client that was away.
 
@@ -46,24 +54,53 @@ Every other message is an envelope:
 { "topic": "base:…", "type": "…", "cursor": 13, "data": {} }
 ```
 
-Without `data` it is a doorbell: the client fetches the news through the HTTP route of that topic. `cursor` says how far the topic has come; a client that sees a gap fetches with `?after=`. The server decides the topics, from the base the socket is for: `base:<baseId>` and `inbox:<baseId>`. A client never names one.
+Without `data` it is a doorbell: the client fetches the news through the HTTP route of that topic. `cursor` says how far the topic has come; a client that sees a gap fetches with `?after=`. The server decides the topics, from the base the socket is for: `base:<baseId>` and `inbox:<baseId>`, and `alliance:<allianceId>` while the base is in an alliance. A client never names one.
 
-`{ "type": "resync" }` means that messages may have been lost on the server's side. The client waits a random moment of up to 5 seconds, then reads again as after a hello, so that the clients of all servers don't read at once. A socket gets at most one `resync` every 3 seconds; one that comes sooner is held until then, and those held meanwhile become one.
+`{ "type": "resync" }` means that messages may have been lost on the server's side. The client waits a random moment of up to 5 seconds, then reads again as after a hello, so that the clients of all servers don't read at once. A socket gets at most one `resync` every 3 seconds; one that comes sooner is held until then, and those held meanwhile become one, as do those from before its hello, which come right after it.
 
 The client sends nothing. It answers the server's pings, which browsers and WebSocket libraries do by themselves.
 
+## The alliance feed
+
+While its base is in an alliance, a socket gets the alliance's feed on `alliance:<allianceId>`. Each message is a courier: its `data` is the item exactly as the HTTP route shows it, built by the same code.
+
+| `type`                | `data`                                                                                         | `cursor`                                     | Route to read it again                  |
+| --------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------- |
+| `member.joined`       | The member, as in `members` of `GET /bases/:id/alliance`                                       | `members`: the alliance's membership version | `GET /bases/:id/alliance`               |
+| `member.left`         | `{ baseId, leaderBaseId }`: who left, was kicked or had its account deleted, and who leads now | `members`                                    | `GET /bases/:id/alliance`               |
+| `announcement.posted` | The announcement, as in `GET /bases/:id/alliance/announcements`                                | `announcements`: `<postedAt>/<id>`           | `GET /bases/:id/alliance/announcements` |
+| `rally.created`       | The rally, as in `GET /bases/:id/rallies`                                                      | `rallies`: `<startedAt>/<id>`                | `GET /bases/:id/rallies`                |
+
+There is a cursor for each kind of item, and the hello's `alliance.feedCursor` holds where each stands. The membership version rises by one with each join, leave or kick, so a `member.*` cursor that skips a number means a gap: the client reads the roster again. The other two are the newest item's place, in the format of the announcements route's `next` and `?after=`. That route pages back to older posts, so after a hello or a `resync` the client reads the first page and stops at the cursor it had. The rallies route lists every current rally at once. A message that went out as a [doorbell](#between-servers) because it was too large keeps its `cursor`, so the client reads it the same way; none of the feed's items comes near that size.
+
+**Joining and leaving.** A socket follows its base into an alliance and out of it without reconnecting, on every server: when the base founds one, is approved into one, leaves, is kicked, or its alliance disbands. Each time it gets `{ "type": "alliance", "alliance": { "id", "feedCursor" } }`, or `"alliance": null`. No socket closes for it, unless its server can't read the base's alliance (below). The client reads the new alliance's roster, announcements and rallies through the routes, or forgets the old one's. A later way to join, such as an open join or an invite, does the same.
+
+The server first listens to the new alliance, then reads where the base is and how far the feed has come, and only then tells the client, in the hello or in that message. So whatever happens in between, on any server, is in what it read or in a message it gets: a new post, but also a kick or a disband, after which the socket ends with `"alliance": null`. Messages that come meanwhile follow the news of the alliance. An item may come although the cursor counts it already; the client skips it.
+
+**Who gets what.** A courier goes to the sockets of the members only. Every message on the topic carries the alliance's membership version at the moment it committed, which the server keeps to itself. A server passes it on only to sockets whose base is in the alliance's roster at that version or later, and reads the roster again only when a message is newer than the roster it has. So a member who was kicked gets nothing that committed after the kick, even when the kick's own message reaches its server later, or never: the server finds it missing from the roster, lets go of its socket and sends it `alliance: null`. A message that committed before the kick but arrives after it may be dropped for the kicked member, who can no longer read it over HTTP either. When a server can't check a message against a roster, because the read failed or bases kept joining while it read, it drops the message and sends the alliance's sockets `resync`, for every message it drops, within each socket's limit of one every 3 seconds. The message may have been a kick or the disband, so it then also reads again which alliance the bases of those sockets are in.
+
+**For publishers.** Every message on `alliance:<allianceId>` carries its audience, the alliance's membership version, read in the transaction that publishes it under the alliance's lock: publish it with `publishToAlliance` in `live-alliance-feed.ts`, whose type asks for one. Live chat in an alliance (#190) does the same. A server that gets a message without one can't tell who may read it: it logs it, drops it and sends `resync`. Once players can block each other, a courier won't go to the sockets of those who blocked its author.
+
+**What it costs.** Each item is one message on the relay, however many members are online. Each server listens to the topic once for all its sockets of the alliance, reads the roster once per change of the members, and reads nothing per socket and message. A base's own membership changes are told to its servers on an internal topic, which no client gets, and each server with a socket of that base then reads its alliance: once to learn which it is, and once more after it listens to it.
+
+A socket that connects reads its base's alliance and its hello as a request does, so its hello waits for no background work, however long that takes. All other reads of the feed are [background work](conventions.md): each server makes them one at a time, on the connection its loops and the [check of its sockets' sessions](#when-its-session-ends) use, so they never take one from requests, however many alliances need one at once. They take turns: a check waits behind one read of the feed at most, and a read of the feed behind one check, also while the other keeps failing. Notices that come while a read of the same roster or base waits need no other read. An alliance's messages wait for its roster in the order they came, so a slow read delays them and changes nothing else. With 200 alliances whose rosters a server must read at once, one message each, the last waited about 0.3 seconds on an idle test machine, and 0.4 seconds under load.
+
+When a server's relay may have missed messages, its sockets get `resync`, and besides [checking their sessions](#when-its-session-ends) the server reads the alliance of every base it has sockets for, in one read, and moves the sockets whose alliance changed, since a message of a join or a disband may have been lost too; when that read fails, it reads each base on its own. The rosters it has stay good: a message of newer members makes it read them again. A read of a base that a newer notice of its membership or missed messages overtook isn't used, but made again.
+
+**When a base's alliance can't be read.** When a read of a base's alliance fails, the base's sockets may follow the wrong alliance, or none. They get `resync`, and the server reads the alliance again after 1, 2 and 4 seconds. If the last read fails too, it closes them with 1013, and their clients connect again. A new notice of the base's membership starts over, and once the base's last socket closes, nothing more is read. A socket leaves the feed as soon as its server closes it, such as when its session ended, even if its client doesn't answer the close.
+
 ## Closing
 
-| Code | Meaning                                             | The client                                         |
-| ---- | --------------------------------------------------- | -------------------------------------------------- |
-| 1008 | It sent a message.                                  | Stops: it has a bug.                               |
-| 1009 | It sent a message over 1 KiB.                       | Stops: it has a bug.                               |
-| 1012 | The server stops, or its pack is outdated.          | Connects again after a short random pause.         |
-| 1013 | The server couldn't read the hello.                 | Connects again after a pause.                      |
-| 4000 | A newer socket of the same session took its place.  | Doesn't connect again by itself.                   |
-| 4001 | The access token it connected with has expired.     | Refreshes the session, then connects again.        |
-| 4002 | Its session ended. The reason says why.             | Acts as on `SESSION_REVOKED` with that reason.     |
-| 1006 | No code: the server dropped it, or the network did. | Connects again, waiting longer after each failure. |
+| Code | Meaning                                                                   | The client                                         |
+| ---- | ------------------------------------------------------------------------- | -------------------------------------------------- |
+| 1008 | It sent a message.                                                        | Stops: it has a bug.                               |
+| 1009 | It sent a message over 1 KiB.                                             | Stops: it has a bug.                               |
+| 1012 | The server stops, or its pack is outdated.                                | Connects again after a short random pause.         |
+| 1013 | The server couldn't read the hello, or the alliance of the socket's base. | Connects again after a pause.                      |
+| 4000 | A newer socket of the same session took its place.                        | Doesn't connect again by itself.                   |
+| 4001 | The access token it connected with has expired.                           | Refreshes the session, then connects again.        |
+| 4002 | Its session ended. The reason says why.                                   | Acts as on `SESSION_REVOKED` with that reason.     |
+| 1006 | No code: the server dropped it, or the network did.                       | Connects again, waiting longer after each failure. |
 
 The server drops a socket without a code when it misses two pings in a row (one every 30 seconds), and when its client reads so slowly that more than 1 MiB waits to be sent to it.
 
@@ -77,7 +114,7 @@ The account's other sessions keep their sockets, and so does a session that star
 
 - A listener of `account.sessions-revoked` asks for after-commit work, which tells every server through the relay which sessions ended, and why: ids and the reason, never a token. At most 100 sessions go in one message. A revocation that rolls back tells nobody.
 - A socket reads its session again once it has started to listen for that, before its hello. A session that ended while the socket was being checked and opened, on this server or another, closes it then.
-- Such a message may be lost, as every live message may (see below). Each time a server's sockets get `resync`, the server also reads, in one query, the sessions of all its sockets, and closes those that have ended. A session whose row is gone ended with its account's deletion, and closes with `deletion`. That read is background work of the server, like its loops. A read that fails, such as on a busy database, is tried again after a pause that doubles each time from about a second up to 30 seconds, until one works or the server stops; more messages missed meanwhile wait for it, and it checks the sockets open when it runs.
+- Such a message may be lost, as every live message may (see below). Each time a server's relay may have missed messages and all its sockets get `resync`, the server also reads, in one query, the sessions of all its sockets, and closes those that have ended. A session whose row is gone ended with its account's deletion, and closes with `deletion`. That read is background work of the server, like its loops and the [reads of the alliance feed](#the-alliance-feed). A read that fails, such as on a busy database, is tried again after a pause that doubles each time from about a second up to 30 seconds, until one works or the server stops; more messages missed meanwhile wait for it, and it checks the sockets open when it runs.
 - If even that misses it, such as when the server that ended the session stopped before it could send the message, the socket closes at its access token's expiry with 4001 (`ACCESS_TOKEN_TTL_SECONDS`, 15 minutes by default), and its refresh is refused.
 
 ## Between servers
@@ -100,8 +137,8 @@ A message is published once the action that caused it has committed, never when 
 | `LIVE_ENABLED`                 | `true`  | `false` removes `GET /live` and `POST /live/ticket`, and opens no relay connection. |
 | `LIVE_CONNECTIONS_PER_SESSION` | 2       | Sockets one session may hold on one server, from 1 to 100.                          |
 
-When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way. A [check of their sessions](#when-its-session-ends) in progress isn't tried again. The server waits for it only after the requests in progress, when it accepts no more connections, and before it closes its database connections.
+When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way. A [check of their sessions](#when-its-session-ends) or a read of the [alliance feed](#the-alliance-feed) in progress isn't tried again, and those of the feed that wait for a pause or for their turn, also behind a step of the server's loops, are dropped. The server waits for the ones in progress only after the requests in progress, when it accepts no more connections, and before it closes its database connections.
 
-A server whose pack is [outdated](content-pack/versioning.md#deploying-a-new-pack) closes its sockets the same way as soon as it notices, and stops checking their sessions: it reads nothing more from the database, so it couldn't tell which have ended. It gives no tickets and takes no sockets either (`503 PACK_OUTDATED`), so the clients end up on a server with the new pack. One that reaches an outdated server first tries again.
+A server whose pack is [outdated](content-pack/versioning.md#deploying-a-new-pack) closes its sockets the same way as soon as it notices, and stops checking their sessions and reading their alliances: it reads nothing more from the database, so it couldn't tell which have ended or moved. It gives no tickets and takes no sockets either (`503 PACK_OUTDATED`), so the clients end up on a server with the new pack. One that reaches an outdated server first tries again.
 
 Maintenance deletes [tickets that expired unused](content-pack/pruning.md#live-tickets).

@@ -47,7 +47,7 @@ Nothing ticks or credits rewards automatically. A client lists available payouts
 
 Every current member can read the alliance's feed, including posts from before joining. Leaving or being kicked removes access but does not erase posts. The leader or a member whose rank grants `postAnnouncements` can post. Text is trimmed, must be nonblank, and is limited to 500 Unicode code points. Clients render it as plain text. Each alliance can post once per 60 seconds, shared across all authors. A successful post keeps only the newest 50; nothing expires by age or needs scheduled pruning. Disbanding deletes the feed. Individual posts cannot be edited or deleted.
 
-Clients poll the first page over HTTP, and can pass the returned cursor to read older posts. There is no WebSocket push.
+Clients read the first page over HTTP, and can pass the returned cursor to read older posts. Members' live sockets get each new post, members who join or leave, and new rallies as they happen (see [the alliance feed](../live-updates.md#the-alliance-feed)); polling keeps working without them.
 
 ## Build help
 

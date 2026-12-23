@@ -1,3 +1,4 @@
+import { toAllianceAnnouncementCursor } from "@4x-engine/application";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
@@ -27,7 +28,7 @@ export function registerAllianceAnnouncementRoutes({ app, services, callers }: R
 
         return reply.header("Cache-Control", "no-store").send({
             announcements,
-            next: next && `${next.postedAt.toISOString()}/${next.id}`,
+            next: next && toAllianceAnnouncementCursor(next),
         });
     });
 

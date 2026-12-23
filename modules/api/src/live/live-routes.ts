@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import { bearerTokenOf } from "../security/caller-resolver.js";
 import type { RouteContext } from "../shared/route-context.js";
+import { LiveAlliances, type LiveAllianceReads } from "./live-alliances.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
@@ -48,6 +49,11 @@ export type LiveOptions = LiveConnectionLimits & {
      * is outdated. Every socket then closes as when the server stops.
      */
     outdated?: AbortSignal;
+    /**
+     * Where the alliance feed reads rosters and the alliances of bases: services on the server's
+     * background unit of work, which holds one connection at a time (see LiveAlliances).
+     */
+    reads: LiveAllianceReads;
 };
 
 /** Who opened a socket, for which base: settled before the upgrade, used after it. */
@@ -56,27 +62,34 @@ type Admission = { caller: VerifiedAccess; baseId: string };
 /**
  * `POST /live/ticket` and the live socket, `GET /live` (see docs/live-updates.md). The socket is
  * checked before the upgrade, so a refusal is an ordinary HTTP error. Once open it subscribes to
- * its base's topics, then sends the hello, then what the topics get.
+ * its base's topics and follows its alliance (see LiveAlliances), then sends the hello, then what
+ * the topics get.
  */
 export function registerLiveRoutes({ app, services, callers }: RouteContext, options: LiveOptions) {
     const connections = new LiveConnections(options);
+    const onProblem = (problem: string, error?: unknown) => app.log.warn({ err: error }, problem);
     const sessionEnds = new LiveSessionEnds(
         options.relay,
         connections,
         (sessionIds) => services.live.endedSessions(sessionIds),
         options.endedSessions,
-        (problem, error) => app.log.warn({ err: error }, problem),
+        onProblem,
         options.sessionCheckRetryMs
     );
+    const alliances = new LiveAlliances(options.relay, services.live, options.reads, onProblem);
     const admissions = new WeakMap<FastifyRequest, Admission>();
     const stopListening = options.relay.onMissed(() => {
-        connections.broadcast({ type: "resync" });
+        connections.resyncAll();
+        // Both read as background work. The sessions come first, so that an ended one's sockets
+        // leave their alliance's feed before it is read again.
         sessionEnds.missed();
+        alliances.missed();
     });
     /** For good: a socket that opens later is closed too. May be called again, to wait. */
     const closeSockets = async () => {
         stopListening();
         void sessionEnds.stop();
+        void alliances.stop();
         await connections.closeAll();
     };
     options.outdated?.addEventListener("abort", () => void closeSockets(), { once: true });
@@ -94,15 +107,17 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
-        // Fastify gives a hook 10 seconds here, so a check of the sessions that is in progress is
-        // only told to stop.
+        // Fastify gives a hook 10 seconds here, so the reads in progress, of sessions and of
+        // alliances, are only told to stop.
         preClose: closeSockets,
     });
 
     app.register(async (live) => {
         // Once nothing connects anymore, and before the app's own hook closes the database pool:
         // the hooks of a plugin run before those of the app around it.
-        live.addHook("onClose", () => sessionEnds.stop());
+        live.addHook("onClose", async () => {
+            await Promise.all([sessionEnds.stop(), alliances.stop()]);
+        });
 
         // Takes no Idempotency-Key: a second ticket changes nothing (see action-keys.ts).
         live.post("/live/ticket", async (request, reply) => {
@@ -166,9 +181,13 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                     // Its session may have ended since the check before the upgrade.
                     await sessionEnds.follow(connection, caller.accountId);
                     if (!connection.isEnding) {
-                        connection.open(await services.live.hello(baseId));
+                        await alliances.open(connection, baseId);
                     }
                 } catch (error) {
+                    if (connection.isEnding) {
+                        // Nobody waits for it: its session ended, or the server takes no players.
+                        return;
+                    }
                     request.log.warn({ err: error }, "couldn't say hello on a live socket");
                     connection.close(LiveCloseCodes.TRY_AGAIN_LATER, "try again later");
                 }
