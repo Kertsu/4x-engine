@@ -1,4 +1,12 @@
-export type VerifiedReceipt = { transactionId: string; productId: string; accountId: string };
+/** Where a store made a purchase: `sandbox` is its test environment, where nobody pays. */
+export type ReceiptEnvironment = "production" | "sandbox";
+
+export type VerifiedReceipt = {
+    transactionId: string;
+    productId: string;
+    accountId: string;
+    environment: ReceiptEnvironment;
+};
 export type VoidedReceipt = { transactionId: string; voidedAt: Date };
 
 /** A read-only provider lookup. It must not consume or acknowledge a purchase. */

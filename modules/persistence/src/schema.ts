@@ -343,6 +343,11 @@ export const receipts = pgTable(
         provider: text("provider").notNull(),
         transactionId: text("transaction_id").notNull(),
         status: text("status").$type<Receipt["status"]>().notNull(),
+        /** Whether the store charged the player or it was a test purchase. */
+        environment: text("environment")
+            .$type<Receipt["environment"]>()
+            .notNull()
+            .default("production"),
         productId: text("product_id").notNull(),
         accountId: uuid("account_id")
             .notNull()

@@ -35,6 +35,10 @@ export class FakeReceiptProvider implements ReceiptProvider {
             throw ReceiptErrors.INVALID_RECEIPT("invalid fake receipt");
         }
 
-        return { ...result.data, accountId: result.data.accountId ?? accountId };
+        return {
+            ...result.data,
+            accountId: result.data.accountId ?? accountId,
+            environment: "sandbox",
+        };
     }
 }

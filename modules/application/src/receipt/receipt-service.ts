@@ -190,6 +190,7 @@ export class ReceiptService {
                 ...key,
                 ...result.grant,
                 status: "granted",
+                environment: purchase.environment,
                 accountId,
                 baseId,
                 productId: product.id,

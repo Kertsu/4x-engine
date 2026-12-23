@@ -3216,6 +3216,7 @@ describe("receipt persistence", () => {
             transactionId: `repository:${baseId}`,
             productId: "starter.pack",
             status: "granted",
+            environment: "sandbox",
             accountId,
             baseId,
             grantedAt: clock.now(),

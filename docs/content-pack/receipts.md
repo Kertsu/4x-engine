@@ -74,7 +74,7 @@ A reservation belongs to the period of the new kind that it was first made in, s
 
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
-The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, the time it counts for toward the product's limit (`countedAt`), whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and world), and points added to each quest period by step. It does not store the raw receipt.
+The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, the time it counts for toward the product's limit (`countedAt`), whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and world), and points added to each quest period by step. It also records the `environment` the provider reported: `production` for a paid purchase, `sandbox` for a test one. Google Play purchases are `production`, also those of license testers, which the engine doesn't tell apart; those of the [fake provider](#fake-provider) are `sandbox`. The raw receipt is not stored.
 
 ## Submitting a receipt
 
