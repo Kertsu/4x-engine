@@ -101,6 +101,28 @@ Configure the [Google Play provider](../getting-started.md#setup). Sell consumab
 3. Call Play Billing's `consumeAsync` with the token only after an HTTP 200 from the engine. The server only reads Play purchases; it never consumes or acknowledges them.
 4. On launch, use `queryPurchasesAsync` for one-time products and resend purchased, unconsumed tokens before consuming them. Wait for purchases still in Play's `PENDING` state to become `PURCHASED`.
 
+## App Store
+
+### Apple's signature
+
+The App Store gives an app a signed transaction for each purchase. It is a JWS that brings its certificates along (`x5c`). It counts when:
+
+- it is signed with ES256, whatever algorithm or key it names itself, by the first certificate;
+- there are exactly three certificates, each signed by the next, which may sign others;
+- the last is Apple Root CA - G3, byte for byte the one in this repository;
+- the first has Apple's mark for signing receipts (`1.2.840.113635.100.6.11.1`) and the second the one for Apple Worldwide Developer Relations (`1.2.840.113635.100.6.2.1`), since Apple's root signs for many other purposes;
+- all three were valid at the transaction's `signedDate`, not at the time it arrives. Apple's certificates run out, and a player who comes back after that with a purchase that was never delivered has paid all the same. Nobody can choose the date, because Apple's signature covers it.
+
+Whether Apple revoked a certificate isn't checked, as that would take a request to Apple for every purchase. If Apple ever revokes one, turn the provider off until the engine refuses it.
+
+The root certificate is `modules/bootstrap/certificates/AppleRootCA-G3.cer`, as [Apple PKI](https://www.apple.com/certificateauthority/) publishes it, and is valid until 2039-04-30. To check it, compare its SHA-256 fingerprint with [Apple's list of trusted roots](https://support.apple.com/en-us/126047):
+
+```bash
+openssl x509 -inform der -in modules/bootstrap/certificates/AppleRootCA-G3.cer -noout -fingerprint -sha256
+```
+
+The server compares it too, and takes only this one: `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`.
+
 ## Refunds
 
 Maintenance polls each enabled provider's `listVoided(since)` before it [freezes event rankings](events.md#when-rankings-freeze), and the freeze loop polls before it freezes a window whose template scores `receipt.granted`; a failed poll makes such a window wait for the next pass. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A provider that can't ask its store for refunds is skipped, and its cursor stays where it was, so it starts from the store's available history once it can. A failed poll or refund does not advance that provider's cursor, so a refund that stopped at a [time limit](../getting-started.md#busy-server) is polled again by the next pass. Voids are idempotent, including when several passes run at once. There are no webhooks.
