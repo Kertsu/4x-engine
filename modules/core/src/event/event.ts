@@ -19,7 +19,7 @@ import { isRetired, requireNotRetired } from "../content/retired.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { fileReport } from "../report/report.js";
 import { addAmounts, type Amounts } from "../shared/amounts.js";
-import { addSeconds } from "../shared/time.js";
+import { addSeconds, capTime } from "../shared/time.js";
 import { definitionOf, withDefinition, type EventSnapshot } from "./event-definition.js";
 import { EventErrors } from "./event-errors.js";
 
@@ -184,9 +184,9 @@ function withSnapshot(window: EventWindow, template: EventTemplate): EventWindow
         : { ...window, snapshot: { definition: definitionOf(template), saved: false } };
 }
 
-/** When the claim period ends and unclaimed tiers are delivered instead. */
+/** When the claim period ends and unclaimed tiers are delivered instead, at most LAST_TIME. */
 export function claimEndsAt(template: EventTemplate, window: EventWindow): Date {
-    return window.claimEndsAt ?? addSeconds(window.endsAt, template.claimSeconds);
+    return window.claimEndsAt ?? capTime(addSeconds(window.endsAt, template.claimSeconds));
 }
 
 /** The window's state at `now`; a window whose template is gone is closed. */
@@ -654,7 +654,8 @@ export type WindowRequest = { templateId: string; startsAt: Date; endsAt?: Date 
  * `startsAt` before the window existed could no longer score facts from then.
  *
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template the pack doesn't have, `RETIRED` for one it
- * retired, and `INVALID_EVENT_WINDOW` when it starts before `now` or doesn't end after it starts.
+ * retired, and `INVALID_EVENT_WINDOW` when it starts before `now`, doesn't end after it starts, or
+ * ends after LAST_TIME.
  */
 export function scheduleWindow(
     pack: ContentPack,
@@ -674,6 +675,9 @@ export function scheduleWindow(
     }
     if (endsAt <= request.startsAt) {
         throw EventErrors.INVALID_EVENT_WINDOW("a window must end after it starts");
+    }
+    if (capTime(endsAt) !== endsAt) {
+        throw EventErrors.INVALID_EVENT_WINDOW("a window can't end after the year 9999");
     }
 
     return { id, templateId: template.id, startsAt: request.startsAt, endsAt, createdAt: now };

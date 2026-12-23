@@ -3,17 +3,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { connect } from "@4x-engine/persistence";
-import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { expect, it, onTestFinished } from "vitest";
+
+import { startPostgres } from "./test-database.js";
 
 const migrations = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
 
 it("backfills world-scoped names without taking existing suffixes, then enforces uniqueness", async () => {
-    const container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const { db, close } = connect(container.getConnectionUri());
+    const postgres = await startPostgres();
+    const { db, close } = connect(await postgres.createDatabase());
     onTestFinished(async () => {
         await close();
-        await container.stop();
+        await postgres.stop();
     });
 
     const history = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).toSorted();

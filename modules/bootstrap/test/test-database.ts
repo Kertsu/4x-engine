@@ -7,9 +7,15 @@ import { expect, onTestFinished } from "vitest";
 /** Long enough that a slow machine doesn't fail a wait that only needs time. */
 export const WAIT = { timeout: 20_000, interval: 20 };
 
-/** A Postgres of the test file's own, where every test gets an empty database. */
+/**
+ * A Postgres of the test file's own, where every test gets an empty database. Its data is in
+ * memory: on disk, removing the tens of thousands of files that many databases leave can take
+ * longer than a hook may on a busy machine.
+ */
 export async function startPostgres() {
-    const container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    const container = await new PostgreSqlContainer("postgres:17-alpine")
+        .withTmpFs({ "/var/lib/postgresql/data": "rw" })
+        .start();
 
     return {
         stop: () => container.stop(),

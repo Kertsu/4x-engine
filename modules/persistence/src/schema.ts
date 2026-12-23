@@ -786,6 +786,11 @@ export const alliances = pgTable(
          * message.
          */
         membershipVersion: integer("membership_version").notNull().default(0),
+        /**
+         * How many open rows it has in `alliance_memberships`, counted again at every save. The
+         * default fits a founding by a server that doesn't know the column yet.
+         */
+        memberCount: integer("member_count").notNull().default(1),
     },
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(

@@ -1,6 +1,6 @@
 {
-  "id": "e8cf5f31-c190-4f90-985d-4db43e4b1315",
-  "prevId": "27aaa74e-7b3a-4e17-bf13-55a8bc328a07",
+  "id": "d408dd0d-b72d-4a6c-baa8-5d8535623d4c",
+  "prevId": "0613a049-52ee-43a5-90cb-157f664404e4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -866,6 +866,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "member_count": {
+          "name": "member_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {
