@@ -756,6 +756,11 @@ export const alliances = pgTable(
         description: text("description").notNull().default(""),
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * How many open rows it has in `alliance_memberships`, counted again at every save. The
+         * default fits a founding by a server that doesn't know the column yet.
+         */
+        memberCount: integer("member_count").notNull().default(1),
     },
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
