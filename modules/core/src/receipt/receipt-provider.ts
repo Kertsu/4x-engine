@@ -6,6 +6,11 @@ export type VerifiedReceipt = {
     productId: string;
     accountId: string;
     environment: ReceiptEnvironment;
+    /**
+     * When the store refunded the purchase, if the receipt itself says so. It is never granted
+     * then. One granted before keeps its grant until listVoided reports the refund.
+     */
+    voidedAt?: Date;
 };
 export type VoidedReceipt = { transactionId: string; voidedAt: Date };
 
