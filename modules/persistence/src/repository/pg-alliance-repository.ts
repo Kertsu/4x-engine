@@ -187,7 +187,13 @@ export class PgAllianceRepository implements AllianceRepository {
             })
             .from(memberships)
             .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
-            .where(and(inArray(memberships.baseId, [...baseIds]), isNull(memberships.leftAt)));
+            .where(
+                and(
+                    // One parameter however many: a list of them has a limit.
+                    sql`${memberships.baseId} = any(${sql.param([...baseIds])}::uuid[])`,
+                    isNull(memberships.leftAt)
+                )
+            );
     }
 
     async lockCurrentMembership(baseId: string): Promise<CurrentMembership | null> {

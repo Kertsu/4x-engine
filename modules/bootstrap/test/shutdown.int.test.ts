@@ -4,7 +4,8 @@ import { connect as openSocket } from "node:net";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
-import { LIVE_CHANNEL, schema, type Connection } from "@4x-engine/persistence";
+import { membershipTopic } from "@4x-engine/application";
+import { encodeLiveMessage, LIVE_CHANNEL, schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -209,6 +210,12 @@ async function connectLive(url: string) {
         missMessages: async () => {
             await database.execute(`select pg_notify('${LIVE_CHANNEL}', '{"missed":true}')`);
             await vi.waitUntil(() => messages.some((text) => text.includes("resync")), WAIT);
+        },
+        /** Tells the server that its base's alliance changed, so it reads that base's again. */
+        changeMembership: async () => {
+            const notice = { type: "membership.changed", cursor: 1 };
+            const payload = encodeLiveMessage(membershipTopic(id), notice);
+            await database.$client.query("select pg_notify($1, $2)", [LIVE_CHANNEL, payload]);
         },
     };
 }
@@ -431,26 +438,40 @@ it("doesn't start a read of the live alliances that waited behind a maintenance 
     await unlockAlliances();
 }, 120_000);
 
-it("stops while it waits to read a live alliance again", async () => {
-    const server = spawnServer(databaseUrl, { ...PATIENT, DATABASE_LOCK_TIMEOUT_SECONDS: "1" });
-    const url = await server.listening();
-    const live = await connectLive(url);
-    const failedReads = () =>
-        server.output().split("couldn't read the alliance of a live socket's base").length - 1;
-    // Held until the server has ended, so a read that it waited for would show.
-    const unlock = await lockTable("alliance_memberships");
-    await live.missMessages();
-    // The third pause is the longest: 4 seconds.
-    await vi.waitUntil(() => failedReads() === 3, { timeout: 40_000, interval: 20 });
+it.each([
+    {
+        read: "the alliances of all live bases",
+        problem: "couldn't read the alliances of live sockets",
+        start: (live: Awaited<ReturnType<typeof connectLive>>) => live.missMessages(),
+    },
+    {
+        read: "the alliance of one",
+        problem: "couldn't read the alliance of a live socket's base",
+        start: (live: Awaited<ReturnType<typeof connectLive>>) => live.changeMembership(),
+    },
+])(
+    "stops while it waits to read $read again",
+    async ({ problem, start }) => {
+        const server = spawnServer(databaseUrl, { ...PATIENT, DATABASE_LOCK_TIMEOUT_SECONDS: "1" });
+        const url = await server.listening();
+        const live = await connectLive(url);
+        const failedReads = () => server.output().split(problem).length - 1;
+        // Held until the server has ended, so a read that it waited for would show.
+        const unlock = await lockTable("alliance_memberships");
+        await start(live);
+        // The third pause takes 4 seconds, or for the read of all, 2 to 4.
+        await vi.waitUntil(() => failedReads() === 3, { timeout: 40_000, interval: 20 });
 
-    server.child.kill("SIGTERM");
-    expect(await live.closed).toBe(1012);
+        server.child.kill("SIGTERM");
+        expect(await live.closed).toBe(1012);
 
-    expect(await server.exited).toBe(0);
-    expect(server.output()).toContain("shutdown complete");
-    expect(failedReads()).toBe(3);
-    await unlock();
-}, 120_000);
+        expect(await server.exited).toBe(0);
+        expect(server.output()).toContain("shutdown complete");
+        expect(failedReads()).toBe(3);
+        await unlock();
+    },
+    120_000
+);
 
 it.each(["SIGTERM", "SIGINT"] as const)(
     "exits with 0 on %s while it boots",

@@ -1,10 +1,11 @@
 import { sessionsTopic, SESSIONS_ENDED, type EndedSession } from "@4x-engine/application";
-import { MS_PER_SECOND, type LiveEnvelope, type LiveRelay } from "@4x-engine/core";
+import type { LiveEnvelope, LiveRelay } from "@4x-engine/core";
 import { z } from "zod";
 
 import { LiveCloseCodes } from "./live-close-codes.js";
 import type { LiveConnection } from "./live-connection.js";
 import type { LiveConnections } from "./live-connections.js";
+import { LiveRetry } from "./live-retry.js";
 
 /** The longest close reason a socket allows is 123 bytes; a session's reason is far shorter. */
 const MAX_REASON_LENGTH = 64;
@@ -13,12 +14,6 @@ const SessionsEnded = z.object({
     sessionIds: z.array(z.string()),
     reason: z.string().min(1).max(MAX_REASON_LENGTH),
 });
-
-/** How long the first new check waits after one failed, unless configured. */
-const DEFAULT_CHECK_RETRY_MS = MS_PER_SECOND;
-
-/** The longest wait between two checks that fail. */
-const MAX_CHECK_RETRY_MS = 30 * MS_PER_SECOND;
 
 /** Reads which of the sessions have ended, and why. */
 export type ReadEndedSessions = (sessionIds: ReadonlyArray<string>) => Promise<Array<EndedSession>>;
@@ -36,8 +31,7 @@ export class LiveSessionEnds {
     private checking: Promise<void> | null = null;
     /** Whether messages were missed since the last check started that worked. */
     private owed = false;
-    /** Ends the wait before the next check, if one waits. */
-    private endWait: (() => void) | null = null;
+    private readonly retry: LiveRetry;
     private stopped = false;
 
     constructor(
@@ -49,8 +43,10 @@ export class LiveSessionEnds {
         private readonly readInBackground: ReadEndedSessions,
         private readonly onProblem: (problem: string, error: unknown) => void,
         /** How long the first new check waits after one failed; each next one twice as long. */
-        private readonly retryMs = DEFAULT_CHECK_RETRY_MS
-    ) {}
+        retryMs?: number
+    ) {
+        this.retry = new LiveRetry(retryMs);
+    }
 
     /**
      * Closes the socket when its session ends: from now on when a message says so, and at once
@@ -97,7 +93,7 @@ export class LiveSessionEnds {
      */
     async stop(): Promise<void> {
         this.stopped = true;
-        this.endWait?.();
+        this.retry.end();
         while (this.checking) {
             await this.checking;
         }
@@ -119,12 +115,11 @@ export class LiveSessionEnds {
      * stops. Each check reads the sockets that are open when it starts.
      */
     private async checkUntilDone(): Promise<void> {
-        let failures = 0;
         while (this.owed && !this.stopped) {
             this.owed = false;
             try {
                 await this.checkAll();
-                failures = 0;
+                this.retry.worked();
             } catch (error) {
                 if (this.stopped) {
                     this.onProblem("couldn't check the sessions of the live sockets", error);
@@ -132,29 +127,14 @@ export class LiveSessionEnds {
                 }
 
                 this.owed = true;
-                const longest = Math.min(MAX_CHECK_RETRY_MS, this.retryMs * 2 ** failures);
-                failures += 1;
-                // Between half and all of it, so that servers that failed together part.
-                const waitMs = Math.round(longest / 2 + Math.random() * (longest / 2));
+                const waitMs = this.retry.failed();
                 this.onProblem(
                     `couldn't check the sessions of the live sockets; tries again in ${waitMs} ms`,
                     error
                 );
-                await this.wait(waitMs);
+                await this.retry.wait(waitMs);
             }
         }
-    }
-
-    /** Resolves after `milliseconds`, or at once when the server stops. */
-    private wait(milliseconds: number): Promise<void> {
-        return new Promise((resolve) => {
-            const timer = setTimeout(() => this.endWait?.(), milliseconds).unref();
-            this.endWait = () => {
-                clearTimeout(timer);
-                this.endWait = null;
-                resolve();
-            };
-        });
     }
 
     /** Closes the sockets here whose session has ended. Throws what the read throws. */

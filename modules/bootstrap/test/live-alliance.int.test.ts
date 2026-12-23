@@ -42,6 +42,8 @@ const WAIT_SECONDS = 300;
 const NO_PINGS_MS = 600_000;
 /** Longer than the wait between two announcements of one alliance. */
 const PAST_ANNOUNCEMENT_WAIT_MS = 61_000;
+/** Postgres takes no more in one query. */
+const MAX_QUERY_VALUES = 65_535;
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let contentPackDir: string;
@@ -967,6 +969,85 @@ describe("when reads fail or are slow", () => {
         expect(readsOf(leaves)).toBe(1);
         expect(staysSocket.messages.filter(ofType("alliance"))).toEqual([]);
         expect(staysSocket.messages.filter(ofType("resync")).length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("reads the alliances of all bases again in one read, and closes no socket", async () => {
+        const quiet = await startServer({ live: false });
+        const log: Array<string> = [];
+        const server = await startServer({
+            logger: serverLogger({ write: (line: string) => void log.push(line) }),
+        });
+        const members = [];
+        for (let index = 0; index < 5; index += 1) {
+            members.push(await player(server.app));
+        }
+        const [leader] = members;
+        const joiner = await player(server.app);
+        const allianceId = await alliance(server, leader, ...members.slice(1));
+        const sockets = [];
+        for (const who of [...members, joiner]) {
+            sockets.push(await connectLive(server, who));
+        }
+        const joinerSocket = sockets[members.length];
+        const codes: Array<number> = [];
+        for (const { closed } of sockets) {
+            void closed.then((code) => codes.push(code));
+        }
+        // It hears nothing of this join.
+        await admit(quiet, leader, joiner, allianceId);
+
+        // Every read fails, until the third one for all bases.
+        const reads = ownReads();
+        const readAll = reads.alliancesOf.bind(reads);
+        const readFeed = reads.allianceFeedOf.bind(reads);
+        const checks = vi.spyOn(LiveService.prototype, "alliancesOf");
+        const baseReads = vi.spyOn(LiveService.prototype, "allianceFeedOf");
+        onTestFinished(() => vi.restoreAllMocks());
+        const isAway = () => checks.mock.calls.length < 3;
+        checks.mockImplementation(async (baseIds) => {
+            if (isAway()) {
+                throw new Error("unreadable");
+            }
+            return readAll(baseIds);
+        });
+        baseReads.mockImplementation(async (baseId) => {
+            if (isAway()) {
+                throw new Error("unreadable");
+            }
+            return readFeed(baseId);
+        });
+        log.length = 0;
+        await database.$client.query(`select pg_notify($1, '{"missed":true}')`, [LIVE_CHANNEL]);
+
+        expect(await joinerSocket.next(ofType("alliance"))).toMatchObject({
+            alliance: { id: allianceId, feedCursor: { members: 6 } },
+        });
+        expect(checks).toHaveBeenCalledTimes(3);
+        for (const [baseIds] of checks.mock.calls) {
+            expect(baseIds.toSorted()).toEqual(
+                [...members, joiner].map(({ baseId }) => baseId).toSorted()
+            );
+        }
+        // Only the one that moved: to follow its alliance, and to tell where the feed stands then.
+        expect(baseReads.mock.calls).toEqual([[joiner.baseId], [joiner.baseId]]);
+        expect(log.filter((line) => line.includes("the alliances of live sockets"))).toHaveLength(
+            2
+        );
+        expect(codes).toEqual([]);
+        for (const socket of sockets) {
+            expect(socket.messages.filter(ofType("resync"))).toHaveLength(1);
+        }
+    });
+
+    it("reads the alliances of more bases at once than a query takes values", async () => {
+        const server = await startServer({ live: false });
+        const leader = await player(server.app);
+        const allianceId = await alliance(server, leader);
+        const others = Array.from({ length: MAX_QUERY_VALUES }, () => crypto.randomUUID());
+
+        expect(await ownReads().alliancesOf([...others, leader.baseId])).toMatchObject([
+            { baseId: leader.baseId, allianceId },
+        ]);
     });
 
     it("sends resync for every message it drops, at most one every 3 seconds", async () => {
