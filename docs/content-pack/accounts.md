@@ -252,7 +252,7 @@ Every way a session ends goes through one method, `SessionService.revokeSessions
 
 ### Other features hear of it
 
-`revokeSessions` publishes the [domain event](../conventions.md#domain-events) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
+`revokeSessions` publishes the [domain event](../conventions.md) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
 
 - **Only sessions this call ended.** `sessionIds` lists each session the call ended, and no other. A session that had ended before is in no event of a later call: a logout sent again, or signing out everywhere again, publishes nothing. Two calls at once that end the same session publish it once, also on two servers: the second waits for the first's lock on the row and then finds the session ended. A call that ends nothing, such as a new session under the limit, publishes no event.
 - **Always a list, never `"all"`.** Signing out everywhere lists every session it ended too. A session that starts after the commit is never in the list, so a consumer that closes what the list names closes every ended session's sockets, and never one of a session that started later, however late its message arrives. `"all"` is in the event's type from the decision that made it, but nothing sends it: a consumer that got it couldn't tell which sessions started after.
