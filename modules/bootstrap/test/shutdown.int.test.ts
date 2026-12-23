@@ -391,6 +391,67 @@ it("waits for a check of the live sessions behind a long maintenance step", asyn
     expect(server.output()).not.toContain("couldn't check the sessions");
 }, 120_000);
 
+it("waits for a read of the live alliances in progress, and refuses new connections", async () => {
+    const server = spawnServer(databaseUrl, PATIENT);
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const unlock = await lockTable("alliance_memberships");
+    await live.missMessages();
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGTERM");
+    expect(await live.closed).toBe(1012);
+    // One that is accepted and then sends nothing would hold up the shutdown.
+    await expect.poll(() => isRefused(url), WAIT).toBe(true);
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    // It had the database until it ended.
+    expect(server.output()).not.toContain("couldn't read");
+}, 120_000);
+
+it("doesn't start a read of the live alliances that waited behind a maintenance step", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const unlockStep = await lockTable("spawn_arrivals");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    // Held until the server has ended: the read would wait for it past the shutdown's limit.
+    const unlockAlliances = await lockTable("alliance_memberships");
+    await live.missMessages();
+
+    server.child.kill("SIGTERM");
+    expect(await live.closed).toBe(1012);
+    await unlockStep();
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    await unlockAlliances();
+}, 120_000);
+
+it("stops while it waits to read a live alliance again", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, DATABASE_LOCK_TIMEOUT_SECONDS: "1" });
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const failedReads = () =>
+        server.output().split("couldn't read the alliance of a live socket's base").length - 1;
+    // Held until the server has ended, so a read that it waited for would show.
+    const unlock = await lockTable("alliance_memberships");
+    await live.missMessages();
+    // The third pause is the longest: 4 seconds.
+    await vi.waitUntil(() => failedReads() === 3, { timeout: 40_000, interval: 20 });
+
+    server.child.kill("SIGTERM");
+    expect(await live.closed).toBe(1012);
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    expect(failedReads()).toBe(3);
+    await unlock();
+}, 120_000);
+
 it.each(["SIGTERM", "SIGINT"] as const)(
     "exits with 0 on %s while it boots",
     async (signal) => {

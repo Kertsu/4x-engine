@@ -53,10 +53,10 @@ export class LiveConnections {
         }
     }
 
-    /** Sends `message` to every socket. */
-    broadcast(message: object): void {
+    /** Sends every socket `resync`, within the limit of each (see LiveConnection.resync). */
+    resyncAll(): void {
         for (const connection of this.all) {
-            connection.send(message);
+            connection.resync();
         }
     }
 

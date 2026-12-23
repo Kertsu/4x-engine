@@ -1,0 +1,1 @@
+ALTER TABLE "alliances" ADD COLUMN "membership_version" integer DEFAULT 0 NOT NULL;

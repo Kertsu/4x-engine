@@ -284,6 +284,7 @@ describe("connecting", () => {
             type: "hello",
             base: { id: me.baseId, version: expect.any(Number) },
             inbox: { unread: 0, latestId: null },
+            alliance: null,
         });
 
         await relay.publish(baseTopic(other.baseId), doorbell(1));

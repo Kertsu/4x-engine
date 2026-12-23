@@ -16,17 +16,31 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 export const MAX_BUFFERED_BYTES = 1024 * 1024;
 
 /**
+ * The least time between two `resync` on one socket. Each makes its client read again, from a
+ * database that may be what is slow, so one that comes sooner waits, and those that wait become one.
+ */
+export const RESYNC_INTERVAL_MS = 3000;
+
+/**
  * One live socket, for one base of one session. Messages that arrive before its hello wait and
  * follow it, so the hello always comes first. A reader that leaves too much unsent is dropped, so
- * it can't fill the server's memory.
+ * it can't fill the server's memory. Every `resync` goes through `resync()`, which sends at most one
+ * every RESYNC_INTERVAL_MS.
  */
 export class LiveConnection {
     private queued: Array<string> | null = [];
     private unansweredPings = 0;
     private readonly cleanups: Array<() => void> = [];
+    private readonly endings: Array<() => void> = [];
     private closed = false;
     /** Whether the server has asked the socket to close, or it has. */
     private ending = false;
+    /** When the last `resync` was sent, by `performance.now()`; null before the first. */
+    private resyncSentAt: number | null = null;
+    /** The `resync` that waits for the interval to pass, if one does. */
+    private heldResync: NodeJS.Timeout | null = null;
+    /** Whether a `resync` was asked for before the hello, which goes out after it. */
+    private resyncOwed = false;
 
     constructor(
         private readonly socket: Socket,
@@ -36,6 +50,11 @@ export class LiveConnection {
         socket.once("close", () => {
             this.closed = true;
             this.queued = null;
+            if (this.heldResync) {
+                clearTimeout(this.heldResync);
+                this.heldResync = null;
+            }
+            this.end();
             for (const cleanup of this.cleanups.splice(0)) {
                 cleanup();
             }
@@ -60,13 +79,28 @@ export class LiveConnection {
         }
     }
 
-    /** Sends the hello, then whatever arrived before it. */
+    /**
+     * Runs `cleanup` as soon as the socket gets nothing more: when the server asks it to close, or
+     * it has closed, or now if either has happened. The client may take long to answer that close.
+     */
+    onEnding(cleanup: () => void): void {
+        if (this.isEnding) {
+            cleanup();
+        } else {
+            this.endings.push(cleanup);
+        }
+    }
+
+    /** Sends the hello, then whatever arrived before it, then one `resync` if any was asked for. */
     open(hello: object): void {
         const queued = this.queued ?? [];
         this.queued = null;
         this.write(JSON.stringify(hello));
         for (const message of queued) {
             this.write(message);
+        }
+        if (this.resyncOwed) {
+            this.resync();
         }
     }
 
@@ -82,17 +116,45 @@ export class LiveConnection {
         }
     }
 
+    /**
+     * Tells the client that messages may have been lost, so it reads again: now, or once
+     * RESYNC_INTERVAL_MS has passed since the last one. Those asked for meanwhile become that one,
+     * and those asked for before the hello become one right after it.
+     */
+    resync(): void {
+        if (this.isEnding || this.heldResync) {
+            return;
+        }
+        if (this.queued) {
+            this.resyncOwed = true;
+            return;
+        }
+
+        const waitMs =
+            this.resyncSentAt === null
+                ? 0
+                : this.resyncSentAt + RESYNC_INTERVAL_MS - performance.now();
+        if (waitMs <= 0) {
+            this.sendResync();
+            return;
+        }
+        this.heldResync = setTimeout(() => {
+            this.heldResync = null;
+            this.sendResync();
+        }, waitMs).unref();
+    }
+
     close(code: number, reason: string): void {
         if (!this.isEnding) {
-            this.ending = true;
             this.socket.close(code, reason);
+            this.end();
         }
     }
 
     /** Ends the socket at once, without the closing handshake. */
     terminate(): void {
-        this.ending = true;
         this.socket.terminate();
+        this.end();
     }
 
     /**
@@ -116,6 +178,18 @@ export class LiveConnection {
         };
         wait(milliseconds);
         this.onClose(() => clearTimeout(timer));
+    }
+
+    private end(): void {
+        this.ending = true;
+        for (const cleanup of this.endings.splice(0)) {
+            cleanup();
+        }
+    }
+
+    private sendResync(): void {
+        this.resyncSentAt = performance.now();
+        this.send({ type: "resync" });
     }
 
     private write(text: string): void {

@@ -9,4 +9,6 @@ export type RallyRepository = {
     /** Potentially active rallies in one alliance, before applying recalls and launch history. */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     earliestLaunch(): Promise<Date | null>;
+    /** The rally the alliance started last, newest `startedAt` then highest id; null for none. */
+    latestStarted(allianceId: string): Promise<{ startedAt: Date; id: string } | null>;
 };

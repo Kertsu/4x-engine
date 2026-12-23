@@ -2,16 +2,20 @@ import {
     CommonErrors,
     liveTicketExpiresAt,
     SessionRevoked,
+    type AllianceRoster,
     type Clock,
+    type CurrentAlliance,
     type LiveTicket,
+    type Repositories,
     type UnitOfWork,
     type VerifiedAccess,
 } from "@4x-engine/core";
 
+import { toAllianceAnnouncementCursor } from "../alliance-announcement/alliance-announcement-view.js";
 import { requireOwnedBase } from "../base/base-settlement.js";
 import type { EndedSession } from "./live-session-ends.js";
 import { hashOfLiveTicket, newLiveTicket } from "./live-ticket-secret.js";
-import { toLiveHello, type LiveHello } from "./live-view.js";
+import { toLiveHello, toRallyCursor, type LiveAllianceView, type LiveHello } from "./live-view.js";
 
 /** What a client opens the live socket with when it can't send a bearer header. */
 export type LiveTicketView = { ticket: string; expiresAt: Date };
@@ -98,13 +102,17 @@ export class LiveService {
      * nothing falls between the two. Throws `NOT_FOUND` when the base is gone.
      */
     hello(baseId: string): Promise<LiveHello> {
-        return this.unitOfWork.run(async ({ bases, reports }) => {
-            const base = await bases.findVersion(baseId);
+        return this.unitOfWork.run(async (repositories) => {
+            const base = await repositories.bases.findVersion(baseId);
             if (!base) {
                 throw CommonErrors.NOT_FOUND("base not found");
             }
 
-            return toLiveHello(base, await reports.inbox(baseId));
+            return toLiveHello(
+                base,
+                await repositories.reports.inbox(baseId),
+                await allianceFeedOf(repositories, baseId)
+            );
         });
     }
 
@@ -125,8 +133,46 @@ export class LiveService {
         });
     }
 
+    /** The alliance the base is in now and where its feed stands, or null when it is in none. */
+    allianceFeedOf(baseId: string): Promise<LiveAllianceView | null> {
+        return this.unitOfWork.run((repositories) => allianceFeedOf(repositories, baseId));
+    }
+
+    /** The alliance each of the bases is in now, with its membership version, in one read. */
+    alliancesOf(baseIds: ReadonlyArray<string>): Promise<Array<CurrentAlliance>> {
+        return this.unitOfWork.run(({ alliances }) => alliances.currentAlliances(baseIds));
+    }
+
+    /** The members of the alliance now and its membership version, or null once it is gone. */
+    rosterOf(allianceId: string): Promise<AllianceRoster | null> {
+        return this.unitOfWork.run(({ alliances }) => alliances.rosterOf(allianceId));
+    }
+
     /** How long until `at` by the server's clock; 0 when it has passed. */
     millisecondsUntil(at: Date): number {
         return Math.max(0, at.getTime() - this.clock.now().getTime());
     }
+}
+
+/** Where the feed of the base's alliance stands; null when it is in none. */
+async function allianceFeedOf(
+    { alliances, allianceAnnouncements, rallies }: Repositories,
+    baseId: string
+): Promise<LiveAllianceView | null> {
+    const [current] = await alliances.currentAlliances([baseId]);
+    if (!current) {
+        return null;
+    }
+
+    const { allianceId } = current;
+    const announcement = await allianceAnnouncements.findLatestCursor(allianceId);
+    const rally = await rallies.latestStarted(allianceId);
+    return {
+        id: allianceId,
+        feedCursor: {
+            members: current.membershipVersion,
+            announcements: announcement && toAllianceAnnouncementCursor(announcement),
+            rallies: rally && toRallyCursor(rally),
+        },
+    };
 }
