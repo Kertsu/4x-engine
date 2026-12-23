@@ -51,6 +51,7 @@ import {
 import { fixturePack } from "./content-packs.js";
 import { expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { terminateSessions } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -1619,6 +1620,42 @@ describe("a kind whose arrivals fail", () => {
         // A second after it failed, or after the long try in progress; not after their payback.
         expect(appliedAt.size).toBe(20);
         expect(quantile([...appliedAt.values()], 0.5)).toBeLessThanOrEqual(3_000);
+    });
+
+    it("tries the other failed ones on time while the tries of one lose their connection", async () => {
+        const baseIds = await insertBases(state, 3);
+        const failed = new Set<string>();
+        const beforeApply: TestKindOptions["beforeApply"] = async ({ arrival }) => {
+            if (!failed.has(arrival.id)) {
+                failed.add(arrival.id);
+                throw new Error("failed once");
+            }
+            if (arrival.kind === "test") {
+                await terminateSessions(state.database, "state = 'idle in transaction'");
+            }
+        };
+        const other = testKind({ kind: "other", beforeApply });
+        const worker = startWorker(state, [testKind({ beforeApply }), other]);
+        // It fails a pass before the others, so its next try is due before theirs.
+        const lost = await add(state, { dueAt: after(1), baseIds: [baseIds[0]] });
+        await worker.processDue();
+        state.now = addMilliseconds(state.now, 1);
+        for (const baseId of baseIds.slice(1)) {
+            await add(state, { kind: "other", dueAt: after(2), baseIds: [baseId] });
+        }
+        await worker.processDue();
+        expect(failed.size).toBe(3);
+
+        // A lost connection ends the pass, and is no failure: each next one meets it again.
+        let endedPasses = 0;
+        for (let passes = 0; passes < 5; passes++) {
+            state.now = addMilliseconds(state.now, 1_000);
+            await worker.processDue().catch(() => (endedPasses += 1));
+        }
+
+        expect(endedPasses).toBeGreaterThanOrEqual(2);
+        expect(other.applied).toHaveLength(2);
+        expect(await listed(state, lost)).toMatchObject({ failures: 1 });
     });
 
     it("gives the failed ones their turn also when each pass ends within a batch of the others", async () => {

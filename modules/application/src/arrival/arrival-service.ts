@@ -4,7 +4,6 @@ import {
     ArrivalPending,
     compareScheduledArrivals,
     endOf,
-    FAILURE_GROUPS,
     failureGroup,
     isResting,
     LONGEST_RETRY_MS,
@@ -22,7 +21,6 @@ import {
     type BusyReason,
     type Clock,
     type ContentPack,
-    type FailureGroup,
     type Involvement,
     type ListedArrival,
     type ScheduledArrival,
@@ -78,7 +76,8 @@ export const PASS_MS = 10 * MS_PER_SECOND;
  * How many tries of arrivals that failed before a pass makes at most between two searches for
  * those that never failed, and after how long it starts no further one: an arrival that never
  * failed waits for at most one such slice, about 250 ms, or one try that runs long. It is also how
- * far ahead the time of tries that fail again is saved up (see RetryCredit).
+ * far ahead the time of tries that fail again is saved up (see RetryCredit), and how long a queue's
+ * turn goes on while its tries are applied (see noteRetry).
  */
 export const RETRY_SLICE_TRIES = 20;
 export const RETRY_SLICE_MS = 250;
@@ -343,10 +342,13 @@ export class ArrivalService {
     private lastUnknownCheck: Date | null = null;
     /** What tries that fail again may still spend on this server, by creditOf. */
     private readonly retryCredits = new Map<string, RetryCredit>();
-    /** The queues of failed arrivals (see queueOf) with one to try, by whose turn is next. */
-    private retryLine: Array<string> = [];
-    /** Whether the last turn was one of those that ran past a time limit (see nextRetry). */
-    private lastTurnWasSlow = false;
+    /**
+     * The line of the queues of failed arrivals (see queueOf) with one to try, first to last, and
+     * how long the turn of each has taken so far (see nextRetry).
+     */
+    private readonly retryLine = new Map<string, number>();
+    /** Whether the last try was of one that ran past a time limit (see nextRetry). */
+    private lastTryWasSlow = false;
     /**
      * How many that never failed were taken since the last slice of failed ones, also in the pass
      * before: one that ended in between owes them their slice, and the next one starts with it.
@@ -382,8 +384,7 @@ export class ArrivalService {
      * Those that never failed come first: after each batch of them, the pass tries one slice of
      * those that failed before and whose next try has come, at most RETRY_SLICE_TRIES, and while
      * those that never failed keep coming, at most a third of the batch before it. The queues they
-     * wait in (each kind's, by how they failed) take turns at it, try by try, and only while the
-     * queue has credit left (see nextRetry).
+     * wait in (each kind's, by how they failed) take turns at it (see nextRetry).
      *
      * The order per base and per map point stays as it is: an arrival behind a failing one waits
      * for it. First the pass wakes the resting arrivals of kinds whose pause ran out, and after
@@ -469,11 +470,19 @@ export class ArrivalService {
             signal?.throwIfAborted();
             const trace = newTrace(arrival);
             const started = performance.now();
-            const outcome = await this.tryToProcess(
-                arrival,
-                ending ? { type: "end", ending } : apply,
-                trace
-            );
+            let outcome: Outcome | null = null;
+            try {
+                outcome = await this.tryToProcess(
+                    arrival,
+                    ending ? { type: "end", ending } : apply,
+                    trace
+                );
+            } finally {
+                // However the try ends, also when it throws and ends the pass.
+                if (arrival.failure) {
+                    this.noteRetry(arrival, outcome?.type ?? null, performance.now() - started);
+                }
+            }
             if (trace.pausedWith !== null) {
                 notePaused(pass, arrival.kind, trace.pausedWith);
             }
@@ -498,12 +507,6 @@ export class ArrivalService {
                     break;
                 case "failed":
                     pass.failures.push(outcome.failure);
-                    if (arrival.failure) {
-                        this.creditOf(arrival.kind, arrival.failure.group).spend(
-                            performance.now() - started,
-                            this.clock.now()
-                        );
-                    }
                     if (outcome.failure.endsNext) {
                         // Its last try failed just now: its ending comes next, or not at all.
                         await tryOne(arrival, outcome.failure);
@@ -614,13 +617,11 @@ export class ArrivalService {
 
         const queues = new Map<string, Array<ListedArrival>>();
         for (const arrival of found) {
-            if (arrival.failure) {
-                const queue = queueOf(arrival.kind, arrival.failure.group);
-                queues.set(queue, [...(queues.get(queue) ?? []), arrival]);
-            }
+            const queue = queueOf(arrival);
+            queues.set(queue, [...(queues.get(queue) ?? []), arrival]);
         }
         for (const [queue, due] of queues) {
-            if (!isSlow(due[0].failure!.group)) {
+            if (!isSlow(due[0])) {
                 const from = Math.floor(Math.random() * due.length);
                 queues.set(queue, [...due.slice(from), ...due.slice(0, from)]);
             }
@@ -629,39 +630,59 @@ export class ArrivalService {
     }
 
     /**
-     * Takes the next one to try out of `queues`: of the first queue in line, which then goes to its
-     * end. Only queues with credit left are in line, and one that comes back joins at the end; so
-     * no kind and no group of failures holds up the next tries of another for longer than one try
-     * of each. After one that ran past a time limit before, whose try may take that long again, it
-     * is the turn of one that didn't, if any.
+     * Takes the next one to try out of `queues`: of the first queue in line whose credit isn't
+     * spent. A queue joins the line at its end when it has one to try, leaves it when it has none,
+     * and keeps its place in between, also while its credit is spent, until its turn is over (see
+     * noteRetry). So of the queues that share a credit, none has two turns while another waits for
+     * one.
+     *
+     * After a try of one that ran past a time limit, which may take that long again, it is the
+     * turn of the first queue of those that didn't, if any.
      */
-    private nextRetry(queues: Map<string, Array<ListedArrival>>): ListedArrival | null {
+    private nextRetry(queues: ReadonlyMap<string, Array<ListedArrival>>): ListedArrival | null {
         const now = this.clock.now();
-        const ready = new Map<string, FailureGroup>();
-        for (const [queue, [first]] of queues) {
-            if (first?.failure && this.creditOf(first.kind, first.failure.group).left(now) > 0) {
-                ready.set(queue, first.failure.group);
+        for (const queue of this.retryLine.keys()) {
+            if (!queues.get(queue)?.length) {
+                this.retryLine.delete(queue);
             }
         }
-        const joining = [...ready.keys()].toSorted(
-            (left, right) =>
-                FAILURE_GROUPS.indexOf(ready.get(left)!) - FAILURE_GROUPS.indexOf(ready.get(right)!)
-        );
-        const line = [...new Set([...this.retryLine, ...joining])].filter((queue) =>
-            ready.has(queue)
-        );
-        const isSlowQueue = (queue: string) => isSlow(ready.get(queue)!);
+        for (const [queue, { length }] of queues) {
+            if (length > 0) {
+                this.retryLine.set(queue, this.retryLine.get(queue) ?? 0);
+            }
+        }
+
+        const ready = [...this.retryLine.keys()]
+            .map((queue) => queues.get(queue)!)
+            .filter(([first]) => this.creditOf(first).left(now) > 0);
         const next =
-            (this.lastTurnWasSlow ? line.find((queue) => !isSlowQueue(queue)) : undefined) ??
-            line[0];
-        if (next === undefined) {
-            this.retryLine = [];
+            (this.lastTryWasSlow ? ready.find(([first]) => !isSlow(first)) : undefined) ?? ready[0];
+        if (!next) {
             return null;
         }
 
-        this.retryLine = [...line.filter((queue) => queue !== next), next];
-        this.lastTurnWasSlow = isSlowQueue(next);
-        return queues.get(next)?.shift() ?? null;
+        this.lastTryWasSlow = isSlow(next[0]);
+        return next.shift()!;
+    }
+
+    /**
+     * Notes what a try of one that had failed before came to, or null if it threw. If it failed
+     * again, it spends its queue's credit. The queue's turn is over, and it goes to the end of the
+     * line, unless the try was applied and the turn has taken less than RETRY_SLICE_MS: so those
+     * that work don't wait for a turn each.
+     */
+    private noteRetry(arrival: ListedArrival, outcome: Outcome["type"] | null, tookMs: number) {
+        if (outcome === "failed") {
+            this.creditOf(arrival).spend(tookMs, this.clock.now());
+        }
+
+        const queue = queueOf(arrival);
+        const turnMs = (this.retryLine.get(queue) ?? 0) + tookMs;
+        const goesOn = outcome === "applied" && turnMs < RETRY_SLICE_MS;
+        if (!goesOn) {
+            this.retryLine.delete(queue);
+        }
+        this.retryLine.set(queue, goesOn ? turnMs : 0);
     }
 
     /**
@@ -670,8 +691,9 @@ export class ArrivalService {
      * time; only those that have for long have one of their own, so they hold up no others. The
      * failures of a kind's own code are charged to that kind alone.
      */
-    private creditOf(kind: string, group: FailureGroup): RetryCredit {
-        const key = group === "slowForLong" ? group : isSlow(group) ? "slow" : queueOf(kind, group);
+    private creditOf(arrival: ListedArrival): RetryCredit {
+        const slow = arrival.failure?.group === "slowForLong" ? "slowForLong" : "slow";
+        const key = isSlow(arrival) ? slow : queueOf(arrival);
         const credit = this.retryCredits.get(key) ?? new RetryCredit();
         this.retryCredits.set(key, credit);
         return credit;
@@ -1219,13 +1241,13 @@ function newTrace(arrival: ListedArrival | null): Trace {
 }
 
 /** The queue a failed arrival waits in for its next try: each kind has one for each group. */
-function queueOf(kind: string, group: FailureGroup): string {
-    return `${group} ${kind}`;
+function queueOf({ kind, failure }: ListedArrival): string {
+    return `${failure?.group} ${kind}`;
 }
 
 /** Whether it ran past a time limit when it last failed. */
-function isSlow(group: FailureGroup): boolean {
-    return group === "slowOnce" || group === "slow" || group === "slowForLong";
+function isSlow({ failure }: ListedArrival): boolean {
+    return failure !== null && failure.group !== "brief" && failure.group !== "often";
 }
 
 function notePaused(pass: ArrivalPass, kind: string, failing: number) {
