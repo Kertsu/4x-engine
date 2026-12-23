@@ -138,14 +138,18 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     async currentTag(baseId: string): Promise<string | null> {
+        return (await this.currentTags([baseId])).get(baseId) ?? null;
+    }
+
+    async currentTags(baseIds: ReadonlyArray<string>): Promise<Map<string, string>> {
         const { allianceMemberships: memberships, alliances } = schema;
-        const [row] = await this.db
-            .select({ tag: alliances.tag })
+        const rows = await this.db
+            .select({ baseId: memberships.baseId, tag: alliances.tag })
             .from(memberships)
             .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
-            .where(and(eq(memberships.baseId, baseId), isNull(memberships.leftAt)));
+            .where(and(inArray(memberships.baseId, [...baseIds]), isNull(memberships.leftAt)));
 
-        return row?.tag ?? null;
+        return new Map(rows.flatMap(({ baseId, tag }) => (tag === null ? [] : [[baseId, tag]])));
     }
 
     async rosterOf(allianceId: string): Promise<AllianceRoster | null> {

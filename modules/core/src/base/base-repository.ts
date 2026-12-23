@@ -60,11 +60,13 @@ export type BaseRepository = {
     /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
     lockByIds(ids: ReadonlyArray<string>): Promise<void>;
     /**
-     * Locks the row for share until the transaction ends, for work that reads the base and must
-     * not see it change: a save waits for it, other share locks don't. Such work never locks the
-     * base for update as well.
+     * Locks the row until the transaction ends, for a chat post of the base: it saves nothing, but
+     * must not see the base change. Posts of one base and its saves take turns, so neither can
+     * hold up the other without end. Rows that refer to the base can still be added. Waits about a
+     * second at most, so that posts that wait behind one that hangs give up together, with
+     * SERVER_BUSY, and not one after the other; the next statements have the ordinary limits again.
      */
-    shareLockById(id: string): Promise<void>;
+    lockForPost(id: string): Promise<void>;
     /** Locks the row and also loads the requested event windows, even if already delivered. */
     findByIdForUpdate(id: string, includeEventWindows?: Array<string>): Promise<Base | null>;
     /**

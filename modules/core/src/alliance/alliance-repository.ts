@@ -40,6 +40,8 @@ export type AllianceRepository = {
     tagsAt(moments: Array<ProfileMoment>): Promise<Array<ProfileMoment & { tag: string | null }>>;
     /** The tag of the base's alliance now; null in none or in one without a tag. */
     currentTag(baseId: string): Promise<string | null>;
+    /** The tags of these bases' alliances now, by base id, without the bases that have none. */
+    currentTags(baseIds: ReadonlyArray<string>): Promise<Map<string, string>>;
     /** The alliance's roster, read in one statement; null when it doesn't exist. */
     rosterOf(allianceId: string): Promise<AllianceRoster | null>;
     /** The alliance of each of the bases that is in one, read in one statement. */

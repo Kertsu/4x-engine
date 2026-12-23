@@ -652,6 +652,13 @@
       "when": 1798041614120,
       "tag": "20261223160014_add_alliance_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1798050017245,
+      "tag": "20261223182017_add_direct_chat",
+      "breakpoints": true
     }
   ]
 }

@@ -57,6 +57,7 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
+import { waitBriefly } from "./brief-wait.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { PgEventRepository } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
@@ -268,9 +269,16 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    async shareLockById(id: string): Promise<void> {
+    async lockForPost(id: string): Promise<void> {
         const { bases } = schema;
-        await this.db.select({ id: bases.id }).from(bases).where(eq(bases.id, id)).for("share");
+        // Not "share": Postgres lets new share locks pass a waiting "update".
+        await waitBriefly(this.db, () =>
+            this.db
+                .select({ id: bases.id })
+                .from(bases)
+                .where(eq(bases.id, id))
+                .for("no key update")
+        );
     }
 
     async lockName(homeWorldId: string, name: string): Promise<void> {
