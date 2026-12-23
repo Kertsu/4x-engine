@@ -34,6 +34,7 @@ import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
 import { MarchService } from "./march/march-service.js";
+import { NotificationService } from "./notification/notification-service.js";
 import { PrizeService } from "./prize/prize-service.js";
 import { ProfileService } from "./profile/profile-service.js";
 import { QuestService } from "./quest/quest-service.js";
@@ -112,6 +113,8 @@ export * from "./profile/profile-view.js";
 export * from "./map/map-service.js";
 export * from "./map/map-view.js";
 export * from "./march/march-service.js";
+export * from "./notification/notification-service.js";
+export * from "./notification/notification-view.js";
 export * from "./quest/quest-service.js";
 export * from "./quest/quest-view.js";
 export * from "./rally/rally-service.js";
@@ -173,6 +176,7 @@ export type Services = {
     allianceInvites: AllianceInviteService;
     allianceRewards: AllianceRewardService;
     chat: ChatService;
+    notifications: NotificationService;
     events: EventService;
     freezer: EventFreezeService;
     prizes: PrizeService;
@@ -287,6 +291,7 @@ export function createServices({
         allianceInvites: new AllianceInviteService(pack, clock, unitOfWork, actions),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         chat: new ChatService(pack, clock, unitOfWork, actions),
+        notifications: new NotificationService(pack, clock, unitOfWork, actions),
         events,
         freezer,
         prizes: new PrizeService(pack, clock, unitOfWork, actions),

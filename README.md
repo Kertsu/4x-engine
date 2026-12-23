@@ -46,6 +46,7 @@ Each file covers one topic, so read only the one you need.
 | Wounded and hospitals                                  | [docs/content-pack/wounded-and-hospitals.md](docs/content-pack/wounded-and-hospitals.md)   |
 | Alliances                                              | [docs/content-pack/alliances.md](docs/content-pack/alliances.md)                           |
 | Chat                                                   | [docs/content-pack/chat.md](docs/content-pack/chat.md)                                     |
+| Push notifications                                     | [docs/content-pack/notifications.md](docs/content-pack/notifications.md)                   |
 | Worlds and matches                                     | [docs/content-pack/worlds.md](docs/content-pack/worlds.md)                                 |
 | Pruning                                                | [docs/content-pack/pruning.md](docs/content-pack/pruning.md)                               |
 | Timed events                                           | [docs/content-pack/events.md](docs/content-pack/events.md)                                 |

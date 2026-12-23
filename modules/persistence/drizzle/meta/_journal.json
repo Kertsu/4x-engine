@@ -687,6 +687,13 @@
       "when": 1798070603171,
       "tag": "20261224000323_add_chat_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798072805940,
+      "tag": "20261224004005_notification_devices",
+      "breakpoints": true
     }
   ]
 }
