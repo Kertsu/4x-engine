@@ -22,7 +22,7 @@ import {
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { appConfigFromEnvironment } from "../src/config/environment.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
@@ -967,6 +967,18 @@ describe("base flow against Postgres", () => {
         ).toBe(404);
     });
 });
+
+async function refundCountOf(accountId: string) {
+    const { db, close } = connect(databaseUrl);
+    try {
+        const account = await new PgUnitOfWork(db).run(({ accounts }) =>
+            accounts.findById(accountId)
+        );
+        return account?.refundCount;
+    } finally {
+        await close();
+    }
+}
 
 /** `base` with a random suffix: alliance names are unique, and a test database may be reused. */
 const uniqueName = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -4339,6 +4351,7 @@ describe("receipts", () => {
                 headers: base.headers,
             });
             expect(state.json()).toMatchObject({ resources: { gems: { amount: 0 } } });
+            expect(await refundCountOf(accountId)).toBe(1);
 
             const repeated = await reconcile(playApp);
             expect(repeated.statusCode).toBe(200);
@@ -4355,5 +4368,40 @@ describe("receipts", () => {
             await playApp?.close();
             await play.close();
         }
+    });
+
+    it("takes a license tester's purchase back after a refund without counting it", async () => {
+        const orderId = `GPA.${crypto.randomUUID()}`;
+        let accountId = "";
+        const play = await startGooglePlayStub(({ url }) => {
+            if (url.pathname === "/token") {
+                return { body: { access_token: "play-token", expires_in: 3600 } };
+            }
+            const voidedTimeMillis = String(receiptClock.now().getTime());
+            return url.pathname.endsWith("/voidedpurchases")
+                ? { body: { voidedPurchases: [{ orderId, voidedTimeMillis }] } }
+                : {
+                      body: {
+                          orderId,
+                          purchaseState: 0,
+                          purchaseType: 0,
+                          obfuscatedExternalAccountId: accountId,
+                      },
+                  };
+        });
+        onTestFinished(() => play.close());
+        const playApp = await createApp({ ...appConfig(undefined), googlePlay: play.config });
+        onTestFinished(() => playApp.close());
+        const base = await buyer(playApp);
+        accountId = base.accountId;
+        const receipt = { productId, purchaseToken: "tested" };
+        const granted = await submit(playApp, base, receipt, "google-play");
+        expect(granted.json()).toMatchObject({ status: "granted", amounts: { gems: 2500 } });
+
+        expect((await reconcile(playApp)).json()).toMatchObject({ refundedReceipts: 1 });
+
+        const state = await playApp.inject({ url: `/bases/${base.id}`, headers: base.headers });
+        expect(state.json()).toMatchObject({ resources: { gems: { amount: 0 } } });
+        expect(await refundCountOf(accountId)).toBe(0);
     });
 });
