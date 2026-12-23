@@ -13,6 +13,10 @@ export type VoidedReceipt = { transactionId: string; voidedAt: Date };
 export type ReceiptProvider = {
     /** Returns the provider's purchase identity and binding. Throws `INVALID_RECEIPT` for an invalid purchase. */
     verify(receipt: unknown, accountId: string): Promise<VerifiedReceipt>;
-    /** Reads all available voids since the inclusive cursor, or all available history from null. */
-    listVoided(since: Date | null): Promise<Array<VoidedReceipt>>;
+    /**
+     * Reads all available voids since the inclusive cursor, or all available history from null.
+     * Null when the provider has no way to ask its store: then nothing was covered, and the
+     * cursor stays, so a later way to ask starts from the history the store still has.
+     */
+    listVoided(since: Date | null): Promise<Array<VoidedReceipt> | null>;
 };

@@ -26,8 +26,9 @@ export class ReceiptRefundService {
     ) {}
 
     /**
-     * Polls outside transactions and advances each cursor only after applying its voids. Throws the
-     * reason of `signal` before the next refund once that is aborted.
+     * Polls outside transactions and advances each cursor only after applying its voids. Leaves the
+     * cursor of a provider that can't ask its store. Throws the reason of `signal` before the next
+     * refund once that is aborted.
      */
     async reconcile(signal?: AbortSignal): Promise<number> {
         let refunded = 0;
@@ -37,7 +38,11 @@ export class ReceiptRefundService {
                 receipts.voidCursor(provider)
             );
             const through = this.clock.now();
-            const voids = (await adapter.listVoided(since)).toSorted(
+            const listed = await adapter.listVoided(since);
+            if (listed === null) {
+                continue;
+            }
+            const voids = listed.toSorted(
                 (left, right) =>
                     left.voidedAt.getTime() - right.voidedAt.getTime() ||
                     left.transactionId.localeCompare(right.transactionId)

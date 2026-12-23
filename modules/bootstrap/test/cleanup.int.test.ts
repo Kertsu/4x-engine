@@ -16,6 +16,7 @@ import type { AppConfig } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
+import { startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
 import {
     connectForTest,
@@ -270,6 +271,25 @@ it("stops between two refunds when the server stops, and the next pass does the 
 
     expect((await prune(await start())).json()).toMatchObject({ refundedReceipts: 1 });
     expect(await receiptStatuses()).toEqual(["voided", "voided"]);
+});
+
+it("skips a provider that can't ask its store for refunds, and still polls the next", async () => {
+    const receipts = new FakeReceiptProvider();
+    const poll = vi.spyOn(receipts, "listVoided").mockResolvedValue(null);
+    const play = await startGooglePlayStub(({ url }) => ({
+        body: url.pathname === "/token" ? { access_token: "play-token", expires_in: 3600 } : {},
+    }));
+    onTestFinished(() => play.close());
+    const app = await startApp({ receiptsFake: true, googlePlay: play.config }, receipts);
+
+    const pass = await prune(app);
+
+    expect(pass.statusCode).toBe(200);
+    expect(pass.json()).toMatchObject({ refundedReceipts: 0 });
+    expect(poll).toHaveBeenCalledExactlyOnceWith(null);
+    expect(await database.select().from(schema.receiptVoidCursors)).toMatchObject([
+        { provider: "google-play" },
+    ]);
 });
 
 it("keeps the connection pool open until the step in progress has ended", async () => {
