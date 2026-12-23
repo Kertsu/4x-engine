@@ -983,10 +983,15 @@ export class PgBaseRepository implements BaseRepository {
      */
     private async saveReinforcements(base: Base): Promise<void> {
         const { reinforcements } = schema;
-        for (const row of base.reinforcements) {
-            if (row.hostBaseId !== base.id || row.defences.length === 0) {
-                continue;
-            }
+        const hosted = base.reinforcements.filter(
+            (row) => row.hostBaseId === base.id && row.defences.length > 0
+        );
+        const returnedIds = base.reinforcements
+            .filter((row) => row.senderBaseId === base.id && row.returned)
+            .map((row) => row.id);
+        await this.lockReinforcements([...hosted.map((row) => row.id), ...returnedIds]);
+
+        for (const row of hosted) {
             await this.db
                 .update(reinforcements)
                 .set({ defences: toStoredDefences(row.defences) })
@@ -1006,22 +1011,36 @@ export class PgBaseRepository implements BaseRepository {
                     );
             }
         }
-        await this.saveReinforcementReturns(base);
-    }
-
-    private async saveReinforcementReturns(base: Base): Promise<void> {
-        const ids = base.reinforcements
-            .filter((row) => row.senderBaseId === base.id && row.returned)
-            .map((row) => row.id);
-        if (ids.length > 0) {
-            const { reinforcements } = schema;
+        if (returnedIds.length > 0) {
             await this.db
                 .update(reinforcements)
                 .set({ returned: true })
                 .where(
-                    and(eq(reinforcements.senderBaseId, base.id), inArray(reinforcements.id, ids))
+                    and(
+                        eq(reinforcements.senderBaseId, base.id),
+                        inArray(reinforcements.id, returnedIds)
+                    )
                 );
         }
+    }
+
+    /**
+     * Locks the rows a save writes, by id, before it writes the first. A deployment's other end
+     * may save the same rows at the same time, since neither save locks the other's base. A single
+     * row needs no order, so it costs no query.
+     */
+    private async lockReinforcements(ids: ReadonlyArray<string>): Promise<void> {
+        if (ids.length < 2) {
+            return;
+        }
+
+        const { reinforcements } = schema;
+        await this.db
+            .select({ id: reinforcements.id })
+            .from(reinforcements)
+            .where(inArray(reinforcements.id, [...ids]))
+            .orderBy(asc(reinforcements.id))
+            .for("update");
     }
 
     /**
