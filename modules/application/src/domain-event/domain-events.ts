@@ -45,7 +45,7 @@ export type MarchDispatched = {
 /**
  * An alliance is gone: its leader disbanded it, or its last member left. Published by
  * `POST /bases/:id/alliance/disband` and `POST /bases/:id/alliance/leave`, while the alliance's
- * row is still locked, so nobody can post in its name or join it meanwhile.
+ * row and its last members' bases are still locked, so nobody can post in it or join it meanwhile.
  */
 export type AllianceDisbanded = {
     allianceId: string;

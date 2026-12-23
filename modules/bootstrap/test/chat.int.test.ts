@@ -279,6 +279,10 @@ async function hold(statement: string): Promise<{ release: () => Promise<void> }
 /** Makes posts whose text starts with HELD wait in their insert, holding their locks. */
 const holdPosts = () => hold(`select pg_advisory_xact_lock(${HOLD_LOCK})`);
 
+/** Makes what ends the base's membership wait there, with the bases it needs locked. */
+const holdMembership = ({ id }: Player) =>
+    hold(`select id from alliance_memberships where base_id = '${id}' for update`);
+
 /** Waits until `count` sessions wait for a lock in a statement that matches `query`. */
 async function expectWaiting(query: string, count: number) {
     await expect
@@ -295,9 +299,9 @@ async function expectWaiting(query: string, count: number) {
 
 const WAITING_FOR_HOLD = 'insert into "chat_messages"%';
 const WAITING_FOR_CHANNEL = 'insert into "chat_channels"%';
-const WAITING_FOR_ALLIANCE = '%from "alliances"%for share';
-const WAITING_FOR_BASE_SHARE = '%from "bases"%for share';
+const WAITING_FOR_BASE_POST = '%from "bases"%for no key update';
 const WAITING_FOR_BASE_UPDATE = '%from "bases"%for update';
+const WAITING_FOR_MEMBERSHIP = 'update "alliance_memberships"%';
 
 describe("chat.json", () => {
     it("answers NOT_ENABLED for each kind a pack doesn't open, and keeps the messages", async () => {
@@ -542,7 +546,9 @@ describe("the posting interval", () => {
             `select * from chat_channels where key = '${await worldKey(player)}' for update`
         );
         const posts = [one, two].map((on) => player.post("world", "Both at once", { on }));
-        await expectWaiting(WAITING_FOR_CHANNEL, 2);
+        // One waits for the channel, the other for the base that one holds.
+        await expectWaiting(WAITING_FOR_CHANNEL, 1);
+        await expectWaiting(WAITING_FOR_BASE_POST, 1);
         await channel.release();
 
         const answers = await Promise.all(posts);
@@ -622,12 +628,12 @@ describe("requires", () => {
         now = addSeconds(now, 1);
 
         const version = await baseVersion(player.id);
-        // A share lock of the test's own: a post that took the base for update would wait here.
-        const shared = await hold(`select id from bases where id = '${player.id}' for share`);
+        // The lock of a report being added: a post that took the base for update would wait here.
+        const adding = await hold(`select id from bases where id = '${player.id}' for key share`);
         try {
             expect((await posted(player.post("world", "Built"))).text).toBe("Built");
         } finally {
-            await shared.release();
+            await adding.release();
         }
         expect(await baseVersion(player.id)).toBe(version);
     });
@@ -889,22 +895,22 @@ describe("alliance chat", () => {
         const post = member.post("alliance", `${HELD} before the kick`);
         await expectWaiting(WAITING_FOR_HOLD, 1);
         const kick = leader.alliance("/kick", { baseId: member.id });
-        await expectWaiting('%from "alliances"%for update', 1);
+        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
         await held.release();
         expect((await posted(post)).seq).toBe(1);
         expect((await kick).statusCode).toBe(200);
         await refused(member.read("alliance"), 409, "NOT_IN_ALLIANCE");
 
-        // The kick first: the post waits for the alliance, then finds the base outside.
+        // The kick first, just before it saves: the post waits for its base, then finds it outside.
         const [again] = [await foundPlayer(server)];
         expect((await again.alliance("/request", { allianceId: id })).statusCode).toBe(200);
         expect((await leader.alliance("/approve", { baseId: again.id })).statusCode).toBe(200);
-        const leaderBase = await hold(`select id from bases where id = '${leader.id}' for update`);
+        const membership = await holdMembership(again);
         const secondKick = leader.alliance("/kick", { baseId: again.id });
-        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
+        await expectWaiting(WAITING_FOR_MEMBERSHIP, 1);
         const late = again.post("alliance", "After the kick");
-        await expectWaiting(WAITING_FOR_ALLIANCE, 1);
-        await leaderBase.release();
+        await expectWaiting(WAITING_FOR_BASE_POST, 1);
+        await membership.release();
         expect((await secondKick).statusCode).toBe(200);
         await refused(late, 409, "NOT_IN_ALLIANCE");
         await refused(again.read("alliance"), 409, "NOT_IN_ALLIANCE");
@@ -931,7 +937,7 @@ describe("alliance chat", () => {
         const post = member.post("alliance", `${HELD} last words`);
         await expectWaiting(WAITING_FOR_HOLD, 1);
         const disband = leader.alliance("/disband");
-        await expectWaiting('%from "alliances"%for update', 1);
+        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
         await held.release();
         expect((await posted(post)).seq).toBe(2);
         expect((await disband).statusCode).toBe(200);
@@ -941,12 +947,12 @@ describe("alliance chat", () => {
         now = addSeconds(now, 60);
         const next = await allianceOf(leader, member);
         await posted(member.post("alliance", "New alliance"));
-        const leaderBase = await hold(`select id from bases where id = '${leader.id}' for update`);
+        const membership = await holdMembership(member);
         const secondDisband = leader.alliance("/disband");
-        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
+        await expectWaiting(WAITING_FOR_MEMBERSHIP, 1);
         const late = member.post("alliance", "Too late");
-        await expectWaiting(WAITING_FOR_ALLIANCE, 1);
-        await leaderBase.release();
+        await expectWaiting(WAITING_FOR_BASE_POST, 1);
+        await membership.release();
         expect((await secondDisband).statusCode).toBe(200);
         await refused(late, 409, "NOT_IN_ALLIANCE");
         expect(await channelRows(`alliance:${next.id}`)).toBe(0);
@@ -963,16 +969,182 @@ describe("alliance chat", () => {
     });
 });
 
+/** An alliance of three, in the order of their ids. */
+async function threeMembers(server: FastifyInstance) {
+    await openWorld(server);
+    const players = byId(
+        await foundPlayer(server),
+        await foundPlayer(server),
+        await foundPlayer(server)
+    );
+    const { id } = await allianceOf(players[0], players[1], players[2]);
+    return { players, key: `alliance:${id}` };
+}
+
+/** Makes the deletion of the player's account due, and starts the maintenance that does it. */
+async function deleteAccount(server: FastifyInstance, { id }: Player) {
+    await database.db.execute(`
+        update accounts set deletion_requested_at = '2025-01-01', deletes_at = '2025-01-02'
+        where id = (select account_id from bases where id = '${id}')
+    `);
+    const pass = server.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    return {
+        // Not the answer: the steps after the deletions each wait for the posts in progress.
+        async done() {
+            await expect
+                .poll(async () => {
+                    const { rows } = await database.db.execute(`
+                        select 1 from accounts where deleted_at is not null
+                            and id = (select account_id from bases where id = '${id}')
+                    `);
+                    return rows.length;
+                }, WAIT)
+                .toBe(1);
+        },
+        pass,
+    };
+}
+
+describe("what posts can't hold up", () => {
+    const settings = { alliance: { postIntervalSeconds: 0 }, world: { postIntervalSeconds: 0 } };
+
+    /** Each starts the work on `member` and gives what waits until it is done. */
+    const removals = {
+        kick: async (_: FastifyInstance, leader: Player, member: Player) => {
+            const kick = leader.alliance("/kick", { baseId: member.id });
+            return { done: async () => expect((await kick).statusCode).toBe(200), pass: kick };
+        },
+        leave: async (_: FastifyInstance, _leader: Player, member: Player) => {
+            const leave = member.alliance("/leave");
+            return { done: async () => expect((await leave).statusCode).toBe(200), pass: leave };
+        },
+        deletion: (server: FastifyInstance, _: Player, member: Player) =>
+            deleteAccount(server, member),
+    };
+    const kinds = ["kick", "leave", "deletion"] as const;
+
+    it.each(kinds)("a %s, while posts of other members are in progress", async (kind) => {
+        const server = await serverWith(settings);
+        const { players, key } = await threeMembers(server);
+        const [leader, member, other] = players;
+
+        const held = await holdPosts();
+        const post = other.post("alliance", `${HELD} in progress`);
+        await expectWaiting(WAITING_FOR_HOLD, 1);
+        // It is done while the post still holds all of its locks.
+        const removal = await removals[kind](server, leader, member);
+        await removal.done();
+        const read = member.read("alliance");
+        if (kind === "deletion") {
+            await refused(read, 401, "UNAUTHORIZED");
+        } else {
+            await refused(read, 409, "NOT_IN_ALLIANCE");
+        }
+
+        await held.release();
+        expect((await posted(post)).seq).toBe(1);
+        await removal.pass;
+        expect(await storedSeqs(key)).toEqual([1]);
+    });
+
+    it.each(kinds)("a %s, while the member's own posts keep coming", async (kind) => {
+        const server = await serverWith(settings);
+        const { players, key } = await threeMembers(server);
+        const [leader, member] = players;
+
+        const held = await holdPosts();
+        const post = member.post("alliance", `${HELD} in progress`);
+        await expectWaiting(WAITING_FOR_HOLD, 1);
+        const removal = await removals[kind](server, leader, member);
+        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
+        // The world's channel is free, so a post that could pass the waiting work would be done.
+        const [late, elsewhere] = [
+            member.post("alliance", "Too late"),
+            member.post("world", "Behind it too"),
+        ];
+        await expectWaiting(WAITING_FOR_BASE_POST, 2);
+        await held.release();
+
+        expect((await posted(post)).seq).toBe(1);
+        await removal.done();
+        await refused(late, 409, "NOT_IN_ALLIANCE");
+        if (kind === "deletion") {
+            await refused(elsewhere, 401, "SESSION_REVOKED");
+        } else {
+            await posted(elsewhere);
+        }
+        await removal.pass;
+        expect(await storedSeqs(key)).toEqual([1]);
+    });
+
+    it("a save of the poster's base, while its own posts keep coming", async () => {
+        const server = await serverWith(settings);
+        const { players } = await threeMembers(server);
+        const member = players[1];
+
+        const held = await holdPosts();
+        const post = member.post("alliance", `${HELD} in progress`);
+        await expectWaiting(WAITING_FOR_HOLD, 1);
+        const save = server.inject({
+            method: "PATCH",
+            url: `/bases/${member.id}/profile`,
+            headers: member.headers,
+            payload: { name: "Saved Between" },
+        });
+        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
+        const late = [member.post("world", "After"), member.post("alliance", "After")];
+        await expectWaiting(WAITING_FOR_BASE_POST, 2);
+        await held.release();
+
+        expect((await posted(post)).author.name).not.toBe("Saved Between");
+        expect((await save).statusCode).toBe(200);
+        // The save came before both, though they came while the first post was in progress.
+        for (const message of await Promise.all(late.map(posted))) {
+            expect(message.author.name).toBe("Saved Between");
+        }
+    });
+
+    it("a disband, while posts of its members keep coming, and none brings its channel back", async () => {
+        const server = await serverWith(settings);
+        const { players, key } = await threeMembers(server);
+        const [leader, member, poster] = players;
+
+        const held = await holdPosts();
+        const post = poster.post("alliance", `${HELD} last words`);
+        await expectWaiting(WAITING_FOR_HOLD, 1);
+        // It has the others' bases by now, since it takes them by id.
+        const disband = leader.alliance("/disband");
+        await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
+        const late = [leader, member, poster].map((player) => player.post("alliance", "Too late"));
+        await expectWaiting(WAITING_FOR_BASE_POST, 3);
+        await held.release();
+
+        expect((await posted(post)).seq).toBe(1);
+        expect((await disband).statusCode).toBe(200);
+        for (const answer of late) {
+            await refused(answer, 409, "NOT_IN_ALLIANCE");
+        }
+        expect(await channelRows(key)).toBe(0);
+    });
+});
+
 describe("the lock order", () => {
     it("makes a post wait for a save of its base, and nothing else wait for the post", async () => {
         const server = await serverWith({ world: {}, alliance: {} });
         const [leader, member] = [await foundPlayer(server), await foundPlayer(server)];
-        await allianceOf(leader, member);
+        const { id } = await allianceOf(leader, member);
 
         const save = await hold(`select id from bases where id = '${member.id}' for update`);
         const post = member.post("alliance", "After the save");
-        await expectWaiting(WAITING_FOR_BASE_SHARE, 1);
-        // Holding the alliance for share, the waiting post lets the leader's own post through.
+        await expectWaiting(WAITING_FOR_BASE_POST, 1);
+        // The waiting post holds neither the alliance nor the channel.
+        await (
+            await hold(`select id from alliances where id = '${id}' for update nowait`)
+        ).release();
         await posted(leader.post("alliance", "Meanwhile"));
         await save.release();
         expect((await posted(post)).seq).toBe(2);
@@ -1394,7 +1566,7 @@ describe("direct chat", () => {
         // both are deleted would wait in a circle if a post took the account first.
         const save = await hold(base);
         const behindBase = player.post(threadWith(other), "Behind the base");
-        await expectWaiting(WAITING_FOR_BASE_SHARE, 1);
+        await expectWaiting(WAITING_FOR_BASE_POST, 1);
         await (await hold(`${account} nowait`)).release();
         await (await hold(`${thread} nowait`)).release();
         await save.release();

@@ -256,9 +256,14 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
-    async shareLockById(id: string): Promise<void> {
+    async lockForPost(id: string): Promise<void> {
         const { bases } = schema;
-        await this.db.select({ id: bases.id }).from(bases).where(eq(bases.id, id)).for("share");
+        // Not "share": Postgres lets new share locks pass a waiting "update".
+        await this.db
+            .select({ id: bases.id })
+            .from(bases)
+            .where(eq(bases.id, id))
+            .for("no key update");
     }
 
     async lockName(homeWorldId: string, name: string): Promise<void> {
