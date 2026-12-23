@@ -6,6 +6,7 @@ import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persist
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
+import type { AppStoreApiConfig } from "../receipt/app-store-refund-history.js";
 import type { AppConfig } from "./app-config.js";
 
 const SECONDS_PER_MINUTE = 60;
@@ -92,6 +93,12 @@ const ALL_IPV4: Interval = [0n, (1n << 32n) - 1n];
 
 /** The first and the last address of a range, as numbers. */
 type Interval = [bigint, bigint];
+
+/** A UUID of any version and variant: Apple's own example has one that RFC 9562 doesn't know. */
+const APP_STORE_ISSUER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Such as `2X9R4HXF34`. */
+const APP_STORE_KEY_ID = /^[A-Z0-9]{10}$/;
 
 /** A Google OAuth client id: `<project number>-<letters and digits>.apps.googleusercontent.com`. */
 const GOOGLE_CLIENT_ID = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
@@ -245,19 +252,58 @@ function clientIdsEnv(name: string, pattern: RegExp, example: string): IdTokenCo
 /**
  * The App Store's purchases, on with APP_STORE_BUNDLE_ID. APPLE_SANDBOX may be on in production
  * too, since Apple's review of an app buys in the sandbox. Throws for a bundle id that can't be
- * one, and for a switch that is neither on nor off, also while the App Store is off.
+ * one, for a switch that is neither on nor off, also while the App Store is off, and for a wrong
+ * or lonely part of the API's key (see appStoreApiEnv).
  */
 function appStoreEnv(): AppStoreConfig | undefined {
     const sandbox = switchEnv("APPLE_SANDBOX", false, "on", "off");
     const bundleId = process.env.APP_STORE_BUNDLE_ID;
+    const api = appStoreApiEnv();
     if (!bundleId) {
+        if (api) {
+            throw new Error("APP_STORE_ISSUER_ID needs APP_STORE_BUNDLE_ID, the app it asks for");
+        }
         return undefined;
     }
     if (bundleId.length > MAX_CLIENT_ID_LENGTH || !APPLE_CLIENT_ID.test(bundleId)) {
         throw new Error('APP_STORE_BUNDLE_ID must be one bundle id such as "com.example.game"');
     }
 
-    return { bundleId, sandbox };
+    return api ? { bundleId, sandbox, api } : { bundleId, sandbox };
+}
+
+/**
+ * The key that asks Apple for refunds: all three variables or none. Throws for one or two, and for
+ * ids that can't be ones. No message repeats a value, since a wrong one may be a key.
+ */
+function appStoreApiEnv(): AppStoreApiConfig | undefined {
+    const variables = {
+        APP_STORE_ISSUER_ID: process.env.APP_STORE_ISSUER_ID,
+        APP_STORE_KEY_ID: process.env.APP_STORE_KEY_ID,
+        APP_STORE_PRIVATE_KEY: process.env.APP_STORE_PRIVATE_KEY,
+    };
+    const missing = Object.entries(variables).flatMap(([name, value]) => (value ? [] : [name]));
+    const {
+        APP_STORE_ISSUER_ID: issuerId,
+        APP_STORE_KEY_ID: keyId,
+        APP_STORE_PRIVATE_KEY: privateKeyPath,
+    } = variables;
+    if (missing.length === Object.keys(variables).length) {
+        return undefined;
+    }
+    if (!issuerId || !keyId || !privateKeyPath) {
+        throw new Error(
+            `${Object.keys(variables).join(", ")} go together: ${missing.join(" and ")} missing`
+        );
+    }
+    if (!APP_STORE_ISSUER_ID.test(issuerId)) {
+        throw new Error("APP_STORE_ISSUER_ID must be the issuer id from App Store Connect, a UUID");
+    }
+    if (!APP_STORE_KEY_ID.test(keyId)) {
+        throw new Error("APP_STORE_KEY_ID must be a key id from App Store Connect, 10 characters");
+    }
+
+    return { issuerId, keyId, privateKeyPath };
 }
 
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */

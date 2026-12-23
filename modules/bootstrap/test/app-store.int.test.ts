@@ -2,7 +2,17 @@ import { rm } from "node:fs/promises";
 
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import {
+    afterAll,
+    afterEach,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    onTestFinished,
+    vi,
+} from "vitest";
 
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
@@ -13,14 +23,17 @@ import {
     SIGNED_AT,
     signData,
     signWithPublicKeyAsSecret,
+    startAppStoreApiStub,
     tamper,
     transactionOf,
     x5cOf,
+    type Notice,
 } from "./app-store-stub.js";
 import { createPack } from "./content-packs.js";
+import { startGooglePlayStub } from "./google-play-stub.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
-import { connectForTest, startPostgres } from "./test-database.js";
+import { connectForTest, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -194,7 +207,7 @@ it("doesn't grant a purchase Apple refunded, and keeps an earlier grant until re
     expect(resent.json()).toEqual(granted.json());
 });
 
-it("leaves the App Store's refund cursor for when it can ask for refunds", async () => {
+it("leaves the App Store's refund cursor while it has no key to ask for refunds", async () => {
     const app = await startApp({ receiptsFake: true });
 
     const pass = await app.inject({
@@ -263,4 +276,204 @@ it("takes no App Store receipt while it isn't configured", async () => {
 
     expect(answer.statusCode).toBe(400);
     expect(answer.json()).toMatchObject({ error: "UNKNOWN_RECEIPT_PROVIDER" });
+});
+
+const maintain = async (app: FastifyInstance) => {
+    const pass = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(pass.statusCode).toBe(200);
+
+    return pass.json<{ refundedReceipts: number; failedRefundPolls: Array<string> }>();
+};
+const buy = async (app: FastifyInstance, buyer: Player, id: string, environment?: string) =>
+    submit(
+        app,
+        buyer,
+        signData(
+            chain,
+            transactionOf(buyer.accountId, {
+                transactionId: id,
+                originalTransactionId: id,
+                ...(environment && { environment }),
+            })
+        )
+    );
+const refund = (id: string, changes: Partial<Notice> = {}): Notice => ({
+    type: "REFUND",
+    signedAt: new Date(),
+    ...changes,
+    transaction: {
+        transactionId: id,
+        originalTransactionId: id,
+        revocationDate: Date.now() - 60_000,
+        ...changes.transaction,
+    },
+});
+const statuses = async () =>
+    Object.fromEntries(
+        (await savedReceipts()).map(({ transactionId, status }) => [transactionId, status])
+    );
+const cursor = (poll = "app-store") =>
+    new PgUnitOfWork(database).run(({ receipts }) => receipts.voidCursor(poll));
+const refundCountOf = async ({ accountId }: Player) =>
+    (await new PgUnitOfWork(database).run(({ accounts }) => accounts.findById(accountId)))
+        ?.refundCount;
+
+describe("refunds", () => {
+    let apple: Awaited<ReturnType<typeof startAppStoreApiStub>>;
+
+    beforeEach(async () => {
+        apple = await startAppStoreApiStub(chain, { pageSize: 1 });
+    });
+    afterEach(() => apple.close());
+
+    const startAsking = (config: Partial<AppConfig> = {}) =>
+        startApp({ appStore: { ...appStore, api: apple.config }, ...config });
+
+    it("takes a refunded purchase back once, also from two servers at once", async () => {
+        const servers = [await startAsking(), await startAsking()];
+        const buyer = await player(servers[0]);
+        for (const id of ["1", "2", "3"]) {
+            expect((await buy(servers[0], buyer, id)).statusCode).toBe(200);
+        }
+        apple.notices = [refund("1"), { ...refund("2"), type: "CONSUMPTION_REQUEST" }, refund("3")];
+
+        const passes = await Promise.all(servers.map(maintain));
+
+        expect(passes.map((pass) => pass.refundedReceipts).reduce((sum, n) => sum + n)).toBe(2);
+        expect(await statuses()).toEqual({ 1: "voided", 2: "granted", 3: "voided" });
+        expect(await gemsOf(servers[0], buyer)).toBe(500);
+        expect(await refundCountOf(buyer)).toBe(2);
+        // Apple lists them for a week more.
+        expect(await maintain(servers[1])).toMatchObject({ refundedReceipts: 0 });
+        expect(await refundCountOf(buyer)).toBe(2);
+        expect(await gemsOf(servers[0], buyer)).toBe(500);
+    });
+
+    it("loses nothing when Apple's answer breaks off between two pages", async () => {
+        const app = await startAsking();
+        const buyer = await player(app);
+        await buy(app, buyer, "1");
+        await buy(app, buyer, "2");
+        await maintain(app);
+        const before = await cursor();
+        expect(before).not.toBeNull();
+
+        apple.notices = [refund("1"), refund("2")];
+        apple.interfere = ({ paginationToken }) => (paginationToken ? { status: 500 } : undefined);
+        expect(await maintain(app)).toMatchObject({
+            refundedReceipts: 0,
+            failedRefundPolls: ["app-store"],
+        });
+        expect(await cursor()).toEqual(before);
+        expect(await statuses()).toEqual({ 1: "granted", 2: "granted" });
+
+        apple.interfere = () => undefined;
+        expect(await maintain(app)).toMatchObject({ refundedReceipts: 2, failedRefundPolls: [] });
+        expect(await statuses()).toEqual({ 1: "voided", 2: "voided" });
+        expect(Number(await cursor())).toBeGreaterThan(Number(before));
+    });
+
+    it("refuses a purchase that was refunded before the engine saw it, unless Apple reverses it", async () => {
+        const app = await startAsking();
+        const buyer = await player(app);
+        apple.notices = [refund("1"), refund("2")];
+        expect(await maintain(app)).toMatchObject({ refundedReceipts: 0 });
+
+        // Signed before the refund, so the receipt itself doesn't say it.
+        expect((await buy(app, buyer, "1")).json()).toMatchObject({ error: "RECEIPT_VOIDED" });
+        expect((await buy(app, buyer, "2")).json()).toMatchObject({ error: "RECEIPT_VOIDED" });
+        expect(await refundCountOf(buyer)).toBe(0);
+
+        apple.notices.push(refund("2", { type: "REFUND_REVERSED" }));
+        await maintain(app);
+        expect((await buy(app, buyer, "1")).statusCode).toBe(409);
+        expect((await buy(app, buyer, "2")).statusCode).toBe(200);
+    });
+
+    it("changes nothing for a sandbox refund while the sandbox is off, and never counts one", async () => {
+        const on = await startAsking({
+            appStore: { ...appStore, sandbox: true, api: apple.config },
+        });
+        const off = await startAsking();
+        const buyer = await player(on);
+        expect((await buy(on, buyer, "1", "Sandbox")).statusCode).toBe(200);
+        apple.notices = [refund("1", { environment: "Sandbox" })];
+
+        expect(await maintain(off)).toMatchObject({ refundedReceipts: 0, failedRefundPolls: [] });
+        expect(await statuses()).toEqual({ 1: "granted" });
+        expect(await cursor("app-store:sandbox")).toBeNull();
+
+        // Its own cursor, so the time it was off isn't skipped.
+        expect(await maintain(on)).toMatchObject({ refundedReceipts: 1 });
+        expect(await statuses()).toEqual({ 1: "voided" });
+        expect(await gemsOf(on, buyer)).toBe(0);
+        expect(await refundCountOf(buyer)).toBe(0);
+    });
+
+    it("goes on with Google Play while Apple fails, and says so once, without a secret", async () => {
+        const lines: Array<string> = [];
+        const orders: Array<string> = [];
+        const play = await startGooglePlayStub(({ url }) => ({
+            body:
+                url.pathname === "/token"
+                    ? { access_token: "play-token", expires_in: 3600 }
+                    : {
+                          voidedPurchases: orders.map((orderId) => ({
+                              orderId,
+                              voidedTimeMillis: String(Date.now() - 1000),
+                          })),
+                      },
+        }));
+        onTestFinished(() => play.close());
+        const app = await startAsking({
+            googlePlay: play.config,
+            pruneIntervalMs: 20,
+            logger: serverLogger({ write: (line: string) => void lines.push(line) }),
+        });
+        apple.interfere = () => ({ status: 401, body: { errorMessage: "Qzvxmarker" } });
+        orders.push("GPA.1");
+
+        // By its own loop and by the operators' route.
+        await expect.poll(() => apple.requests.length, WAIT).toBeGreaterThan(5);
+        const pass = await maintain(app);
+
+        expect(pass).toMatchObject({ failedRefundPolls: ["app-store"] });
+        expect(await database.$count(schema.unmatchedReceiptVoids)).toBe(1);
+        expect(await cursor("google-play")).not.toBeNull();
+        expect(await cursor()).toBeNull();
+        const log = lines.join("");
+        expect(lines.filter((line) => line.includes("(HTTP 401)"))).toHaveLength(1);
+        expect(log).toContain("maintenance complete");
+        const tokens = apple.requests.map(({ authorization }) => String(authorization).slice(7));
+        for (const secret of ["Qzvxmarker", apple.privateKeyPem.split("\n")[1], ...tokens]) {
+            expect(log).not.toContain(secret);
+            expect(JSON.stringify(pass)).not.toContain(secret);
+        }
+
+        apple.interfere = () => undefined;
+        await expect.poll(() => lines.join(""), WAIT).toContain("refunds are read again");
+    });
+
+    it("stops at once while Apple answers neither for paid purchases nor for the sandbox", async () => {
+        const app = await startAsking({
+            appStore: { ...appStore, sandbox: true, api: apple.config },
+            pruneIntervalMs: 20,
+        });
+        const environments = () => new Set(apple.requests.map(({ environment }) => environment));
+        await expect.poll(() => environments().size, WAIT).toBe(2);
+        // From here on every request that comes in stays unanswered.
+        apple.interfere = () => "hang";
+        apple.requests.length = 0;
+        await expect.poll(() => environments().size, WAIT).toBe(2);
+
+        const stoppedAt = performance.now();
+        await app.close();
+
+        // Each request may take 10 seconds, and a pass waits 15.
+        expect(performance.now() - stoppedAt).toBeLessThan(5000);
+    });
 });

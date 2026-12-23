@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AppStoreReceiptProvider } from "../src/receipt/app-store-receipt-provider.js";
+import {
+    AppStoreReceiptProvider,
+    type AppStoreConfig,
+} from "../src/receipt/app-store-receipt-provider.js";
 import {
     BUNDLE_ID,
     createChain,
@@ -13,8 +16,14 @@ import {
 const accountId = "0000000a-0000-4000-8000-00000000000b";
 const chain = createChain();
 const testRoot = chain.root.certificate;
-const provider = new AppStoreReceiptProvider({ bundleId: BUNDLE_ID, sandbox: false, testRoot });
-const withSandbox = new AppStoreReceiptProvider({ bundleId: BUNDLE_ID, sandbox: true, testRoot });
+const clock = { now: () => SIGNED_AT };
+const create = (config: Partial<AppStoreConfig>) =>
+    new AppStoreReceiptProvider(
+        { bundleId: BUNDLE_ID, sandbox: false, testRoot, ...config },
+        clock
+    );
+const provider = create({});
+const withSandbox = create({ sandbox: true });
 
 const receiptOf = (fields?: Record<string, unknown>) => ({
     signedTransaction: signData(chain, transactionOf(accountId, fields)),
@@ -131,12 +140,13 @@ it("refuses what isn't a signed transaction, and repeats none of it", async () =
     }
 });
 
-it("can't ask Apple for refunds", async () => {
-    await expect(provider.listVoided()).resolves.toBeNull();
+it("can't ask Apple for refunds without a key for its API", async () => {
+    await expect(provider.listVoided(null)).resolves.toBeNull();
+    expect(withSandbox.listSandboxVoided).toBeUndefined();
 });
 
 it("trusts Apple's root when a test gives none", async () => {
-    const untouched = new AppStoreReceiptProvider({ bundleId: BUNDLE_ID, sandbox: true });
+    const untouched = create({ testRoot: undefined });
 
     await expect(untouched.verify(receiptOf(), accountId)).rejects.toMatchObject({
         code: "INVALID_RECEIPT",
@@ -146,7 +156,5 @@ it("trusts Apple's root when a test gives none", async () => {
 it.each(["production", " Production\n"])("trusts no test root with NODE_ENV=%j", (nodeEnv) => {
     vi.stubEnv("NODE_ENV", nodeEnv);
 
-    expect(
-        () => new AppStoreReceiptProvider({ bundleId: BUNDLE_ID, sandbox: true, testRoot })
-    ).toThrow("must not be trusted in production");
+    expect(() => create({})).toThrow("must not be trusted in production");
 });

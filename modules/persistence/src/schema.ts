@@ -447,6 +447,7 @@ export const unmatchedReceiptVoids = pgTable(
     (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
 );
 
+/** How far each store's refunds were read; its test environment has a row of its own. */
 export const receiptVoidCursors = pgTable("receipt_void_cursors", {
     provider: text("provider").primaryKey(),
     through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),

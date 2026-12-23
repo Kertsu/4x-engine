@@ -86,7 +86,7 @@ export async function admitBase(
         joinedBy,
         at: now,
     });
-    // The lock on the base that joins is the one that `replace` asks for.
+    // The alliance's lock is the one that `replace` asks for.
     await reports.replace(
         joined.members.map((member) => member.baseId),
         report,

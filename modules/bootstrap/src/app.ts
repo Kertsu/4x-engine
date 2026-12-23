@@ -10,6 +10,7 @@ import {
     ARRIVAL_LOCK_WAIT_MS,
     ArrivalService,
     createServices,
+    RefundReadings,
     DomainEventBus,
     listenForSessionEnds,
     LivePublisher,
@@ -59,6 +60,7 @@ import { cryptoRandom } from "./random/crypto-random.js";
 import { AppStoreReceiptProvider } from "./receipt/app-store-receipt-provider.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
+import { refundLog } from "./receipt/refund-log.js";
 import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
@@ -138,7 +140,7 @@ export async function createApp(
         );
     }
     if (config.appStore) {
-        receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore));
+        receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore, clock));
     }
     const identityProviders = new Map<string, IdentityProvider>([
         ["guest", new GuestIdentityProvider()],
@@ -228,6 +230,9 @@ export async function createApp(
         // As long as a request may still save points somewhere for a window that has ended.
         freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
+        // One of each for both sets of services: an outage is one line however it is met, and a
+        // loop and an operator's pass never ask a store twice at once.
+        refundPolls: { ...refundLog(() => app?.log), readings: new RefundReadings() },
         identityProviders,
         // Kinds publish on the app's bus, which has the listeners, also when a background loop
         // catches a base up.
@@ -356,7 +361,11 @@ export async function createApp(
     }
     if (config.pruneIntervalMs) {
         startBackground("maintenance", config.pruneIntervalMs, async (signal) => {
-            const counts = await background.maintenance.run(pruneMarginMs, signal);
+            // The refund log has told of the polls that failed, once.
+            const { failedRefundPolls: _logged, ...counts } = await background.maintenance.run(
+                pruneMarginMs,
+                signal
+            );
             log.info({ counts }, "maintenance complete");
             if (counts.pendingBases.length > 0) {
                 log.warn(

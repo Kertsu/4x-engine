@@ -97,7 +97,7 @@ export type AppConfig = {
     receiptsFake?: boolean;
     /** Enables Google Play verification and void polling for this Android package. */
     googlePlay?: GooglePlayConfig;
-    /** Enables App Store verification for this app (APP_STORE_BUNDLE_ID, APPLE_SANDBOX). */
+    /** Enables App Store verification for this app, and with `api` asking Apple for its refunds. */
     appStore?: AppStoreConfig;
     /** If set, the server runs maintenance itself this often. */
     pruneIntervalMs?: number;

@@ -59,6 +59,7 @@ export type AccountRepository = {
     markDeleted(id: string, at: Date): Promise<void>;
     /** Whether the account's deletion was carried out, as committed now. Takes no lock. */
     isDeleted(id: string): Promise<boolean>;
+    /** Counts one refund of a purchase the account paid for. */
     recordRefund(id: string): Promise<void>;
     /**
      * Up to `limit` accounts with at least `minRefunds` refunds, most refunds first, and of equal

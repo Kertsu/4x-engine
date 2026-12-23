@@ -14,6 +14,7 @@ import {
     spawnPruneBefore,
     type Clock,
     type ContentPack,
+    type HiddenReports,
     type NodePoint,
     type Repositories,
     type SpawnPoint,
@@ -42,6 +43,9 @@ const PRIZE_BATCH_SIZE = 1000;
 
 /** How many alliance invites one unit of work deletes, for the same reason. */
 const INVITE_BATCH_SIZE = 1000;
+
+/** How many reports one unit of work deletes, for the same reason. */
+const REPORT_BATCH_SIZE = 1000;
 
 /** How many live tickets one unit of work deletes, for the same reason. */
 const LIVE_TICKET_BATCH_SIZE = 1000;
@@ -378,11 +382,22 @@ export class PruneService {
 
     /**
      * Deletes the reports past the newest KEPT_REPORTS of each inbox. No replay reads a report, so
-     * this runs beside requests instead of alone.
+     * this runs beside requests, a batch at a time. Finding the inboxes that hide reports reads
+     * the whole table, so it does that once, and each batch reads only its own inboxes.
      */
     private async pruneReports({ signal }: PrunePass): Promise<void> {
         signal?.throwIfAborted();
-        await this.unitOfWork.runLong(({ reports }) => reports.pruneHidden());
+        const crowded = await this.unitOfWork.runLong(({ reports }) => reports.hiddenCounts());
+
+        for (const baseIds of reportBatches(crowded)) {
+            let removed = 0;
+            do {
+                signal?.throwIfAborted();
+                removed = await this.unitOfWork.runLong(({ reports }) =>
+                    reports.pruneHidden(baseIds, REPORT_BATCH_SIZE)
+                );
+            } while (removed === REPORT_BATCH_SIZE);
+        }
     }
 
     /**
@@ -590,4 +605,25 @@ export class PruneService {
 
         return pendingSince && pendingSince < horizon ? pendingSince : horizon;
     }
+}
+
+/**
+ * The bases in groups that hide fewer than REPORT_BATCH_SIZE reports together, so that inboxes that
+ * hide a few share one transaction, which isn't full and so ends the group. One that hides more is
+ * a group of its own and takes several.
+ */
+function reportBatches(crowded: ReadonlyArray<HiddenReports>): Array<Array<string>> {
+    const batches: Array<Array<string>> = [];
+    let room = 0;
+    // The smallest first, so that no big one comes between those that share.
+    for (const { baseId, count } of crowded.toSorted((left, right) => left.count - right.count)) {
+        if (count > room) {
+            batches.push([]);
+            room = REPORT_BATCH_SIZE - 1;
+        }
+        batches.at(-1)!.push(baseId);
+        room -= count;
+    }
+
+    return batches;
 }

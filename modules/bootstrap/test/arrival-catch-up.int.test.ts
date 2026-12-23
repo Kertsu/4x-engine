@@ -841,9 +841,12 @@ describe("background work", () => {
         expect(rows.map(({ status }) => status)).toEqual(["voided", "voided"]);
     });
 
-    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says why it waits", async () => {
-        const fakeReceipts = new FakeReceiptProvider();
-        // A kind that fails, so the refund's base can't be caught up until it is fixed.
+    /**
+     * A window that scores receipts, with a purchase in it that the store has refunded since. The
+     * base has an arrival after the window's end that fails until `mend`, so only the refund waits
+     * for it, not the window's own settle.
+     */
+    async function heldRefund(store: FakeReceiptProvider) {
         let broken = true;
         const kind = testKind({
             beforeApply: () => {
@@ -852,7 +855,7 @@ describe("background work", () => {
                 }
             },
         });
-        const app = await shop(fakeReceipts, kind);
+        const app = await shop(store, kind);
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
@@ -870,12 +873,21 @@ describe("background work", () => {
             payload: { provider: "fake", receipt: { transactionId: "t", productId: PRODUCT } },
         });
         expect(bought.statusCode).toBe(200);
-        fakeReceipts.void("t", state.now);
-        // After the window's end, so only the refund waits for it, not the window's own settle.
+        store.void("t", state.now);
         const arrivalId = await add(state, {
             dueAt: addSeconds(new Date(endsAt), 1),
             baseIds: [held.id],
         });
+        // Well past its end.
+        state.now = addSeconds(new Date(endsAt), 3600);
+
+        return { app, kind, windowId, endsAt, held, arrivalId, mend: () => (broken = false) };
+    }
+
+    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says why it waits", async () => {
+        const { app, kind, windowId, held, arrivalId, mend } = await heldRefund(
+            new FakeReceiptProvider()
+        );
         const maintain = async () =>
             (
                 await app.inject({
@@ -885,9 +897,8 @@ describe("background work", () => {
                 })
             ).json<{ frozenWindows: number; waitingWindows: number; refundedReceipts: number }>();
 
-        // Well past its end: it waits for the refund, which waits for the arrival, also far past the
-        // patience for a base that fails to settle, on the loop and in maintenance.
-        state.now = addSeconds(new Date(endsAt), 3600);
+        // It waits for the refund, which waits for the arrival, also far past the patience for a
+        // base that fails to settle, on the loop and in maintenance.
         for (let step = 0; step < 4; step++) {
             state.now = addSeconds(state.now, SETTLE_PATIENCE_SECONDS);
             expect(await app.freezer.freezeDue()).toMatchObject({
@@ -944,7 +955,7 @@ describe("background work", () => {
 
         // Once its kind works, the worker applies it: the refund comes, then the freeze, without
         // the refunded points.
-        broken = false;
+        mend();
         expect((await startWorker(state, [kind]).processDue()).applied).toBe(1);
         expect(await maintain()).toMatchObject({ refundedReceipts: 1, frozenWindows: 1 });
         const { rows } = await state.database.execute<{ points: number }>(
@@ -952,6 +963,65 @@ describe("background work", () => {
         );
         expect(rows.every(({ points }) => points === 0)).toBe(true);
         expect((await close()).statusCode).toBe(200);
+    });
+
+    it("holds a window back for a refund that another server left for later while this one read it", async () => {
+        const store = new FakeReceiptProvider();
+        const { app, endsAt, held } = await heldRefund(store);
+        // The window is due, and the refund so new that a cursor at it counts as just now.
+        state.now = addSeconds(new Date(endsAt), 120);
+        const listVoided = store.listVoided.bind(store);
+        const asked = Promise.withResolvers<void>();
+        const answer = Promise.withResolvers<void>();
+        vi.spyOn(store, "listVoided").mockImplementationOnce(async (since) => {
+            const voids = await listVoided(since);
+            asked.resolve();
+            await answer.promise;
+            return voids;
+        });
+
+        const slow = app.freezer.freezeDue();
+        await asked.promise;
+        const other = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        answer.resolve();
+
+        expect(other.json()).toMatchObject({ pendingBases: [held.id], frozenWindows: 0 });
+        expect(await slow).toMatchObject({ frozenWindows: 0, waitingWindows: 1 });
+    });
+
+    it("freezes a window without waiting for a refund of the store's test environment", async () => {
+        class TestEnvironment extends FakeReceiptProvider {
+            override async listVoided() {
+                return [];
+            }
+
+            listSandboxVoided(since: Date | null) {
+                return super.listVoided(since);
+            }
+        }
+        const { app, windowId, held } = await heldRefund(new TestEnvironment());
+
+        const maintained = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+
+        expect(maintained.json()).toMatchObject({
+            refundedReceipts: 0,
+            failedRefundPolls: [],
+            pendingBases: [held.id],
+            frozenWindows: 1,
+            waitingWindows: 0,
+        });
+        const { rows } = await state.database.execute(
+            `select 1 from event_results where window_id = '${windowId}'`
+        );
+        expect(rows).toHaveLength(1);
     });
 });
 
