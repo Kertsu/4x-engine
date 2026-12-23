@@ -159,13 +159,13 @@ export type BaseRepository = {
     /**
      * Bases whose saved state still waits on something that happened before `before`: a march
      * without a result that arrived then, an attack that landed then with no result, or a
-     * reinforcement return, transfer landing or scout landing that hasn't been saved.
+     * reinforcement return or scout landing that hasn't been saved.
      */
     staleIds(before: Date): Promise<Array<string>>;
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, outgoing transfers or scouts landing before then, or arrivals listing
-     * them that are due before then and still on the list.
+     * started before then, outgoing scouts landing before then, or arrivals listing them that are
+     * due before then and still on the list.
      */
     unsettledIds(before: Date): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */

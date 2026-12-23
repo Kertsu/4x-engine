@@ -15,6 +15,4 @@ export type TransferRepository = {
      * back, in the transaction that takes its arrival off the list.
      */
     take(id: string): Promise<Transfer | null>;
-    /** Deletes rows older than `before` whose arrival both bases have saved. */
-    prune(before: Date): Promise<number>;
 };

@@ -71,7 +71,6 @@ import {
     scoutLockIds,
     scoutsInvolving,
 } from "./pg-scout-repository.js";
-import { transferAfterCheckpoint, transfersInvolving } from "./pg-transfer-repository.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
@@ -384,7 +383,7 @@ export class PgBaseRepository implements BaseRepository {
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
         const attacks = schema.baseAttacks;
-        const { bases, reinforcements, scouts, transfers } = schema;
+        const { bases, reinforcements, scouts } = schema;
 
         const rows = await this.db
             .select({ id: marches.baseId })
@@ -417,18 +416,6 @@ export class PgBaseRepository implements BaseRepository {
             .union(
                 this.db
                     .select({ id: bases.id })
-                    .from(transfers)
-                    .innerJoin(bases, transfersInvolving(bases.id))
-                    .where(
-                        and(
-                            lt(transfers.arrivesAt, before),
-                            transferAfterCheckpoint(bases.resourcesAt)
-                        )
-                    )
-            )
-            .union(
-                this.db
-                    .select({ id: bases.id })
                     .from(scouts)
                     .innerJoin(bases, scoutsInvolving(bases.id))
                     .where(
@@ -440,7 +427,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { arrivalBases, bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs, scouts } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -463,18 +450,6 @@ export class PgBaseRepository implements BaseRepository {
                             .select({ id: jobs.baseId })
                             .from(jobs)
                             .where(and(eq(jobs.baseId, bases.id), lt(jobs.startedAt, before)))})`,
-                        exists(
-                            this.db
-                                .select({ id: transfers.id })
-                                .from(transfers)
-                                .where(
-                                    and(
-                                        eq(transfers.fromBaseId, bases.id),
-                                        transferAfterCheckpoint(bases.resourcesAt),
-                                        lt(transfers.arrivesAt, before)
-                                    )
-                                )
-                        ),
                         exists(
                             this.db
                                 .select({ id: scouts.id })
