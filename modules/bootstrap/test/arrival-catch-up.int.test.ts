@@ -26,6 +26,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { createAccount } from "./accounts.js";
+import { foundPlayer } from "./alliance-players.js";
+import { BUNDLE_ID, createChain, signData, transactionOf } from "./app-store-stub.js";
 import {
     add,
     after,
@@ -423,6 +425,109 @@ describe("at once", () => {
         expect(answers.map(({ statusCode }) => statusCode)).toEqual(players.map(() => 200));
         expect(kind.applied).toHaveLength(36);
     });
+});
+
+it("grants a store receipt only after the arrivals of its base, and once, however often it is sent", async () => {
+    const kind = testKind();
+    const chain = createChain();
+    const directory = await copyFixturePack();
+    await writeFile(
+        joinPath(directory, "products.json"),
+        JSON.stringify([{ id: "starter.pack", reward: { resources: { alpha: 10 } } }])
+    );
+    const app = await createApp({
+        databaseUrl: state.databaseUrl,
+        authSecret: "test",
+        contentPackDir: directory,
+        clock: state.clock,
+        arrivalKinds: [kind],
+        appStore: { bundleId: BUNDLE_ID, sandbox: false, testRoot: chain.root.certificate },
+    });
+    onTestFinished(() => app.close());
+    const { id, accountId, headers } = await foundPlayer(app);
+    const savedAt = await settledAt(state, id);
+    state.now = addSeconds(state.now, 10);
+    const dueAt = addSeconds(state.now, -2);
+    // No server knows its kind: nothing can catch the base up.
+    const unknown = await add(state, { kind: "newer", dueAt, baseIds: [id] });
+    const signedTransaction = signData(chain, transactionOf(accountId));
+    const submit = () =>
+        app.inject({
+            method: "POST",
+            url: `/bases/${id}/receipts`,
+            headers,
+            payload: { provider: "app-store", receipt: { signedTransaction } },
+        });
+    const grants = async () => {
+        const { rows } = await state.database.execute("select from receipts");
+        return rows.length;
+    };
+
+    const pending = await submit();
+    expect(pending.statusCode).toBe(503);
+    expect(pending.json()).toMatchObject({ error: "ARRIVAL_PENDING" });
+    expect(await grants()).toBe(0);
+    expect(await settledAt(state, id)).toEqual(savedAt);
+
+    await state.database.execute(`update arrivals set kind = 'test' where id = '${unknown}'`);
+    expect((await submit()).statusCode).toBe(200);
+    expect((await submit()).statusCode).toBe(200);
+    expect(await grants()).toBe(1);
+    expect(kind.applied).toEqual([unknown]);
+    expect(await testReports(state)).toEqual([{ arrivalId: unknown, baseId: id, at: dueAt }]);
+    expect(await settledAt(state, id)).toEqual(state.now);
+});
+
+it("lets a base be invited, join, be seen and leave while an arrival of it waits, and saves nothing of it", async () => {
+    const app = await server(testKind());
+    const [leader, member, joiner] = [
+        await foundPlayer(app),
+        await foundPlayer(app),
+        await foundPlayer(app),
+    ];
+    const founded = await leader.post("", { name: "Waiting" });
+    expect(founded.statusCode, founded.body).toBe(201);
+    const { id: allianceId } = founded.json<{ id: string }>();
+    const saved = async () =>
+        (
+            await state.database.execute(
+                `select id, version, resources_at from bases
+                    where id in ('${member.id}', '${joiner.id}') order by id`
+            )
+        ).rows;
+    const before = await saved();
+    const dueAt = addSeconds(state.now, -1);
+    const waiting: Array<string> = [];
+    for (const { id, headers } of [member, joiner]) {
+        waiting.push(await add(state, { kind: "newer", dueAt, baseIds: [id] }));
+        const read = await app.inject({ url: `/bases/${id}`, headers });
+        expect(read.json()).toMatchObject({ error: "ARRIVAL_PENDING" });
+    }
+
+    // They lock the base or read a few of its columns: none loads it (see docs/arrivals.md).
+    const steps = [
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => leader.get("/sent-invites"),
+        () => leader.post("/sent-invites/revoke", { baseId: member.id }),
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => member.get("/invites"),
+        () => member.post("/invites/decline", { allianceId }),
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => member.post("/invites/accept", { allianceId }),
+        () => member.post("/leave"),
+        () => leader.send("PATCH", "/join-settings", { joinPolicy: "open" }),
+        () => joiner.post("/join", { allianceId }),
+        () => leader.post("/kick", { baseId: joiner.id }),
+        () => app.inject({ url: `/bases/${member.id}/alliances`, headers: member.headers }),
+        () => app.inject({ url: `/bases/${member.id}/profile`, headers: member.headers }),
+    ];
+    for (const [index, step] of steps.entries()) {
+        const answer = await step();
+        expect(answer.statusCode, `step ${index}: ${answer.body}`).toBeLessThan(300);
+    }
+
+    expect(await saved()).toEqual(before);
+    expect(await waitingIds(state)).toEqual(waiting.toSorted());
 });
 
 describe("clocks", () => {

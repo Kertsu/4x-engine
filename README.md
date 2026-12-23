@@ -20,6 +20,7 @@ Each file covers one topic, so read only the one you need.
 | Modules and their dependency graph                     | [docs/architecture.md](docs/architecture.md)                                               |
 | On-time arrivals: list, worker, catch-up, failures     | [docs/arrivals.md](docs/arrivals.md)                                                       |
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
+| Live updates over WebSocket                            | [docs/live-updates.md](docs/live-updates.md)                                               |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
 | Building slots: several instances of one building      | [docs/content-pack/building-slots.md](docs/content-pack/building-slots.md)                 |

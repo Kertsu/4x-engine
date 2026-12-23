@@ -3,9 +3,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+    claimEndsAt,
     createSchedule,
     findScheduledWindow,
     foundBase,
+    frozenClaimEndsAt,
     parseContentPack,
     scheduledWindows,
     settle,
@@ -160,6 +162,44 @@ describe("event schedules", () => {
             scheduledWindows(pack, stopped, hours(9), hours(100)).map((w) => w.startsAt)
         ).toEqual([hours(9)]);
         expect(stopSchedule(stopped, hours(20)).untilAt).toEqual(hours(9.5));
+    });
+});
+
+describe("the end of the year 9999", () => {
+    const [plain] = pack.events;
+    const last = new Date("9999-12-31T23:59:59.999Z");
+    const slots = [{ offsetSeconds: 0 }];
+
+    it("caps the end of a schedule's window, and makes none that starts later", () => {
+        const anchorAt = new Date("9999-12-31T22:30:00Z");
+        const schedule = createSchedule(
+            pack,
+            "s",
+            { templateId: plain.id, anchorAt, periodSeconds: HOUR, slots },
+            monday
+        );
+        const until = new Date(last.getTime() + 5 * HOUR * 1000);
+
+        expect(
+            scheduledWindows(pack, schedule, anchorAt, until).map(({ endsAt }) => endsAt)
+        ).toEqual([new Date("9999-12-31T23:30:00Z"), last]);
+        expect(findScheduledWindow(pack, schedule, "s:+010000-01-01T00:30:00.000Z")).toBeNull();
+    });
+
+    it("caps a claim period and prizes of any length, which change no window", () => {
+        const long = { ...plain, claimSeconds: Number.MAX_SAFE_INTEGER, prizeExpiresDays: 3e6 };
+        const patched = { ...pack, events: [long] };
+        const schedule = createSchedule(
+            pack,
+            "s",
+            { templateId: plain.id, anchorAt: monday, periodSeconds: 2 * HOUR, slots },
+            monday
+        );
+        const windows = scheduledWindows(patched, schedule, monday, hours(24));
+
+        expect(windows).toEqual(scheduledWindows(pack, schedule, monday, hours(24)));
+        expect(claimEndsAt(long, windows[0])).toEqual(last);
+        expect(frozenClaimEndsAt(long, windows[0])).toEqual(last);
     });
 });
 

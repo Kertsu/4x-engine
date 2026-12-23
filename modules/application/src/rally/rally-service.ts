@@ -5,7 +5,6 @@ import {
     getMarch,
     joinRally,
     rallyMemberships,
-    rallyStatusAt,
     recallRally,
     requireRallyStart,
     startBaseRally,
@@ -26,7 +25,7 @@ import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
 import { publishMarchDispatched } from "../march/march-dispatched.js";
 import { rallyReplayBaseIds } from "./rally-locks.js";
-import { toRallyView, type RallyView } from "./rally-view.js";
+import { toRallyViews, type RallyView } from "./rally-view.js";
 
 /**
  * Rally writes lock the alliance and the bases that replay its roster or landing.
@@ -49,14 +48,8 @@ export class RallyService {
             const now = this.clock.now();
             const allianceId = await repositories.alliances.allianceOf(baseId);
             const rallies = allianceId ? await repositories.rallies.outbound(allianceId, now) : [];
-            const memberships = await rallyMemberships(settleSourcesOf(repositories), rallies);
 
-            return {
-                rallies: rallies.flatMap((rally) => {
-                    const status = rallyStatusAt(rally, memberships, now);
-                    return status ? [toRallyView(rally.target, status)] : [];
-                }),
-            };
+            return { rallies: await toRallyViews(repositories, rallies, now) };
         });
     }
 

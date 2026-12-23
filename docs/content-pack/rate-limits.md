@@ -35,7 +35,13 @@ Each is a whole number: per second from 0 to 1000, a burst from 1 to 1,000,000. 
 
 ## What a client can send
 
-The game has 33 counted routes a player reads with `GET`, the manifest included, 21 of them per base. Loading all of them for one base at once fits the burst of 40 reads; loading them for two bases at once (54) doesn't, and the rest get 429. More than 20 single claims, or other writes, sent at once get 429 too. A client that polls may send up to 20 reads a second in all, across all of its screens. Space requests out, or batch them, and honour `Retry-After`.
+The game has 34 counted routes a player reads with `GET`, the manifest included, 22 of them per base. Loading all of them for one base at once fits the burst of 40 reads; loading them for two bases at once (56) doesn't, and the rest get 429. More than 20 single claims, or other writes, sent at once get 429 too. A client that polls may send up to 20 reads a second in all, across all of its screens. Space requests out, or batch them, and honour `Retry-After`.
+
+## Live updates
+
+`POST /live/ticket` is a write of the account, and a connect to the [live socket](../live-updates.md), `GET /live`, one read. Once it is open, a socket takes nothing from a budget, however much it gets and however long it stays.
+
+A connect with the bearer header counts against its account. One with a ticket counts against its address, like any request without a token: whose ticket it is only the database knows, and asking it for every ticket somebody makes up is what the budget is there to prevent. So everybody behind one address shares that budget for connects with a ticket, and requests without a token take from it too. Many browsers that connect again at once, after a server stopped, can use it up for a moment. Anybody behind the same address can also use it up on purpose, with a flood of requests without a token, and then browsers there open no live socket for as long as it lasts. They lose only the live updates: polling still works, as every route with the header counts against the account. A connect over the budget gets 429, which a browser sees as a socket that closed with 1006, and tries again later. A ticket refused that way isn't spent.
 
 ## Several servers
 

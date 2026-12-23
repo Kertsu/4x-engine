@@ -8,6 +8,7 @@ import {
     equippedCosmetic,
     getChatSettings,
     profileIdentity,
+    publicVip,
     requireChatRequirements,
     requirePostInterval,
     type Base,
@@ -65,7 +66,7 @@ export class ChatService {
 
             return {
                 channel,
-                messages: messages.map((message) => toChatMessageView(message, channel)),
+                messages: messages.map((message) => toChatMessageView(this.pack, message, channel)),
                 next,
                 lastSeq,
             };
@@ -118,7 +119,7 @@ export class ChatService {
                 await chat.trimThrough(key, seq - settings.keep);
             }
 
-            return toChatMessageView(message, channel);
+            return toChatMessageView(this.pack, message, channel);
         });
     }
 
@@ -182,12 +183,13 @@ export class ChatService {
         { bases, alliances }: Repositories,
         baseId: string
     ): Promise<ChatMessageView["author"]> {
-        const { profile } = (await bases.findProfile(baseId))!;
+        const { profile, vipPoints } = (await bases.findProfile(baseId))!;
 
         return {
             ...profileIdentity(this.pack, profile),
             frame: equippedCosmetic(this.pack, profile, "frame"),
             allianceTag: await alliances.currentTag(baseId),
+            ...publicVip(this.pack, { vipPoints }),
         };
     }
 }
