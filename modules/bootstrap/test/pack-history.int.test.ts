@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createServices } from "@4x-engine/application";
@@ -107,6 +107,11 @@ it("records the first pack and leaves it alone when it boots again", async () =>
             idManifest: { "resources.json": ["food"], "buildings.json": [] },
             firstBootedAt: expect.any(Date),
             active: true,
+            retiredAt: {},
+            shape: {
+                listLengths: { "signIn.days": 0, "vip.levels": 0 },
+                time: { dayStartsAtHourUtc: 0, weekStartsOn: "monday" },
+            },
         },
     ]);
     const {
@@ -272,4 +277,294 @@ it("tells the application which version is active", async () => {
         version: "2",
         hash: active.hash,
     });
+});
+
+/** A pack folder whose event `rush` and quest `daily` are retired as `retire` says. */
+async function retiringPack(version: string, retire: { rush?: boolean; daily?: boolean }) {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [],
+        events: [
+            {
+                id: "rush",
+                durationSeconds: 60,
+                rules: [{ on: "base.scouted", points: 1 }],
+                ...(retire.rush && { retired: true }),
+            },
+        ],
+        quests: {
+            quests: [
+                {
+                    id: "daily",
+                    reset: "daily",
+                    steps: [
+                        {
+                            count: { on: "base.scouted", points: 1 },
+                            target: 1,
+                            reward: { resources: { food: 1 } },
+                        },
+                    ],
+                    ...(retire.daily && { retired: true }),
+                },
+            ],
+        },
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id: "my-game", version });
+
+    return directory;
+}
+
+/** The retirement times saved with the active pack. */
+async function activeTimes() {
+    return (await history()).find(({ active }) => active)!.retiredAt;
+}
+
+/** The times the last server booted gave its pack's retired entries. */
+function servedTimes() {
+    const { pack } = vi.mocked(createServices).mock.lastCall![0];
+    return {
+        rush: pack.events.find(({ id }) => id === "rush")?.retiredAt?.toISOString(),
+        daily: pack.quests.quests.find(({ id }) => id === "daily")?.retiredAt?.toISOString(),
+    };
+}
+
+it("keeps when each entry was retired from the first pack that retired it on", async () => {
+    await boot(await retiringPack("1", {}));
+    expect(await activeTimes()).toEqual({});
+
+    await boot(await retiringPack("2", { rush: true }));
+    const { "events.rush": rush } = (await activeTimes())!;
+    expect(servedTimes()).toEqual({ rush, daily: undefined });
+
+    // Two servers with a pack that retires one more, at once: both keep the first time and agree
+    // on the new one.
+    const three = await retiringPack("3", { rush: true, daily: true });
+    expect(await bootTogether([three, three])).toEqual(["booted", "booted"]);
+    const { "quests.daily": daily, ...rest } = (await activeTimes())!;
+    expect(rest).toEqual({ "events.rush": rush });
+    expect(new Date(daily) > new Date(rush)).toBe(true);
+    expect(servedTimes()).toEqual({ rush, daily });
+
+    // A server that boots the active pack again gets the same times.
+    await boot(three);
+    expect(servedTimes()).toEqual({ rush, daily });
+});
+
+it("forgets a time once an entry is live again, and starts a new one when it is retired again", async () => {
+    await boot(await retiringPack("1", { rush: true, daily: true }));
+    const first = (await activeTimes())!;
+
+    await boot(await retiringPack("2", { daily: true }));
+    expect(await activeTimes()).toEqual({ "quests.daily": first["quests.daily"] });
+
+    await boot(await retiringPack("3", { rush: true, daily: true }));
+    const again = (await activeTimes())!;
+    expect(again["quests.daily"]).toBe(first["quests.daily"]);
+    expect(new Date(again["events.rush"]) > new Date(first["events.rush"])).toBe(true);
+
+    // Back to the pack of version 2, which retires only the quest: it keeps the quest's time.
+    await boot(await retiringPack("2", { daily: true }), { allowPackDowngrade: true });
+    expect(await versions()).toEqual(["1", "2 active", "3"]);
+    expect(await activeTimes()).toEqual({ "quests.daily": first["quests.daily"] });
+    expect(servedTimes()).toEqual({ rush: undefined, daily: first["quests.daily"] });
+});
+
+/** A pack folder with this version and these units, each in a file of its own when `folder`. */
+async function packWithUnits(version: string, ids: Array<string>, folder = false) {
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [{ id: "camp", levels: [{ buildSeconds: 1 }] }],
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id: "my-game", version });
+    const units = ids.map((id) => ({ id, trainedIn: "camp", trainSeconds: 1 }));
+    if (folder) {
+        await mkdir(join(directory, "units"));
+        for (const unit of units) {
+            await writeFile(join(directory, `units/${unit.id}.json`), JSON.stringify(unit));
+        }
+    } else {
+        await writeFile(join(directory, "units.json"), JSON.stringify(units));
+    }
+
+    return directory;
+}
+
+it("refuses a pack without an id that any earlier pack had, not only the last one", async () => {
+    await boot(await packWithUnits("1", ["scout", "archer"]));
+    await boot(await packWithUnits("2", ["archer"]), { allowPackIdRemoval: true });
+    // The active pack always boots again, whatever it once was allowed.
+    await boot(await packWithUnits("2", ["archer"]));
+    const before = await history();
+
+    await expect(boot(await packWithUnits("3", ["archer", "guard"]))).rejects.toThrow(
+        expect.objectContaining({
+            code: "PACK_ID_REMOVED",
+            message: "PACK_ID_REMOVED: units.scout",
+        })
+    );
+    expect(await history()).toEqual(before);
+
+    // Put back, in a folder instead of the one file.
+    await boot(await packWithUnits("3", ["archer", "guard", "scout"], true));
+    expect(await versions()).toEqual(["1", "2", "3 active"]);
+});
+
+it("keeps the servers of the active pack going when a new one breaks a rule", async () => {
+    const old = await createApp({
+        databaseUrl,
+        contentPackDir: await packWithUnits("1", ["scout"]),
+        authSecret: "test",
+        packActiveCheckMs: 20,
+    });
+    onTestFinished(() => old.close());
+
+    await expect(boot(await packWithUnits("2", []))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_ID_REMOVED" })
+    );
+
+    expect(await versions()).toEqual(["1 active"]);
+    // Many checks later.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await old.inject({ method: "GET", url: "/ready" })).statusCode).toBe(200);
+});
+
+it("checks servers that start together against the ids of the one before", async () => {
+    const [more, fewer] = [
+        await packWithUnits("more", ["scout", "archer"]),
+        await packWithUnits("fewer", ["scout"]),
+    ];
+
+    const [first, second] = await bootTogether([more, fewer]);
+
+    // Whichever came first is in the history of the other: only the one with fewer can break it.
+    expect(first).toBe("booted");
+    expect(await versions()).toEqual(
+        second === "booted" ? ["fewer", "more active"] : ["more active"]
+    );
+    expect(["booted", "PACK_ID_REMOVED"]).toContain(second);
+});
+
+const reward = { resources: { food: 1 } };
+const questStep = { count: { on: "base.scouted", points: 1 }, target: 1, reward };
+
+/** A pack with one of every append-only list, each with 2 entries unless `lengths` says. */
+async function packOfLists(version: string, lengths: Record<string, number> = {}, time?: object) {
+    const list = <T>(name: string, entryOf: (index: number) => T): Array<T> =>
+        Array.from({ length: lengths[name] ?? 2 }, (_, index) => entryOf(index));
+    const slots = list("slots", () => ({}));
+    const directory = await createPack({
+        resources: [{ id: "food", defaultStorage: 100 }],
+        buildings: [
+            {
+                id: "hall",
+                levels: list("levels", () => ({ buildSeconds: 1 })),
+                ...(slots.length > 0 && { slots }),
+            },
+        ],
+        research: [{ id: "logistics", levels: list("research", () => ({ researchSeconds: 1 })) }],
+        quests: {
+            quests: [
+                {
+                    id: "daily",
+                    reset: "daily",
+                    steps: list("steps", (index) => ({ ...questStep, target: index + 1 })),
+                },
+            ],
+        },
+        signIn: { days: list("days", () => ({ reward })) },
+        vip: { levels: list("vip", (index) => ({ points: index * 10 })) },
+        ...(time && { time }),
+    });
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, { id: "my-game", version });
+
+    return directory;
+}
+
+it.each([
+    ["levels", 1, "buildings.hall.levels 2 → 1"],
+    // No `slots` field at all.
+    ["slots", 0, "buildings.hall.slots 2 → 1"],
+    ["research", 1, "research.logistics.levels 2 → 1"],
+    ["steps", 1, "quests.daily.steps 2 → 1"],
+    ["days", 1, "signIn.days 2 → 1"],
+    ["vip", 1, "vip.levels 2 → 1"],
+])("refuses a pack with fewer %s and takes one with more", async (name, length, change) => {
+    await boot(await packOfLists("1"));
+
+    await expect(boot(await packOfLists("2", { [name]: length }))).rejects.toThrow(
+        expect.objectContaining({
+            code: "PACK_LIST_SHRUNK",
+            message: `PACK_LIST_SHRUNK: ${change}`,
+        })
+    );
+    expect(await versions()).toEqual(["1 active"]);
+
+    await boot(await packOfLists("2", { [name]: 3 }));
+    expect(await versions()).toEqual(["1", "2 active"]);
+});
+
+it("refuses another start of the day unless that is allowed, and takes the defaults written out", async () => {
+    await boot(await packOfLists("1"));
+    const defaults = { dayStartsAtHourUtc: 0, weekStartsOn: "monday" };
+    await boot(await packOfLists("2", {}, defaults));
+
+    for (const [version, time, change] of [
+        ["3", { dayStartsAtHourUtc: 4 }, "time.dayStartsAtHourUtc 0 → 4"],
+        ["4", { weekStartsOn: "sunday" }, "time.weekStartsOn monday → sunday"],
+    ] as const) {
+        const directory = await packOfLists(version, {}, time);
+        await expect(boot(directory)).rejects.toThrow(
+            expect.objectContaining({
+                code: "PACK_TIME_CHANGED",
+                message: `PACK_TIME_CHANGED: ${change}`,
+            })
+        );
+    }
+    expect(await versions()).toEqual(["1", "2 active"]);
+
+    await boot(await packOfLists("5", {}, { dayStartsAtHourUtc: 4 }), {
+        allowPackTimeChange: true,
+    });
+    // Leaving the file out goes back to the defaults, which is a change too.
+    await expect(boot(await packOfLists("6"))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_TIME_CHANGED" })
+    );
+});
+
+it("boots on a database from before shapes were kept, and compares from then on", async () => {
+    const one = await packOfLists("1");
+    await boot(one);
+    await database.execute("update pack_versions set shape = null");
+
+    // With its own pack it learns the shape; the next pack is compared with it.
+    await boot(one);
+    await expect(boot(await packOfLists("2", { levels: 1 }))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_LIST_SHRUNK" })
+    );
+
+    // With a new pack there is nothing to compare it with yet, except the ids.
+    await database.execute("update pack_versions set shape = null");
+    await boot(await packOfLists("2", { levels: 1 }, { dayStartsAtHourUtc: 4 }));
+    await expect(boot(await packOfLists("3", { levels: 1 }))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_TIME_CHANGED" })
+    );
+    await expect(boot(await packOf("3"))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_ID_REMOVED" })
+    );
+});
+
+it("keeps the shape of a pack that becomes active again", async () => {
+    const [one, two] = [await packOfLists("1"), await packOfLists("2")];
+    await boot(one);
+    await boot(two);
+    await database.execute("update pack_versions set shape = null");
+
+    await boot(one, { allowPackDowngrade: true });
+
+    await expect(boot(await packOfLists("3", { vip: 1 }))).rejects.toThrow(
+        expect.objectContaining({ code: "PACK_LIST_SHRUNK" })
+    );
 });

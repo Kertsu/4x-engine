@@ -600,8 +600,29 @@
     {
       "idx": 85,
       "version": "7",
-      "when": 1797817693243,
-      "tag": "20261221014812_live_tickets",
+      "when": 1797701782713,
+      "tag": "20261219173622_add_event_definitions",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797822627229,
+      "tag": "20261221031027_add_pack_retired_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797935425787,
+      "tag": "20261222103025_add_pack_shape",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1798002670044,
+      "tag": "20261223051109_live_tickets",
       "breakpoints": true
     }
   ]

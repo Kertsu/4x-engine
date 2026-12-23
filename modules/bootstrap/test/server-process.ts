@@ -46,7 +46,10 @@ export function spawnServer(databaseUrl: string, environment: Record<string, str
         exited,
         output: () => output,
         isRunning: () => child.exitCode === null && child.signalCode === null,
-        /** Waits up to a minute until it listens: give the test longer. Returns its URL. */
+        /**
+         * Waits up to a minute until it listens and takes requests: it listens before its pack is
+         * active. Give the test longer. Returns its URL.
+         */
         async listening(): Promise<string> {
             const address = /Server listening at http:\/\/127\.0\.0\.1:(\d+)/;
             // Running out of time is reported below, with what the server printed.
@@ -59,7 +62,16 @@ export function spawnServer(databaseUrl: string, environment: Record<string, str
                 );
             }
 
-            return `http://127.0.0.1:${port}`;
+            const url = `http://127.0.0.1:${port}`;
+            const ready = async () =>
+                ended ||
+                (await fetch(`${url}/ready`).then(
+                    ({ ok }) => ok,
+                    () => false
+                ));
+            await vi.waitUntil(ready, START_LIMIT);
+
+            return url;
         },
     };
 }

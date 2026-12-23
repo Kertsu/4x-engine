@@ -11,6 +11,7 @@ import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
 import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
+import { LIVE_PATH } from "./live-upgrades.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -68,6 +69,16 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         sessionEnds.missed();
     });
 
+    // Node has left the connection of an upgrade to the plugin (see mayUpgrade), which ends the one
+    // of a refused upgrade only when its own onRequest hook has run. The hooks that refuse for the
+    // whole server come before that one, and a connection left open would hold up the shutdown. An
+    // upgrade that is granted gets no response, so this doesn't run for it.
+    app.addHook("onResponse", async ({ raw }) => {
+        // Node sets it for the requests it upgrades; its types lack it.
+        if ("upgrade" in raw && raw.upgrade === true) {
+            raw.socket.destroy();
+        }
+    });
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
@@ -93,12 +104,14 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         });
 
         live.get(
-            "/live",
+            LIVE_PATH,
             {
                 websocket: true,
                 preHandler: async (request) => {
                     // Spent first, whatever comes of this request: a ticket in a URL may have
-                    // been seen on its way, so it opens nothing later.
+                    // been seen on its way, so it opens nothing later. Only the refusals of the
+                    // whole server and of the budgets come before, and leave the ticket as it is:
+                    // they do no work on the database.
                     const tickets = ticketsIn(request.query);
                     const ticket =
                         tickets.length > 0 ? await services.live.spendTickets(tickets) : null;

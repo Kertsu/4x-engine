@@ -7,6 +7,8 @@
 
 An item is an id plus one `effect` from a fixed set the engine understands; an unknown `type` fails validation, like an unknown `grants` key. Each base has an inventory `{ itemId: count }`; counts never go below 0. Using an item spends `count` of them (default 1) and applies the effect `count` times; every item asked for is spent, even if part of the effect is wasted (resources past a cap, say). Without enough items it fails with `INSUFFICIENT_ITEMS` and spends nothing. A `count` that isn't a positive integer is `INVALID_COUNT`, and an id the pack doesn't have is `UNKNOWN_ITEM`. Each use records an [`item.used`](events.md#facts) fact with the item and `count`, so an event or quest can score "use 5 speed-ups". A use that is refused records nothing.
 
+A [retired](versioning.md#retiring-an-entry) item is never granted anew: live content may not grant it or cost it. Bases keep their stacks and can use them, and a perk already running runs to its end.
+
 | Effect      | Fields                                                                      | Using it                                                                                   |
 | ----------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `resources` | `amounts`                                                                   | Adds `amounts`, up to each resource's [storage cap](README.md#resources).                  |

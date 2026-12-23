@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { connect as openSocket } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { baseTopic, inboxTopic, type LiveHello } from "@4x-engine/application";
@@ -15,6 +17,7 @@ import { z } from "zod";
 
 import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { copyFixturePack, writePackInfo } from "./content-packs.js";
 import { spawnServer } from "./server-process.js";
 import { createApp } from "./test-app.js";
 import {
@@ -76,6 +79,15 @@ async function startServer(config: Partial<AppConfig> = {}): Promise<Server> {
     const port = address !== null && typeof address === "object" ? address.port : 0;
 
     return { app, url: `ws://127.0.0.1:${port}` };
+}
+
+/** A copy of the fixture pack as a version of its own, removed when the test ends. */
+async function newPack(info: Record<string, unknown> = {}): Promise<string> {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, info);
+
+    return directory;
 }
 
 /** Another server's relay on the test's database, for publishing as a listener would. */
@@ -171,7 +183,7 @@ function connectLive(
     onTestFinished(() => socket.terminate());
     const messages: Client["messages"] = [];
     let pings = 0;
-    socket.on("message", (data) => messages.push(JSON.parse(textOf(data))));
+    socket.on("message", (data) => messages.push(JSON.parse(messageOf(data))));
     socket.on("ping", () => (pings += 1));
     const closed = new Promise<{ code: number; reason: string }>((resolve) =>
         socket.on("close", (code, reason) => resolve({ code, reason: String(reason) }))
@@ -205,8 +217,43 @@ function connectLive(
     });
 }
 
+/** The headers that ask for a WebSocket. */
+const WEBSOCKET = [
+    "connection: Upgrade",
+    "upgrade: websocket",
+    "sec-websocket-version: 13",
+    "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==",
+];
+
+/** A request as text, for writing several at once. */
+const textOf = (line: string, ...headers: ReadonlyArray<string>) =>
+    [`${line} HTTP/1.1`, "host: localhost", ...headers, "", ""].join("\r\n");
+
+/** A connection that sends only what the test writes, and that only the server ends. */
+function openConnection(server: Pick<Server, "url">) {
+    const socket = openSocket({
+        host: "127.0.0.1",
+        port: Number(new URL(server.url).port),
+        allowHalfOpen: true,
+    });
+    onTestFinished(() => void socket.destroy());
+    let received = "";
+    let ended = false;
+    socket.on("data", (chunk: Buffer) => (received += chunk.toString()));
+    socket.on("end", () => (ended = true));
+
+    return {
+        write: (text: string) => void socket.write(text),
+        received: () => received,
+        /** The status of each answer so far. */
+        statuses: () =>
+            [...received.matchAll(/HTTP\/1\.1 (\d{3})/g)].map(([, status]) => Number(status)),
+        ended: () => ended,
+    };
+}
+
 /** A message as text, whichever way `ws` hands it over. */
-function textOf(data: RawData): string {
+function messageOf(data: RawData): string {
     if (Array.isArray(data)) {
         return Buffer.concat(data).toString();
     }
@@ -284,6 +331,78 @@ describe("connecting", () => {
         const notFound = { status: 404, body: { error: "NOT_FOUND", message: "base not found" } };
         expect(await refusalOf(connectLive(server, other.baseId, me))).toEqual(notFound);
         expect(await refusalOf(connectLive(server, crypto.randomUUID(), me))).toEqual(notFound);
+    });
+
+    it.each([
+        ["CLIENT_UPDATE_REQUIRED", { minClientVersion: { ios: "2" } }],
+        ["PACK_OUTDATED", {}],
+    ])(
+        "ends the connection of an upgrade the whole server refuses with %s",
+        async (error, info) => {
+            const server = await startServer({
+                contentPackDir: await newPack(info),
+                packActiveCheckMs: 20,
+            });
+            if (error === "PACK_OUTDATED") {
+                await startServer({ contentPackDir: await newPack() });
+                const ready = () => server.app.inject({ method: "GET", url: "/ready" });
+                await expect.poll(async () => (await ready()).statusCode, WAIT).toBe(503);
+            }
+
+            const connection = openConnection(server);
+            connection.write(
+                textOf(
+                    `GET /live?baseId=${crypto.randomUUID()}`,
+                    ...WEBSOCKET,
+                    "x-client-platform: ios",
+                    "x-client-version: 1"
+                )
+            );
+
+            await vi.waitUntil(connection.ended, { timeout: 10_000, interval: 20 });
+            expect(connection.received()).toContain(`"error":"${error}"`);
+        }
+    );
+
+    it("works on a connection that had another answer before", async () => {
+        const server = await startServer();
+        const { headers, baseId } = await player(server.app);
+        const authorization = `authorization: ${headers.authorization}`;
+        const connection = openConnection(server);
+        connection.write(textOf("GET /accounts/me", authorization));
+        await vi.waitUntil(() => connection.received().includes("}"), WAIT);
+
+        connection.write(textOf(`GET /live?baseId=${baseId}`, ...WEBSOCKET, authorization));
+
+        await vi.waitUntil(() => connection.received().includes('"type":"hello"'), WAIT);
+        expect(connection.statuses()).toEqual([200, 101]);
+    });
+
+    it.each([
+        // It asks for nothing without "connection: upgrade", so the connection stays open.
+        ["an upgrade header alone, with a request behind it", ["upgrade: h2c"], [401, 201]],
+        // As `curl --http2 -d` does.
+        ["HTTP/2", ["connection: Upgrade, HTTP2-Settings", "upgrade: h2c"], [201]],
+    ])("answers as usual what asks for no WebSocket: %s", async (_name, headers, statuses) => {
+        const server = await startServer();
+        const account = JSON.stringify({ name: "poster" });
+        const post = (...more: ReadonlyArray<string>) =>
+            textOf(
+                "POST /accounts",
+                "content-type: application/json",
+                `content-length: ${account.length}`,
+                ...more
+            ) + account;
+        const connection = openConnection(server);
+        connection.write(
+            statuses.length === 2 ? textOf("GET /time", ...headers) + post() : post(...headers)
+        );
+
+        await vi.waitUntil(
+            () => connection.statuses().length === statuses.length || connection.ended(),
+            WAIT
+        );
+        expect(connection.statuses()).toEqual(statuses);
     });
 
     it("gives each of an account's two bases only its own messages", async () => {

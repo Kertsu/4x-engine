@@ -1,11 +1,14 @@
+import { readFile, rm } from "node:fs/promises";
 import { Agent, request } from "node:http";
 import { connect as openSocket } from "node:net";
+import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 import { LIVE_CHANNEL, schema, type Connection } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 
+import { copyFixturePack, fixturePack, writePackInfo } from "./content-packs.js";
 import { spawnServer, START_LIMIT } from "./server-process.js";
 import {
     connectForTest,
@@ -100,6 +103,7 @@ function openConnection(url: string) {
         connected: new Promise<void>((resolve) => socket.once("connect", resolve)),
         closed,
         received: () => received,
+        write: (text: string) => void socket.write(text),
         /** Asks for a route that doesn't exist: the answer is a 404 that keeps it open. */
         request: () => socket.write("GET /unknown HTTP/1.1\r\nhost: localhost\r\n\r\n"),
     };
@@ -255,6 +259,93 @@ it("answers what is in progress while a live socket doesn't close", async () => 
     expect(await server.exited).toBe(0);
     expect(server.output()).toContain("shutdown complete");
     await late.closed;
+}, 120_000);
+
+/** A request as text, for writing several at once. */
+const textOf = (line: string, ...headers: ReadonlyArray<string>) =>
+    [`${line} HTTP/1.1`, "host: localhost", ...headers, "", ""].join("\r\n");
+
+const upgradeOf = (path: string) =>
+    textOf(
+        `GET ${path}`,
+        "connection: Upgrade",
+        "upgrade: websocket",
+        "sec-websocket-version: 13",
+        "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ=="
+    );
+
+const TIME = textOf("GET /time");
+/** Without a token, so it is refused. */
+const LIVE = upgradeOf("/live");
+
+it("exits with 0 at once whatever a client sent together with an upgrade", async () => {
+    const server = spawnServer(databaseUrl);
+    const url = await server.listening();
+    const account = JSON.stringify({ name: "slow" });
+    const post = textOf(
+        "POST /accounts",
+        "content-type: application/json",
+        `content-length: ${account.length}`
+    );
+    const slow = openConnection(url);
+    slow.write(post + account.slice(0, 5));
+    const connections = [
+        [TIME, LIVE],
+        [TIME, TIME, LIVE],
+        [TIME, LIVE, LIVE],
+        [TIME, upgradeOf("/time")],
+        [LIVE, TIME],
+        [LIVE, LIVE],
+        // Node answers this one itself, and Fastify the next, without a hook.
+        [textOf("GET /time", "expect: nothing"), LIVE],
+        [upgradeOf("/%zz")],
+    ].map((requests) => {
+        const connection = openConnection(url);
+        connection.write(requests.join(""));
+        return connection;
+    });
+    // The rest of a body that was still arriving, with an upgrade behind it.
+    slow.write(account.slice(5) + LIVE);
+    for (const { received } of [slow, ...connections]) {
+        await vi.waitUntil(() => received().includes("HTTP/1.1"), WAIT);
+    }
+
+    const start = performance.now();
+    server.child.kill("SIGTERM");
+
+    expect(await server.exited).toBe(0);
+    expect(performance.now() - start).toBeLessThan(DEFAULT_SHUTDOWN_LIMIT_MS / 2);
+    expect(slow.received()).toContain("HTTP/1.1 201 Created");
+}, 120_000);
+
+it("exits with 1 at once when its pack is refused, whatever a client sent together", async () => {
+    const active = spawnServer(databaseUrl);
+    await active.listening();
+    active.child.kill("SIGTERM");
+    expect(await active.exited).toBe(0);
+    // The version of the active pack, with another pack.json.
+    const { version } = JSON.parse(await readFile(join(fixturePack, "pack.json"), "utf8"));
+    const refusedPack = await copyFixturePack();
+    onTestFinished(() => rm(refusedPack, { recursive: true, force: true }));
+    await writePackInfo(refusedPack, { version, serverOnly: ["events.json"] });
+
+    // It listens, but can't activate its pack yet.
+    const unlock = await lockTable("pack_versions");
+    const refused = spawnServer(databaseUrl, { CONTENT_PACK: refusedPack });
+    const address = /http:\/\/127\.0\.0\.1:\d+/;
+    await vi.waitUntil(() => address.test(refused.output()), START_LIMIT);
+    const connection = openConnection(address.exec(refused.output())![0]);
+    connection.write(TIME + LIVE);
+    await vi.waitUntil(() => connection.received().includes("SERVER_STARTING"), WAIT);
+    await unlock();
+
+    // Nothing else ends it: a failed boot has no time limit.
+    await vi.waitUntil(() => !refused.isRunning(), {
+        timeout: DEFAULT_SHUTDOWN_LIMIT_MS / 2,
+        interval: 20,
+    });
+    expect(await refused.exited).toBe(1);
+    expect(refused.output()).toContain("PACK_VERSION_REUSED");
 }, 120_000);
 
 it("refuses new connections while a check of the live sessions is in progress", async () => {

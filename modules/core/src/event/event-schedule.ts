@@ -1,8 +1,9 @@
 import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
+import { requireNotRetired } from "../content/retired.js";
 import { addMilliseconds, addSeconds, MS_PER_SECOND } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
-import { emptyProgress, type EventWindow } from "./event.js";
+import { emptyProgress, windowRuns, type EventWindow } from "./event.js";
 
 /**
  * One window per period: it starts `offsetSeconds` into each period, runs `templateId` (default:
@@ -67,11 +68,11 @@ export function scheduleIdOf(windowId: string): string | null {
  * A new schedule. Like a one-off window, it may not start in the past.
  *
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template (the schedule's or a slot's) the pack doesn't
- * have, and `INVALID_EVENT_SCHEDULE` when it starts before `now`, has no slots, a period or
- * duration that isn't a positive whole number of seconds, a slot offset outside the period or
- * shared with another slot, an `untilAt` not after `anchorAt`, or a selective slot whose options
- * are empty, repeat, or leave out its default, or whose cutoff isn't a whole number, 0 or more
- * (a cutoff on a slot that isn't selective is rejected too).
+ * have, `RETIRED` for one it retired, and `INVALID_EVENT_SCHEDULE` when it starts before `now`,
+ * has no slots, a period or duration that isn't a positive whole number of seconds, a slot offset
+ * outside the period or shared with another slot, an `untilAt` not after `anchorAt`, or a
+ * selective slot whose options are empty, repeat, or leave out its default, or whose cutoff isn't
+ * a whole number, 0 or more (a cutoff on a slot that isn't selective is rejected too).
  */
 export function createSchedule(
     pack: ContentPack,
@@ -83,12 +84,14 @@ export function createSchedule(
         request.templateId,
         ...request.slots.flatMap((slot) => [slot.templateId, ...(slot.options ?? [])]),
     ]) {
-        if (
-            templateId !== undefined &&
-            !pack.events.some((template) => template.id === templateId)
-        ) {
+        if (templateId === undefined) {
+            continue;
+        }
+        const template = pack.events.find((candidate) => candidate.id === templateId);
+        if (!template) {
             throw EventErrors.UNKNOWN_EVENT_TEMPLATE(`unknown event template "${templateId}"`);
         }
+        requireNotRetired("event", template);
     }
 
     if (request.anchorAt < now) {
@@ -286,9 +289,9 @@ export function missingScheduledWindows(
 }
 
 /**
- * Adds missingScheduledWindows to the base, with no points yet. One that `savedWindows` has goes by
- * its times there, and is left out when it ended by the base's last settle: a pack that makes its
- * template longer doesn't open it again.
+ * Adds missingScheduledWindows to the base, with no points yet, but for those that don't run (see
+ * windowRuns). One that `savedWindows` has goes by its times there, and is left out when it ended
+ * by the base's last settle: a pack that makes its template longer doesn't open it again.
  */
 export function withScheduledWindows(
     pack: ContentPack,
@@ -297,6 +300,7 @@ export function withScheduledWindows(
     now: Date
 ): Base {
     const added = missingScheduledWindows(pack, base, schedules, now)
+        .filter((window) => windowRuns(pack, window))
         .map((window) => savedWindows.get(window.id) ?? window)
         .filter((window) => window.endsAt > base.resourcesAt)
         .map(emptyProgress);

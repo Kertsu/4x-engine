@@ -17,7 +17,7 @@ import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
-import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -97,7 +97,7 @@ beforeAll(async () => {
         domainEvents: new DomainEventBus(() => {}),
         auth: TEST_AUTH,
     });
-    app = withActionKeys(buildApi(services, { adminToken: "admin" }));
+    app = withActionKeys(buildApi(services, { ...TEST_API, adminToken: "admin" }));
 }, 120_000);
 
 afterAll(async () => {
