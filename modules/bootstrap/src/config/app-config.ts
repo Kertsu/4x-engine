@@ -1,6 +1,6 @@
 import type { TrustProxy } from "@4x-engine/api";
-import type { ArrivalKind, DomainEventBus } from "@4x-engine/application";
-import type { Clock, RandomSource } from "@4x-engine/core";
+import type { ArrivalKind, DomainEventBus, NotificationSources } from "@4x-engine/application";
+import type { Clock, NotificationAdapter, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
@@ -96,6 +96,18 @@ export type AppConfig = {
     receiptsFake?: boolean;
     /** Enables Google Play verification and void polling for this Android package. */
     googlePlay?: GooglePlayConfig;
+    /**
+     * Sends pushes. Without one the server writes no push and sends none. No real one yet (#133):
+     * tests give a fake one.
+     */
+    notificationAdapter?: NotificationAdapter;
+    /**
+     * If set, and with an adapter, the server sends the pushes that are due this often. The
+     * environment's default is 2 seconds; unset here, tests send through maintenance instead.
+     */
+    notificationPollMs?: number;
+    /** For tests: what events ask for pushes, in place of the engine's triggers. */
+    notificationSources?: NotificationSources;
     /** If set, the server runs maintenance itself this often. */
     pruneIntervalMs?: number;
     /**

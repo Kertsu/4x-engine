@@ -934,7 +934,7 @@ describe("on a server", () => {
         expect(await waitingIds()).toEqual([second]);
     });
 
-    it("has a lane of its own, and leaves a connection for requests in a pool of three", async () => {
+    it("doesn't share the lane of maintenance, and leaves a connection for requests in a pool of three", async () => {
         const [baseId, otherId] = await insertBases(2);
         const held = Promise.withResolvers<void>();
         const entered = Promise.withResolvers<void>();

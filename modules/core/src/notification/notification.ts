@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { ContentPack } from "../content/content-pack.js";
-import { SECONDS_PER_DAY } from "../shared/time.js";
+import { MS_PER_SECOND, SECONDS_PER_DAY } from "../shared/time.js";
 import { NotificationErrors } from "./notification-errors.js";
 
 /**
@@ -27,8 +27,8 @@ export const MAX_COLLAPSE_SECONDS = SECONDS_PER_DAY;
 
 const NotificationTriggerSettingsSchema = z.strictObject({
     /**
-     * After a push of a key, another of the same key due within this many seconds isn't sent:
-     * repeats become one push.
+     * After a push of a key, the next of the same key due within this many seconds waits until
+     * the window ends, and goes then with the key's newest data: repeats become one push.
      */
     collapseSeconds: z.number().int().min(0).max(MAX_COLLAPSE_SECONDS).default(0),
     /** Whether a player may turn it off for a base. */
@@ -93,4 +93,94 @@ export function requireDisablable(pack: ContentPack, disabled: ReadonlyArray<Not
             `players can't turn off ${locked.join(", ")}`
         );
     }
+}
+
+/** What a push says besides its trigger, base and world: ids, coordinates, times as ISO text. */
+export type NotificationData = Readonly<Record<string, string | number | boolean | null>>;
+
+/**
+ * A push that a change asks for: to the owner of `baseId`, about that base, at `deliverAt` (now
+ * for a warning, the end for a job). It takes the place of the push of the same `sourceKey` that
+ * isn't sent yet, so a later change moves or drops it by the same key.
+ */
+export type NotificationSchedule = {
+    /** Names what the push is about, such as `march:<id>:incoming`; also what collapses. */
+    sourceKey: string;
+    trigger: NotificationTrigger;
+    baseId: string;
+    deliverAt: Date;
+    data: NotificationData;
+};
+
+/** What a change does to the outbox: asks for a push, or takes back the one of a key. */
+export type NotificationChange = { schedule: NotificationSchedule } | { cancel: string };
+
+/** The source key a change is about. */
+export function sourceKeyOf(change: NotificationChange): string {
+    return "schedule" in change ? change.schedule.sourceKey : change.cancel;
+}
+
+/** A push as the outbox keeps it: whose, about which base and world, and when it is due. */
+export type NotificationIntent = Omit<NotificationSchedule, "deliverAt"> & {
+    /** New for every version of the key: what the adapter and a client tell pushes apart by. */
+    id: string;
+    accountId: string;
+    /** The base's home world, as one device can have a base in several. */
+    worldId: string;
+    dueAt: Date;
+    createdAt: Date;
+};
+
+/**
+ * A push that a dispatcher has claimed to send, until its lease ends. `claimId` tells this claim
+ * apart from a later one: the outcome of a claim that another has replaced changes nothing.
+ */
+export type ClaimedNotification = NotificationIntent & {
+    claimId: string;
+    /** Claims so far, this one included. */
+    attempts: number;
+    /** When a push of this key was last sent, for collapsing. */
+    lastSentAt: Date | null;
+    /** The triggers the base's player turned off. */
+    disabled: ReadonlyArray<string>;
+};
+
+/** What became of a claimed push. */
+export type NotificationOutcome =
+    | { id: string; claimId: string; kind: "sent" | "skipped" | "failed"; at: Date }
+    /** Not sent, to be tried again at `dueAt`. `released` gives the attempt back. */
+    | { id: string; claimId: string; kind: "retry"; dueAt: Date; released: boolean };
+
+/** How often a push is claimed before it is dropped: a lost push changes nothing in the game. */
+export const MAX_SEND_ATTEMPTS = 5;
+
+/** The wait before the second try; each one after waits twice as long as the one before. */
+export const FIRST_RETRY_SECONDS = 30;
+
+/** The longest wait between two tries. */
+export const MAX_RETRY_SECONDS = 3600;
+
+/** How long to wait after the `attempts`-th try failed, before the next one. */
+export function retryDelaySeconds(attempts: number): number {
+    return Math.min(FIRST_RETRY_SECONDS * 2 ** Math.max(attempts - 1, 0), MAX_RETRY_SECONDS);
+}
+
+/**
+ * When a push of `trigger` last sent at `lastSentAt` lets the next one of its key go, if that is
+ * after `at`; null when it may go at `at`. Within `collapseSeconds` of a send, the key waits for
+ * the window's end, and goes then with its newest data: repeats become one push, the last.
+ */
+export function collapsedUntil(
+    pack: ContentPack,
+    trigger: string,
+    lastSentAt: Date | null,
+    at: Date
+): Date | null {
+    const settings = isNotificationTrigger(trigger) ? notificationSettingsOf(pack, trigger) : null;
+    if (!settings || lastSentAt === null) {
+        return null;
+    }
+
+    const end = new Date(lastSentAt.getTime() + settings.collapseSeconds * MS_PER_SECOND);
+    return end > at ? end : null;
 }

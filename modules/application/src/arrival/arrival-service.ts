@@ -358,7 +358,7 @@ export class ArrivalService {
     constructor(
         private readonly pack: ContentPack,
         private readonly clock: Clock,
-        /** The worker's: a lane of its own, so no other background work holds it up. */
+        /** The worker's: the prompt lane, which no long background work holds up (see app.ts). */
         private readonly unitOfWork: UnitOfWork,
         /** Where the kinds publish their domain events: the server's, with its listeners. */
         private readonly domainEvents: DomainEventBus,
