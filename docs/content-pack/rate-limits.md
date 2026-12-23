@@ -35,7 +35,17 @@ Each is a whole number: per second from 0 to 1000, a burst from 1 to 1,000,000. 
 
 ## What a client can send
 
-The game has 33 counted routes a player reads with `GET`, the manifest included, 21 of them per base. Loading all of them for one base at once fits the burst of 40 reads; loading them for two bases at once (54) doesn't, and the rest get 429. More than 20 single claims, or other writes, sent at once get 429 too. A client that polls may send up to 20 reads a second in all, across all of its screens. Space requests out, or batch them, and honour `Retry-After`.
+The game has 36 counted routes a player reads with `GET`, the manifest included, 24 of them per base. Loading all of them for one base at once fits the burst of 40 reads; loading them for two bases at once (60) doesn't, and the rest get 429. More than 20 single claims, or other writes, sent at once get 429 too. A client that polls may send up to 20 reads a second in all, across all of its screens. Space requests out, or batch them, and honour `Retry-After`.
+
+## Live updates
+
+`POST /live/ticket` is a write of the account, and a connect to the [live socket](../live-updates.md), `GET /live`, one read. Once it is open, a socket takes nothing from a budget, however much it gets and however long it stays.
+
+A connect counts against its account, with the bearer header or with a ticket. The account is signed into the ticket, so the server knows it without the database, and what others behind the same address send takes nothing from it. A connect over the budget gets 429, which a browser sees as a socket that closed with 1006, and tries again later. A ticket refused that way isn't spent.
+
+- **A ticket that nobody issued**, or that was changed, counts against its address, like any request without a token: it costs the database a look, which the budget is there to limit. So does a connect with more than one ticket.
+- **A ticket whose time is up** counts in the budgets of the account's [expired tokens](#what-they-mean), so an old ticket that leaked can't use up what the player has. One that was spent less than 30 seconds ago still counts against the account, as a revoked token does.
+- **A ticket another server signed** with another `AUTH_SECRET`, or one of the version before, which signed none, opens its socket too, but counts against its address. During a rolling deploy of this version, a browser can therefore still get 429 because of its neighbours, from an old server or with an old one's ticket.
 
 ## Several servers
 

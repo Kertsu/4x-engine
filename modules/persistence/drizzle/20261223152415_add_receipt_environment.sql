@@ -1,0 +1,1 @@
+ALTER TABLE "receipts" ADD COLUMN "environment" text DEFAULT 'production' NOT NULL;

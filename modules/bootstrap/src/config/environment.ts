@@ -5,6 +5,8 @@ import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
+import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
+import type { AppStoreApiConfig } from "../receipt/app-store-refund-history.js";
 import type { AppConfig } from "./app-config.js";
 
 const SECONDS_PER_MINUTE = 60;
@@ -61,6 +63,9 @@ const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 /** Far more devices than a player has; every new session reads them all. */
 const MAX_SESSIONS_PER_ACCOUNT = 100;
 
+/** Far more devices than one session has; each socket holds memory on the server. */
+const MAX_LIVE_CONNECTIONS_PER_SESSION = 100;
+
 /** A year: longer than any store asks a deletion to take. */
 const MAX_ACCOUNT_DELETION_GRACE_DAYS = 365;
 
@@ -88,6 +93,12 @@ const ALL_IPV4: Interval = [0n, (1n << 32n) - 1n];
 
 /** The first and the last address of a range, as numbers. */
 type Interval = [bigint, bigint];
+
+/** A UUID of any version and variant: Apple's own example has one that RFC 9562 doesn't know. */
+const APP_STORE_ISSUER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Such as `2X9R4HXF34`. */
+const APP_STORE_KEY_ID = /^[A-Z0-9]{10}$/;
 
 /** A Google OAuth client id: `<project number>-<letters and digits>.apps.googleusercontent.com`. */
 const GOOGLE_CLIENT_ID = /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
@@ -149,7 +160,7 @@ function numberEnv(
  * Whether NODE_ENV says production, in any case and with spaces around it, so that a slip of
  * spelling can't turn on what only development may use.
  */
-function isProduction(): boolean {
+export function isProduction(): boolean {
     return process.env.NODE_ENV?.trim().toLowerCase() === "production";
 }
 
@@ -170,10 +181,10 @@ function developmentSwitchEnv(name: string, on = "true", off = "false"): boolean
 }
 
 /**
- * The key that signs access tokens. With DEV_AUTH=true it may be unset or empty, which gives
- * "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH characters
- * besides spaces at its ends, which count for nothing. A blank
- * one is refused either way. The messages never show the secret.
+ * The key that signs access tokens and live tickets. With DEV_AUTH=true it may be unset or empty,
+ * which gives "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH
+ * characters besides spaces at its ends, which count for nothing. A blank one is refused either
+ * way. The messages never show the secret.
  */
 function authSecretEnv(devAuth: boolean): string {
     const secret = process.env.AUTH_SECRET;
@@ -195,17 +206,17 @@ function authSecretEnv(devAuth: boolean): string {
     return secret;
 }
 
-/** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
-function switchEnv(name: string, fallback: boolean): boolean {
+/** A switch that is `on` or `off`; `fallback` when unset or empty. Throws for anything else. */
+function switchEnv(name: string, fallback: boolean, on = "true", off = "false"): boolean {
     const text = process.env[name];
     if (!text) {
         return fallback;
     }
-    if (text !== "true" && text !== "false") {
-        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    if (text !== on && text !== off) {
+        throw new Error(`${name} must be "${on}" or "${off}"; got "${text}"`);
     }
 
-    return text === "true";
+    return text === on;
 }
 
 /** A comma-separated list, without spaces around entries and without empty ones. */
@@ -236,6 +247,63 @@ function clientIdsEnv(name: string, pattern: RegExp, example: string): IdTokenCo
     }
 
     return { clientIds };
+}
+
+/**
+ * The App Store's purchases, on with APP_STORE_BUNDLE_ID. APPLE_SANDBOX may be on in production
+ * too, since Apple's review of an app buys in the sandbox. Throws for a bundle id that can't be
+ * one, for a switch that is neither on nor off, also while the App Store is off, and for a wrong
+ * or lonely part of the API's key (see appStoreApiEnv).
+ */
+function appStoreEnv(): AppStoreConfig | undefined {
+    const sandbox = switchEnv("APPLE_SANDBOX", false, "on", "off");
+    const bundleId = process.env.APP_STORE_BUNDLE_ID;
+    const api = appStoreApiEnv();
+    if (!bundleId) {
+        if (api) {
+            throw new Error("APP_STORE_ISSUER_ID needs APP_STORE_BUNDLE_ID, the app it asks for");
+        }
+        return undefined;
+    }
+    if (bundleId.length > MAX_CLIENT_ID_LENGTH || !APPLE_CLIENT_ID.test(bundleId)) {
+        throw new Error('APP_STORE_BUNDLE_ID must be one bundle id such as "com.example.game"');
+    }
+
+    return api ? { bundleId, sandbox, api } : { bundleId, sandbox };
+}
+
+/**
+ * The key that asks Apple for refunds: all three variables or none. Throws for one or two, and for
+ * ids that can't be ones. No message repeats a value, since a wrong one may be a key.
+ */
+function appStoreApiEnv(): AppStoreApiConfig | undefined {
+    const variables = {
+        APP_STORE_ISSUER_ID: process.env.APP_STORE_ISSUER_ID,
+        APP_STORE_KEY_ID: process.env.APP_STORE_KEY_ID,
+        APP_STORE_PRIVATE_KEY: process.env.APP_STORE_PRIVATE_KEY,
+    };
+    const missing = Object.entries(variables).flatMap(([name, value]) => (value ? [] : [name]));
+    const {
+        APP_STORE_ISSUER_ID: issuerId,
+        APP_STORE_KEY_ID: keyId,
+        APP_STORE_PRIVATE_KEY: privateKeyPath,
+    } = variables;
+    if (missing.length === Object.keys(variables).length) {
+        return undefined;
+    }
+    if (!issuerId || !keyId || !privateKeyPath) {
+        throw new Error(
+            `${Object.keys(variables).join(", ")} go together: ${missing.join(" and ")} missing`
+        );
+    }
+    if (!APP_STORE_ISSUER_ID.test(issuerId)) {
+        throw new Error("APP_STORE_ISSUER_ID must be the issuer id from App Store Connect, a UUID");
+    }
+    if (!APP_STORE_KEY_ID.test(keyId)) {
+        throw new Error("APP_STORE_KEY_ID must be a key id from App Store Connect, 10 characters");
+    }
+
+    return { issuerId, keyId, privateKeyPath };
 }
 
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
@@ -508,6 +576,7 @@ export function appConfigFromEnvironment(): AppConfig {
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }
                 : undefined,
+        appStore: appStoreEnv(),
         pruneIntervalMs:
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,
@@ -516,6 +585,16 @@ export function appConfigFromEnvironment(): AppConfig {
             enabled: switchEnv("ANALYTICS_ENABLED", true),
             disabledKinds: listEnv("ANALYTICS_DISABLED_KINDS"),
         },
+        live: switchEnv("LIVE_ENABLED", true)
+            ? {
+                  connectionsPerSession: numberEnv("LIVE_CONNECTIONS_PER_SESSION", {
+                      min: 1,
+                      max: MAX_LIVE_CONNECTIONS_PER_SESSION,
+                      unit: "connections",
+                      integer: true,
+                  }),
+              }
+            : undefined,
         // 0 turns the loop off, for a server that must not freeze.
         eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
         // 0 turns the loop off, for a server that must not process arrivals.

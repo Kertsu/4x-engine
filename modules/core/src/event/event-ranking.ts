@@ -1,7 +1,7 @@
 import type { ContentPack, EventTemplate, RankReward, Reward } from "../content/content-pack.js";
 import type { Prize } from "../prize/prize.js";
 import { addAmounts } from "../shared/amounts.js";
-import { addMilliseconds, addSeconds, MS_PER_DAY, MS_PER_SECOND } from "../shared/time.js";
+import { addMilliseconds, addSeconds, capTime, MS_PER_DAY, MS_PER_SECOND } from "../shared/time.js";
 import { templateOf, type EventWindow } from "./event.js";
 
 /** A base's (alliance's or world's) points in one window. */
@@ -77,9 +77,9 @@ export function isFreezeDue(
     return at !== null && now >= at;
 }
 
-/** The end of the claim period a frozen window keeps. */
+/** The end of the claim period a frozen window keeps, at most LAST_TIME. */
 export function frozenClaimEndsAt(template: EventTemplate, window: EventWindow): Date {
-    return window.claimEndsAt ?? addSeconds(window.endsAt, template.claimSeconds);
+    return window.claimEndsAt ?? capTime(addSeconds(window.endsAt, template.claimSeconds));
 }
 
 /** Whether a refund can take points from the template's windows: one of its rules scores receipts. */
@@ -122,7 +122,8 @@ export type FrozenPlaces = {
  * The `event.ranked` prizes of a window frozen at `frozenAt`: one per base whose own rank, or its
  * alliance's at `endsAt`, earns a rank reward, with both rewards together. The details say what
  * the old rank report said: `rank` and `allianceRank` are null for a scope that earned nothing.
- * They expire `prizeExpiresDays` after the freeze, or never. None without the template.
+ * They expire `prizeExpiresDays` after the freeze, at LAST_TIME at the latest, or never. None
+ * without the template.
  */
 export function rankPrizes(
     pack: ContentPack,
@@ -138,7 +139,7 @@ export function rankPrizes(
 
     const { rankRewards, prizeExpiresDays } = template;
     const expiresAt = prizeExpiresDays
-        ? new Date(frozenAt.getTime() + prizeExpiresDays * MS_PER_DAY)
+        ? capTime(addMilliseconds(frozenAt, prizeExpiresDays * MS_PER_DAY))
         : null;
     const personal = new Map(places.personal.map((standing) => [standing.id, standing]));
     const alliances = new Map(places.alliance.map((standing) => [standing.id, standing]));

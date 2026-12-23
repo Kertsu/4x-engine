@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
-    approveRequest,
     changeAllianceIdentity,
+    changeJoinSettings,
     chargeIdentityChange,
     createAlliance,
     kickMember,
     leaveAlliance,
+    requestDroppedReport,
     requireCooldownOver,
     requireLeader,
+    requireOpen,
+    requireRequestsTaken,
     requireRequestTo,
     requireSameWorld,
     setDescription,
@@ -21,6 +24,7 @@ import {
     type AllianceIdentityChanges,
     type Clock,
     type ContentPack,
+    type JoinSettingsChanges,
     type Repositories,
     type UnitOfWork,
     type Base,
@@ -28,21 +32,21 @@ import {
 
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { toProfileView } from "../profile/profile-view.js";
-import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { admissionLockIds, admitBase, requireNoAlliance } from "./alliance-admissions.js";
 import { completeDeparture, planDeparture } from "./alliance-departures.js";
+import { lockAllianceOf } from "./alliance-lock.js";
 import {
-    toAllianceView,
     toJoinRequestView,
     type AllianceView,
     type JoinRequestsView,
     type JoinRequestView,
     type MembershipView,
 } from "./alliance-view.js";
+import { readAlliance } from "./read-alliance.js";
 
 /**
- * Responsible for alliances: founding, requests to join, leaving and kicking. Membership changes are dated
- * `now`, so replays of earlier arrivals keep the alliances they saw.
+ * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
+ * Membership changes are dated `now`, so replays of earlier arrivals keep the alliances they saw.
  *
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */
@@ -97,9 +101,7 @@ export class AllianceService {
             const owned = await this.ownedBase(repositories, accountId, baseId);
             const ownedId = owned.id;
             await repositories.bases.lockByIds([ownedId]);
-            if (await repositories.alliances.allianceOf(ownedId)) {
-                throw AllianceErrors.ALREADY_IN_ALLIANCE();
-            }
+            await requireNoAlliance(repositories.alliances, ownedId);
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -110,18 +112,54 @@ export class AllianceService {
                 now
             );
             await repositories.alliances.insert(alliance);
+            repositories.domainEvents.publish("alliance.member-joined", {
+                allianceId: alliance.id,
+                baseId: ownedId,
+                at: now,
+            });
 
             return this.allianceView(repositories, alliance);
         });
     }
 
     /**
-     * Asks to join an alliance, replacing the base's earlier request if it has one. Approval
-     * needs no cooldown check: the base can't leave an alliance while its request waits, since
-     * joining or founding one drops the request.
+     * Joins an alliance that is `open`, at once.
+     *
+     * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `ALLIANCE_CLOSED` or
+     * `ALLIANCE_NOT_OPEN` for an alliance that isn't open, `WRONG_WORLD` for one of another world,
+     * `ALLIANCE_COOLDOWN` while the base waits out a past stint, `ALLIANCE_FULL` and `RANK_FULL`.
+     */
+    joinOpenAlliance(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            const { alliances, bases, rallies } = repositories;
+            const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+            const alliance = await alliances.findByIdForUpdate(allianceId);
+            if (!alliance) {
+                throw AllianceErrors.UNKNOWN_ALLIANCE();
+            }
+            await bases.lockByIds(
+                await admissionLockIds(rallies, alliance, ownedId, this.clock.now())
+            );
+            await requireNoAlliance(alliances, ownedId);
+            requireOpen(alliance);
+
+            const joined = await admitBase(
+                this.pack,
+                repositories,
+                { alliance, baseId: ownedId, joinedBy: "open" },
+                this.clock.now()
+            );
+
+            return this.allianceView(repositories, joined);
+        });
+    }
+
+    /**
+     * Asks to join an alliance, replacing the base's earlier request if it has one.
      *
      * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_WORLD` for an
-     * alliance of another world, and `ALLIANCE_COOLDOWN` while it waits out a past stint.
+     * alliance of another world, `ALLIANCE_CLOSED` for one that takes no requests, and
+     * `ALLIANCE_COOLDOWN` while the base waits out a past stint.
      */
     requestToJoin(accountId: string, baseId: string, allianceId: string): Promise<JoinRequestView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
@@ -134,10 +172,9 @@ export class AllianceService {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
             await repositories.bases.lockByIds([ownedId]);
-            if (await repositories.alliances.allianceOf(ownedId)) {
-                throw AllianceErrors.ALREADY_IN_ALLIANCE();
-            }
+            await requireNoAlliance(repositories.alliances, ownedId);
             requireSameWorld(alliance, owned.homeWorldId);
+            requireRequestsTaken(alliance);
             const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
@@ -194,21 +231,23 @@ export class AllianceService {
     ): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const replayIds = await membershipRallyBaseIds(
+            const alliance = await lockAllianceOf(repositories, ownedId);
+            const lockIds = await admissionLockIds(
                 repositories.rallies,
-                alliance.id,
-                [requesterBaseId],
+                alliance,
+                requesterBaseId,
                 this.clock.now()
             );
-            await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
+            await repositories.bases.lockByIds([ownedId, ...lockIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
-            // A request is only ever to an alliance of the base's world, which never changes.
             requireRequestTo(this.pack, alliance, ownedId, request);
 
-            const now = this.clock.now();
-            const joined = approveRequest(this.pack, alliance, ownedId, request, now);
-            await repositories.alliances.update(joined, now);
+            const joined = await admitBase(
+                this.pack,
+                repositories,
+                { alliance, baseId: requesterBaseId, joinedBy: "request" },
+                this.clock.now()
+            );
 
             return this.allianceView(repositories, joined);
         });
@@ -226,7 +265,7 @@ export class AllianceService {
     ): Promise<JoinRequestsView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, requesterBaseId]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
@@ -341,11 +380,51 @@ export class AllianceService {
     }
 
     /**
+     * The leader, or a rank with `editJoinSettings`, changes who may join. Unchanged values are a
+     * no-op. Closing the alliance drops the requests to join it, with a report to each base that
+     * had asked; those bases are neither locked, settled nor saved. Opening it admits nobody: the
+     * requests stay.
+     *
+     * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
+     */
+    changeJoinSettings(
+        accountId: string,
+        baseId: string,
+        changes: JoinSettingsChanges
+    ): Promise<AllianceView> {
+        return this.actions.runForResult(accountId, baseId, async (repositories) => {
+            const { alliances, bases, reports } = repositories;
+            const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
+            await bases.lockByIds([ownedId]);
+
+            const changed = changeJoinSettings(this.pack, alliance, ownedId, changes);
+            if (changed === alliance) {
+                return this.allianceView(repositories, alliance);
+            }
+            const now = this.clock.now();
+            await alliances.update(changed, now);
+
+            if (changed.joinPolicy === "closed") {
+                const report = requestDroppedReport({
+                    reportId: randomUUID(),
+                    allianceId: alliance.id,
+                    at: now,
+                });
+                const droppedIds = await alliances.deleteRequestsTo(alliance.id);
+                await reports.add(droppedIds.map((id) => ({ baseId: id, report })));
+            }
+
+            return this.allianceView(repositories, changed);
+        });
+    }
+
+    /**
      * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
      * values are a no-op. A change starts the pack's cooldown and the base pays its cost, once
      * for both fields; a tag change also scores `alliance.tagChanged` for the base and files a
-     * report to every member. Locks the alliance, then the base; the other members' bases are
-     * neither locked, settled nor saved.
+     * report to every member, in place of the one about the change before. Locks the alliance,
+     * then the base; the other members' bases are neither locked, settled nor saved.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `IDENTITY_COOLDOWN`, `INVALID_NAME`,
      * `NAME_NOT_ALLOWED`, `INVALID_TAG`, `TAG_NOT_ALLOWED`, `NAME_TAKEN`, `TAG_TAKEN`,
@@ -359,7 +438,7 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await bases.lockByIds([ownedId]);
 
             const now = this.clock.now();
@@ -385,8 +464,11 @@ export class AllianceService {
                     byBaseId: ownedId,
                     at: now,
                 });
-                await reports.add(
-                    alliance.members.map(({ baseId: id }) => ({ baseId: id, report }))
+                // The alliance's lock is the one that `replace` asks for.
+                await reports.replace(
+                    alliance.members.map((member) => member.baseId),
+                    report,
+                    "allianceId"
                 );
             }
 
@@ -412,8 +494,9 @@ export class AllianceService {
     }
 
     /**
-     * Saves the alliance that `change` leaves, or removes it for null and publishes
-     * `alliance.disbanded`, and sends the departed members' reinforcements home.
+     * Saves the alliance that `change` leaves and publishes `alliance.member-left` for each member
+     * who left, or removes it for null and publishes `alliance.disbanded`, and sends the departed
+     * members' reinforcements home.
      */
     private async removeMembers<Remaining extends Alliance | null>(
         repositories: ActionRepositories,
@@ -422,7 +505,7 @@ export class AllianceService {
         change: (alliance: Alliance) => Remaining
     ): Promise<Remaining> {
         const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-        const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+        const alliance = await lockAllianceOf(repositories, ownedId);
         const remaining = change(alliance);
         const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
         await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
@@ -440,7 +523,7 @@ export class AllianceService {
     ): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, ...lockAlso]);
             const changed = change(alliance, ownedId);
             const now = this.clock.now();
@@ -450,17 +533,8 @@ export class AllianceService {
         });
     }
 
-    private async allianceView(
-        repositories: Repositories,
-        alliance: Alliance
-    ): Promise<AllianceView> {
-        const rows = await repositories.bases.profilesByIds(
-            alliance.members.map(({ baseId }) => baseId)
-        );
-        return toAllianceView(
-            alliance,
-            new Map(rows.map((base) => [base.id, toProfileView(this.pack, base, alliance.tag)]))
-        );
+    private allianceView(repositories: Repositories, alliance: Alliance): Promise<AllianceView> {
+        return readAlliance(this.pack, repositories, alliance);
     }
 
     private async requireCooldownOver(repositories: Repositories, baseId: string, now: Date) {
@@ -489,22 +563,5 @@ export class AllianceService {
         baseId: string
     ): Promise<Pick<Base, "id" | "homeWorldId">> {
         return requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId);
-    }
-
-    /** The base's alliance, locked. Throws `NOT_IN_ALLIANCE` if it has none. */
-    private async getLockedAllianceOf(
-        repositories: Repositories,
-        baseId: string
-    ): Promise<Alliance> {
-        const allianceId = await repositories.alliances.allianceOf(baseId);
-        const alliance = allianceId
-            ? await repositories.alliances.findByIdForUpdate(allianceId)
-            : null;
-
-        if (!alliance?.members.some((member) => member.baseId === baseId)) {
-            throw AllianceErrors.NOT_IN_ALLIANCE();
-        }
-
-        return alliance;
     }
 }

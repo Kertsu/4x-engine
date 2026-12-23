@@ -17,7 +17,9 @@ import {
     MAX_CLOCK_DIFFERENCE_MS,
     recordFact,
     SETTLE_PATIENCE_SECONDS,
+    type ChatRepository,
     type Clock,
+    type Work,
 } from "@4x-engine/core";
 import { PgUnitOfWork, type DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -26,6 +28,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { createAccount } from "./accounts.js";
+import { foundPlayer } from "./alliance-players.js";
+import { BUNDLE_ID, createChain, signData, transactionOf } from "./app-store-stub.js";
 import {
     add,
     after,
@@ -340,6 +344,53 @@ it("refuses to save a base past an arrival involving it that is still on the lis
     expect(await settledAt(state, id)).toEqual(savedAt);
 });
 
+it("doesn't take a base as it was before an arrival that is applied while it is read", async () => {
+    const kind = testKind();
+    const [id] = await insertBases(state, 1);
+    const arrival = await add(state, { dueAt: state.now, baseIds: [id] });
+    const worker = startWorker(state, [kind]);
+
+    const reading = transaction(state, (repositories) => {
+        const { bases } = repositories;
+        const read = async (baseId: string) => {
+            const base = await bases.findById(baseId);
+            // Applied, saved and off the list by the time the read is done.
+            await worker.processDue();
+            return base;
+        };
+        const slow = Object.assign(Object.create(bases), { findById: read });
+        const guard = new ArrivalGuard([kind], repositories, () => endOf(state.now));
+        return guard.guard({ ...repositories, bases: slow }).bases.findById(id);
+    });
+
+    await expect(reading).rejects.toMatchObject({ name: "CatchUpNeeded", first: { id: arrival } });
+});
+
+it.each(["lockByIds", "findByIdForUpdate"] as const)(
+    "asks again after %s for a base that it read before it had the lock",
+    async (lock) => {
+        const kind = testKind();
+        const [id] = await insertBases(state, 1);
+
+        const saving = transaction(state, async (repositories) => {
+            const { bases } = new ArrivalGuard(
+                [kind],
+                repositories,
+                () => endOf(state.now),
+                (base) => endOf(base.resourcesAt)
+            ).guard(repositories);
+            const base = (await bases.findById(id))!;
+            // Another action adds it, and it comes due while this one waits for the lock.
+            await add(state, { dueAt: addSeconds(state.now, 1), baseIds: [id] });
+            state.now = addSeconds(state.now, 2);
+            await (lock === "lockByIds" ? bases.lockByIds([id]) : bases.findByIdForUpdate(id));
+            await bases.update({ ...base, resourcesAt: state.now });
+        });
+
+        await expect(saving).rejects.toMatchObject({ name: "CatchUpNeeded" });
+    }
+);
+
 it("answers ARRIVAL_PENDING, not a server error, for work that forgot to catch up", async () => {
     const app = await server(testKind());
     const arrival = testArrival({ dueAt: after(0), baseIds: [randomUUID()] });
@@ -423,6 +474,166 @@ describe("at once", () => {
         expect(answers.map(({ statusCode }) => statusCode)).toEqual(players.map(() => 200));
         expect(kind.applied).toHaveLength(36);
     });
+});
+
+it("grants a store receipt only after the arrivals of its base, and once, however often it is sent", async () => {
+    const kind = testKind();
+    const chain = createChain();
+    const directory = await copyFixturePack();
+    await writeFile(
+        joinPath(directory, "products.json"),
+        JSON.stringify([{ id: "starter.pack", reward: { resources: { alpha: 10 } } }])
+    );
+    const app = await createApp({
+        databaseUrl: state.databaseUrl,
+        authSecret: "test",
+        contentPackDir: directory,
+        clock: state.clock,
+        arrivalKinds: [kind],
+        appStore: { bundleId: BUNDLE_ID, sandbox: false, testRoot: chain.root.certificate },
+    });
+    onTestFinished(() => app.close());
+    const { id, accountId, headers } = await foundPlayer(app);
+    const savedAt = await settledAt(state, id);
+    state.now = addSeconds(state.now, 10);
+    const dueAt = addSeconds(state.now, -2);
+    // No server knows its kind: nothing can catch the base up.
+    const unknown = await add(state, { kind: "newer", dueAt, baseIds: [id] });
+    const signedTransaction = signData(chain, transactionOf(accountId));
+    const submit = () =>
+        app.inject({
+            method: "POST",
+            url: `/bases/${id}/receipts`,
+            headers,
+            payload: { provider: "app-store", receipt: { signedTransaction } },
+        });
+    const grants = async () => {
+        const { rows } = await state.database.execute("select from receipts");
+        return rows.length;
+    };
+
+    const pending = await submit();
+    expect(pending.statusCode).toBe(503);
+    expect(pending.json()).toMatchObject({ error: "ARRIVAL_PENDING" });
+    expect(await grants()).toBe(0);
+    expect(await settledAt(state, id)).toEqual(savedAt);
+
+    await state.database.execute(`update arrivals set kind = 'test' where id = '${unknown}'`);
+    expect((await submit()).statusCode).toBe(200);
+    expect((await submit()).statusCode).toBe(200);
+    expect(await grants()).toBe(1);
+    expect(kind.applied).toEqual([unknown]);
+    expect(await testReports(state)).toEqual([{ arrivalId: unknown, baseId: id, at: dueAt }]);
+    expect(await settledAt(state, id)).toEqual(state.now);
+});
+
+it("lets a base be invited, join, be seen and leave while an arrival of it waits, and saves nothing of it", async () => {
+    const app = await server(testKind());
+    const [leader, member, joiner] = [
+        await foundPlayer(app),
+        await foundPlayer(app),
+        await foundPlayer(app),
+    ];
+    const founded = await leader.post("", { name: "Waiting" });
+    expect(founded.statusCode, founded.body).toBe(201);
+    const { id: allianceId } = founded.json<{ id: string }>();
+    const saved = async () =>
+        (
+            await state.database.execute(
+                `select id, version, resources_at from bases
+                    where id in ('${member.id}', '${joiner.id}') order by id`
+            )
+        ).rows;
+    const before = await saved();
+    const dueAt = addSeconds(state.now, -1);
+    const waiting: Array<string> = [];
+    for (const { id, headers } of [member, joiner]) {
+        waiting.push(await add(state, { kind: "newer", dueAt, baseIds: [id] }));
+        const read = await app.inject({ url: `/bases/${id}`, headers });
+        expect(read.json()).toMatchObject({ error: "ARRIVAL_PENDING" });
+    }
+
+    // They lock the base or read a few of its columns: none loads it (see docs/arrivals.md).
+    const steps = [
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => leader.get("/sent-invites"),
+        () => leader.post("/sent-invites/revoke", { baseId: member.id }),
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => member.get("/invites"),
+        () => member.post("/invites/decline", { allianceId }),
+        () => leader.post("/sent-invites", { baseId: member.id }),
+        () => member.post("/invites/accept", { allianceId }),
+        () => member.post("/leave"),
+        () => leader.send("PATCH", "/join-settings", { joinPolicy: "open" }),
+        () => joiner.post("/join", { allianceId }),
+        () => leader.post("/kick", { baseId: joiner.id }),
+        () => app.inject({ url: `/bases/${member.id}/alliances`, headers: member.headers }),
+        () => app.inject({ url: `/bases/${member.id}/profile`, headers: member.headers }),
+    ];
+    for (const [index, step] of steps.entries()) {
+        const answer = await step();
+        expect(answer.statusCode, `step ${index}: ${answer.body}`).toBeLessThan(300);
+    }
+
+    expect(await saved()).toEqual(before);
+    expect(await waitingIds(state)).toEqual(waiting.toSorted());
+});
+
+it("posts in a chat that settles its base only after the arrivals of it, and in the others at once", async () => {
+    const kind = testKind();
+    const directory = await copyFixturePack();
+    const requires = { levels: [{ buildingId: "storehouse", level: 1 }] };
+    await writeFile(
+        joinPath(directory, "chat.json"),
+        JSON.stringify({ world: { requires }, direct: {} })
+    );
+    const app = await createApp({
+        databaseUrl: state.databaseUrl,
+        authSecret: "test",
+        contentPackDir: directory,
+        clock: state.clock,
+        arrivalKinds: [kind],
+    });
+    onTestFinished(() => app.close());
+    const [poster, other] = [await foundPlayer(app), await foundPlayer(app)];
+    await state.database.execute(
+        `update bases set buildings = '{"storehouse": [1]}' where id = '${poster.id}'`
+    );
+    state.now = addSeconds(state.now, 10);
+    const dueAt = addSeconds(state.now, -1);
+    const waiting = await add(state, { kind: "newer", dueAt, baseIds: [poster.id] });
+    const key = randomUUID();
+    const post = (channel: string, headers = {}) =>
+        app.inject({
+            method: "POST",
+            url: `/bases/${poster.id}/chat/${channel}/messages`,
+            headers: { ...poster.headers, ...headers },
+            payload: { text: "Hello" },
+        });
+    const channels = async () =>
+        (await state.database.execute<{ kind: string }>("select kind from chat_channels")).rows;
+
+    const pending = await post("world", { "idempotency-key": key });
+    expect(pending.json()).toMatchObject({ error: "ARRIVAL_PENDING" });
+    expect(await channels()).toEqual([]);
+    const direct = await post(`direct/${other.id}`);
+    expect(direct.statusCode, direct.body).toBe(201);
+    const threads = await app.inject({
+        url: `/bases/${poster.id}/chat/direct`,
+        headers: poster.headers,
+    });
+    expect(threads.statusCode, threads.body).toBe(200);
+    expect(await waitingIds(state)).toEqual([waiting]);
+
+    await state.database.execute(`update arrivals set kind = 'test' where id = '${waiting}'`);
+    for (let sent = 0; sent < 2; sent++) {
+        const answer = await post("world", { "idempotency-key": key });
+        expect(answer.statusCode, answer.body).toBe(201);
+        expect(answer.json()).toMatchObject({ seq: 1 });
+    }
+    expect(kind.applied).toEqual([waiting]);
+    // The arrival saved the base at its own time; the post saves nothing of it.
+    expect(await settledAt(state, poster.id)).toEqual(dueAt);
 });
 
 describe("clocks", () => {
@@ -630,9 +841,12 @@ describe("background work", () => {
         expect(rows.map(({ status }) => status)).toEqual(["voided", "voided"]);
     });
 
-    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says once why it waits", async () => {
-        const fakeReceipts = new FakeReceiptProvider();
-        // A kind that fails, so the refund's base can't be caught up until it is fixed.
+    /**
+     * A window that scores receipts, with a purchase in it that the store has refunded since. The
+     * base has an arrival after the window's end that fails until `mend`, so only the refund waits
+     * for it, not the window's own settle.
+     */
+    async function heldRefund(store: FakeReceiptProvider) {
         let broken = true;
         const kind = testKind({
             beforeApply: () => {
@@ -641,7 +855,7 @@ describe("background work", () => {
                 }
             },
         });
-        const app = await shop(fakeReceipts, kind);
+        const app = await shop(store, kind);
         const window = await app.inject({
             method: "POST",
             url: "/admin/event-windows",
@@ -659,12 +873,21 @@ describe("background work", () => {
             payload: { provider: "fake", receipt: { transactionId: "t", productId: PRODUCT } },
         });
         expect(bought.statusCode).toBe(200);
-        fakeReceipts.void("t", state.now);
-        // After the window's end, so only the refund waits for it, not the window's own settle.
+        store.void("t", state.now);
         const arrivalId = await add(state, {
             dueAt: addSeconds(new Date(endsAt), 1),
             baseIds: [held.id],
         });
+        // Well past its end.
+        state.now = addSeconds(new Date(endsAt), 3600);
+
+        return { app, kind, windowId, endsAt, held, arrivalId, mend: () => (broken = false) };
+    }
+
+    it("freezes a window that scores receipts only once a refund left for later is in, however long that takes, and says why it waits", async () => {
+        const { app, kind, windowId, held, arrivalId, mend } = await heldRefund(
+            new FakeReceiptProvider()
+        );
         const maintain = async () =>
             (
                 await app.inject({
@@ -674,22 +897,15 @@ describe("background work", () => {
                 })
             ).json<{ frozenWindows: number; waitingWindows: number; refundedReceipts: number }>();
 
-        // Well past its end: it waits for the refund, which waits for the arrival, and says so once.
-        state.now = addSeconds(new Date(endsAt), 3600);
-        const first = await app.freezer.freezeDue();
-        expect(first).toMatchObject({
-            frozenWindows: 0,
-            waitingWindows: 1,
-            refundWaits: [{ windowId, baseId: held.id }],
-        });
-        // Far past the patience for a base that fails to settle, on the loop and in maintenance.
-        for (let step = 0; step < 3; step++) {
+        // It waits for the refund, which waits for the arrival, also far past the patience for a
+        // base that fails to settle, on the loop and in maintenance.
+        for (let step = 0; step < 4; step++) {
             state.now = addSeconds(state.now, SETTLE_PATIENCE_SECONDS);
             expect(await app.freezer.freezeDue()).toMatchObject({
                 frozenWindows: 0,
                 waitingWindows: 1,
                 newFailures: [],
-                refundWaits: [],
+                refundWaits: [{ windowId, baseId: held.id, error: { arrivalId } }],
                 skippedBases: [],
             });
             expect(await maintain()).toMatchObject({ frozenWindows: 0, waitingWindows: 1 });
@@ -739,7 +955,7 @@ describe("background work", () => {
 
         // Once its kind works, the worker applies it: the refund comes, then the freeze, without
         // the refunded points.
-        broken = false;
+        mend();
         expect((await startWorker(state, [kind]).processDue()).applied).toBe(1);
         expect(await maintain()).toMatchObject({ refundedReceipts: 1, frozenWindows: 1 });
         const { rows } = await state.database.execute<{ points: number }>(
@@ -747,6 +963,65 @@ describe("background work", () => {
         );
         expect(rows.every(({ points }) => points === 0)).toBe(true);
         expect((await close()).statusCode).toBe(200);
+    });
+
+    it("holds a window back for a refund that another server left for later while this one read it", async () => {
+        const store = new FakeReceiptProvider();
+        const { app, endsAt, held } = await heldRefund(store);
+        // The window is due, and the refund so new that a cursor at it counts as just now.
+        state.now = addSeconds(new Date(endsAt), 120);
+        const listVoided = store.listVoided.bind(store);
+        const asked = Promise.withResolvers<void>();
+        const answer = Promise.withResolvers<void>();
+        vi.spyOn(store, "listVoided").mockImplementationOnce(async (since) => {
+            const voids = await listVoided(since);
+            asked.resolve();
+            await answer.promise;
+            return voids;
+        });
+
+        const slow = app.freezer.freezeDue();
+        await asked.promise;
+        const other = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        answer.resolve();
+
+        expect(other.json()).toMatchObject({ pendingBases: [held.id], frozenWindows: 0 });
+        expect(await slow).toMatchObject({ frozenWindows: 0, waitingWindows: 1 });
+    });
+
+    it("freezes a window without waiting for a refund of the store's test environment", async () => {
+        class TestEnvironment extends FakeReceiptProvider {
+            override async listVoided() {
+                return [];
+            }
+
+            listSandboxVoided(since: Date | null) {
+                return super.listVoided(since);
+            }
+        }
+        const { app, windowId, held } = await heldRefund(new TestEnvironment());
+
+        const maintained = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+
+        expect(maintained.json()).toMatchObject({
+            refundedReceipts: 0,
+            failedRefundPolls: [],
+            pendingBases: [held.id],
+            frozenWindows: 1,
+            waitingWindows: 0,
+        });
+        const { rows } = await state.database.execute(
+            `select 1 from event_results where window_id = '${windowId}'`
+        );
+        expect(rows).toHaveLength(1);
     });
 });
 
@@ -804,6 +1079,74 @@ describe("work outside a player's action", () => {
         expect(kind.applied).toEqual([unknown]);
         expect(await testReports(state)).toEqual([{ arrivalId: unknown, baseId: id, at: dueAt }]);
         expect(await settledAt(state, id)).toEqual(state.now);
+    });
+
+    it("carries out an account's deletion in one go though an arrival of its second base falls due while the first one's messages are renamed", async () => {
+        const kind = testKind();
+        const app = await createApp({
+            databaseUrl: state.databaseUrl,
+            authSecret: "test",
+            contentPackDir: fixturePack,
+            clock: state.clock,
+            adminToken: "admin",
+            accountDeletionGraceDays: 0,
+            arrivalKinds: [kind],
+        });
+        onTestFinished(() => app.close());
+        const { headers } = await player(app);
+        const opened = await app.inject({
+            method: "POST",
+            url: "/admin/worlds",
+            headers: { authorization: "Bearer admin" },
+        });
+        const second = await app.inject({
+            method: "POST",
+            url: "/bases",
+            headers,
+            payload: { worldId: opened.json<{ id: string }>().id },
+        });
+        expect(second.statusCode, second.body).toBe(201);
+        const asked = await app.inject({ method: "POST", url: "/accounts/me/deletion", headers });
+        expect(asked.statusCode, asked.body).toBe(201);
+        state.now = addMilliseconds(state.now, MAX_CLOCK_DIFFERENCE_MS + 10_000);
+        const startedAt = state.now;
+        const secondId = second.json<{ id: string }>().id;
+        const arrival = await add(state, { dueAt: addSeconds(startedAt, 5), baseIds: [secondId] });
+        const renamed: Array<string> = [];
+        // A base that wrote much in chat: its messages take ten seconds to rename.
+        class SlowRenames extends PgUnitOfWork {
+            override runLong<T>(work: Work<T>): Promise<T> {
+                return super.runLong((repositories) => {
+                    const chat: ChatRepository = Object.create(repositories.chat);
+                    chat.renameAuthor = async (baseId, name) => {
+                        renamed.push(baseId);
+                        state.now = addSeconds(state.now, 10);
+                        await repositories.chat.renameAuthor(baseId, name);
+                    };
+                    return work({ ...repositories, chat });
+                });
+            }
+        }
+        const { accountDeletions } = createServices({
+            pack,
+            packIdentity: unbootedPack,
+            clock: state.clock,
+            random: cryptoRandom,
+            unitOfWork: new SlowRenames(state.database, PATIENT),
+            domainEvents: new DomainEventBus(() => {}),
+            auth: TEST_AUTH,
+            arrivals: { kinds: [kind] },
+        });
+
+        expect(await accountDeletions.deleteDue()).toMatchObject({
+            deletedAccounts: 1,
+            failedAccountDeletions: 0,
+        });
+
+        expect(renamed).toHaveLength(2);
+        // Both were saved as of the start, before the arrival, which stays for the worker.
+        expect(await settledAt(state, secondId)).toEqual(startedAt);
+        expect(await waitingIds(state)).toEqual([arrival]);
     });
 
     it("resets a base's name by an operator only after the arrivals of the base, and saves nothing while one can't be processed", async () => {

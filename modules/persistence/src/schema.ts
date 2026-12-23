@@ -15,6 +15,7 @@ import {
     type EventClaim,
     type EventScope,
     type FailureGroup,
+    type JoinPolicy,
     type MarchResult,
     type PackShape,
     type PackVersion,
@@ -208,6 +209,29 @@ export const spentRefreshTokens = pgTable(
 );
 
 /**
+ * Single-use tickets into the live socket, for browsers (see docs/live-updates.md). Only a hash of
+ * each is kept. Redeeming one deletes it, and maintenance deletes those that expired unused.
+ */
+export const liveTickets = pgTable(
+    "live_tickets",
+    {
+        /** SHA-256 of the ticket, in hex. */
+        hash: text("hash").primaryKey(),
+        accountId: uuid("account_id").notNull(),
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** When the access token it was issued for expires. */
+        accessExpiresAt: timestamp("access_expires_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+    },
+    (table) => [index("live_tickets_expires_at_idx").on(table.expiresAt)]
+);
+
+/**
  * The actions players asked for in the last day, so that one sent twice runs once. Each row is
  * saved in the transaction that makes the change. `result` is what a repeat answers: `json`, not
  * `jsonb`, because it is only ever given back, as it was. It is null when there is nothing to keep,
@@ -346,6 +370,11 @@ export const receipts = pgTable(
         provider: text("provider").notNull(),
         transactionId: text("transaction_id").notNull(),
         status: text("status").$type<Receipt["status"]>().notNull(),
+        /** Whether the store charged the player or it was a test purchase. */
+        environment: text("environment")
+            .$type<Receipt["environment"]>()
+            .notNull()
+            .default("production"),
         productId: text("product_id").notNull(),
         accountId: uuid("account_id")
             .notNull()
@@ -418,6 +447,7 @@ export const unmatchedReceiptVoids = pgTable(
     (table) => [primaryKey({ columns: [table.provider, table.transactionId] })]
 );
 
+/** How far each store's refunds were read; its test environment has a row of its own. */
 export const receiptVoidCursors = pgTable("receipt_void_cursors", {
     provider: text("provider").primaryKey(),
     through: timestamp("through", { withTimezone: true, mode: "date" }).notNull(),
@@ -471,6 +501,11 @@ type DeploymentSnapshot = Pick<RallyDeployment, "origin" | "army" | "modifiers">
     loadPercent?: number;
 };
 
+/**
+ * A trigger, written by hand in the migration `alliance_rallies_started`, raises the alliance's
+ * `rallies_started` with each new row. Drizzle doesn't know of it: whoever renames a column it
+ * uses, or makes this table anew, must carry it over.
+ */
 export const rallies = pgTable(
     "rallies",
     {
@@ -912,7 +947,26 @@ export const alliances = pgTable(
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
         description: text("description").notNull().default(""),
         leaderBaseId: uuid("leader_base_id").notNull(),
+        joinPolicy: text("join_policy").$type<JoinPolicy>().notNull().default("request"),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * Rises by one with each statement that begins or ends stints of members, in its
+         * transaction. Triggers on `alliance_memberships` raise it, whichever server version
+         * writes there, so no code does. Live updates read it to know whose sockets may get a
+         * message.
+         */
+        membershipVersion: integer("membership_version").notNull().default(0),
+        /**
+         * How many rallies it has started, also those pruned since; those from before this column
+         * don't count. A trigger on `rallies` raises it, whichever server version starts one. Live
+         * updates read it as the cursor of its rallies.
+         */
+        ralliesStarted: integer("rallies_started").notNull().default(0),
+        /**
+         * How many open rows it has in `alliance_memberships`, counted again at every save. The
+         * default fits a founding by a server that doesn't know the column yet.
+         */
+        memberCount: integer("member_count").notNull().default(1),
     },
     (t) => [
         uniqueIndex(ALLIANCE_NAME_INDEX).on(
@@ -958,15 +1012,38 @@ export const allianceAnnouncements = pgTable(
 );
 
 /**
- * A chat channel, made by its first post: `world:<worldId>` or `alliance:<allianceId>`. Its row is
- * the lock every post of the channel takes, and `last_seq` the seq of its newest message.
+ * A chat channel, made by its first post: `world:<worldId>`, `alliance:<allianceId>` or
+ * `direct:<lower base id>:<higher base id>`. Its row is the lock every post of the channel takes,
+ * `last_seq` the seq of its newest message and `last_posted_at` that message's time. Only a direct
+ * thread names its two bases, for the list of a base's threads: it is in one index as the lower
+ * and in the other as the higher. They have no foreign key, which would lock the recipient's base
+ * in a thread's first post; a base is never deleted.
  */
-export const chatChannels = pgTable("chat_channels", {
-    key: text("key").primaryKey(),
-    kind: text("kind").notNull(),
-    lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
-    lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
-});
+export const chatChannels = pgTable(
+    "chat_channels",
+    {
+        key: text("key").primaryKey(),
+        kind: text("kind").notNull(),
+        lowerBaseId: uuid("lower_base_id"),
+        higherBaseId: uuid("higher_base_id"),
+        lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
+        lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        index("chat_channels_lower_base_threads_idx")
+            .on(table.lowerBaseId, table.lastPostedAt, table.higherBaseId)
+            .where(sql`${table.lowerBaseId} is not null`),
+        index("chat_channels_higher_base_threads_idx")
+            .on(table.higherBaseId, table.lastPostedAt, table.lowerBaseId)
+            .where(sql`${table.higherBaseId} is not null`),
+        check(
+            "chat_channels_direct_pair",
+            sql`case when ${table.kind} = 'direct'
+                then coalesce(${table.lowerBaseId} < ${table.higherBaseId}, false)
+                else ${table.lowerBaseId} is null and ${table.higherBaseId} is null end`
+        ),
+    ]
+);
 
 /**
  * The messages a channel keeps, by seq. `author` is the author as they were when they posted.
@@ -1025,6 +1102,39 @@ export const allianceJoinRequests = pgTable(
 );
 
 /**
+ * Invites to join an alliance, one per alliance and base; inviting again replaces it. One that has
+ * expired counts for nothing any more. Players' actions change a row only under the lock of the base
+ * it invites, so none of them waits for another here, and maintenance passes over a row in use.
+ */
+export const allianceInvites = pgTable(
+    "alliance_invites",
+    {
+        allianceId: uuid("alliance_id")
+            .notNull()
+            .references(() => alliances.id, { onDelete: "cascade" }),
+        /** The base that is invited. */
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        /** The member that invited it, which may have left since. */
+        byBaseId: uuid("by_base_id")
+            .notNull()
+            .references(() => bases.id),
+        /** The rank it joins at; null when the pack had no ranks. */
+        rankId: text("rank_id"),
+        invitedAt: timestamp("invited_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.allianceId, t.baseId] }),
+        // The two lists, an alliance's invites and a base's, each newest first.
+        index("alliance_invites_alliance_idx").on(t.allianceId, t.invitedAt, t.baseId),
+        index("alliance_invites_base_idx").on(t.baseId, t.invitedAt, t.allianceId),
+        index("alliance_invites_expires_at_idx").on(t.expiresAt),
+    ]
+);
+
+/**
  * Rank and title stints, tracked independently of each other and of membership history.
  * The open rows are the member's current rank and title.
  */
@@ -1063,6 +1173,10 @@ export const allianceRoleStints = pgTable(
  * Every stint of a base in an alliance, kept after it ends: node replays ask who was allied at
  * each arrival. `left_at` is null while the base is still a member, and at most one such row
  * per base keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ *
+ * Triggers, written by hand in the migration `alliance_membership_version`, raise the alliance's
+ * `membership_version` when an open stint begins or ends. Drizzle doesn't know of them: whoever
+ * renames a column they use, or makes this table anew, must carry them over.
  */
 export const allianceMemberships = pgTable(
     "alliance_memberships",

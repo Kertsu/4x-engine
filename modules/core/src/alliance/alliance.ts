@@ -7,6 +7,14 @@ import { AllianceErrors } from "./alliance-errors.js";
 export const MAX_ALLIANCE_DESCRIPTION_LENGTH = 500;
 
 /**
+ * Who may join an alliance without an invite: any base of its world at once (`open`), one whose
+ * request a member approves (`request`, as a new alliance starts), or none (`closed`).
+ */
+export const JOIN_POLICIES = ["open", "request", "closed"] as const;
+
+export type JoinPolicy = (typeof JOIN_POLICIES)[number];
+
+/**
  * `rankId` is one of the pack's allianceRanks, or null for the leader and when the pack has none.
  * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
  */
@@ -33,6 +41,7 @@ export type Alliance = {
     /** Set by the leader; empty at first. */
     description: string;
     leaderBaseId: string;
+    joinPolicy: JoinPolicy;
     members: Array<AllianceMember>;
     createdAt: Date;
 };
@@ -51,7 +60,7 @@ export type Membership = {
 /**
  * A base's ask to join an alliance, waiting for its leader. A base has at most one; it goes
  * when approved, rejected or cancelled, when the base joins or founds any alliance, and when the
- * alliance disbands.
+ * alliance closes (see JoinPolicy) or disbands.
  */
 export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Date };
 
@@ -60,6 +69,12 @@ export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Dat
  * other, at a node or at its base.
  */
 export type Allied = (baseId: string, otherBaseId: string, at: Date) => boolean;
+
+/**
+ * How a base came into an alliance that it didn't found: a member approved its request, it joined
+ * one that is `open`, or it accepted an invite.
+ */
+export type JoinedBy = "request" | "open" | "invite";
 
 /** No alliances: a base is only on its own side. */
 export const sameBase: Allied = (baseId, otherBaseId) => baseId === otherBaseId;
@@ -243,23 +258,25 @@ export function createAlliance(
         identityChangedAt: null,
         description: "",
         leaderBaseId: founderBaseId,
+        joinPolicy: "request",
         members: [{ baseId: founderBaseId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
     };
 }
 
 /**
- * Adds a base that is in no alliance (the caller checks) at the lowest rank, with no title. A
- * base is admitted by approving its request (see approveRequest).
+ * Adds a base that is in no alliance (the caller checks) at the rank `rankId`, with no title. It is
+ * the lowest rank unless given, or when the pack no longer lists it.
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, `ALLIANCE_FULL` once the alliance has the pack's
- * `allianceSize` members, if set, and `RANK_FULL` when the lowest rank is at its cap.
+ * `allianceSize` members, if set, and `RANK_FULL` when that rank is at its cap.
  */
 export function joinAlliance(
     pack: ContentPack,
     alliance: Alliance,
     baseId: string,
-    now: Date
+    now: Date,
+    rankId: string | null = null
 ): Alliance {
     if (isMember(alliance, baseId)) {
         throw AllianceErrors.ALREADY_IN_ALLIANCE();
@@ -270,37 +287,22 @@ export function joinAlliance(
         throw AllianceErrors.ALLIANCE_FULL(`at most ${maxMembers} members`);
     }
 
-    const rankId = pack.base.allianceRanks[0]?.id ?? null;
-    requireRankRoom(pack, alliance, rankId);
+    const ranks = pack.base.allianceRanks;
+    const landing = ranks.find((rank) => rank.id === rankId) ?? ranks[0];
+    const landingId = landing?.id ?? null;
+    requireRankRoom(pack, alliance, landingId);
 
     return {
         ...alliance,
-        members: [...alliance.members, { baseId, joinedAt: now, rankId, titleId: null }],
+        members: [...alliance.members, { baseId, joinedAt: now, rankId: landingId, titleId: null }],
     };
-}
-
-/**
- * A member with `approveRequests` admits the base behind `request` (null when it has none).
- *
- * Throws `NOT_PERMITTED` when `byBaseId` may not, `UNKNOWN_REQUEST` when the request is missing
- * or for another alliance, and what joinAlliance throws.
- */
-export function approveRequest(
-    pack: ContentPack,
-    alliance: Alliance,
-    byBaseId: string,
-    request: JoinRequest | null,
-    now: Date
-): Alliance {
-    requireRequestTo(pack, alliance, byBaseId, request);
-
-    return joinAlliance(pack, alliance, request!.baseId, now);
 }
 
 /**
  * Checks that `byBaseId` may approve and reject requests, and that `request` asks to join.
  *
- * Throws `NOT_PERMITTED` and `UNKNOWN_REQUEST` as approveRequest does.
+ * Throws `NOT_PERMITTED` when it may not, and `UNKNOWN_REQUEST` when the request is missing (null)
+ * or for another alliance.
  */
 export function requireRequestTo(
     pack: ContentPack,
@@ -496,6 +498,45 @@ export function requireSameWorld(alliance: Alliance, worldId: string): void {
     }
 }
 
+/** Throws `ALLIANCE_CLOSED` when the alliance takes no requests to join. */
+export function requireRequestsTaken({ joinPolicy }: Alliance): void {
+    if (joinPolicy === "closed") {
+        throw AllianceErrors.ALLIANCE_CLOSED("only invited bases join it");
+    }
+}
+
+/**
+ * Throws `ALLIANCE_CLOSED` when only invited bases join the alliance, and `ALLIANCE_NOT_OPEN` when
+ * others have to ask first.
+ */
+export function requireOpen(alliance: Alliance): void {
+    requireRequestsTaken(alliance);
+    if (alliance.joinPolicy !== "open") {
+        throw AllianceErrors.ALLIANCE_NOT_OPEN("ask to join it instead");
+    }
+}
+
+/** What a change of who may join an alliance asks for; a field left out stays as it is. */
+export type JoinSettingsChanges = { joinPolicy?: JoinPolicy };
+
+/**
+ * The leader, or a member whose rank has `editJoinSettings`, changes who may join. Returns
+ * `alliance` itself when nothing changes. Members stay, and so does whoever may decide on
+ * requests: opening admits nobody by itself, and for closing the caller drops the requests.
+ *
+ * Throws `NOT_PERMITTED` for anyone else.
+ */
+export function changeJoinSettings(
+    pack: ContentPack,
+    alliance: Alliance,
+    byBaseId: string,
+    { joinPolicy = alliance.joinPolicy }: JoinSettingsChanges
+): Alliance {
+    requirePermission(pack, alliance, byBaseId, "editJoinSettings");
+
+    return joinPolicy === alliance.joinPolicy ? alliance : { ...alliance, joinPolicy };
+}
+
 /** What a change of an alliance's identity asks for; a field left out stays as it is. */
 export type AllianceIdentityChanges = { name?: string; tag?: string };
 
@@ -574,7 +615,7 @@ export function requirePermission(
  * Where a member stands: the leader above every rank, then ranks by their place in the pack. A
  * rank the pack no longer lists counts as the lowest.
  */
-function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
+export function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
     if (member.baseId === alliance.leaderBaseId) {
         return Infinity;
     }

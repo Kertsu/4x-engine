@@ -23,11 +23,19 @@ export type ReceiptRepository = {
     insertIfNew(receipt: Receipt): Promise<boolean>;
     /** True only for the first transition from granted to voided. */
     markVoided(key: ReceiptKey, refund: ReceiptRefund): Promise<boolean>;
+    /** Which of these transactions are voided already, whether or not they were ever granted. */
+    voidedAmong(
+        provider: string,
+        transactionIds: ReadonlyArray<string>
+    ): Promise<ReadonlySet<string>>;
     hasUnmatchedVoid(key: ReceiptKey): Promise<boolean>;
     recordUnmatchedVoid(key: ReceiptKey, voidedAt: Date): Promise<void>;
-    voidCursor(provider: string): Promise<Date | null>;
+    /** Forgets a void of a purchase that was never granted, so that it can be. */
+    forgetUnmatchedVoid(key: ReceiptKey): Promise<void>;
+    /** `poll` is the provider, or a name of its own for the provider's test environment. */
+    voidCursor(poll: string): Promise<Date | null>;
     /** Records coverage through `through` without moving the cursor backwards. */
-    advanceVoidCursor(provider: string, through: Date): Promise<void>;
+    advanceVoidCursor(poll: string, through: Date): Promise<void>;
     /**
      * The base's reservations, active or expired, that maintenance hasn't deleted yet, by when
      * they were first made.

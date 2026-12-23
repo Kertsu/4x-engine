@@ -252,7 +252,7 @@ Every way a session ends goes through one method, `SessionService.revokeSessions
 
 ### Other features hear of it
 
-`revokeSessions` publishes the [domain event](../conventions.md#domain-events) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
+`revokeSessions` publishes the [domain event](../conventions.md) `account.sessions-revoked { accountId, sessionIds, reason }` in the transaction that ends the sessions, so the event commits or rolls back with them. A refresh that ends its session (`refresh-reuse`) commits that and its event first, and only then answers 401.
 
 - **Only sessions this call ended.** `sessionIds` lists each session the call ended, and no other. A session that had ended before is in no event of a later call: a logout sent again, or signing out everywhere again, publishes nothing. Two calls at once that end the same session publish it once, also on two servers: the second waits for the first's lock on the row and then finds the session ended. A call that ends nothing, such as a new session under the limit, publishes no event.
 - **Always a list, never `"all"`.** Signing out everywhere lists every session it ended too. A session that starts after the commit is never in the list, so a consumer that closes what the list names closes every ended session's sockets, and never one of a session that started later, however late its message arrives. `"all"` is in the event's type from the decision that made it, but nothing sends it: a consumer that got it couldn't tell which sessions started after.
@@ -260,6 +260,8 @@ Every way a session ends goes through one method, `SessionService.revokeSessions
 - **Once.** Listeners get it when the work has finished, before the commit, and their writes commit with it. A unit of work that runs again starts with no event, so each listener gets it once, from the try that commits. A consumer that acts outside the database, such as closing live sockets, asks for after-commit work, which runs once after the commit and never after a rollback, a time limit, a listener that throws, or a connection lost during the commit.
 
 Its listeners run while the transaction holds the rows of the sessions it ended, and the account's row when it locked it. They lock no base or alliance: sessions come after both in the lock order.
+
+The [live sockets](../live-updates.md#when-its-session-ends) of the sessions it lists close on every server, with the same `reason`.
 
 ## Bans
 
@@ -287,7 +289,7 @@ Every admin route about an account takes its id. A player finds theirs in the cl
 | Field             | What                                                                                                                                                                                                                        |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`, `createdAt` | The account.                                                                                                                                                                                                                |
-| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)).                                                                                                                                         |
+| `refundCount`     | How many of its purchases the stores refunded (see [refunds](receipts.md#refunds)), without test purchases of a sandbox.                                                                                                    |
 | `deletion`        | Its [deletion](#deleting-an-account), `{ requestedAt, deletesAt, actor, deletedAt }`, or null when none was asked for. `actor` is the operator who asked, null for the player; `deletedAt` is null until it is carried out. |
 | `ban`             | Its active ban, as below, or null.                                                                                                                                                                                          |
 | `bases`           | Its bases, each `{ id, name, world: { id, number, name } }`.                                                                                                                                                                |
@@ -365,8 +367,9 @@ Each [maintenance pass](pruning.md#account-deletions) carries out the deletions 
 
 It takes one account at a time, each in a transaction of its own, so a failure, or a server that stops half-way, leaves all of that account for the next pass, and the other accounts go on. Two servers' passes at once delete an account once. In that transaction:
 
-- **Every base of the account, in every world, leaves its alliance** by the rules of a player's [leave](alliances.md): a leader's alliance passes to the highest-ranked member left, the last member's alliance disbands, its reinforcements at allies and the allies' reinforcements at it go home, and rallies use membership at launch, as after any leave. A leave refuses nothing a deletion could meet, so the deletion never waits for a rally or a march. A base's request to join an alliance goes too.
-- **Each base gets its fallback name** (`Base-<start of its id>`), by the rules of an operator's reset of a profile: no motto, the reset's report in its own inbox. The names and avatars it had before are forgotten, so no report filed later shows them, and the messages it posted in chat show the fallback name as their author.
+- **Every base of the account, in every world, leaves its alliance** by the rules of a player's [leave](alliances.md): a leader's alliance passes to the highest-ranked member left, the last member's alliance disbands, its reinforcements at allies and the allies' reinforcements at it go home, and rallies use membership at launch, as after any leave. A leave refuses nothing a deletion could meet, so the deletion never waits for a rally or a march. A base's request to join an alliance goes too, and so do the invites it has.
+- **Each base gets its fallback name** (`Base-<start of its id>`), by the rules of an operator's reset of a profile: no motto, the reset's report in its own inbox. The names and avatars it had before are forgotten, so no report filed later shows them, and the messages it posted in chat show the fallback name as their author. The bases it had [direct threads](chat.md#direct-threads) with still read them, and can't post there any more (`CANNOT_MESSAGE`).
+- **A direct thread whose other account is deleted already goes**, with all of its messages: nobody can read it any more. The others [stay](#direct-messages-stay).
 - **The account's sessions end** with `deletion`, through the one way sessions end, so that devices and live connections hear of it; then they are deleted, with their spent refresh tokens. So are its identities and the [keys of its actions](../getting-started.md#sending-a-request-twice), with what they saved.
 - **The account's row stays**, with `deletedAt`, for its receipts and its bases.
 
@@ -374,7 +377,7 @@ The bases stay on their maps, inert: nobody plays them any more, and other playe
 
 **After it,** nothing signs in to the account again: an access token gets 401 `UNAUTHORIZED` (its session is gone), a refresh token `INVALID_REFRESH_TOKEN`, and a sign-in with one of its identities starts a **new, empty account**, since the identity is free again. A client that signs in with its guest secret after the date gets that new account (201): it should tell the player their old account was deleted. A request that was on its way when the pass ran, and waited for its locks, is refused with `SESSION_REVOKED` (`deletion`) and changes nothing: a sign-in that waited for the pass finds the identity gone and starts a new account, a link or an unlink is refused, and so is any action on a base, such as a rename, and a [receipt](receipts.md#submitting-a-receipt), which grants nothing and leaves the payment to the store's refund.
 
-**At the same time.** The pass takes the alliances of the account's bases, by id, then its bases, then the account's row (a stronger lock than a session's, which also waits for a base being founded), then its sessions. A cancel, a sign-in and a link take the account's row too. So a cancel that comes first wins, and the pass deletes nothing; a cancel that comes while the pass holds the account waits, and finds the account deleted.
+**At the same time.** The pass takes the alliances of the account's bases, by id, then its bases, then the account's row (a stronger lock than a session's, which also waits for a base being founded or a [direct message](chat.md#locks) being sent to one of its bases), then its sessions, then its bases' direct threads. A cancel, a sign-in and a link take the account's row too. So a cancel that comes first wins, and the pass deletes nothing; a cancel that comes while the pass holds the account waits, and finds the account deleted.
 
 ### What is deleted and what is kept
 
@@ -387,8 +390,9 @@ This is what an operator can tell a player, and what the game's privacy page can
 | The keys of the account's actions and their saved answers    | Deleted.                                                                                                                            |
 | Push devices                                                 | Deleted, once the game has them (#131).                                                                                             |
 | Base names, mottos, earlier names                            | Replaced by the fallback name; the motto and every earlier name and avatar are gone.                                                |
-| Chat messages the bases posted                               | Kept, with the fallback name as their author. Their text stays, and leaves the channel when newer messages push it out (`keep`).    |
+| Chat messages the bases posted                               | Kept, under the fallback name, until newer ones push them out (`keep`). In [threads](#direct-messages-stay) until both accounts go. |
 | Alliance announcements the bases posted                      | Kept, with their text, while the alliance keeps them; they name the base by id, so they show its fallback name.                     |
+| Alliance invites the bases sent                              | Kept, while they wait: an invite is the alliance's. They name the base by id.                                                       |
 | Reports in other players' inboxes                            | Kept as they were filed, with the names of that moment, until the inbox's newest 50 push them out.                                  |
 | Event rankings and alliance history                          | Kept; they name the bases by id, which now show the fallback name.                                                                  |
 | The bases, their buildings, armies and map tiles             | Kept, inert, on their maps.                                                                                                         |
@@ -397,6 +401,10 @@ This is what an operator can tell a player, and what the game's privacy page can
 | Bans, with the operator's note and name                      | Kept, as the account's history. A note may name the player: write notes without personal data.                                      |
 | Analytics events                                             | Kept with the account's id until [#223](https://github.com/Kertsu/4x-engine/issues/223) gives them new random ids in the same pass. |
 | The game's own logs and backups, and copies outside the game | Not the engine's: the operator deletes them by their own rules.                                                                     |
+
+### Direct messages stay
+
+Nobody can post in a [direct thread](chat.md#direct-threads) with a deleted account, so no newer message pushes its texts out. The other player still reads them, as long as their own account exists. When it is deleted too, that deletion deletes the thread, with both players' texts, in its own transaction. When both accounts are deleted at the same moment, also on two servers, the one that commits second does.
 
 ### Banned accounts
 
@@ -422,7 +430,7 @@ A session is one row, and each refresh, retries too, adds a row with the hash of
 
 ## Changing the settings
 
-- A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once.
+- A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once. [Live tickets](../live-updates.md#connecting) go on working.
 - A shorter `ACCESS_TOKEN_TTL_SECONDS` applies to the access tokens issued from then on.
 - A lower `MAX_SESSIONS_PER_ACCOUNT` leaves the sessions of each account as they are until the account starts a new one, which revokes all past the new limit.
 - `REFRESH_TOKEN_TTL_DAYS` counts from each session's last refresh whenever it is read, so a lower one expires at once every session that wasn't refreshed for that long, and a higher one gives every session more time.

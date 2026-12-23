@@ -13,6 +13,8 @@ import {
 } from "@4x-engine/core";
 import { z } from "zod";
 
+import { requestJson, StoreHttpError } from "./store-http.js";
+
 const GOOGLE_PLAY_ENDPOINTS = {
     publisherOrigin: "https://androidpublisher.googleapis.com",
     tokenUrl: "https://oauth2.googleapis.com/token",
@@ -21,7 +23,6 @@ const ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidpublishe
 const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const PURCHASED = 0;
 const VOID_HISTORY_MS = 30 * SECONDS_PER_DAY * MS_PER_SECOND;
-const REQUEST_TIMEOUT_MS = 10 * MS_PER_SECOND;
 const TOKEN_REFRESH_MARGIN_MS = 30 * MS_PER_SECOND;
 
 export type GooglePlayConfig = {
@@ -139,7 +140,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             "Google Play purchase lookup",
             accessToken
         ).catch((error: unknown) => {
-            if (error instanceof GooglePlayHttpError && [400, 404, 410].includes(error.status)) {
+            if (error instanceof StoreHttpError && [400, 404, 410].includes(error.status)) {
                 throw ReceiptErrors.INVALID_RECEIPT("Google Play rejected the purchase lookup");
             }
             throw error;
@@ -160,6 +161,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             transactionId: purchase.orderId,
             productId: purchase.productId ?? productId,
             accountId: purchase.obfuscatedExternalAccountId,
+            environment: "production",
         };
     }
 
@@ -170,7 +172,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             });
         } catch (error) {
             if (
-                error instanceof GooglePlayHttpError &&
+                error instanceof StoreHttpError &&
                 error.status === 401 &&
                 this.accessToken?.value === accessToken
             ) {
@@ -235,36 +237,4 @@ function loadServiceAccountKey(path: string) {
 
 function jwtSegment(value: object): string {
     return Buffer.from(JSON.stringify(value)).toString("base64url");
-}
-
-class GooglePlayHttpError extends Error {
-    constructor(
-        operation: string,
-        readonly status: number
-    ) {
-        super(`${operation} failed (HTTP ${status})`);
-    }
-}
-
-async function requestJson(
-    url: URL | string,
-    operation: string,
-    init: RequestInit
-): Promise<unknown> {
-    const response = await fetch(url, {
-        ...init,
-        redirect: "error",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    }).catch(() => {
-        throw new Error(`${operation} request failed`);
-    });
-    if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new GooglePlayHttpError(operation, response.status);
-    }
-    try {
-        return await response.json();
-    } catch {
-        throw new Error(`${operation} returned invalid JSON`);
-    }
 }

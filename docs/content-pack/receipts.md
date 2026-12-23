@@ -42,7 +42,7 @@ A product may set `availableFrom`, an instant written as an ISO time with its zo
 
 - `GET /bases/:id/products` leaves it out. From the instant itself on it is listed, with its `availableFrom`.
 - Reserving it is refused with 409 `OFFER_UNAVAILABLE`. The time is the server's, read after the base's lock, so a reserve that waits for the lock across the instant goes by the time after it.
-- **A verified receipt for it still grants**, also before the instant: the player paid, such as when a store started selling it early or a test purchase came through. It counts toward its limit and scores in events and quests like any other grant; without a reservation it is `unreserved`, as always. The engine has no store webhooks; [refunds](#refunds) are polled, and treat it like any other grant.
+- **A verified receipt for it still grants**, also before the instant: the player paid, such as when a store started selling it early or a test purchase came through. It counts toward its limit and scores in events and quests like any other grant; without a reservation it is `unreserved`, as always. The engine has no store webhooks; [refunds](#refunds) are polled where the store can be asked, and treat it like any other grant.
 
 Clients get `products.json` with `availableFrom` as the pack writes it, unless the pack keeps the file [server-only](versioning.md#serving-the-pack-to-clients), so an app can show a countdown. A product that must stay secret until its launch stays out of the pack until then.
 
@@ -74,7 +74,7 @@ A reservation belongs to the period of the new kind that it was first made in, s
 
 Product resource grants pay debt before filling storage; [premium resources](README.md#resources) have no cap. Items grant in full. The `receipt.granted` fact has `provider`, `productId` and `amounts` (what reached the spendable balance). Event and count-quest rules can score once per grant or count `amounts.<resourceId>`; amounts not credited count as zero.
 
-The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, the time it counts for toward the product's limit (`countedAt`), whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and world), and points added to each quest period by step. It does not store the raw receipt.
+The receipt ledger is keyed by `(provider, transactionId)`. A `granted` row records the owner, base, product, grant time, the time it counts for toward the product's limit (`countedAt`), whether it was `unreserved`, exact resource and item credits, debt paid, points added to each event window (personal, alliance and world), and points added to each quest period by step. It also records the `environment` the provider reported: `production` for a paid purchase, `sandbox` for a test one. Google Play purchases are `production`, also those of license testers, which the engine doesn't tell apart; those of the [fake provider](#fake-provider) are `sandbox`, unless the receipt says otherwise. The raw receipt is not stored.
 
 ## Submitting a receipt
 
@@ -82,7 +82,7 @@ Send `POST /bases/:id/receipts` with `{ provider, receipt }` and the player's be
 
 A receipt of an account whose [deletion](accounts.md#when-it-is-carried-out) was carried out while it waited for the base gets 401 `SESSION_REVOKED` with `deletion` and grants nothing, as every other request of the account: the payment is left to the store's refund. After the deletion no session of the account is left to send one.
 
-The server saves the base and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant rejects a later submission with `RECEIPT_VOIDED`. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
+The server saves the base and receipt together. A verified resend from the same owner returns the saved `grantedAt` and credits, without granting or scoring again. The status is `granted`, or `voided` if the grant has been refunded. A void seen before any grant, or a refund the receipt itself names, rejects a later submission with `RECEIPT_VOIDED`. A receipt granted before keeps its grant until the [refund](#refunds) is reconciled, also when a resend names it. An unknown product does not record a receipt; resend after fixing the pack. The client may consume or acknowledge a `granted` purchase through its store; resend pending purchases on restart. The server does not acknowledge them.
 
 ## Google Play
 
@@ -101,15 +101,110 @@ Configure the [Google Play provider](../getting-started.md#setup). Sell consumab
 3. Call Play Billing's `consumeAsync` with the token only after an HTTP 200 from the engine. The server only reads Play purchases; it never consumes or acknowledges them.
 4. On launch, use `queryPurchasesAsync` for one-time products and resend purchased, unconsumed tokens before consuming them. Wait for purchases still in Play's `PENDING` state to become `PURCHASED`.
 
+## App Store
+
+Configure the [App Store provider](../getting-started.md#setup) with the app's bundle id. Sell consumables only. The server checks the **signed transaction** that StoreKit 2 gives the app, without a request to Apple, and grants one reward per Apple `transactionId`.
+
+1. When buying, pass the signed-in player's exact engine `accountId` as the token: `product.purchase(options: [.appAccountToken(UUID(uuidString: accountId)!)])`. The server compares it with the caller in any letter case; an absent or different account is rejected with 401 `RECEIPT_ACCOUNT_MISMATCH`. Don't pass a `.quantity`: a purchase of several at once is rejected.
+2. When StoreKit returns a verified purchase, submit the `jwsRepresentation` of its `VerificationResult` with the player's bearer token:
+
+    ```json
+    {
+        "provider": "app-store",
+        "receipt": { "signedTransaction": "<jwsRepresentation>" }
+    }
+    ```
+
+3. Call `transaction.finish()` only after an HTTP 200 from the engine, or after 409 `RECEIPT_VOIDED`, which says that Apple refunded the purchase before it was granted. After any other answer leave it unfinished, so StoreKit keeps offering it: a finished consumable that wasn't granted is lost. Always send it again for the same base: if it was granted and only the answer got lost, the account's other bases get 401 `RECEIPT_ACCOUNT_MISMATCH` for it, however often it is sent.
+4. On launch, go through `Transaction.unfinished`, and listen to `Transaction.updates` as long as the app runs. Submit each one again before finishing it. That also covers purchases that a parent approves later.
+
+A purchase is granted when all of this holds. Otherwise it is rejected with 400 `INVALID_RECEIPT`, unless the table says something else:
+
+| Field of the transaction                 | Rule                                                                                                                                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Signature                                | [Apple's](#apples-signature).                                                                                                                                                                                    |
+| `bundleId`                               | `APP_STORE_BUNDLE_ID`, exactly.                                                                                                                                                                                  |
+| `type`                                   | `Consumable`.                                                                                                                                                                                                    |
+| `quantity`                               | 1 or absent, as with Google Play.                                                                                                                                                                                |
+| `transactionId`, `originalTransactionId` | Digits, and both the same. They differ only for a restored purchase, which nobody paid for again, or a subscription's renewal, and a consumable has neither. The `transactionId` is the ledger's key.            |
+| `environment`                            | `Production`, or `Sandbox` while `APPLE_SANDBOX=on`. Never another, such as `Xcode` or `LocalTesting`, which a developer's own machine signs.                                                                    |
+| `appAccountToken`                        | The caller's account id, or 401 `RECEIPT_ACCOUNT_MISMATCH`.                                                                                                                                                      |
+| `revocationDate`                         | Absent, or 409 `RECEIPT_VOIDED`, also for a refund of a part. If Apple reverses the refund, the transaction no longer has it and is granted. A purchase granted before keeps its grant, and a resend returns it. |
+
+**Sandbox.** Nobody pays in Apple's sandbox, and everybody who has the app from TestFlight buys there. So `APPLE_SANDBOX` is off by default: turn it on for development and staging, and on the live server only while Apple reviews the app, since the reviewers buy in the sandbox too. Such grants have `environment` `sandbox` in the ledger, and only there: the `receipt.granted` fact doesn't say it, so event points, rankings and [analytics](analytics.md) count them as paid ones. Once it is off again, a resend of a sandbox purchase is rejected, also one that was granted.
+
+**Without a key for Apple's API** the server can't ask for [refunds](#refunds-of-the-app-store), so a refunded App Store purchase keeps its goods, and a transaction that was signed before its refund and is sent only after it is granted. The first poll after the key is set starts from the history Apple still has.
+
+### Apple's signature
+
+The signed transaction is a JWS that brings its certificates along (`x5c`). It counts when:
+
+- it is signed with ES256, whatever algorithm or key it names itself, by the first certificate;
+- there are exactly three certificates, each signed by the next, which may sign others;
+- the last is Apple Root CA - G3, byte for byte the one in this repository;
+- the first has Apple's mark for signing receipts (`1.2.840.113635.100.6.11.1`) and the second the one for Apple Worldwide Developer Relations (`1.2.840.113635.100.6.2.1`), since Apple's root signs for many other purposes;
+- all three were valid at the transaction's `signedDate`, not at the time it arrives. Apple's certificates run out, and a player who comes back after that with a purchase that was never delivered has paid all the same. Nobody can choose the date, because Apple's signature covers it.
+
+Whether Apple revoked a certificate isn't checked, as that would take a request to Apple for every purchase. If Apple ever revokes one, turn the provider off until the engine refuses it.
+
+The root certificate is `modules/bootstrap/certificates/AppleRootCA-G3.cer`, as [Apple PKI](https://www.apple.com/certificateauthority/) publishes it, and is valid until 2039-04-30. To check it, compare its SHA-256 fingerprint with [Apple's list of trusted roots](https://support.apple.com/en-us/126047):
+
+```bash
+openssl x509 -inform der -in modules/bootstrap/certificates/AppleRootCA-G3.cer -noout -fingerprint -sha256
+```
+
+The server compares it too, and with `APP_STORE_BUNDLE_ID` set boots only with this one: `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`.
+
 ## Refunds
 
-Maintenance polls each enabled provider's `listVoided(since)` before it [freezes event rankings](events.md#when-rankings-freeze), and the freeze loop polls before it freezes a window whose template scores `receipt.granted`; a failed poll makes such a window wait for the next pass. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A failed poll or refund does not advance that provider's cursor, so a refund that stopped at a [time limit](../getting-started.md#busy-server) is polled again by the next pass. Voids are idempotent, including when several passes run at once. There are no webhooks.
+Maintenance polls each enabled provider's `listVoided(since)` before it [freezes event rankings](events.md#when-rankings-freeze), and the freeze loop polls before it freezes a window whose template scores `receipt.granted`; a failed poll makes such a window wait for the next pass. It starts from the provider's available history, then resumes from an inclusive cursor saved per provider. A provider that can't ask its store for refunds is skipped, and its cursor stays where it was, so it starts from the store's available history once it can. A failed poll or refund does not advance that provider's cursor, so a refund that stopped at a [time limit](../getting-started.md#busy-server) is polled again by the next pass.
 
-A refund whose base has an [arrival](../arrivals.md#catch-up) that can't be processed now is left for a later poll, and the others go on: the cursor stops just before it, so it is polled again, and a void already applied is found voided then and counts once. Meanwhile a window that scores `receipt.granted` in which the receipt has points waits for that refund, however long that takes: a frozen window is never adjusted for a refund, and the player's goods come first (see [arrivals](../arrivals.md#event-windows)).
+**A store that fails or is slow holds up nothing else.** All stores are asked at once. A pass waits at most 15 seconds for all of them together; then it applies the refunds of those that answered and does the rest of maintenance. A server that stops doesn't wait for them. The slow store goes on answering meanwhile, and a later pass on the same server uses its answer, so a long history is read however long it takes. Only a window that scores `receipt.granted` keeps waiting until every store was read. The answer of `POST /maintenance/prune` names the stores that couldn't be read in `failedRefundPolls`. The log says it once per server and reason (`couldn't read a store's refunds`), and once more when the store is read again, not at every pass.
+
+**An old answer never counts by itself**, since the store may have changed its mind. One that another pass has overtaken, on this server or another, is dropped, and the store is asked again. One older than ten minutes waits until the store has also told what happened since, which then wins. That second question gets the 15 seconds too. So when even a short one takes longer than that, run maintenance more often than every ten minutes; else the store is never read.
+
+**A refund that the store takes back** makes the purchase paid again. If the engine had seen the refund before any grant, it forgets it, and the receipt is granted when it is sent again. If the engine had taken the goods back, they stay gone, and `refundCount` keeps the refund: giving back what a player has lived without for days isn't something the engine can work out. The log says `a store took back a refund whose goods are gone` with the account, base and product, once per server start for as long as the store lists it, so an operator can make up for it.
+
+**A refund whose base has an [arrival](../arrivals.md#catch-up) that can't be processed now** is left for a later poll, and the others go on: the cursor stops just before it, so it is polled again, and a void already applied is found voided then and counts once. Meanwhile a window that scores `receipt.granted` in which the receipt has points waits for that refund, however long that takes: a frozen window is never adjusted for a refund, and the player's goods come first (see [arrivals](../arrivals.md#catch-up)).
+
+Voids are idempotent, including when several passes run at once, and a store may list one again. There are no webhooks.
+
+### Refunds of Google Play
 
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 
-Reconciliation counts the refund on the account (`refundCount`), so operators can [find serial refunders](accounts.md#finding-an-account), marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant, not for unmatched voids or payouts recovered from other alliance members.
+### Refunds of the App Store
+
+With the [three variables of its key](../getting-started.md#setup), the server asks Apple's App Store Server API for the notifications it sent about the app ([Get Notification History](https://developer.apple.com/documentation/appstoreserverapi/get-notification-history)), page by page. Each notification, and the transaction in it, must be [signed by Apple](#apples-signature), as a purchase is. These notifications count, for a consumable of the app:
+
+| Notification          | What the engine does                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REFUND`              | Voids the purchase, as of its `revocationDate`. A refund of a part (`REFUND_PRORATED`) counts as a whole one, as it does [in a receipt](#app-store).                   |
+| `REFUND_REVERSED`     | The purchase is paid after all, once a dispute was settled: [the store takes the refund back](#refunds). Of a refund and a reversal, the one Apple signed last counts. |
+| `REVOKE`              | Nothing. It ends access through Family Sharing or an organization, which consumables don't have.                                                                       |
+| `CONSUMPTION_REQUEST` | Nothing. The player has only asked for a refund, and Apple asks for data to decide (#206). A `REFUND` follows if it agrees.                                            |
+| `REFUND_DECLINED`     | Nothing. The purchase stays paid. All other notifications say nothing about refunds either.                                                                            |
+
+A purchase that was refunded before its grant and is then paid after all is granted only when the app sends it again. An app that finished the transaction after `RECEIPT_VOIDED`, as [step 3](#app-store) says, doesn't, and the log doesn't tell of it: make up for it when the player asks.
+
+**App Store Connect needs a notification address.** The history holds what Apple "attempted to send" to the app's address for App Store Server Notifications **Version 2**. Apple's pages don't say that anything is kept for an app without one, so [enter an HTTPS address](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/enter-server-urls-for-app-store-server-notifications) of your own for production, and one for the sandbox if you use it, before the app sells anything. The engine has no route for them yet (#204). The address needn't answer well: a notification that wasn't delivered is in the history too, and Apple stops sending it after 5 more tries. Without an address, or with one of Version 1, expect empty answers: no refund is found, and nothing looks wrong. To check, refund a sandbox purchase and look for its `voided` receipt.
+
+**A refund counts once and isn't lost:**
+
+- The cursor moves only after Apple's last page was read and every refund in it saved. When the answer breaks off, or holds anything that isn't signed by Apple or can't be read, nothing of it counts, the log says why, and the next pass asks for all of it again.
+- Each poll starts a week before the cursor, since Apple doesn't say how soon a notification is in its history, only that it tries to send one for up to 157 hours. The days that are read twice change nothing: the ledger knows which refunds it has. So every question covers at least a week, with 20 notifications a page. If that takes your server over 15 seconds, run maintenance [more often than every ten minutes](#refunds), or the refunds are never read.
+- Apple goes by when it told of a refund, so a refund of an old purchase is found too.
+- A refund of a purchase the engine never saw is remembered, and refuses the receipt if it still comes.
+
+**When Apple keeps refusing,** such as for a revoked key, or a notification can't be read, which stays in the history for up to 180 days, App Store purchases keep their goods, and windows that score `receipt.granted` wait, with every [season](worlds.md#leagues-and-seasons) that counts one. The log says so once per server and reason: `couldn't read a store's refunds` with why, and `rankings that score receipts wait`. To let them freeze, take the three variables out and restart the servers: they freeze without Apple's missing refunds, and a frozen ranking isn't changed later. The cursor stays, so once the key is set again the refunds are read from there.
+
+**Apple keeps 180 days of history, and 30 of the sandbox.** If the server didn't ask for longer than that, the next poll starts from the oldest day Apple still has, and refunds told of before it aren't found: those purchases keep their goods. The engine can't void one by hand. For a player you suspect, ask Apple's [Get Refund History](https://developer.apple.com/documentation/appstoreserverapi/get-refund-history) with the `transactionId` of any of their receipts in the `receipts` table; it lists all refunds of that customer. Then [ban](accounts.md#bans) the player if it's called for. The same holds for refunds from before the address was entered.
+
+**Sandbox.** Its refunds are asked for by themselves, only while `APPLE_SANDBOX=on`, with a cursor of their own (`app-store:sandbox`, also in `failedRefundPolls`). While it is off they change nothing. Once it is on again, they are read from where that cursor stopped, at most 30 days back. They never count in `refundCount`, and no ranking waits for them.
+
+### What a refund takes back
+
+Reconciliation counts the refund on the account (`refundCount`), so operators can [find serial refunders](accounts.md#finding-an-account), marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant whose `environment` is `production`: not for a test purchase, which nobody paid for, nor for unmatched voids or payouts recovered from other alliance members.
 
 The same transaction takes the lock of each window the receipt scored in, which a freeze takes too, so a refund lands wholly before a window's rankings freeze or after. It subtracts the receipt's saved event and quest contributions from [windows not frozen yet](events.md#leaderboards-and-freezing) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Frozen rankings and their [prizes](prizes.md) are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
 
@@ -124,4 +219,4 @@ With `RECEIPTS_FAKE=1`, which the server refuses with `NODE_ENV=production`, a l
 }
 ```
 
-Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. The fake provider trusts this payload and is for development and tests only. A test can pass a `FakeReceiptProvider` instance to `createApp`, call `provider.void(transactionId, voidedAt)`, and run maintenance. Its staged voids are in memory; the ledger and cursor persist.
+Include an optional `accountId` inside `receipt` to test binding; otherwise the fake adapter uses the caller's UUID. With `"environment": "production"` the purchase counts as paid, so its refund counts on the account. The fake provider trusts this payload and is for development and tests only. A test can pass a `FakeReceiptProvider` instance to `createApp`, call `provider.void(transactionId, voidedAt)`, and run maintenance. Its staged voids are in memory; the ledger and cursor persist.

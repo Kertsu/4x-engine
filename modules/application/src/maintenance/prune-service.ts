@@ -14,6 +14,7 @@ import {
     spawnPruneBefore,
     type Clock,
     type ContentPack,
+    type HiddenReports,
     type NodePoint,
     type Repositories,
     type SpawnPoint,
@@ -39,6 +40,15 @@ const SESSION_BATCH_SIZE = 1000;
 
 /** How many prizes one unit of work deletes, for the same reason. */
 const PRIZE_BATCH_SIZE = 1000;
+
+/** How many alliance invites one unit of work deletes, for the same reason. */
+const INVITE_BATCH_SIZE = 1000;
+
+/** How many reports one unit of work deletes, for the same reason. */
+const REPORT_BATCH_SIZE = 1000;
+
+/** How many live tickets one unit of work deletes, for the same reason. */
+const LIVE_TICKET_BATCH_SIZE = 1000;
 
 /** How long an arrival ended instead of applied is kept for operators. */
 export const ENDED_ARRIVAL_DAYS = 30;
@@ -70,6 +80,10 @@ export type PruneCounts = {
     spentRefreshTokens: number;
     /** Prizes claimed or expired before the margin. */
     prizes: number;
+    /** Invites to join an alliance that expired before the margin. */
+    allianceInvites: number;
+    /** Tickets into the live socket that expired unused before the margin. */
+    liveTickets: number;
     /**
      * Bases left for the next pass, because an arrival involving them can't be processed now
      * (`ARRIVAL_PENDING`): not settled, and the rows of a step that read them not pruned.
@@ -156,6 +170,8 @@ export class PruneService {
             ({ sessions: repository }, before) => repository.pruneSpent(before, SESSION_BATCH_SIZE)
         );
         const prizes = await this.prunePrizes(pass);
+        const allianceInvites = await this.pruneAllianceInvites(pass);
+        const liveTickets = await this.pruneLiveTickets(pass);
         const endedArrivals = await this.pruneEndedArrivals(pass);
 
         return {
@@ -176,6 +192,8 @@ export class PruneService {
             sessions,
             spentRefreshTokens,
             prizes,
+            allianceInvites,
+            liveTickets,
             endedArrivals,
             pendingBases: [...pass.pendingBases],
             skippedSteps: pass.skippedSteps,
@@ -364,11 +382,22 @@ export class PruneService {
 
     /**
      * Deletes the reports past the newest KEPT_REPORTS of each inbox. No replay reads a report, so
-     * this runs beside requests instead of alone.
+     * this runs beside requests, a batch at a time. Finding the inboxes that hide reports reads
+     * the whole table, so it does that once, and each batch reads only its own inboxes.
      */
     private async pruneReports({ signal }: PrunePass): Promise<void> {
         signal?.throwIfAborted();
-        await this.unitOfWork.runLong(({ reports }) => reports.pruneHidden());
+        const crowded = await this.unitOfWork.runLong(({ reports }) => reports.hiddenCounts());
+
+        for (const baseIds of reportBatches(crowded)) {
+            let removed = 0;
+            do {
+                signal?.throwIfAborted();
+                removed = await this.unitOfWork.runLong(({ reports }) =>
+                    reports.pruneHidden(baseIds, REPORT_BATCH_SIZE)
+                );
+            } while (removed === REPORT_BATCH_SIZE);
+        }
     }
 
     /**
@@ -443,6 +472,25 @@ export class PruneService {
     }
 
     /**
+     * Deletes the live tickets that expired before the horizon. Nothing but a connect reads one, and
+     * it takes only those that still work, so this runs beside requests, a batch at a time.
+     */
+    private async pruneLiveTickets({ horizon, signal }: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ liveTickets }) =>
+                liveTickets.pruneExpired(horizon, LIVE_TICKET_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < LIVE_TICKET_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
      * Deletes the prizes claimed or expired before the horizon; one without an end waits until it
      * is claimed. A claim only reads prizes it can still credit, so this runs beside requests, a
      * batch at a time.
@@ -493,6 +541,26 @@ export class PruneService {
     }
 
     /**
+     * Deletes the invites to join an alliance that expired before the horizon. They count for
+     * nothing from their end on, and no replay reads one; the margin covers servers whose clocks
+     * differ. So this runs beside requests, a batch at a time.
+     */
+    private async pruneAllianceInvites({ horizon, signal }: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ allianceInvites }) =>
+                allianceInvites.prune(horizon, INVITE_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < INVITE_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
      * The time by which every window has frozen, for the stints a freeze still asks about: the
      * freeze cursor, or earlier for a window it has passed that has points and no result yet (say
      * its template is missing), and for the windows it passed without a result because their
@@ -537,4 +605,25 @@ export class PruneService {
 
         return pendingSince && pendingSince < horizon ? pendingSince : horizon;
     }
+}
+
+/**
+ * The bases in groups that hide fewer than REPORT_BATCH_SIZE reports together, so that inboxes that
+ * hide a few share one transaction, which isn't full and so ends the group. One that hides more is
+ * a group of its own and takes several.
+ */
+function reportBatches(crowded: ReadonlyArray<HiddenReports>): Array<Array<string>> {
+    const batches: Array<Array<string>> = [];
+    let room = 0;
+    // The smallest first, so that no big one comes between those that share.
+    for (const { baseId, count } of crowded.toSorted((left, right) => left.count - right.count)) {
+        if (count > room) {
+            batches.push([]);
+            room = REPORT_BATCH_SIZE - 1;
+        }
+        batches.at(-1)!.push(baseId);
+        room -= count;
+    }
+
+    return batches;
 }

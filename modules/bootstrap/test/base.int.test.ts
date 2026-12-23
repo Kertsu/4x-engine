@@ -18,9 +18,9 @@ import {
     SECONDS_PER_DAY,
     settle,
     type Receipt,
+    type VerifiedReceipt,
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +30,7 @@ import { createAccount } from "./accounts.js";
 import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -44,7 +45,7 @@ class FakeClock {
 }
 
 // TEST_DATABASE_URL points at an existing (disposable) Postgres; otherwise a postgres:17 container is started.
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let app: FastifyInstance;
 let databaseUrl: string;
 const clock = new FakeClock();
@@ -68,8 +69,8 @@ async function largerMapPack(): Promise<string> {
 beforeAll(async () => {
     let url = process.env.TEST_DATABASE_URL;
     if (!url) {
-        container = await new PostgreSqlContainer("postgres:17-alpine").start();
-        url = container.getConnectionUri();
+        postgres = await startPostgres();
+        url = await postgres.createDatabase();
     }
     const packDir = await largerMapPack();
     app = await createApp({
@@ -92,7 +93,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await app?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function signUp(api = app) {
@@ -1118,7 +1119,9 @@ describe("alliances against Postgres", () => {
                 headers: who.headers,
             });
 
-        expect((await b.post("/join", { allianceId })).statusCode).toBe(404);
+        const uninvited = await b.post("/join", { allianceId });
+        expect(uninvited.statusCode).toBe(409);
+        expect(uninvited.json().error).toBe("ALLIANCE_NOT_OPEN");
         expect((await b.post("/approve", { baseId: c.id })).json().error).toBe("NOT_IN_ALLIANCE");
         expect((await a.post("/request", { allianceId })).json().error).toBe("ALREADY_IN_ALLIANCE");
         const asked = await b.post("/request", { allianceId });
@@ -3216,6 +3219,7 @@ describe("receipt persistence", () => {
             transactionId: `repository:${baseId}`,
             productId: "starter.pack",
             status: "granted",
+            environment: "sandbox",
             accountId,
             baseId,
             grantedAt: clock.now(),
@@ -3791,7 +3795,11 @@ describe("receipts", () => {
 
     it("claws back a spent grant once after a pack change and restores repaid debt on a second void", async () => {
         const base = await buyer();
-        const purchase = { transactionId: `void:${base.id}`, productId };
+        const purchase = {
+            transactionId: `void:${base.id}`,
+            productId,
+            environment: "production",
+        };
         const grant = await submit(receiptApp, base, purchase);
         expect(grant.statusCode).toBe(200);
         const request = (api: FastifyInstance, path: string, method: "GET" | "POST" = "GET") =>
@@ -3849,6 +3857,12 @@ describe("receipts", () => {
             fakeReceipts.void(repayment.transactionId, receiptClock.now());
             expect((await reconcile(restarted)).json().refundedReceipts).toBe(1);
             expect((await request(restarted, "")).json().debt).toEqual({ gems: 2400 });
+
+            // A test purchase is taken back too, but nobody was paid back for it.
+            const tested = { transactionId: `sandbox:${base.id}`, productId };
+            expect((await submit(receiptApp, base, tested)).statusCode).toBe(200);
+            fakeReceipts.void(tested.transactionId, receiptClock.now());
+            expect((await reconcile(restarted)).json().refundedReceipts).toBe(1);
             expect(
                 await unitOfWork.run(({ accounts }) => accounts.findById(base.accountId))
             ).toMatchObject({
@@ -4053,6 +4067,31 @@ describe("receipts", () => {
         } finally {
             await close();
         }
+    });
+
+    it("never grants a purchase whose receipt names its refund, but keeps an earlier grant", async () => {
+        const base = await buyer();
+        const purchase = { transactionId: `named-refund:${base.id}`, productId };
+        const verify = vi.spyOn(fakeReceipts, "verify");
+        const refunded: VerifiedReceipt = {
+            ...purchase,
+            accountId: base.accountId,
+            environment: "production",
+            voidedAt: receiptClock.now(),
+        };
+
+        verify.mockResolvedValueOnce(refunded);
+        const rejected = await submit(receiptApp, base, purchase);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toMatchObject({ error: "RECEIPT_VOIDED" });
+
+        const granted = await submit(receiptApp, base, purchase);
+        expect(granted.statusCode).toBe(200);
+        verify.mockResolvedValueOnce(refunded);
+        const replay = await submit(receiptApp, base, purchase);
+        expect(replay.statusCode).toBe(200);
+        expect(replay.json()).toEqual(granted.json());
+        verify.mockRestore();
     });
 
     it("can earn a revoked tier and quest step again while the same window and period are open", async () => {
@@ -4276,7 +4315,14 @@ describe("receipts", () => {
                 status: "granted",
                 amounts: { gems: 2500 },
             });
-            expect((await reconcile(playApp)).statusCode).toBe(500);
+            // The pass goes on without the store that failed.
+            const failed = await reconcile(playApp);
+            expect(failed.statusCode).toBe(200);
+            expect(failed.json()).toMatchObject({
+                refundedReceipts: 0,
+                failedRefundPolls: ["google-play"],
+                skippedSteps: 0,
+            });
             const replay = await submit(playApp, base, receipt, "google-play");
             expect(replay.statusCode).toBe(200);
             expect(replay.json()).toEqual(first.json());
@@ -4284,7 +4330,7 @@ describe("receipts", () => {
             failPage = false;
             const recovered = await reconcile(playApp);
             expect(recovered.statusCode).toBe(200);
-            expect(recovered.json()).toMatchObject({ refundedReceipts: 1 });
+            expect(recovered.json()).toMatchObject({ refundedReceipts: 1, failedRefundPolls: [] });
             const voided = await submit(playApp, base, receipt, "google-play");
             expect(voided.statusCode).toBe(200);
             expect(voided.json()).toEqual({ ...first.json(), status: "voided" });

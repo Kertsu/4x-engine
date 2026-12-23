@@ -1,3 +1,4 @@
+import Fastify from "fastify";
 import { expect, it } from "vitest";
 
 import { serverLogger } from "../src/log/server-logger.js";
@@ -136,4 +137,60 @@ it("writes a placeholder, and throws nothing, when reading the error throws", ()
         expect(line).not.toContain(MARKER);
         expect(line).not.toContain("params");
     }
+});
+
+/** A live ticket as a client sends it: a payload and its signature in base64url. */
+const TICKET = "Zm9vYmFyLXRpY2tldC1zZWNyZXQ.tMDEyMzQ1Njc4OWFi";
+
+it("hides every live ticket, together with the values of a query", () => {
+    const { log, lines } = recordingLogger();
+    const request = log.child({ reqId: "req-1" });
+
+    request.info({ req: { method: "GET", url: `/live?baseId=b&ticket=${TICKET}` } }, "incoming");
+    log.child({ url: `/live?ticket=${TICKET}&baseId=b` }).warn("bound");
+    log.info(`Route GET:/nowhere?ticket=${TICKET} not found`);
+    // A redeem that failed: its hash is a value, and the URL is in another error's message.
+    const redeem = Object.assign(failedQuery(), { url: `/live?ticket=${TICKET}` });
+    request.warn({ err: redeem }, `couldn't open /live?ticket=${TICKET}`);
+    request.error(new Error(`upgrade of /live?ticket=${TICKET} failed`));
+    // Every spelling Fastify reads as the same key, and repeated.
+    log.info(`Route GET:/live?%74icket=${TICKET}&TICKET=${TICKET}&Ti%63KeT=${TICKET} not found`);
+    log.info({ url: `/live?ticket=${TICKET}&ticket=${TICKET}#ticket` }, "twice");
+    log.info({ url: `/live#ticket=${TICKET}` }, "behind a hash");
+
+    expect(lines).toHaveLength(8);
+    for (const line of lines) {
+        expect(line).not.toContain(TICKET);
+        expect(line).not.toContain(MARKER);
+        expect(line).toContain("=[hidden]");
+    }
+    expect(JSON.parse(lines[0])).toMatchObject({
+        reqId: "req-1",
+        req: { url: "/live?baseId=b&ticket=[hidden]" },
+    });
+});
+
+it("hides the ticket of a request in Fastify's own lines", async () => {
+    const { log, lines } = recordingLogger();
+    const app = Fastify({ loggerInstance: log });
+
+    const answer = await app.inject({ url: `/nowhere?ticket=${TICKET}&baseId=b` });
+    await app.close();
+
+    expect(answer.statusCode).toBe(404);
+    expect(lines.join("\n")).toContain("/nowhere?ticket=[hidden]&baseId=b");
+    expect(lines.some((line) => line.includes("not found"))).toBe(true);
+    for (const line of lines) {
+        expect(line).not.toContain(TICKET);
+    }
+});
+
+it("leaves other parameters, and a key that only looks like the ticket's, as they are", () => {
+    const { log, lines } = recordingLogger();
+
+    log.info("/live?baseId=b&tickets=1&myticket=2&ticket%=3&%zzticket=4");
+
+    expect(JSON.parse(lines[0])).toMatchObject({
+        msg: "/live?baseId=b&tickets=1&myticket=2&ticket%=3&%zzticket=4",
+    });
 });

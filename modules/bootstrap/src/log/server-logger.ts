@@ -2,6 +2,8 @@ import { withoutValues } from "@4x-engine/persistence";
 import type { FastifyBaseLogger } from "fastify";
 import { pino, type DestinationStream } from "pino";
 
+import { hideTickets } from "./live-tickets.js";
+
 /** The message of a line that names none of its own. */
 const UNREADABLE_LINE = "a log line whose error couldn't be read";
 
@@ -10,7 +12,8 @@ const UNREADABLE_LINE = "a log line whose error couldn't be read";
  * boot's and the shutdown's. No line of it holds a value of a query: every error in a call, and in
  * the fields a child is made with, is replaced with a copy without them (see `withoutValues`),
  * wherever it is in an argument: the argument itself, a field such as `err`, or deeper in arrays
- * and plain objects. Its children, such as a request's logger, do the same.
+ * and plain objects. Its children, such as a request's logger, do the same. No line holds a live
+ * ticket either: `ticket=` in a URL, a message or any field is written as `ticket=[hidden]`.
  *
  * Logging never throws. When reading what was logged throws, such as a getter of an error, the
  * line is written all the same, as a placeholder: the class of the error it logged and its
@@ -25,6 +28,9 @@ export function serverLogger(destination?: DestinationStream): FastifyBaseLogger
                 logMethod(input, method) {
                     Reflect.apply(method, this, partsWithoutValues(input));
                 },
+                // On the line as written, so that also what serializers, Fastify's messages and
+                // a child's fields put there holds no live ticket.
+                streamWrite: hideTickets,
             },
         },
         destination

@@ -1,7 +1,8 @@
+import { JOIN_POLICIES } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Long enough for any pack's tag limit; the pack's rules decide the rest. */
@@ -10,6 +11,8 @@ const TagSchema = z.string().max(MAX_NAME_LENGTH);
 const CreateAllianceRequest = z.object({ name: NameSchema, tag: TagSchema.optional() });
 
 const JoinRequestRequest = z.object({ allianceId: z.uuid() });
+
+const JoinAllianceRequest = z.object({ allianceId: z.uuid() });
 
 const RequesterRequest = z.object({ baseId: z.uuid() });
 
@@ -28,11 +31,13 @@ const ChangeIdentityRequest = z.strictObject({
     tag: TagSchema.optional(),
 });
 
+const ChangeJoinSettingsRequest = z.strictObject({ joinPolicy: z.enum(JOIN_POLICIES).optional() });
+
 const ListRewardsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([z.iso.datetime(), z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
         .optional(),
 });
 
@@ -60,6 +65,13 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         return reply
             .status(StatusCodes.CREATED)
             .send(await alliances.createAlliance(accountId, baseId, identity));
+    });
+
+    app.post("/bases/:baseId/alliance/join", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const { allianceId } = JoinAllianceRequest.parse(request.body);
+
+        return alliances.joinOpenAlliance(await callers.accountIdOf(request), baseId, allianceId);
     });
 
     app.post("/bases/:baseId/alliance/request", async (request) => {
@@ -150,6 +162,14 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         return alliances.changeIdentity(accountId, baseId, changes);
     });
 
+    app.patch("/bases/:baseId/alliance/join-settings", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const changes = ChangeJoinSettingsRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.changeJoinSettings(accountId, baseId, changes);
+    });
+
     app.post("/bases/:baseId/alliance/disband", async (request) => {
         const { baseId } = BaseParams.parse(request.params);
 
@@ -159,7 +179,7 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
     app.get("/bases/:baseId/alliance/rewards", async (request) => {
         const { baseId } = BaseParams.parse(request.params);
         const { after } = ListRewardsRequest.parse(request.query);
-        const cursor = after && { earnedAt: new Date(after[0]), stintId: after[1] };
+        const cursor = after && { earnedAt: after[0], stintId: after[1] };
 
         return services.allianceRewards.getRewards(
             await callers.accountIdOf(request),

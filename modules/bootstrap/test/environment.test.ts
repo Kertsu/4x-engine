@@ -19,6 +19,11 @@ beforeEach(() => {
     vi.stubEnv("GOOGLE_CLIENT_IDS", undefined);
     vi.stubEnv("APPLE_CLIENT_IDS", undefined);
     vi.stubEnv("RECEIPTS_FAKE", undefined);
+    vi.stubEnv("APP_STORE_BUNDLE_ID", undefined);
+    vi.stubEnv("APPLE_SANDBOX", undefined);
+    vi.stubEnv("APP_STORE_ISSUER_ID", undefined);
+    vi.stubEnv("APP_STORE_KEY_ID", undefined);
+    vi.stubEnv("APP_STORE_PRIVATE_KEY", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -40,6 +45,7 @@ it("uses the defaults for what is unset or empty", () => {
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
         arrivalsPollMs: 1000,
+        live: { connectionsPerSession: undefined },
         packActiveCheckMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
@@ -390,6 +396,24 @@ it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => 
     expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
 });
 
+it("turns live updates off with LIVE_ENABLED=false, and reads their limit", () => {
+    vi.stubEnv("LIVE_CONNECTIONS_PER_SESSION", "3");
+    expect(appConfigFromEnvironment().live).toEqual({ connectionsPerSession: 3 });
+
+    vi.stubEnv("LIVE_ENABLED", "false");
+    expect(appConfigFromEnvironment().live).toBeUndefined();
+
+    vi.stubEnv("LIVE_ENABLED", "no");
+    expect(() => appConfigFromEnvironment()).toThrow('LIVE_ENABLED must be "true" or "false"');
+    vi.stubEnv("LIVE_ENABLED", "");
+    for (const wrong of ["0", "101", "1.5"]) {
+        vi.stubEnv("LIVE_CONNECTIONS_PER_SESSION", wrong);
+        expect(() => appConfigFromEnvironment()).toThrow(
+            "LIVE_CONNECTIONS_PER_SESSION must be a whole number of connections, from 1 to 100"
+        );
+    }
+});
+
 describe("the limits on signing in", () => {
     it("keep their defaults when unset, and trust no proxy", () => {
         expect(appConfigFromEnvironment()).toMatchObject({
@@ -570,5 +594,118 @@ describe("GOOGLE_CLIENT_IDS and APPLE_CLIENT_IDS", () => {
 
         expect(appConfigFromEnvironment).toThrow("entry 2 isn't one");
         expect(appConfigFromEnvironment).not.toThrow("GOCSPX");
+    });
+});
+
+describe("APP_STORE_BUNDLE_ID and APPLE_SANDBOX", () => {
+    it.each([undefined, ""])("leave the App Store off with the bundle id %j", (value) => {
+        vi.stubEnv("APP_STORE_BUNDLE_ID", value);
+        vi.stubEnv("APPLE_SANDBOX", "on");
+
+        expect(appConfigFromEnvironment().appStore).toBeUndefined();
+    });
+
+    it.each([
+        [undefined, false],
+        ["", false],
+        ["off", false],
+        ["on", true],
+    ])("turn it on, with the sandbox as APPLE_SANDBOX=%j, also in production", (value, sandbox) => {
+        vi.stubEnv("NODE_ENV", "production");
+        vi.stubEnv("APP_STORE_BUNDLE_ID", "com.example.Game-1");
+        vi.stubEnv("APPLE_SANDBOX", value);
+
+        // Exactly these: nothing in the environment can name a root certificate.
+        expect(appConfigFromEnvironment().appStore).toStrictEqual({
+            bundleId: "com.example.Game-1",
+            sandbox,
+        });
+    });
+
+    it.each([
+        "game",
+        " com.example.game",
+        "com.example.*",
+        "com.example.game,com.example.two",
+        " ",
+    ])("stop the boot for the bundle id %j", (value) => {
+        vi.stubEnv("APP_STORE_BUNDLE_ID", value);
+
+        expect(appConfigFromEnvironment).toThrow("APP_STORE_BUNDLE_ID must be one bundle id");
+    });
+
+    it.each(["true", "ON", "1", " on"])("stop the boot for APPLE_SANDBOX=%j", (value) => {
+        vi.stubEnv("APPLE_SANDBOX", value);
+
+        expect(appConfigFromEnvironment).toThrow(
+            `APPLE_SANDBOX must be "on" or "off"; got "${value}"`
+        );
+    });
+});
+
+const issuerId = "57246542-96fe-1a63-e053-0824d011072a";
+const appleKey = {
+    APP_STORE_ISSUER_ID: issuerId,
+    APP_STORE_KEY_ID: "2X9R4HXF34",
+    APP_STORE_PRIVATE_KEY: "/keys/AuthKey.p8",
+};
+const stubKey = (values: Record<string, string | undefined>) => {
+    vi.stubEnv("APP_STORE_BUNDLE_ID", "com.example.game");
+    for (const [name, value] of Object.entries(values)) {
+        vi.stubEnv(name, value);
+    }
+};
+const appleKeyNames = Object.keys(appleKey);
+
+describe("the key that asks Apple for refunds", () => {
+    it("is read when all three are set", () => {
+        stubKey(appleKey);
+
+        expect(appConfigFromEnvironment().appStore).toStrictEqual({
+            bundleId: "com.example.game",
+            sandbox: false,
+            api: { issuerId, keyId: "2X9R4HXF34", privateKeyPath: "/keys/AuthKey.p8" },
+        });
+    });
+
+    it.each([undefined, ""])("is off when all three are %j", (value) => {
+        stubKey(Object.fromEntries(appleKeyNames.map((name) => [name, value])));
+
+        expect(appConfigFromEnvironment().appStore).not.toHaveProperty("api");
+    });
+
+    it.each(
+        appleKeyNames.flatMap((name) => [undefined, ""].map((value) => [name, value] as const))
+    )("stops the boot without %s (%j)", (name, value) => {
+        stubKey({ ...appleKey, [name]: value });
+
+        expect(appConfigFromEnvironment).toThrow(`go together: ${name} missing`);
+    });
+
+    it("stops the boot with only one, and names the others", () => {
+        stubKey({ APP_STORE_KEY_ID: appleKey.APP_STORE_KEY_ID });
+
+        expect(appConfigFromEnvironment).toThrow(
+            "APP_STORE_ISSUER_ID and APP_STORE_PRIVATE_KEY missing"
+        );
+    });
+
+    it("stops the boot without the app's bundle id", () => {
+        stubKey(appleKey);
+        vi.stubEnv("APP_STORE_BUNDLE_ID", "");
+
+        expect(appConfigFromEnvironment).toThrow("needs APP_STORE_BUNDLE_ID");
+    });
+
+    it.each([
+        ["APP_STORE_ISSUER_ID", "2X9R4HXF34"],
+        ["APP_STORE_ISSUER_ID", ` ${issuerId}`],
+        ["APP_STORE_KEY_ID", issuerId],
+        ["APP_STORE_KEY_ID", "-----BEGIN PRIVATE KEY-----"],
+    ])("stops the boot for a wrong %s, and doesn't repeat it", (name, value) => {
+        stubKey({ ...appleKey, [name]: value });
+
+        expect(appConfigFromEnvironment).toThrow(`${name} must be`);
+        expect(appConfigFromEnvironment).not.toThrow(value.trim());
     });
 });

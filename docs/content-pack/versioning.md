@@ -142,6 +142,7 @@ If the new server fails after its pack became active, the old ones stay outdated
 Every server checks every `PACK_ACTIVE_CHECK_SECONDS` (default 5) whether its pack is still the active one. One that finds another pack active is outdated, for good:
 
 - It answers every request with `503 PACK_OUTDATED` and `Retry-After: 1`, before it does anything. The player's app waits a second and sends the request again, with the same `Idempotency-Key`, and a server with the new pack runs it. Nothing ran twice and nothing is half done: what the old server had started, it finishes first, within the [time limits](../getting-started.md#outdated-server) of the database.
+- It closes its [live sockets](../live-updates.md#closing) with 1012, and gives no tickets for new ones. The apps connect again, and reach a server with the new pack once the host sends them there.
 - `GET /ready` fails, so the host stops sending players to it. `GET /health` still works.
 - Its maintenance, event freezing and other background work stop after the step they are in, so an old pack never works on what the new one is in charge of.
 - It stays like that until it is stopped, even if its pack becomes the active one again. Stop it then; it would only be refused if it booted again with its old pack.
@@ -171,7 +172,7 @@ Don't use `GET /ready` to decide when to restart a server: an outdated one would
 
 A new pack takes effect when the servers restart with it.
 
-- **What was started or paid keeps its terms.** A running build, training or research job keeps its end time, and a march that has left keeps its arrival time. Nothing is refunded or charged again.
+- **What was started or paid keeps its terms.** A running build, training or research job keeps its end time, a march that has left keeps its arrival time, and an [invite to an alliance](alliances.md#invites) keeps its end and its rank. Nothing is refunded or charged again.
 - **A running event window keeps its rules.** It goes on scoring, paying tiers and freezing its rankings by the template's rules as they were when it first scored; the next window gets the new ones. Its times follow the new pack. See [rules frozen per window](events.md#rules-frozen-per-window).
 - **What runs on by itself uses the new numbers at once**: production, storage caps, the effects of levels, and unit stats in fights that aren't worked out yet. That includes the time before the patch: production is only worked out when a base is next read, so everything since then is counted at the new rates. A base last settled 8 hours before a patch that doubles a mine gets those 8 hours doubled too.
 
@@ -302,7 +303,7 @@ Raise a floor only once every player can get the app it asks for, or players are
 
 Apps get `pack.json` with the pack, `minClientVersion` included, so an app can see a floor above its own version before it is refused, and ask the player to update.
 
-During a rolling deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack's floor. An app between the two floors can get a `426` from one server and an answer from the next. Once it got a `426`, the app shows that the player must update and stays there, until the app is started again: a later answer from an old server doesn't make it new enough. The old servers stop taking requests within seconds anyway.
+During a rolling deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack's floor. An app between the two floors can get a `426` from one server and an answer from the next. Once it got `CLIENT_UPDATE_REQUIRED`, the app shows that the player must update and stays there, until the app is started again: a later answer from an old server doesn't make it new enough. The old servers stop taking requests within seconds anyway.
 
 ### Browsers
 
