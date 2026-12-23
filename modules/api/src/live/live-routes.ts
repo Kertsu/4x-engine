@@ -5,37 +5,19 @@ import type { FastifyRequest } from "fastify";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { bearerTokenOf } from "../security/caller-resolver.js";
 import type { RouteContext } from "../shared/route-context.js";
 import { LiveAlliances, type LiveAllianceReads } from "./live-alliances.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
 import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
+import { ticketsIn, usesTicket } from "./live-tickets.js";
 import { ASK_FOR_WEBSOCKET, LIVE_PATH } from "./live-upgrades.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
 const LiveQuery = z.object({ baseId: z.uuid() });
-
-/** The name of a ticket's parameter; Fastify takes it in any case. */
-const TICKET = "ticket";
-
-/**
- * Every ticket a request sent, under any spelling of its key and however often. The URL's size
- * caps how many.
- */
-function ticketsIn(query: unknown): Array<string> {
-    if (typeof query !== "object" || query === null) {
-        return [];
-    }
-
-    return Object.entries(query)
-        .filter(([key]) => key.toLowerCase() === TICKET)
-        .flatMap(([, value]: [string, unknown]) => [value].flat())
-        .filter((value): value is string => typeof value === "string" && value.length > 0);
-}
 
 export type LiveOptions = LiveConnectionLimits & {
     /** Carries live messages between the servers. */
@@ -150,14 +132,13 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                     const ticket =
                         tickets.length > 0 ? await services.live.spendTickets(tickets) : null;
                     const { baseId } = LiveQuery.parse(request.query);
-                    // A header is used when there is one.
-                    const useHeader = bearerTokenOf(request) !== null || tickets.length === 0;
-                    if (!useHeader && tickets.length > 1) {
+                    const byTicket = usesTicket(request);
+                    if (byTicket && tickets.length > 1) {
                         throw LiveErrors.TOO_MANY_TICKETS("send one ticket");
                     }
-                    const caller = useHeader
-                        ? await callers.callerOf(request)
-                        : await services.live.accessOf(ticket);
+                    const caller = byTicket
+                        ? await services.live.accessOf(ticket)
+                        : await callers.callerOf(request);
                     await services.live.requireOwnBase(caller.accountId, baseId);
                     admissions.set(request, { caller, baseId });
                 },

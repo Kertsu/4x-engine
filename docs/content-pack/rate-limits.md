@@ -41,7 +41,11 @@ The game has 36 counted routes a player reads with `GET`, the manifest included,
 
 `POST /live/ticket` is a write of the account, and a connect to the [live socket](../live-updates.md), `GET /live`, one read. Once it is open, a socket takes nothing from a budget, however much it gets and however long it stays.
 
-A connect with the bearer header counts against its account. One with a ticket counts against its address, like any request without a token: whose ticket it is only the database knows, and asking it for every ticket somebody makes up is what the budget is there to prevent. So everybody behind one address shares that budget for connects with a ticket, and requests without a token take from it too. Many browsers that connect again at once, after a server stopped, can use it up for a moment. Anybody behind the same address can also use it up on purpose, with a flood of requests without a token, and then browsers there open no live socket for as long as it lasts. They lose only the live updates: polling still works, as every route with the header counts against the account. A connect over the budget gets 429, which a browser sees as a socket that closed with 1006, and tries again later. A ticket refused that way isn't spent.
+A connect counts against its account, with the bearer header or with a ticket. The account is signed into the ticket, so the server knows it without the database, and what others behind the same address send takes nothing from it. A connect over the budget gets 429, which a browser sees as a socket that closed with 1006, and tries again later. A ticket refused that way isn't spent.
+
+- **A ticket that nobody issued**, or that was changed, counts against its address, like any request without a token: it costs the database a look, which the budget is there to limit. So does a connect with more than one ticket.
+- **A ticket whose time is up** counts in the budgets of the account's [expired tokens](#what-they-mean), so an old ticket that leaked can't use up what the player has. One that was spent less than 30 seconds ago still counts against the account, as a revoked token does.
+- **A ticket another server signed** with another `AUTH_SECRET`, or one of the version before, which signed none, opens its socket too, but counts against its address. During a rolling deploy of this version, a browser can therefore still get 429 because of its neighbours, from an old server or with an old one's ticket.
 
 ## Several servers
 

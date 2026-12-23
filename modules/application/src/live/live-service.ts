@@ -7,6 +7,7 @@ import {
     type CurrentAlliance,
     type LiveTicket,
     type Repositories,
+    type SignedAccount,
     type UnitOfWork,
     type VerifiedAccess,
 } from "@4x-engine/core";
@@ -14,7 +15,7 @@ import {
 import { toAllianceAnnouncementCursor } from "../alliance-announcement/alliance-announcement-view.js";
 import { requireOwnedBase } from "../base/base-settlement.js";
 import type { EndedSession } from "./live-session-ends.js";
-import { hashOfLiveTicket, newLiveTicket } from "./live-ticket-secret.js";
+import { hashOfLiveTicket, type LiveTickets } from "./live-tickets.js";
 import { toLiveHello, type LiveAllianceView, type LiveHello } from "./live-view.js";
 
 /** What a client opens the live socket with when it can't send a bearer header. */
@@ -27,7 +28,8 @@ export type LiveTicketView = { ticket: string; expiresAt: Date };
 export class LiveService {
     constructor(
         private readonly clock: Clock,
-        private readonly unitOfWork: UnitOfWork
+        private readonly unitOfWork: UnitOfWork,
+        private readonly tickets: LiveTickets
     ) {}
 
     /**
@@ -35,8 +37,8 @@ export class LiveService {
      * never past the caller's access token. Any server of the same database takes it.
      */
     async issueTicket(caller: VerifiedAccess): Promise<LiveTicketView> {
-        const { ticket, hash } = newLiveTicket();
         const expiresAt = liveTicketExpiresAt(this.clock.now(), caller.expiresAt);
+        const { ticket, hash } = this.tickets.issue(caller.accountId, expiresAt);
 
         await this.unitOfWork.run(({ liveTickets }) =>
             liveTickets.create({
@@ -49,6 +51,15 @@ export class LiveService {
         );
 
         return { ticket, expiresAt };
+    }
+
+    /**
+     * The account a genuine ticket was issued to, and whether its time is up, from its signature
+     * alone (see `LiveTickets.signedAccountOf`): null for one made up or changed. It decides no
+     * access, only whose budget a connect uses.
+     */
+    signedAccountOf(ticket: string): SignedAccount | null {
+        return this.tickets.signedAccountOf(ticket);
     }
 
     /**

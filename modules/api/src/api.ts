@@ -22,6 +22,7 @@ import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
 import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
 import { registerIdentityRoutes } from "./identity/identity-routes.js";
 import { registerLiveRoutes, type LiveOptions } from "./live/live-routes.js";
+import { ticketAccountOf } from "./live/live-tickets.js";
 import { mayUpgrade } from "./live/live-upgrades.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
@@ -144,7 +145,11 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     // On each route's own onRequest, which Fastify runs after the server's: so a server that is
     // starting or outdated, and the floor of app versions, refuse a request before it takes from
     // a budget.
-    registerAccountRateLimits(app, callers, { clock, ...options.accountRateLimits });
+    registerAccountRateLimits(
+        app,
+        (request) => callers.signedAccountOf(request) ?? ticketAccountOf(request, services.live),
+        { clock, ...options.accountRateLimits }
+    );
     const context: RouteContext = { app, services, callers, rateLimits };
 
     if (options.pack) {

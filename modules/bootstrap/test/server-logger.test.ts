@@ -139,8 +139,8 @@ it("writes a placeholder, and throws nothing, when reading the error throws", ()
     }
 });
 
-/** A live ticket as a client sends it: 32 bytes in base64url. */
-const TICKET = "Zm9vYmFyLXRpY2tldC1zZWNyZXQtMDEyMzQ1Njc4OWFi";
+/** A live ticket as a client sends it: a payload and its signature in base64url. */
+const TICKET = "Zm9vYmFyLXRpY2tldC1zZWNyZXQ.tMDEyMzQ1Njc4OWFi";
 
 it("hides every live ticket, together with the values of a query", () => {
     const { log, lines } = recordingLogger();

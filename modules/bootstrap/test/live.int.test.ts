@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { connect as openSocket } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -660,9 +661,10 @@ describe("a ticket", () => {
 });
 
 /** Small budgets on a clock that stands still, so that only the test gives room again. */
-async function startLimited() {
+async function startLimited(authSecret = "test") {
     let now = new Date();
     const server = await startServer({
+        authSecret,
         clock: { now: () => now },
         rateLimitWritesPerSecond: 1,
         rateLimitWritesBurst: 3,
@@ -671,6 +673,14 @@ async function startLimited() {
     });
 
     return { server, later: () => (now = new Date(now.getTime() + 1000)) };
+}
+
+/** Uses up the reads of the address with connects whose ticket nobody issued. */
+async function emptyAddress(server: Server, baseId: string) {
+    for (const status of [401, 401, 429]) {
+        const refusal = await refusalOf(connectLive(server, baseId, { ticket: "made-up" }));
+        expect(refusal.status).toBe(status);
+    }
 }
 
 describe("the budgets of an account", () => {
@@ -698,22 +708,78 @@ describe("the budgets of an account", () => {
         await client.received(6);
     });
 
-    it("count a connect with a ticket for its address, and one over it doesn't spend the ticket", async () => {
+    it("count a connect with a ticket for its account, whatever others at its address send", async () => {
+        const { server } = await startLimited();
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const { ticket: other } = await issueTicket(server.app, headers);
+        await emptyAddress(server, baseId);
+
+        // Changed anywhere, or cut short, it's a stranger's.
+        const [payload, signature] = ticket.split(".");
+        const swapped = `${other.split(".")[0]}.${signature}`;
+        for (const changed of [swapped, payload, `${payload}.`, `${ticket}A`, `x${ticket}`]) {
+            const refusal = await refusalOf(connectLive(server, baseId, { ticket: changed }));
+            expect(refusal).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
+        }
+        // So are two genuine ones in one connect, which open nothing.
+        const both = await refusalOf(
+            connectLive(server, baseId, { ticket, query: { TICKET: other } })
+        );
+        expect(both).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
+        await (await connectLive(server, baseId, { ticket })).received(1);
+    });
+
+    it("refuse a ticket over its account's own, and don't spend it", async () => {
         const { server, later } = await startLimited();
         const { accessToken, headers, baseId } = await player(server.app);
         const { ticket } = await issueTicket(server.app, headers);
-        for (const unknown of ["one", "two"]) {
-            const refusal = await refusalOf(connectLive(server, baseId, { ticket: unknown }));
-            expect(refusal.status).toBe(401);
-        }
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
 
         const over = await refusalOf(connectLive(server, baseId, { ticket }));
         expect(over).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
-        // The account's own budget is untouched.
-        await (await connectLive(server, baseId, { accessToken })).received(1);
 
         later();
         await (await connectLive(server, baseId, { ticket })).received(1);
+    });
+
+    it("count an expired ticket apart, and one on another route not for its account", async () => {
+        const { server, later } = await startLimited();
+        const { accessToken, headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const time = async () =>
+            (await server.app.inject({ url: `/time?ticket=${ticket}` })).statusCode;
+        expect([await time(), await time(), await time()]).toEqual([401, 401, 429]);
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
+        for (let second = 0; second < 30; second += 1) {
+            later();
+        }
+
+        for (const status of [401, 401, 429]) {
+            const refusal = await refusalOf(connectLive(server, baseId, { ticket }));
+            expect(refusal.status).toBe(status);
+        }
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
+    });
+
+    it("count a ticket this server didn't sign for its address, and it still opens a socket", async () => {
+        const { server } = await startLimited();
+        const { server: rotated } = await startLimited("rotated");
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        // As a server of the version before made them: random bytes, without a signature.
+        const old = randomBytes(32).toString("base64url");
+        const hash = createHash("sha256").update(old).digest("hex");
+        const [saved] = await database.select().from(schema.liveTickets);
+        await database.insert(schema.liveTickets).values({ ...saved, hash });
+
+        await (await connectLive(rotated, baseId, { ticket })).received(1);
+        await (await connectLive(rotated, baseId, { ticket: old })).received(1);
+        const third = await refusalOf(connectLive(rotated, baseId, { ticket: "made-up" }));
+        expect(third.status).toBe(429);
     });
 });
 

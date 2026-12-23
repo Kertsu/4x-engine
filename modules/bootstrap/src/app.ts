@@ -12,6 +12,7 @@ import {
     listenForSessionEnds,
     LivePublisher,
     LiveService,
+    LiveTickets,
 } from "@4x-engine/application";
 import {
     applyRetiredTimes,
@@ -264,7 +265,8 @@ export async function createApp(
                 stopping.signal.aborted ? CommonErrors.SERVER_STOPPING() : undefined
             ),
             inTurn
-        )
+        ),
+        new LiveTickets(config.authSecret, clock)
     );
     app = buildApi(services, {
         logger: config.logger,
