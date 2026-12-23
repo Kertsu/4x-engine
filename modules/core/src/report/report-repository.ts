@@ -15,15 +15,17 @@ export type ReportRepository = {
     add(filed: ReadonlyArray<FiledReport>): Promise<void>;
     /**
      * Adds a report to each base's inbox in place of the one of its type whose payload has the
-     * same value under `key`, for a report that others can cause again and again: a base keeps one
-     * of it, the newest, and it is unread again, whatever `id` a reader marks from before. In each
-     * inbox it is dated no earlier than the one it replaces, so no report that the inbox had
-     * hidden shows again.
+     * same value under `key`, for a report that others can cause again and again: an inbox shows
+     * one of it, the newest, and it is unread again, whatever `id` a reader marks from before. In
+     * each inbox it is dated no earlier than the one it replaces, so no report that the inbox had
+     * hidden shows again. An old one that is hidden stays for maintenance, so this reads no more
+     * than the inboxes show, however many reports they hide.
      *
      * The caller holds a lock that everyone who replaces the same report takes, or two at once
      * could both stay: that of the base it goes to, or of the base that `key` names. It needs no
      * lock on the others. The step waits for a reader who is marking the old report read, and for
-     * maintenance deleting it; neither takes another lock after that. The `id` has to be new.
+     * maintenance deleting it when it was hidden a moment ago; neither takes another lock after
+     * that. The `id` has to be new.
      */
     replace(baseIds: ReadonlyArray<string>, report: Report, key: string): Promise<void>;
     /** Marks the base's reports with these ids read, or every one with "all". Ignores unknown ids. */

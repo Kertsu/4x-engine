@@ -46,14 +46,28 @@ export class PgReportRepository implements ReportRepository {
     }
 
     async replace(baseIds: ReadonlyArray<string>, report: Report, key: string): Promise<void> {
+        // A hidden one never shows again, so only what each inbox shows is read, by the inbox's
+        // index: a base may have any number of others until maintenance deletes them. Asked for one
+        // "base_id", Postgres expects an inbox of average size and may read all of it to sort it.
+        // Asked for a range it can't know the size of, it goes through the index and stops.
+        const old = sql`
+            select shown.base_id, shown.id
+            from unnest(${sql.param(baseIds)}::uuid[]) as inbox (base_id)
+            cross join lateral (
+                select base_id, id, type, payload from ${reports}
+                where base_id between inbox.base_id and inbox.base_id
+                order by base_id desc, at desc, id desc limit ${KEPT_REPORTS}
+            ) shown
+            where shown.type = ${report.type} and shown.payload ->> ${key} = ${report.payload[key]}
+        `;
         const replaced = await this.db
             .delete(reports)
+            // Materialized, so that it runs once: when Postgres takes the table for empty, it may
+            // else run it again for every report there.
             .where(
-                and(
-                    sql`${reports.baseId} = any(${sql.param(baseIds)}::uuid[])`,
-                    eq(reports.type, report.type),
-                    sql`${reports.payload} ->> ${key} = ${report.payload[key]}`
-                )
+                sql`(${reports.baseId}, ${reports.id}) in (
+                    with old as materialized (${old}) select base_id, id from old
+                )`
             )
             .returning({ baseId: reports.baseId, at: reports.at });
         const replacedAt = new Map(replaced.map(({ baseId, at }) => [baseId, at]));
