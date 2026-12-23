@@ -16,8 +16,8 @@ jobs:
     check:
         name: Validate changes
         runs-on: ubuntu-latest
-        # Ends a run that hangs. One that passes takes 9 to 15 minutes.
-        timeout-minutes: 30
+        # Ends a run that hangs. One that passes takes about a minute.
+        timeout-minutes: 15
         steps:
             - uses: actions/checkout@v7
               with:
@@ -45,15 +45,8 @@ jobs:
                     fi
                   done
 
-            - uses: actions/setup-node@v7
-              with:
-                  node-version: "24"
+            - uses: ./.github/actions/setup
 
-            - uses: pnpm/action-setup@v6
-              with:
-                  cache: true
-
-            - run: pnpm install --frozen-lockfile
             - run: pnpm check
 
             - name: Check migrations
@@ -69,37 +62,27 @@ jobs:
                   fi
                   pnpm check:migrations "$MIGRATION_BASE"
 
-            # Docker Hub limits downloads per address, and GitHub's runners share theirs. Google's
-            # mirror of Docker Hub has no such limit, so it comes first; Docker Hub is the fallback.
-            # Testcontainers then finds the images locally and downloads nothing.
-            - name: Get the images the tests start
-              shell: bash
-              env:
-                  MIRROR: mirror.gcr.io
-                  ATTEMPTS: "3"
-                  PAUSE_SECONDS: "15"
-              run: |
-                  # The Ryuk version is the one the installed testcontainers asks for.
-                  ryuk=$(grep -ohE 'testcontainers/ryuk:[0-9.]+' \
-                    node_modules/.pnpm/testcontainers@*/node_modules/testcontainers/build/reaper/reaper.js | sort -u || true)
-                  if [[ $(wc -w <<< "$ryuk") != 1 ]]; then
-                    echo "::error::Expected one Ryuk image in testcontainers, found: '$ryuk'"
-                    exit 1
-                  fi
-                  for image in postgres:17-alpine "$ryuk"; do
-                    path=$image
-                    [[ $image == */* ]] || path=library/$image
-                    for attempt in $(seq "$ATTEMPTS"); do
-                      if docker pull -q "$MIRROR/$path" && docker tag "$MIRROR/$path" "$image"; then
-                        continue 2
-                      fi
-                      if docker pull -q "$image"; then
-                        continue 2
-                      fi
-                      [[ $attempt == "$ATTEMPTS" ]] || sleep "$PAUSE_SECONDS"
-                    done
-                    echo "::error::Could not download $image from $MIRROR or Docker Hub. No test ran: this is a download failure, not a failing test."
-                    exit 1
-                  done
+            # The tests of every module but bootstrap, whose own run below.
+            - run: pnpm --filter './modules/*' --filter '!@4x-engine/bootstrap' test
 
-            - run: pnpm test
+    bootstrap:
+        name: Bootstrap tests, part ${{ matrix.part }}
+        runs-on: ubuntu-latest
+        # Ends a run that hangs. One that passes takes 2 to 5 minutes.
+        timeout-minutes: 15
+        strategy:
+            # Each part says what it finds, also when another has failed.
+            fail-fast: false
+            matrix:
+                part: [1, 2, 3, 4]
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+
+            - uses: ./.github/actions/setup
+
+            - run: pnpm build
+
+            # Vitest puts every test file in exactly one part.
+            - run: pnpm --filter @4x-engine/bootstrap test --shard=${{ matrix.part }}/${{ strategy.job-total }}
