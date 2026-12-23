@@ -29,7 +29,8 @@ beforeAll(async () => {
 
 afterAll(() => postgres?.stop());
 
-it("lists a page of threads without reading the others, or any thread on its own", async () => {
+/** A database with the threads of `busy`, one of `quiet`, and one or two of every other base. */
+async function databaseWithThreads() {
     const databaseUrl = await postgres.createDatabase();
     const setup = connectForTest(databaseUrl);
     await runMigrations(setup);
@@ -67,6 +68,11 @@ it("lists a page of threads without reading the others, or any thread on its own
     `);
     await sendPlansAsNotices(setup, { analyze: true });
 
+    return { databaseUrl, setup, quiet };
+}
+
+/** The services on the database, and the plans of the queries they run. */
+async function servicesOn(databaseUrl: string) {
     const { database, plans } = connectRecordingPlans(databaseUrl);
     const directory = await createPack({
         resources: [{ id: "supply", defaultStorage: 100 }],
@@ -74,7 +80,7 @@ it("lists a page of threads without reading the others, or any thread on its own
         chat: { direct: {} },
     });
     onTestFinished(() => rm(directory, { force: true, recursive: true }));
-    const { chat } = createServices({
+    const services = createServices({
         pack: loadContentPack(directory),
         packIdentity: unbootedPack,
         clock: { now: () => now },
@@ -83,6 +89,16 @@ it("lists a page of threads without reading the others, or any thread on its own
         domainEvents: new DomainEventBus(() => {}),
         auth: TEST_AUTH,
     });
+
+    return { services, plans };
+}
+
+it("lists a page of threads without reading the others, or any thread on its own", async () => {
+    const { databaseUrl, quiet } = await databaseWithThreads();
+    const {
+        services: { chat },
+        plans,
+    } = await servicesOn(databaseUrl);
 
     const list = async (baseId: string, after?: string | null) => {
         plans.length = 0;
@@ -117,5 +133,48 @@ it("lists a page of threads without reading the others, or any thread on its own
                 2 * (CHAT_THREADS_PAGE_SIZE + 1)
             );
         }
+    }
+}, 120_000);
+
+it("deletes an account's threads with as many queries for thousands as for one", async () => {
+    const { databaseUrl, setup, quiet } = await databaseWithThreads();
+    const {
+        services: { accountDeletions },
+        plans,
+    } = await servicesOn(databaseUrl);
+    const ofBases = `from chat_channels
+        where lower_base_id in ('${quiet}', '${busy}') or higher_base_id in ('${quiet}', '${busy}')`;
+    // Every other account is deleted already, so all threads of the two go.
+    await setup.execute(`
+        update accounts set deletion_requested_at = created_at, deletes_at = created_at,
+            deleted_at = created_at where id not in ('${quiet}', '${busy}');
+        analyze accounts;
+    `);
+
+    const carryOut = async (accountId: string) => {
+        const date = `timestamptz '${now.toISOString()}' - interval '1 day'`;
+        await setup.execute(`update accounts set deletion_requested_at = ${date},
+            deletes_at = ${date} where id = '${accountId}'`);
+        plans.length = 0;
+        expect(await accountDeletions.deleteDue()).toEqual({
+            deletedAccounts: 1,
+            failedAccountDeletions: 0,
+        });
+        return [...plans];
+    };
+    const one = await carryOut(quiet);
+    const { rows: before } = await setup.execute(`select key ${ofBases}`);
+    const thousands = await carryOut(busy);
+    const { rows: after } = await setup.execute(`select key ${ofBases}`);
+
+    expect([before.length, after.length]).toEqual([THREADS, 0]);
+    expect(thousands).toHaveLength(one.length);
+    // The deletion of an account with one thread reads no other thread.
+    const chatNodes = one
+        .flatMap(nodesOf)
+        .filter((node) => node["Relation Name"]?.startsWith("chat_"));
+    expect(chatNodes).not.toEqual([]);
+    for (const node of chatNodes) {
+        expect(node["Node Type"], JSON.stringify(node)).not.toBe("Seq Scan");
     }
 }, 120_000);

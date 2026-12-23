@@ -7,11 +7,18 @@ import {
     type ChatThread,
     type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
-import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
+import { and, asc, between, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { alias, unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
-import { allianceMemberships, chatChannels, chatMessages, chatPosters } from "../schema.js";
+import {
+    accounts,
+    allianceMemberships,
+    bases,
+    chatChannels,
+    chatMessages,
+    chatPosters,
+} from "../schema.js";
 import { waitBriefly } from "./brief-wait.js";
 
 type MessageRow = typeof chatMessages.$inferSelect;
@@ -174,6 +181,37 @@ export class PgChatRepository implements ChatRepository {
 
     async deleteChannel(key: string): Promise<void> {
         await this.db.delete(chatChannels).where(eq(chatChannels.key, key));
+    }
+
+    async deleteUnreadableThreads(baseIds: ReadonlyArray<string>): Promise<void> {
+        const ofBases = or(
+            inArray(chatChannels.lowerBaseId, [...baseIds]),
+            inArray(chatChannels.higherBaseId, [...baseIds])
+        );
+        await this.db
+            .select({ key: chatChannels.key })
+            .from(chatChannels)
+            .where(ofBases)
+            .orderBy(asc(chatChannels.key))
+            .for("update");
+
+        // A statement of its own: it sees what was committed while the locks were waited for.
+        const [lowerBase, higherBase] = [alias(bases, "lower_base"), alias(bases, "higher_base")];
+        const [lowerAccount, higherAccount] = [
+            alias(accounts, "lower_account"),
+            alias(accounts, "higher_account"),
+        ];
+        const unreadable = this.db
+            .select({ key: chatChannels.key })
+            .from(chatChannels)
+            .innerJoin(lowerBase, eq(lowerBase.id, chatChannels.lowerBaseId))
+            .innerJoin(lowerAccount, eq(lowerAccount.id, lowerBase.accountId))
+            .innerJoin(higherBase, eq(higherBase.id, chatChannels.higherBaseId))
+            .innerJoin(higherAccount, eq(higherAccount.id, higherBase.accountId))
+            .where(
+                and(ofBases, isNotNull(lowerAccount.deletedAt), isNotNull(higherAccount.deletedAt))
+            );
+        await this.db.delete(chatChannels).where(inArray(chatChannels.key, unreadable));
     }
 }
 

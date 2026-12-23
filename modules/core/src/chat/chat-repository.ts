@@ -60,4 +60,13 @@ export type ChatRepository = {
     renameAuthor(baseId: string, name: string): Promise<void>;
     /** Deletes the channel with all of its messages, if it has a row. */
     deleteChannel(key: string): Promise<void>;
+    /**
+     * Deletes the direct threads of the bases that nobody can read any more, with their messages:
+     * those whose two bases belong to deleted accounts. For the deletion of the bases' account,
+     * once it is marked as deleted and no post to or from them is in progress.
+     *
+     * Locks all of the bases' threads first, by key. So of two deletions at once that share a
+     * thread, one waits for the other's commit, and then finds both accounts deleted.
+     */
+    deleteUnreadableThreads(baseIds: ReadonlyArray<string>): Promise<void>;
 };
