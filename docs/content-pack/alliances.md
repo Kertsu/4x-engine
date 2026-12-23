@@ -63,7 +63,7 @@ Each alliance stores how many members it has. Every change to an alliance counts
 
 ## Browser
 
-A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, and its leader's live [public profile](profiles.md). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
+A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, and its leader's live [public profile](profiles.md), without a [VIP level](vip.md#public-level). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
 
 Alliances with room come before full ones, then those with the most members, then the newest. A search finds a part of a name or tag. It is trimmed, may have up to 50 characters (`INVALID_QUERY`, 400), and an empty one finds every alliance. The alliance whose tag is exactly the search comes first, also when it is full. Case is ignored by the rule that keeps [names](#identity) and [tags](#tags) unique, which lowers one letter to one letter in any script: `ÉLAN` finds `Élan`, but `elan` doesn't, nor does `strasse` find `Straße`. `%`, `_` and `\` stand for themselves.
 

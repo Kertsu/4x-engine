@@ -13,7 +13,8 @@ export type AllianceBrowserEntryView = {
     /** The most members it may have; null for no limit. */
     allianceSize: number | null;
     full: boolean;
-    leader: { baseId: string; profile: ProfileView };
+    /** The VIP level isn't shown here, also in a pack that makes it public. */
+    leader: { baseId: string; profile: Omit<ProfileView, "vipLevel"> };
     createdAt: string;
 };
 
@@ -30,6 +31,8 @@ export function toAllianceBrowserEntryView(
     allianceSize: number | null,
     leaderProfile: ProfileView
 ): AllianceBrowserEntryView {
+    const { vipLevel: _, ...profile } = leaderProfile;
+
     return {
         id: listing.id,
         name: listing.name,
@@ -38,7 +41,7 @@ export function toAllianceBrowserEntryView(
         memberCount: listing.memberCount,
         allianceSize,
         full: allianceSize !== null && listing.memberCount >= allianceSize,
-        leader: { baseId: listing.leaderBaseId, profile: leaderProfile },
+        leader: { baseId: listing.leaderBaseId, profile },
         createdAt: listing.createdAt.toISOString(),
     };
 }
