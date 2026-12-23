@@ -12,6 +12,8 @@ Before launch, a joiner can recall their troops, and the leader can cancel the w
 
 Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. Membership changes lock those same bases when they can affect one of the alliance's outbound rallies. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
+With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall, and for the locks of a membership change. Troops recalled before their start are home at once.
+
 ## Fight and return
 
 Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. Building, research, role and perk modifiers are snapshotted at rally start for the leader and at join for each joiner, not at launch. Each participant returns straight home from the target with their own survivors and losses. At their own return, the base admits wounded with its own hospital rules and files `march.fought`.
