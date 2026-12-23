@@ -2,7 +2,6 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { VoidedReceipt } from "@4x-engine/core";
 import {
     DEFAULT_DATABASE_LIMITS,
     PgUnitOfWork,
@@ -293,11 +292,14 @@ it("skips a provider that can't ask its store for refunds, and still polls the n
 });
 
 it("keeps the connection pool open until the step in progress has ended", async () => {
-    const receipts = new FakeReceiptProvider();
-    const voids = Promise.withResolvers<Array<VoidedReceipt>>();
-    const poll = vi.spyOn(receipts, "listVoided").mockReturnValue(voids.promise);
-    const app = await startApp({ receiptsFake: true, pruneIntervalMs: 50 }, receipts);
-    await expect.poll(() => poll.mock.calls.length, WAIT).toBe(1);
+    const blocker = await database.$client.connect();
+    onTestFinished(() => blocker.release());
+    // It makes the tables.
+    await startApp();
+    // Every pass saves how far it read the store's refunds: this one has to wait for it.
+    await blocker.query("begin; lock table receipt_void_cursors in exclusive mode");
+    const app = await startApp({ receiptsFake: true, pruneIntervalMs: 50 });
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
 
     const closed = app.close();
     await expect
@@ -310,9 +312,8 @@ it("keeps the connection pool open until the step in progress has ended", async 
             WAIT
         )
         .toBe("closed");
-    // The step holds no connection while it polls, but then it saves how far it got.
-    await expectSessions(database, "state = 'active'", 0);
-    voids.resolve([]);
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    await blocker.query("rollback");
     await closed;
 
     expect(await database.select().from(schema.receiptVoidCursors)).toHaveLength(1);

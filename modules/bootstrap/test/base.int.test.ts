@@ -3795,7 +3795,11 @@ describe("receipts", () => {
 
     it("claws back a spent grant once after a pack change and restores repaid debt on a second void", async () => {
         const base = await buyer();
-        const purchase = { transactionId: `void:${base.id}`, productId };
+        const purchase = {
+            transactionId: `void:${base.id}`,
+            productId,
+            environment: "production",
+        };
         const grant = await submit(receiptApp, base, purchase);
         expect(grant.statusCode).toBe(200);
         const request = (api: FastifyInstance, path: string, method: "GET" | "POST" = "GET") =>
@@ -3853,6 +3857,12 @@ describe("receipts", () => {
             fakeReceipts.void(repayment.transactionId, receiptClock.now());
             expect((await reconcile(restarted)).json().refundedReceipts).toBe(1);
             expect((await request(restarted, "")).json().debt).toEqual({ gems: 2400 });
+
+            // A test purchase is taken back too, but nobody was paid back for it.
+            const tested = { transactionId: `sandbox:${base.id}`, productId };
+            expect((await submit(receiptApp, base, tested)).statusCode).toBe(200);
+            fakeReceipts.void(tested.transactionId, receiptClock.now());
+            expect((await reconcile(restarted)).json().refundedReceipts).toBe(1);
             expect(
                 await unitOfWork.run(({ accounts }) => accounts.findById(base.accountId))
             ).toMatchObject({
@@ -4305,7 +4315,14 @@ describe("receipts", () => {
                 status: "granted",
                 amounts: { gems: 2500 },
             });
-            expect((await reconcile(playApp)).statusCode).toBe(500);
+            // The pass goes on without the store that failed.
+            const failed = await reconcile(playApp);
+            expect(failed.statusCode).toBe(200);
+            expect(failed.json()).toMatchObject({
+                refundedReceipts: 0,
+                failedRefundPolls: ["google-play"],
+                skippedSteps: 0,
+            });
             const replay = await submit(playApp, base, receipt, "google-play");
             expect(replay.statusCode).toBe(200);
             expect(replay.json()).toEqual(first.json());
@@ -4313,7 +4330,7 @@ describe("receipts", () => {
             failPage = false;
             const recovered = await reconcile(playApp);
             expect(recovered.statusCode).toBe(200);
-            expect(recovered.json()).toMatchObject({ refundedReceipts: 1 });
+            expect(recovered.json()).toMatchObject({ refundedReceipts: 1, failedRefundPolls: [] });
             const voided = await submit(playApp, base, receipt, "google-play");
             expect(voided.statusCode).toBe(200);
             expect(voided.json()).toEqual({ ...first.json(), status: "voided" });

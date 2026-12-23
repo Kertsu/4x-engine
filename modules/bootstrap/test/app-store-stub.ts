@@ -2,10 +2,17 @@ import {
     createHmac,
     generateKeyPairSync,
     randomBytes,
+    randomUUID,
     sign,
     X509Certificate,
     type KeyObject,
 } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
 
 /** Apple's marks on the certificates that sign for the App Store. */
 export const SIGNER_MARK = "1.2.840.113635.100.6.11.1";
@@ -228,4 +235,138 @@ export function transactionOf(accountId: string, fields: Record<string, unknown>
         currency: "USD",
         ...fields,
     };
+}
+
+export const ISSUER_ID = "57246542-96fe-1a63-e053-0824d011072a";
+export const KEY_ID = "2X9R4HXF34";
+
+type AppleEnvironment = "Production" | "Sandbox";
+
+/** What the App Store told, or tried to tell, the game's server. */
+export type Notice = {
+    type: string;
+    signedAt: Date;
+    environment?: AppleEnvironment;
+    transaction: Record<string, unknown>;
+};
+
+/** A notification as Apple signs it, with the transaction signed inside. */
+export function signNotice(chain: TestChain, notice: Notice, fields: object = {}): string {
+    const { type, signedAt, environment = "Production", transaction } = notice;
+    const signedDate = signedAt.getTime();
+    const signedTransactionInfo = signData(chain, {
+        ...transactionOf("0000000a-0000-4000-8000-00000000000b"),
+        environment,
+        ...transaction,
+        signedDate,
+    });
+
+    return signData(chain, {
+        notificationType: type,
+        notificationUUID: randomUUID(),
+        version: "2.0",
+        signedDate,
+        data: { bundleId: BUNDLE_ID, environment, signedTransactionInfo },
+        ...fields,
+    });
+}
+
+export type HistoryRequest = {
+    environment: AppleEnvironment;
+    path: string;
+    authorization: string | undefined;
+    paginationToken: string | null;
+    query: { startDate: number; endDate: number; notificationType: string };
+};
+
+/** What the stub answers instead of the history: "hang" for never, nothing for the history. */
+type Interference = { status?: number; body?: unknown } | "hang" | undefined;
+
+/**
+ * A server that keeps `notices` as Apple's "Get Notification History" does: by environment, by
+ * type and by the time they were signed, `pageSize` to a page.
+ */
+export async function startAppStoreApiStub(chain: TestChain, { pageSize = 20 } = {}) {
+    const directory = await mkdtemp(join(tmpdir(), "app-store-stub-"));
+    const privateKeyPath = join(directory, "AuthKey.p8");
+    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const privateKeyPem = String(privateKey.export({ type: "pkcs8", format: "pem" }));
+    await writeFile(privateKeyPath, privateKeyPem, { mode: 0o600 });
+
+    const stub = {
+        notices: [] as Array<Notice | { signedPayload: string }>,
+        requests: [] as Array<HistoryRequest>,
+        interfere: (_request: HistoryRequest): Interference => undefined,
+    };
+
+    const history = ({ environment, query, paginationToken }: HistoryRequest) => {
+        const found = stub.notices.filter(
+            (notice) =>
+                "signedPayload" in notice ||
+                ((notice.environment ?? "Production") === environment &&
+                    notice.type === query.notificationType &&
+                    notice.signedAt.getTime() >= query.startDate &&
+                    notice.signedAt.getTime() <= query.endDate)
+        );
+        const from = Number(paginationToken ?? 0);
+        const next = from + pageSize;
+        const hasMore = next < found.length;
+
+        return {
+            notificationHistory: found.slice(from, next).map((notice) => ({
+                signedPayload:
+                    "signedPayload" in notice ? notice.signedPayload : signNotice(chain, notice),
+                sendAttempts: [],
+            })),
+            hasMore,
+            ...(hasMore ? { paginationToken: String(next) } : {}),
+        };
+    };
+    const server = createServer((request, response) => {
+        void text(request)
+            .then((body) => {
+                const url = new URL(request.url ?? "/", "http://stub");
+                const [, environment, ...path] = url.pathname.split("/");
+                const entry: HistoryRequest = {
+                    environment: environment === "Sandbox" ? "Sandbox" : "Production",
+                    path: `${request.method} /${path.join("/")}`,
+                    authorization: request.headers.authorization,
+                    paginationToken: url.searchParams.get("paginationToken"),
+                    query: JSON.parse(body),
+                };
+                stub.requests.push(entry);
+                const interference = stub.interfere(entry);
+                if (interference === "hang") {
+                    return;
+                }
+                response.writeHead(interference?.status ?? 200, {
+                    "content-type": "application/json",
+                });
+                response.end(JSON.stringify(interference?.body ?? history(entry)));
+            })
+            .catch(() => response.destroy());
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") {
+        throw new Error("App Store stub did not listen on a TCP port");
+    }
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    return Object.assign(stub, {
+        config: {
+            issuerId: ISSUER_ID,
+            keyId: KEY_ID,
+            privateKeyPath,
+            baseUrls: { Production: `${origin}/Production/`, Sandbox: `${origin}/Sandbox/` },
+        },
+        publicKey,
+        privateKeyPem,
+        async close() {
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await rm(directory, { recursive: true, force: true });
+        },
+    });
 }

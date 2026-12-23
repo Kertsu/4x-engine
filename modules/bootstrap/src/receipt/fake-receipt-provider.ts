@@ -10,6 +10,7 @@ const FakeReceiptSchema = z.strictObject({
     transactionId: z.string().min(1),
     productId: z.string().min(1),
     accountId: z.uuid().optional(),
+    environment: z.enum(["production", "sandbox"]).optional(),
 });
 
 /** Dev adapter for settled purchases described directly in JSON. */
@@ -28,7 +29,7 @@ export class FakeReceiptProvider implements ReceiptProvider {
         );
     }
 
-    /** Throws `INVALID_RECEIPT` for malformed fake data. An omitted binding uses the sender. */
+    /** Throws `INVALID_RECEIPT` for malformed fake data. An omitted binding uses the sender. A test purchase unless it says it was paid. */
     async verify(receipt: unknown, accountId: string): Promise<VerifiedReceipt> {
         const result = FakeReceiptSchema.safeParse(receipt);
         if (!result.success) {
@@ -38,7 +39,7 @@ export class FakeReceiptProvider implements ReceiptProvider {
         return {
             ...result.data,
             accountId: result.data.accountId ?? accountId,
-            environment: "sandbox",
+            environment: result.data.environment ?? "sandbox",
         };
     }
 }

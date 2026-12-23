@@ -29,7 +29,7 @@ import {
 } from "@4x-engine/core";
 
 import { settleBase } from "../base/base-settlement.js";
-import type { ReceiptRefundService } from "../receipt/receipt-refund-service.js";
+import type { ReceiptRefundService, RefundPass } from "../receipt/receipt-refund-service.js";
 import { windowsIn } from "./event-windows.js";
 
 /** Before any window: where the first freeze looks from. */
@@ -82,8 +82,8 @@ export type FreezePass = {
 export type FreezeOptions = {
     /** Once aborted, the pass starts no other unit of work and throws its reason. */
     signal?: AbortSignal;
-    /** Refunds were reconciled just before, so windows that score receipts needn't wait for it. */
-    reconciled?: boolean;
+    /** Refunds were reconciled just before, with this outcome, so the pass doesn't do it again. */
+    refunds?: RefundPass;
     /**
      * Look for every window with points and no result now, not only every UNFROZEN_SWEEP_MS, as
      * maintenance does.
@@ -154,11 +154,7 @@ export class EventFreezeService {
      * the reason of `signal` once that is aborted, and a failure to find the due windows; a
      * window that fails is in the result and waits for the next pass.
      */
-    async freezeDue({
-        signal,
-        reconciled = false,
-        sweep = false,
-    }: FreezeOptions = {}): Promise<FreezePass> {
+    async freezeDue({ signal, refunds, sweep = false }: FreezeOptions = {}): Promise<FreezePass> {
         signal?.throwIfAborted();
         const now = this.clock.now();
         const last = this.lastSweepAt;
@@ -176,7 +172,7 @@ export class EventFreezeService {
         }
 
         const pass: FreezePass = { ...emptyPass(), swept: sweeping, missingTemplates };
-        const receipts = { reconciled, error: undefined as unknown };
+        const receipts = refundState(refunds);
         // Where the next pass has to look from: the earliest window this one leaves unfrozen.
         let frozenThrough = upTo;
         const unfrozenIds = new Set<string>();
@@ -240,7 +236,7 @@ export class EventFreezeService {
             )
         );
         const pass: FreezePass = { ...emptyPass(), swept: false, missingTemplates: [] };
-        const receipts = { reconciled: false, error: undefined as unknown };
+        const receipts = refundState();
 
         const unfrozen: Array<string> = [];
         // A window that doesn't run is never frozen, and nothing waits for it.
@@ -356,13 +352,14 @@ export class EventFreezeService {
                 return { frozen: false };
             }
             try {
-                await this.refunds.reconcile(signal);
-                receipts.reconciled = true;
+                Object.assign(receipts, refundState(await this.refunds.reconcile(signal)));
             } catch (error) {
                 if (signal?.aborted && error === signal.reason) {
                     throw error;
                 }
                 receipts.error = error;
+            }
+            if (!receipts.reconciled) {
                 return { frozen: false };
             }
         }
@@ -752,4 +749,20 @@ export function requireFrozen(unfrozenIds: Array<string>): void {
                 "fails to settle, refunds can't be read, or the template is missing); try again"
         );
     }
+}
+
+/** Whether windows that score receipts may freeze after this pass of refunds, or why not. */
+function refundState(refunds?: RefundPass): { reconciled: boolean; error: unknown } {
+    if (!refunds) {
+        return { reconciled: false, error: undefined };
+    }
+    // Nobody paid in a store's test environment, so no ranking waits for it.
+    const failed = refunds.failedPolls.filter(({ isSandbox }) => !isSandbox);
+
+    return failed.length === 0
+        ? { reconciled: true, error: undefined }
+        : {
+              reconciled: false,
+              error: new Error(`no refunds of ${failed.map(({ name }) => name).join(", ")}`),
+          };
 }

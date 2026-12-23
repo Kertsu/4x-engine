@@ -104,6 +104,31 @@ export class PgReceiptRepository implements ReceiptRepository {
         return changed.length > 0;
     }
 
+    async voidedAmong(
+        provider: string,
+        transactionIds: ReadonlyArray<string>
+    ): Promise<ReadonlySet<string>> {
+        if (transactionIds.length === 0) {
+            return new Set();
+        }
+
+        const { rows } = await this.db.execute<{ transaction_id: string }>(sql`
+            select wanted.transaction_id
+            from unnest(${sql.param([...transactionIds])}::text[]) as wanted(transaction_id)
+            where exists (
+                select from ${receipts}
+                where ${receipts.provider} = ${provider}
+                    and ${receipts.transactionId} = wanted.transaction_id
+                    and ${receipts.status} = 'voided'
+            ) or exists (
+                select from ${unmatchedReceiptVoids}
+                where ${unmatchedReceiptVoids.provider} = ${provider}
+                    and ${unmatchedReceiptVoids.transactionId} = wanted.transaction_id
+            )
+        `);
+        return new Set(rows.map((row) => row.transaction_id));
+    }
+
     async hasUnmatchedVoid(key: ReceiptKey): Promise<boolean> {
         const [row] = await this.db
             .select({ transactionId: unmatchedReceiptVoids.transactionId })
@@ -120,19 +145,25 @@ export class PgReceiptRepository implements ReceiptRepository {
             .onConflictDoNothing();
     }
 
-    async voidCursor(provider: string): Promise<Date | null> {
+    async forgetUnmatchedVoid(key: ReceiptKey): Promise<void> {
+        await this.db
+            .delete(unmatchedReceiptVoids)
+            .where(matchingReceipt(key, unmatchedReceiptVoids));
+    }
+
+    async voidCursor(poll: string): Promise<Date | null> {
         const [row] = await this.db
             .select({ through: receiptVoidCursors.through })
             .from(receiptVoidCursors)
-            .where(eq(receiptVoidCursors.provider, provider));
+            .where(eq(receiptVoidCursors.provider, poll));
 
         return row?.through ?? null;
     }
 
-    async advanceVoidCursor(provider: string, through: Date): Promise<void> {
+    async advanceVoidCursor(poll: string, through: Date): Promise<void> {
         await this.db
             .insert(receiptVoidCursors)
-            .values({ provider, through })
+            .values({ provider: poll, through })
             .onConflictDoUpdate({
                 target: receiptVoidCursors.provider,
                 set: { through: sql`greatest(${receiptVoidCursors.through}, excluded.through)` },

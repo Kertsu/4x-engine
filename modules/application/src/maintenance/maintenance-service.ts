@@ -14,16 +14,17 @@ export class MaintenanceService {
     /**
      * Reconciles refunds, freezes the event rankings that are due as the freeze loop does,
      * carries out the account deletions that are due, then prunes rows the settles no longer
-     * need.
+     * need. A store whose refunds can't be read, or is slow to answer, stops none of the rest: it
+     * is in `failedRefundPolls`.
      *
      * Once `signal` is aborted, the step in progress finishes, no other starts, and the pass throws
      * the signal's reason. What it finished stays; the next pass does the rest.
      */
     async run(marginMs: number, signal?: AbortSignal) {
-        const refundedReceipts = await this.refunds.reconcile(signal);
+        const refunds = await this.refunds.reconcile(signal);
         const { frozenWindows, waitingWindows } = await this.freezer.freezeDue({
             signal,
-            reconciled: true,
+            refunds,
             sweep: true,
         });
         const deleted = await this.deletions.deleteDue(signal);
@@ -32,7 +33,8 @@ export class MaintenanceService {
             ...deleted,
             frozenWindows,
             waitingWindows,
-            refundedReceipts,
+            refundedReceipts: refunds.refundedReceipts,
+            failedRefundPolls: refunds.failedPolls.map(({ name }) => name),
         };
     }
 }
