@@ -374,17 +374,13 @@ it("refuses new connections while a check of the live sessions is in progress", 
     expect(server.output()).toContain("shutdown complete");
 }, 120_000);
 
-it("waits for a check of the live sessions behind a long maintenance step", async () => {
-    const server = spawnServer(databaseUrl, {
-        ...PATIENT,
-        PRUNE_INTERVAL_MINUTES: "0.02",
-        SHUTDOWN_TIMEOUT_SECONDS: "60",
-    });
+it("waits for a long check of the live sessions in progress", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, SHUTDOWN_TIMEOUT_SECONDS: "60" });
     const url = await server.listening();
     const live = await connectLive(url);
-    const unlock = await lockTable("spawn_arrivals");
-    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    const unlock = await lockTable("sessions");
     await live.missMessages();
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
 
     server.child.kill("SIGTERM");
     // Longer than Fastify lets a preClose hook take, after which closing fails.
@@ -396,6 +392,27 @@ it("waits for a check of the live sessions behind a long maintenance step", asyn
     expect(server.output()).toContain("shutdown complete");
     // It had the database until it ended.
     expect(server.output()).not.toContain("couldn't check the sessions");
+}, 120_000);
+
+it("doesn't start a check of the live sessions that waited behind a maintenance step", async () => {
+    const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const unlockStep = await lockTable("spawn_arrivals");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+    // Held until the server has ended: the check would wait for it past the shutdown's limit.
+    const unlockSessions = await lockTable("sessions");
+    await live.missMessages();
+
+    server.child.kill("SIGTERM");
+    expect(await live.closed).toBe(1012);
+    await unlockStep();
+
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    // Not starting it is no problem to log.
+    expect(server.output()).not.toContain("couldn't check the sessions");
+    await unlockSessions();
 }, 120_000);
 
 it("waits for a read of the live alliances in progress, and refuses new connections", async () => {

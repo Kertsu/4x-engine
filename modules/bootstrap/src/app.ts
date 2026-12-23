@@ -254,8 +254,9 @@ export async function createApp(
     // Every loop and maintenance pass stops with the others: when the server stops, and for good
     // once its pack is outdated.
     const halted = AbortSignal.any([stopping.signal, outdated.signal]);
-    // Background work in the same queue. One that waits for its turn when the server stops does
-    // nothing: its sockets are gone.
+    // Background work in the same queue: the reads of the alliance feed and the check of the live
+    // sockets' sessions. One that waits for its turn when the server stops does nothing: its
+    // sockets are gone.
     const liveReads = new LiveService(
         clock,
         oneAtATime(
@@ -299,7 +300,7 @@ export async function createApp(
                   connectionsPerSession:
                       config.live?.connectionsPerSession ?? DEFAULT_LIVE_CONNECTIONS_PER_SESSION,
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
-                  endedSessions: (sessionIds) => background.live.endedSessions(sessionIds),
+                  endedSessions: (sessionIds) => liveReads.endedSessions(sessionIds),
                   sessionCheckRetryMs: config.live?.sessionCheckRetryMs,
                   outdated: outdated.signal,
               }

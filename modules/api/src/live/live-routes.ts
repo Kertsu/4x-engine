@@ -40,7 +40,10 @@ function ticketsIn(query: unknown): Array<string> {
 export type LiveOptions = LiveConnectionLimits & {
     /** Carries live messages between the servers. */
     relay: LiveRelay;
-    /** Which sessions have ended, read as background work: after the relay missed messages. */
+    /**
+     * Which sessions have ended, read as background work: after the relay missed messages. Throws
+     * `SERVER_STOPPING` instead of starting once the server stops.
+     */
     endedSessions: ReadEndedSessions;
     /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
     sessionCheckRetryMs?: number;
