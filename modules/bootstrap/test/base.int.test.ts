@@ -18,6 +18,7 @@ import {
     SECONDS_PER_DAY,
     settle,
     type Receipt,
+    type VerifiedReceipt,
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
@@ -3216,6 +3217,7 @@ describe("receipt persistence", () => {
             transactionId: `repository:${baseId}`,
             productId: "starter.pack",
             status: "granted",
+            environment: "sandbox",
             accountId,
             baseId,
             grantedAt: clock.now(),
@@ -4053,6 +4055,31 @@ describe("receipts", () => {
         } finally {
             await close();
         }
+    });
+
+    it("never grants a purchase whose receipt names its refund, but keeps an earlier grant", async () => {
+        const base = await buyer();
+        const purchase = { transactionId: `named-refund:${base.id}`, productId };
+        const verify = vi.spyOn(fakeReceipts, "verify");
+        const refunded: VerifiedReceipt = {
+            ...purchase,
+            accountId: base.accountId,
+            environment: "production",
+            voidedAt: receiptClock.now(),
+        };
+
+        verify.mockResolvedValueOnce(refunded);
+        const rejected = await submit(receiptApp, base, purchase);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json()).toMatchObject({ error: "RECEIPT_VOIDED" });
+
+        const granted = await submit(receiptApp, base, purchase);
+        expect(granted.statusCode).toBe(200);
+        verify.mockResolvedValueOnce(refunded);
+        const replay = await submit(receiptApp, base, purchase);
+        expect(replay.statusCode).toBe(200);
+        expect(replay.json()).toEqual(granted.json());
+        verify.mockRestore();
     });
 
     it("can earn a revoked tier and quest step again while the same window and period are open", async () => {

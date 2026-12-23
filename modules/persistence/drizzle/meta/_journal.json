@@ -617,6 +617,13 @@
       "when": 1797935425787,
       "tag": "20261222103025_add_pack_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1798009668966,
+      "tag": "20261223070748_add_receipt_environment",
+      "breakpoints": true
     }
   ]
 }

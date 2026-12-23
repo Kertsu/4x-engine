@@ -443,6 +443,7 @@ describe("a receipt", () => {
         expect(granted.json()).toMatchObject({ status: "granted", amounts: { gems: 20 } });
         expect(await receiptOf("no-reservation")).toMatchObject({
             status: "granted",
+            environment: "sandbox",
             unreserved: true,
         });
     });

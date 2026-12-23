@@ -13,6 +13,7 @@ import {
     type ProductReservation,
 } from "./product-reservation.js";
 import { ReceiptErrors } from "./receipt-errors.js";
+import type { ReceiptEnvironment } from "./receipt-provider.js";
 
 export type ReceiptKey = { provider: string; transactionId: string };
 
@@ -27,6 +28,8 @@ export type ReceiptGrant = {
 export type Receipt = ReceiptKey &
     ReceiptGrant & {
         status: "granted" | "voided";
+        /** Whether the player paid (`production`) or tested (`sandbox`), as the provider says. */
+        environment: ReceiptEnvironment;
         productId: string;
         accountId: string;
         baseId: string;
