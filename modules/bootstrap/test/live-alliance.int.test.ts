@@ -180,7 +180,7 @@ async function player(app: FastifyInstance, session?: Session): Promise<Player> 
 async function act(
     server: Server,
     who: Player,
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PUT",
     path: string,
     payload?: object
 ) {
@@ -323,7 +323,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: {
                 id: allianceId,
-                feedCursor: { members: 0, announcements: null, rallies: null },
+                feedCursor: { members: 1, announcements: null, rallies: null },
             },
         });
         await admit(one, leader, joiner, allianceId);
@@ -331,7 +331,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: {
                 id: allianceId,
-                feedCursor: { members: 1, announcements: null, rallies: null },
+                feedCursor: { members: 2, announcements: null, rallies: null },
             },
         });
         await admit(one, leader, kicked, allianceId);
@@ -339,7 +339,7 @@ describe("following an alliance", () => {
         // Its own join may come before it follows the alliance, or after; the next one comes.
         await joinerSocket.next(
             (message) =>
-                message.type === "member.joined" && "cursor" in message && message.cursor === 2
+                message.type === "member.joined" && "cursor" in message && message.cursor === 3
         );
 
         expect((await act(one, joiner, "POST", "/alliance/leave")).statusCode).toBe(200);
@@ -348,7 +348,7 @@ describe("following an alliance", () => {
             alliance: null,
         });
         expect(await leaderSocket.next(ofType("member.left"))).toEqual(
-            courier(allianceId, "member.left", 3, {
+            courier(allianceId, "member.left", 4, {
                 baseId: joiner.baseId,
                 leaderBaseId: leader.baseId,
             })
@@ -360,7 +360,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: null,
         });
-        expect(await leaderSocket.next(ofType("member.left"))).toMatchObject({ cursor: 4 });
+        expect(await leaderSocket.next(ofType("member.left"))).toMatchObject({ cursor: 5 });
 
         expect((await act(one, leader, "POST", "/alliance/disband")).statusCode).toBe(200);
         expect(await leaderSocket.next(ofType("alliance"))).toEqual({
@@ -402,7 +402,7 @@ describe("following an alliance", () => {
         expect(hello.alliance).toEqual({
             id: allianceId,
             feedCursor: {
-                members: 1,
+                members: 2,
                 announcements: `${postedAt}/${id}`,
                 rallies: expect.stringMatching(new RegExp(`^[-T:.Z0-9]+/${listed.rallyId}$`)),
             },
@@ -422,7 +422,7 @@ describe("following an alliance", () => {
         await terminateSessions(database, `application_name = '${LIVE_RELAY_APPLICATION_NAME}'`);
 
         expect(await socket.next(ofType("alliance"))).toMatchObject({
-            alliance: { id: allianceId, feedCursor: { members: 1 } },
+            alliance: { id: allianceId, feedCursor: { members: 2 } },
         });
         expect(socket.messages.filter(ofType("resync"))).toHaveLength(1);
     });
@@ -444,7 +444,7 @@ describe("the feed", () => {
         const roster = (await act(other, member, "GET", "/alliance")).json<{
             alliance: { members: Array<AllianceMemberView> };
         }>().alliance.members;
-        const joined = courier(allianceId, "member.joined", 1, roster[1]);
+        const joined = courier(allianceId, "member.joined", 2, roster[1]);
         expect(await leaderSocket.next(ofType("member.joined"))).toEqual(joined);
         // Its own join may come before it follows the alliance; it follows it.
         await memberSocket.next(ofType("alliance"));
@@ -515,7 +515,7 @@ describe("the feed", () => {
         expect(pruned.json()).toMatchObject({ deletedAccounts: 1 });
 
         expect(await leaderSocket.next(ofType("member.left"))).toEqual(
-            courier(allianceId, "member.left", 2, {
+            courier(allianceId, "member.left", 3, {
                 baseId: member.baseId,
                 leaderBaseId: leader.baseId,
             })
@@ -590,8 +590,282 @@ describe("the feed", () => {
     });
 });
 
-/** A message on an alliance's topic for its members at version 1 and later. */
-const rang = (cursor: number) => ({ type: "test.rang", cursor, audience: 1 });
+/**
+ * Changes an alliance's members with the statements of a server from before live updates, such as
+ * the first deploy of them replaces: it takes the alliance's lock, knows nothing of
+ * `membership_version`, and publishes nothing.
+ */
+async function theOldWay(
+    allianceId: string,
+    ...statements: Array<[sql: string, values: Array<unknown>]>
+): Promise<void> {
+    const client = await database.$client.connect();
+    try {
+        await client.query("begin");
+        await client.query("select id from alliances where id = $1 for update", [allianceId]);
+        for (const [sql, values] of statements) {
+            await client.query(sql, values);
+        }
+        await client.query("commit");
+    } finally {
+        client.release();
+    }
+}
+
+/** Ends every stint in the alliance but those of `kept`, as that server's leave and kick do. */
+const endStints = (allianceId: string, kept: Array<Player>): [string, Array<unknown>] => [
+    `update alliance_memberships set left_at = $1
+        where alliance_id = $2 and left_at is null and base_id <> all($3)`,
+    [new Date(Date.now() + aheadMs), allianceId, kept.map(({ baseId }) => baseId)],
+];
+
+const startStint = (allianceId: string, { baseId }: Player): [string, Array<unknown>] => [
+    "insert into alliance_memberships (base_id, alliance_id, joined_at) values ($1, $2, $3)",
+    [baseId, allianceId, new Date(Date.now() + aheadMs)],
+];
+
+const deleteAlliance = (allianceId: string): [string, Array<unknown>] => [
+    "delete from alliances where id = $1",
+    [allianceId],
+];
+
+async function announce(server: Server, who: Player, text: string): Promise<void> {
+    aheadMs += PAST_ANNOUNCEMENT_WAIT_MS;
+    const posted = await act(server, who, "POST", "/alliance/announcements", { text });
+    expect(posted.statusCode).toBe(201);
+}
+
+describe("beside a server of the version before", () => {
+    it("gives a member it removed nothing that is posted after", async () => {
+        const server = await startServer();
+        const leader = await player(server.app);
+        const removed = await player(server.app);
+        const staying = await player(server.app);
+        const allianceId = await alliance(server, leader, removed, staying);
+        const removedSocket = await connectLive(server, removed);
+        const stayingSocket = await connectLive(server, staying);
+        // With it the server has read the roster that has all three.
+        await announce(server, leader, "before");
+        await removedSocket.next(ofType("announcement.posted"));
+
+        await theOldWay(allianceId, endStints(allianceId, [leader, staying]));
+        await announce(server, leader, "after");
+
+        await stayingSocket.next((message) => isPost(message, "after"));
+        // The message that wasn't for it took it off the feed.
+        const last = await removedSocket.next(
+            (message) => message.type === "alliance" || isPost(message, "after")
+        );
+        expect(last).toEqual({ type: "alliance", alliance: null });
+        expect(removedSocket.messages.filter((message) => isPost(message, "after"))).toEqual([]);
+    });
+
+    it("gives a member it let in what is posted once it connects", async () => {
+        const server = await startServer();
+        const leader = await player(server.app);
+        const joiner = await player(server.app);
+        const allianceId = await alliance(server, leader);
+        const leaderSocket = await connectLive(server, leader);
+        // With it the server has read the roster that has only the leader.
+        await announce(server, leader, "before");
+        await leaderSocket.next(ofType("announcement.posted"));
+
+        await theOldWay(allianceId, startStint(allianceId, joiner));
+        const joinerSocket = await connectLive(server, joiner);
+        expect(joinerSocket.hello.alliance).toMatchObject({ id: allianceId });
+        await announce(server, leader, "after");
+
+        await leaderSocket.next((message) => isPost(message, "after"));
+        await joinerSocket.next(
+            (message) => message.type === "alliance" || isPost(message, "after")
+        );
+        expect(joinerSocket.messages.map(({ type }) => type)).toEqual([
+            "hello",
+            "announcement.posted",
+        ]);
+    });
+
+    it("gives the members of an alliance it disbanded nothing more", async () => {
+        const server = await startServer();
+        const relay = await startRelay();
+        const leader = await player(server.app);
+        const member = await player(server.app);
+        const other = await player(server.app);
+        const allianceId = await alliance(server, leader, member);
+        const memberSocket = await connectLive(server, member);
+        const otherSocket = await connectLive(server, other);
+        await announce(server, leader, "before");
+        await memberSocket.next(ofType("announcement.posted"));
+
+        await theOldWay(allianceId, endStints(allianceId, []), deleteAlliance(allianceId));
+        const refused = await act(server, leader, "POST", "/alliance/announcements", {
+            text: "after",
+        });
+        expect(refused.statusCode).toBe(409);
+        await alliance(server, other);
+        await otherSocket.next(ofType("alliance"));
+        await announce(server, other, "after");
+        await otherSocket.next(ofType("announcement.posted"));
+        await relay.publish(baseTopic(member.baseId), { type: "test.heard", cursor: 1 });
+        await memberSocket.next(ofType("test.heard"));
+
+        // Nobody told it of the disband either: it learns that after a gap, or when it reconnects.
+        expect(memberSocket.messages.map(({ type }) => type)).toEqual([
+            "hello",
+            "announcement.posted",
+            "test.heard",
+        ]);
+        await database.$client.query(`select pg_notify($1, '{"missed":true}')`, [LIVE_CHANNEL]);
+        expect(await memberSocket.next(ofType("alliance"))).toEqual({
+            type: "alliance",
+            alliance: null,
+        });
+    });
+});
+
+/** The version now; null when the alliance is gone. */
+const versionOf = async (allianceId: string) =>
+    (await new PgUnitOfWork(database).run(({ alliances }) => alliances.rosterOf(allianceId)))
+        ?.membershipVersion ?? null;
+
+/** Hears the alliance's topic from now on; the answer waits for `count` messages of it. */
+function hearAlliance(relay: PgLiveRelay, allianceId: string) {
+    const messages: Array<LiveEnvelope> = [];
+    relay.subscribe(allianceTopic(allianceId), (message) => messages.push(message));
+    return async (count: number) => {
+        await vi.waitUntil(() => messages.length >= count, WAIT);
+        return messages.map(({ type, cursor, audience }) => ({ type, cursor, audience }));
+    };
+}
+
+describe("the membership version", () => {
+    it("rises by one with each change of the members, and is what the change publishes", async () => {
+        const server = await startServer({
+            accountDeletionGraceDays: 0,
+            maintenanceToken: "maintenance",
+        });
+        const leader = await player(server.app);
+        const [leaves, kicked, deleted] = [
+            await player(server.app),
+            await player(server.app),
+            await player(server.app),
+        ];
+        const allianceId = await alliance(server, leader);
+        expect(await versionOf(allianceId)).toBe(1);
+        const messages = hearAlliance(await startRelay(), allianceId);
+
+        for (const [index, member] of [leaves, kicked, deleted].entries()) {
+            await admit(server, leader, member, allianceId);
+            expect(await versionOf(allianceId)).toBe(2 + index);
+        }
+        expect((await act(server, leaves, "POST", "/alliance/leave")).statusCode).toBe(200);
+        expect(await versionOf(allianceId)).toBe(5);
+        const kick = await act(server, leader, "POST", "/alliance/kick", { baseId: kicked.baseId });
+        expect(kick.statusCode).toBe(200);
+        expect(await versionOf(allianceId)).toBe(6);
+        // Changes nothing about who is a member.
+        const described = await act(server, leader, "PUT", "/alliance/description", {
+            description: "calm",
+        });
+        expect(described.statusCode).toBe(200);
+        expect(await versionOf(allianceId)).toBe(6);
+
+        const asked = await server.app.inject({
+            method: "POST",
+            url: "/accounts/me/deletion",
+            headers: deleted.headers,
+        });
+        expect(asked.statusCode).toBe(201);
+        // Past the margin for servers' clocks, so that maintenance carries it out.
+        aheadMs += 10_000;
+        const pruned = await server.app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        expect(pruned.json()).toMatchObject({ deletedAccounts: 1 });
+        expect(await versionOf(allianceId)).toBe(7);
+
+        expect(await messages(6)).toEqual([
+            { type: "member.joined", cursor: 2, audience: 2 },
+            { type: "member.joined", cursor: 3, audience: 3 },
+            { type: "member.joined", cursor: 4, audience: 4 },
+            { type: "member.left", cursor: 5, audience: 5 },
+            { type: "member.left", cursor: 6, audience: 6 },
+            { type: "member.left", cursor: 7, audience: 7 },
+        ]);
+    });
+
+    it("rises for each alliance whose stints begin or end, whoever writes them", async () => {
+        const server = await startServer();
+        const leader = await player(server.app);
+        const members = [await player(server.app), await player(server.app)];
+        const other = await player(server.app);
+        const allianceId = await alliance(server, leader, ...members);
+        const otherId = await alliance(server, other);
+        const versions = async () => [await versionOf(allianceId), await versionOf(otherId)];
+        expect(await versions()).toEqual([3, 1]);
+
+        // Several members in one statement raise it once.
+        await theOldWay(allianceId, endStints(allianceId, [leader]));
+        expect(await versions()).toEqual([4, 1]);
+        // Stints that ended are history: neither a new date nor their deletion changes a member.
+        await database.$client.query(
+            "update alliance_memberships set left_at = now() where left_at is not null"
+        );
+        await database.$client.query("delete from alliance_memberships where left_at is not null");
+        expect(await versions()).toEqual([4, 1]);
+
+        await database.$client.query(
+            `insert into alliance_memberships (base_id, alliance_id, joined_at)
+                select unnest($1::uuid[]), $2, now()`,
+            [members.map(({ baseId }) => baseId), allianceId]
+        );
+        expect(await versions()).toEqual([5, 1]);
+        await database.$client.query(
+            "update alliance_memberships set alliance_id = $1 where base_id = $2",
+            [otherId, members[0].baseId]
+        );
+        expect(await versions()).toEqual([6, 2]);
+        await database.$client.query("delete from alliance_memberships where alliance_id = $1", [
+            otherId,
+        ]);
+        expect(await versions()).toEqual([6, 3]);
+    });
+
+    it("counts two changes at once, one of them the old way", async () => {
+        const server = await startServer();
+        const leader = await player(server.app);
+        const removed = await player(server.app);
+        const joiner = await player(server.app);
+        const allianceId = await alliance(server, leader, removed);
+        const requested = await act(server, joiner, "POST", "/alliance/request", { allianceId });
+        expect(requested.statusCode).toBe(200);
+        const messages = hearAlliance(await startRelay(), allianceId);
+
+        // The old kick has changed the member but not committed, and the approval waits for it.
+        const old = await database.$client.connect();
+        await old.query("begin");
+        await old.query("select id from alliances where id = $1 for update", [allianceId]);
+        await old.query(
+            "update alliance_memberships set left_at = now() where base_id = $1 and left_at is null",
+            [removed.baseId]
+        );
+        const approval = act(server, leader, "POST", "/alliance/approve", {
+            baseId: joiner.baseId,
+        });
+        await expectRowLockWaiters(database, "alliances", 1);
+        await old.query("commit");
+        old.release();
+        expect((await approval).statusCode).toBe(200);
+
+        expect(await versionOf(allianceId)).toBe(4);
+        expect(await messages(1)).toEqual([{ type: "member.joined", cursor: 4, audience: 4 }]);
+    });
+});
+
+/** A message on an alliance's topic for its members at version 2 and later. */
+const rang = (cursor: number) => ({ type: "test.rang", cursor, audience: 2 });
 
 describe("when reads fail or are slow", () => {
     it("has a joiner whose alliance it couldn't read follow it once it can", async () => {
@@ -609,7 +883,7 @@ describe("when reads fail or are slow", () => {
         await release();
 
         expect(await joinerSocket.next(ofType("alliance"))).toMatchObject({
-            alliance: { id: allianceId, feedCursor: { members: 1 } },
+            alliance: { id: allianceId, feedCursor: { members: 2 } },
         });
         const posted = await act(other, leader, "POST", "/alliance/announcements", { text: "hi" });
         expect(posted.statusCode).toBe(201);
@@ -695,7 +969,7 @@ describe("when reads fail or are slow", () => {
             await relay.publish(allianceTopic(allianceId), {
                 type: "test.rang",
                 cursor: 1,
-                audience: 0,
+                audience: 1,
             });
         }
         // Their reads go one at a time: one waits for the lock, the others for it.
@@ -962,7 +1236,7 @@ describe("when a base moves while its server reads", () => {
         await admit(server, leader, member, allianceId);
 
         expect(await socket.next(ofType("alliance"))).toMatchObject({
-            alliance: { id: allianceId, feedCursor: { members: 3 } },
+            alliance: { id: allianceId, feedCursor: { members: 4 } },
         });
     });
 
@@ -976,7 +1250,7 @@ describe("when a base moves while its server reads", () => {
         const sockets = [await connectLive(server, leader), await connectLive(server, member)];
         await relay.publish(allianceTopic(allianceId), rang(1));
         await Promise.all(sockets.map(({ next }) => next(ofType("test.rang"))));
-        // The roster it has is of version 1. A join makes it 2, and a late notice of the member's
+        // The roster it has is of version 2. A join makes it 3, and a late notice of the member's
         // own makes the server read that.
         await admit(quiet, leader, await player(quiet.app), allianceId);
         const reads = vi.spyOn(LiveService.prototype, "allianceFeedOf");
@@ -1010,7 +1284,7 @@ describe("when a base moves while its server reads", () => {
         await admit(quiet, leader, await player(quiet.app), allianceId);
         // Its hello reads the newer version.
         const later = await connectLive(server, member);
-        expect(later.hello.alliance).toMatchObject({ feedCursor: { members: 2 } });
+        expect(later.hello.alliance).toMatchObject({ feedCursor: { members: 3 } });
         read.release();
 
         await Promise.all([socket, later].map(({ next }) => next(ofType("test.rang"))));
@@ -1036,7 +1310,7 @@ describe("a socket that connects", () => {
         await admit(other, leader, joiner, allianceId);
         const { hello } = await connectLive(server, joiner);
 
-        expect(hello.alliance).toMatchObject({ id: allianceId, feedCursor: { members: 1 } });
+        expect(hello.alliance).toMatchObject({ id: allianceId, feedCursor: { members: 2 } });
         expect(lastTold(waiting)).toBeNull();
         await expectLockWaiters(1);
         await release();
@@ -1110,7 +1384,7 @@ describe("when sessions end", () => {
         const rosterReads = vi.spyOn(LiveService.prototype, "rosterOf");
         onTestFinished(() => vi.restoreAllMocks());
         await relay.publish(allianceTopic(allianceId), { ...rang(1), audience: 1000 });
-        await relay.publish(allianceTopic(outsiderAllianceId), { ...rang(1), audience: 0 });
+        await relay.publish(allianceTopic(outsiderAllianceId), { ...rang(1), audience: 1 });
         await outsiderSocket.next(ofType("test.rang"));
 
         expect(rosterReads.mock.calls).toEqual([[outsiderAllianceId]]);
@@ -1170,7 +1444,7 @@ describe("when sessions end", () => {
             );
             const follows = async () =>
                 expect(await joinerSocket.next(ofType("alliance"))).toMatchObject({
-                    alliance: { id: allianceId, feedCursor: { members: 2 } },
+                    alliance: { id: allianceId, feedCursor: { members: 3 } },
                 });
             // The one that can be read doesn't wait for the other to work.
             if (locked === "sessions") {
@@ -1209,7 +1483,7 @@ it("ends its reads without a word once its pack is outdated", async () => {
     onTestFinished(() => vi.restoreAllMocks());
     const release = await lockTable("alliance_memberships");
     for (const allianceId of allianceIds) {
-        await relay.publish(allianceTopic(allianceId), { ...rang(1), audience: 0 });
+        await relay.publish(allianceTopic(allianceId), { ...rang(1), audience: 1 });
     }
     // One roster is being read, the others wait for it, and so does what comes after a gap.
     await database.$client.query(`select pg_notify($1, '{"missed":true}')`, [LIVE_CHANNEL]);
@@ -1257,7 +1531,7 @@ it("stops after the read in progress, without those that wait for their turn", a
     onTestFinished(() => vi.restoreAllMocks());
     const release = await lockTable("alliance_memberships");
     for (const allianceId of allianceIds) {
-        await relay.publish(allianceTopic(allianceId), { ...rang(1), audience: 0 });
+        await relay.publish(allianceTopic(allianceId), { ...rang(1), audience: 1 });
         // Every server passes on what comes on one connection in order: so this one has it too.
         await relay.publish(baseTopic(sockets[0].hello.base.id), rang(1));
         await sockets[0].next(ofType("test.rang"));

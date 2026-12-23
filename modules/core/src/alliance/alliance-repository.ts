@@ -5,8 +5,8 @@ import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 export type CurrentMembership = { id: string; allianceId: string };
 
 /**
- * An alliance's members now, and its membership version: a count that rises by one with each join,
- * leave or kick, in the transaction that makes it.
+ * An alliance's members now, and its membership version: a count that rises by one with each join
+ * (the founder's too), leave or kick, in the transaction that makes it.
  */
 export type AllianceRoster = { membershipVersion: number; baseIds: Array<string> };
 
@@ -47,7 +47,7 @@ export type AllianceRepository = {
     lockCurrentMembership(baseId: string): Promise<CurrentMembership | null>;
     /**
      * Saves the name, tag (keeping the replaced one through `at`), leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
-     * starts at its `joinedAt` for each new one; either raises the membership version by one.
+     * starts at its `joinedAt` for each new one; either raises the membership version by one, as the founder's stint of insert does.
      * Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
