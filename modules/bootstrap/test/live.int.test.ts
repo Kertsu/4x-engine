@@ -687,6 +687,31 @@ describe("sockets", () => {
     });
 });
 
+describe("a server whose pack is outdated", () => {
+    it("closes its sockets with 'server restarting' and takes no other, and the new server does", async () => {
+        const old = await startServer({ packActiveCheckMs: 20 });
+        const { accessToken, headers, baseId } = await player(old.app);
+        const { ticket } = await issueTicket(old.app, headers);
+        const client = await connectLive(old, baseId, { accessToken });
+        await client.received(1);
+
+        const current = await startServer({ contentPackDir: await newPack() });
+
+        expect(await client.closed).toEqual({ code: 1012, reason: "server restarting" });
+        const issued = await old.app.inject({ method: "POST", url: "/live/ticket", headers });
+        expect([issued.statusCode, issued.json().error]).toEqual([503, "PACK_OUTDATED"]);
+        // Both ways in, and the ticket isn't spent: the new server takes it.
+        for (const access of [{ accessToken }, { ticket }]) {
+            expect(await refusalOf(connectLive(old, baseId, access))).toMatchObject({
+                status: 503,
+                body: { error: "PACK_OUTDATED" },
+            });
+        }
+        const again = await connectLive(current, baseId, { ticket });
+        expect(await again.received(1)).toMatchObject([{ type: "hello", base: { id: baseId } }]);
+    });
+});
+
 describe("the relay", () => {
     it("passes messages between two servers on one database", async () => {
         const [one, other] = [await startServer(), await startServer()];

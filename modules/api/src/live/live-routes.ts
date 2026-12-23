@@ -43,6 +43,11 @@ export type LiveOptions = LiveConnectionLimits & {
     endedSessions: ReadEndedSessions;
     /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
     sessionCheckRetryMs?: number;
+    /**
+     * Aborted when the server takes no more requests, for good, though it goes on running: its pack
+     * is outdated. Every socket then closes as when the server stops.
+     */
+    outdated?: AbortSignal;
 };
 
 /** Who opened a socket, for which base: settled before the upgrade, used after it. */
@@ -68,6 +73,13 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         connections.broadcast({ type: "resync" });
         sessionEnds.missed();
     });
+    /** For good: a socket that opens later is closed too. May be called again, to wait. */
+    const closeSockets = async () => {
+        stopListening();
+        void sessionEnds.stop();
+        await connections.closeAll();
+    };
+    options.outdated?.addEventListener("abort", () => void closeSockets(), { once: true });
 
     // Node has left the connection of an upgrade to the plugin (see mayUpgrade), which ends the one
     // of a refused upgrade only when its own onRequest hook has run. The hooks that refuse for the
@@ -84,11 +96,7 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         // Instead of the plugin's own, which closes without a code and waits for no client.
         // Fastify gives a hook 10 seconds here, so a check of the sessions that is in progress is
         // only told to stop.
-        preClose: async () => {
-            stopListening();
-            void sessionEnds.stop();
-            await connections.closeAll();
-        },
+        preClose: closeSockets,
     });
 
     app.register(async (live) => {
