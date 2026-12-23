@@ -1,3 +1,5 @@
+import { rm } from "node:fs/promises";
+import { connect as openSocket } from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { baseTopic, inboxTopic, type LiveHello } from "@4x-engine/application";
@@ -15,6 +17,7 @@ import { z } from "zod";
 
 import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { copyFixturePack, writePackInfo } from "./content-packs.js";
 import { spawnServer } from "./server-process.js";
 import { createApp } from "./test-app.js";
 import {
@@ -76,6 +79,15 @@ async function startServer(config: Partial<AppConfig> = {}): Promise<Server> {
     const port = address !== null && typeof address === "object" ? address.port : 0;
 
     return { app, url: `ws://127.0.0.1:${port}` };
+}
+
+/** A copy of the fixture pack as a version of its own, removed when the test ends. */
+async function newPack(info: Record<string, unknown> = {}): Promise<string> {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, info);
+
+    return directory;
 }
 
 /** Another server's relay on the test's database, for publishing as a listener would. */
@@ -285,6 +297,53 @@ describe("connecting", () => {
         expect(await refusalOf(connectLive(server, other.baseId, me))).toEqual(notFound);
         expect(await refusalOf(connectLive(server, crypto.randomUUID(), me))).toEqual(notFound);
     });
+
+    it.each([
+        ["CLIENT_UPDATE_REQUIRED", { minClientVersion: { ios: "2" } }],
+        ["PACK_OUTDATED", {}],
+    ])(
+        "ends the connection of an upgrade the whole server refuses with %s",
+        async (error, info) => {
+            const server = await startServer({
+                contentPackDir: await newPack(info),
+                packActiveCheckMs: 20,
+            });
+            if (error === "PACK_OUTDATED") {
+                await startServer({ contentPackDir: await newPack() });
+                const ready = () => server.app.inject({ method: "GET", url: "/ready" });
+                await expect.poll(async () => (await ready()).statusCode, WAIT).toBe(503);
+            }
+
+            // A client that keeps its side open: only the server can end this.
+            const socket = openSocket({
+                host: "127.0.0.1",
+                port: Number(new URL(server.url).port),
+                allowHalfOpen: true,
+            });
+            onTestFinished(() => void socket.destroy());
+            let answer = "";
+            let ended = false;
+            socket.on("data", (chunk: Buffer) => (answer += chunk.toString()));
+            socket.on("end", () => (ended = true));
+            socket.write(
+                [
+                    `GET /live?baseId=${crypto.randomUUID()} HTTP/1.1`,
+                    "host: localhost",
+                    "connection: upgrade",
+                    "upgrade: websocket",
+                    "sec-websocket-version: 13",
+                    "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==",
+                    "x-client-platform: ios",
+                    "x-client-version: 1",
+                    "",
+                    "",
+                ].join("\r\n")
+            );
+
+            await vi.waitUntil(() => ended, { timeout: 10_000, interval: 20 });
+            expect(answer).toContain(`"error":"${error}"`);
+        }
+    );
 
     it("gives each of an account's two bases only its own messages", async () => {
         const server = await startServer();

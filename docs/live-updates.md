@@ -13,7 +13,7 @@ A socket is for one of the account's bases: `GET /live?baseId=<id>`. To watch an
 
 The server doesn't check the `Origin` of a socket: it opens only with an access token or a ticket, never with a cookie, so a page of another site can't open one in a player's name. Every ticket sent to `/live` is spent before anything else, whatever comes of the request: also when it is refused, when a header is used instead, when it is sent twice, and under any spelling of its key that Fastify reads as `ticket` (any case, `%xx` escapes). Only one ticket opens a socket: a request without a header that sends two gets 400 `TOO_MANY_TICKETS`. The server keeps only a hash of each ticket, and every log line shows `=[hidden]` in place of the value of every such key (see [logging](conventions.md)), so a ticket that was logged is spent already.
 
-The server checks everything before it upgrades the connection, so a refused connect is an ordinary HTTP answer, as on the other routes:
+The server checks everything before it upgrades the connection, so a refused connect is an ordinary HTTP answer, as on the other routes, after which the server closes the connection:
 
 | Status | `error`                                   | When                                                                                                                                 |
 | ------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
