@@ -1,6 +1,5 @@
 import {
     chatChannelKey,
-    MS_PER_SECOND,
     type ChatChannel,
     type ChatMessage,
     type ChatReader,
@@ -8,32 +7,14 @@ import {
     type ChatThread,
     type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, desc, eq, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, between, desc, eq, isNull, lte, sql } from "drizzle-orm";
 import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
 import { allianceMemberships, chatChannels, chatMessages, chatPosters } from "../schema.js";
+import { waitBriefly } from "./brief-wait.js";
 
 type MessageRow = typeof chatMessages.$inferSelect;
-
-/**
- * How long a post waits for its channel's row, also behind other posts that wait: posts take turns
- * of a few milliseconds, so a longer wait means one that hangs, and the others should give up
- * rather than hold their connections.
- */
-const CHANNEL_WAIT_MS = MS_PER_SECOND;
-
-/** A limit of at most CHANNEL_WAIT_MS: never a longer one than the ordinary, nor none (0). */
-function channelWait(ordinaryMs: number): number {
-    return ordinaryMs === 0 ? CHANNEL_WAIT_MS : Math.min(ordinaryMs, CHANNEL_WAIT_MS);
-}
-
-/** Sets the limits on one lock and one query for the rest of the transaction. */
-function limitsOf(lockMs: number, queryMs: number): SQL {
-    return sql.raw(
-        `set local lock_timeout = ${Math.round(lockMs)}; set local statement_timeout = ${Math.round(queryMs)}`
-    );
-}
 
 export class PgChatRepository implements ChatRepository {
     constructor(private readonly db: Executor) {}
@@ -124,38 +105,26 @@ export class PgChatRepository implements ChatRepository {
     }
 
     async advance(channel: ChatChannel, now: Date): Promise<number> {
-        const ordinary = await this.limits();
-        await this.db.execute(
-            limitsOf(channelWait(ordinary.lockMs), channelWait(ordinary.queryMs))
-        );
         const [lowerBaseId, higherBaseId] = channel.kind === "direct" ? channel.baseIds : [];
-        const [advanced] = await this.db
-            .insert(chatChannels)
-            .values({
-                key: chatChannelKey(channel),
-                kind: channel.kind,
-                lowerBaseId,
-                higherBaseId,
-                lastSeq: 1,
-                lastPostedAt: now,
-            })
-            .onConflictDoUpdate({
-                target: chatChannels.key,
-                set: { lastSeq: sql`${chatChannels.lastSeq} + 1`, lastPostedAt: now },
-            })
-            .returning({ seq: chatChannels.lastSeq });
-        await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
+        const [advanced] = await waitBriefly(this.db, () =>
+            this.db
+                .insert(chatChannels)
+                .values({
+                    key: chatChannelKey(channel),
+                    kind: channel.kind,
+                    lowerBaseId,
+                    higherBaseId,
+                    lastSeq: 1,
+                    lastPostedAt: now,
+                })
+                .onConflictDoUpdate({
+                    target: chatChannels.key,
+                    set: { lastSeq: sql`${chatChannels.lastSeq} + 1`, lastPostedAt: now },
+                })
+                .returning({ seq: chatChannels.lastSeq })
+        );
 
         return advanced.seq;
-    }
-
-    /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */
-    private async limits(): Promise<{ lockMs: number; queryMs: number }> {
-        const { rows } = await this.db.execute<{ lockMs: string; queryMs: string }>(sql`
-            select extract(epoch from current_setting('lock_timeout')::interval) * 1000 as "lockMs",
-                extract(epoch from current_setting('statement_timeout')::interval) * 1000 as "queryMs"
-        `);
-        return { lockMs: Number(rows[0].lockMs), queryMs: Number(rows[0].queryMs) };
     }
 
     async lastPostedAt(key: string, baseId: string): Promise<Date | null> {
