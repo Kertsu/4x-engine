@@ -1,7 +1,12 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus, type ProfileView } from "@4x-engine/application";
+import {
+    createServices,
+    DomainEventBus,
+    type ChatMessageView,
+    type ProfileView,
+} from "@4x-engine/application";
 import { addSeconds } from "@4x-engine/core";
 import {
     connect,
@@ -35,6 +40,7 @@ const files = {
     buildings: [],
     base: { scoutSpeed: 3600, grants: { scouts: 1 } },
     items: [{ id: "vip-token", effect: { type: "vipPoints", amount: TOKEN_POINTS } }],
+    chat: { world: { postIntervalSeconds: 0 } },
     store: [{ id: "token", currency: "food", price: 1, reward: { items: { "vip-token": 1 } } }],
 };
 const withoutVip = { resources: files.resources, buildings: [], base: files.base };
@@ -220,6 +226,39 @@ it("shows the live level in a public pack, from 0, and by the ladder of a newer 
     expect(await levelsShown(longer)).toEqual(new Set([4]));
 });
 
+it("keeps the level a message was posted with, and shows it only in a public pack", async () => {
+    const vip = { levels };
+    const privateServer = await serverWith({ ...files, vip });
+    const server = await publicServer();
+    const [player, viewer] = [await foundPlayer(server), await foundPlayer(server)];
+    const url = `${player.root}/chat/world/messages`;
+    const post = async (text: string, on?: FastifyInstance) =>
+        (await player.send("POST", url, { payload: { text }, on })).json<ChatMessageView>();
+    const levelsRead = async (on?: FastifyInstance) => {
+        const read = await viewer.send("GET", `${viewer.root}/chat/world/messages`, { on });
+        return read
+            .json<{ messages: Array<ChatMessageView> }>()
+            .messages.filter(({ authorBaseId }) => authorBaseId === player.id)
+            .map(({ text, author }) => [text, "vipLevel" in author ? author.vipLevel : "absent"]);
+    };
+
+    expect((await post("private", privateServer)).author).not.toHaveProperty("vipLevel");
+    expect((await post("new")).author.vipLevel).toBe(0);
+    await player.levelUp();
+    expect((await post("levelled")).author.vipLevel).toBe(1);
+    await player.levelUp();
+
+    const kept = [
+        ["private", "absent"],
+        ["new", 0],
+        ["levelled", 1],
+    ];
+    expect(await levelsRead()).toEqual(kept);
+    // A newer pack's ladder counts for the level now, not for one already posted.
+    expect(await levelsRead(await serverWith(publicLadder(1, 2, 3, 4)))).toEqual(kept);
+    expect(await levelsRead(privateServer)).toEqual(kept.map(([text]) => [text, "absent"]));
+});
+
 it("never shows another player the points, and leaves reports without the level", async () => {
     const server = await publicServer();
     const [player, viewer] = [await foundPlayer(server), await foundPlayer(server)];
@@ -228,6 +267,8 @@ it("never shows another player the points, and leaves reports without the level"
     const own = await player.send("GET", `${player.root}/vip`);
     expect(own.json()).toMatchObject({ level: 1, points: TOKEN_POINTS });
 
+    const message = { payload: { text: "Hello" } };
+    await player.send("POST", `${player.root}/chat/world/messages`, message);
     const scouting = { payload: { baseId: player.id } };
     await viewer.send("POST", `${viewer.root}/scouts`, scouting);
     now = addSeconds(now, 3600);
@@ -244,6 +285,7 @@ it("never shows another player the points, and leaves reports without the level"
         `/map?worldId=${player.worldId}`,
         `/alliances/${allianceId}`,
         `${viewer.root}/reports`,
+        `${viewer.root}/chat/world/messages`,
     ]) {
         const { body } = await viewer.send("GET", url);
         expect(body, url).toContain(player.id);

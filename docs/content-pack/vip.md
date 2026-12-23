@@ -29,11 +29,11 @@ An award that raises the level records one `vip.levelUp` report and [fact](event
 
 ## Public level
 
-With `public: true`, other players see a base's level: its [public profile](profiles.md#public-display) has `vipLevel`, the level its points reach on the current ladder at the time of the read, 0 for a base without points. A pack update that changes the thresholds changes it at once. `public` is `false` by default, and then, as without `vip.json`, the profile has no `vipLevel` and only the owner knows the level.
+With `public: true`, other players see a base's level: its [public profile](profiles.md#public-display) has `vipLevel`, the level its points reach on the current ladder at the time of the read, 0 for a base without points. A pack update that changes the thresholds changes it at once. A [chat message](chat.md#posting) keeps the level its author had when it was posted. `public` is `false` by default, and then, as without `vip.json`, profiles and messages have no `vipLevel` and only the owner knows the level.
 
 Only the level is ever public. The points, and how many are left to the next level, stay with the owner, though a player who knows the pack's thresholds knows the least points a level takes. Battle and scout reports have no level either way.
 
-`public` can be turned on and off by a pack update, with a new [`version`](versioning.md#history-and-new-versions) as for any change. While it is off, only the answer to a request [sent twice](../getting-started.md#sending-a-request-twice) may still show a level: it is the first one's, until [maintenance deletes its key](pruning.md#action-keys) after 24 hours.
+`public` can be turned on and off by a pack update, with a new [`version`](versioning.md#history-and-new-versions) as for any change. Turned off, it also hides the levels kept in chat messages, which show again if it is turned back on. While it is off, only the answer to a request [sent twice](../getting-started.md#sending-a-request-twice) may still show a level: it is the first one's, until [maintenance deletes its key](pruning.md#action-keys) after 24 hours.
 
 ## Status and daily reward
 
