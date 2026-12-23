@@ -13,6 +13,7 @@ import {
 import {
     and,
     asc,
+    count,
     eq,
     exists,
     gt,
@@ -21,6 +22,7 @@ import {
     isNull,
     lt,
     lte,
+    ne,
     notInArray,
     or,
     sql,
@@ -59,6 +61,7 @@ export class PgAllianceRepository implements AllianceRepository {
 
         await this.db.insert(schema.alliances).values(row).catch(rethrowIdentityConflict);
         await this.startStints(alliance.id, members);
+        await this.saveMemberCount(alliance.id);
         await this.saveRoles(alliance, alliance.createdAt, []);
     }
 
@@ -201,6 +204,7 @@ export class PgAllianceRepository implements AllianceRepository {
             alliance.id,
             alliance.members.filter((member) => !formerMemberIds.has(member.baseId))
         );
+        await this.saveMemberCount(alliance.id);
         await this.saveRoles(alliance, at, await this.activeRoleStints(alliance.id));
     }
 
@@ -389,7 +393,26 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
-        return { ...row, members };
+        const { memberCount: _stored, ...alliance } = row;
+        return { ...alliance, members };
+    }
+
+    /**
+     * Counts the alliance's open stints into its row. Every save of an alliance ends here, holding
+     * its row, so the count can't miss a change made at the same time, and a wrong one, which a
+     * server without the column leaves behind, is right again after the next save.
+     */
+    private async saveMemberCount(id: string) {
+        const { allianceMemberships: memberships, alliances } = schema;
+        const counted = this.db
+            .select({ count: count() })
+            .from(memberships)
+            .where(and(eq(memberships.allianceId, id), isNull(memberships.leftAt)));
+
+        await this.db
+            .update(alliances)
+            .set({ memberCount: sql`${counted}` })
+            .where(and(eq(alliances.id, id), ne(alliances.memberCount, sql`${counted}`)));
     }
 
     /**

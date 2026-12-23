@@ -91,3 +91,15 @@ A pack opts in with `"allianceBuildHelp": { "secondsPerHelp": 30, "maxHelpers": 
 Each help saves `secondsPerHelp` plus the requester's `buildHelpBonusSeconds` from current settled levels (one per built instance of a building, and one per research) and perks active when help is given. Bonuses are positive whole seconds; omission adds zero. Each level sets its full bonus, not an increase from the previous level. Different perk groups stack; perks in the same group replace one another. A perk expiring exactly when help is given doesn't count. A `secondsPerHelp` value of 30 plus 10 from research, 5 from a building and 5 from an active perk saves 50 seconds, or 45 after the perk expires. A level finishing or a perk starting, being replaced, or expiring never changes the target timer on its own. Bonuses don't enable build help without `allianceBuildHelp`.
 
 Requests are scoped to the requester's current membership stint. Leaving, being kicked, or disbanding closes the request. A fresh request after joining does not reset the upgrade's helper count or allow repeat help. Completed builds disappear from the feed even before the base saves; the next save drops their help state with the job. No rewards, training or research help, ticks, or push notifications.
+
+## Member count
+
+Each alliance stores how many members it has. Every change to an alliance counts its current memberships again in the same transaction, under its lock, and never adds or subtracts one. So a count that is wrong, as a server of the version before can leave it during a rolling deploy, is right again after the alliance's next change.
+
+## Browser
+
+A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, and its leader's live [public profile](profiles.md). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
+
+Alliances with room come before full ones, then those with the most members, then the newest. A search finds a part of a name or tag. It is trimmed, may have up to 50 characters (`INVALID_QUERY`, 400), and an empty one finds every alliance. The alliance whose tag is exactly the search comes first, also when it is full. Case is ignored by the rule that keeps [names](#identity) and [tags](#tags) unique, which lowers one letter to one letter in any script: `ÉLAN` finds `Élan`, but `elan` doesn't, nor does `strasse` find `Straße`. `%`, `_` and `\` stand for themselves.
+
+A page has 20 alliances and a cursor to the next one, which belongs to its search. The cursor is a place in the order, not an alliance, so it works on when that alliance disbands. An alliance that gains or loses members between two pages can show up twice or not at all.

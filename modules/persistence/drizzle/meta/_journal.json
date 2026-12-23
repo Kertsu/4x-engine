@@ -621,8 +621,15 @@
     {
       "idx": 88,
       "version": "7",
-      "when": 1798034855540,
-      "tag": "20261223140735_add_alliance_invites",
+      "when": 1798033255535,
+      "tag": "20261223134055_add_alliance_member_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798038630399,
+      "tag": "20261223151030_add_alliance_invites",
       "breakpoints": true
     }
   ]

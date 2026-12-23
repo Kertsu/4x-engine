@@ -5,6 +5,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
 import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
+import { registerAllianceBrowserRoutes } from "./alliance-browser/alliance-browser-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceInviteRoutes } from "./alliance-invite/alliance-invite-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
@@ -162,6 +163,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerReportRoutes(context);
     registerAllianceRoutes(context);
     registerAllianceAnnouncementRoutes(context);
+    registerAllianceBrowserRoutes(context);
     registerAllianceBuildHelpRoutes(context);
     registerAllianceInviteRoutes(context);
     registerChatRoutes(context);

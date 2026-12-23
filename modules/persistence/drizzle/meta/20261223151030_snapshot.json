@@ -1,6 +1,6 @@
 {
-  "id": "1a06d0f6-5463-42fc-89fa-9456c101c842",
-  "prevId": "53a59ce1-9f49-4260-9367-ef7d71dfa3c1",
+  "id": "c33ed8fb-053b-46c9-9aa9-20a8c5e8fb1a",
+  "prevId": "88c86452-a187-4cb5-ae31-a518fc87a907",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1033,6 +1033,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "member_count": {
+          "name": "member_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {

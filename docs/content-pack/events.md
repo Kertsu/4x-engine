@@ -87,7 +87,7 @@ Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `p
 
 ## Windows
 
-A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an operator through `/admin/event-windows` (see [Getting started](../getting-started.md)). It may not start in the past, and can be deleted only while upcoming. Windows may overlap; a fact scores in every window that contains it.
+A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an operator through `/admin/event-windows` (see [Getting started](../getting-started.md)). It may not start in the past, and can be deleted only while upcoming. It must end by `9999-12-31T23:59:59.999Z`, the last time that can be saved, or gets 400 `INVALID_EVENT_WINDOW`; its claim period and its prizes end then at the latest. Windows may overlap; a fact scores in every window that contains it.
 
 Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. Freezing a window's rankings fixes the end of its claim period, so a pack that changes `claimSeconds` later neither reopens nor shortens it. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
 
@@ -113,7 +113,7 @@ Making the template live again brings such windows back, for the bases that sett
 
 ## Schedules
 
-A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
+A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made, nor any after the year 9999, whose end is also the latest a window ends. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
 
 Nothing is generated ahead of time: a settle adds the windows that end after the base's last settle and start by now, and the event lists compute the rest. A schedule may not start in the past; slot offsets lie within the period and differ from each other. It can be deleted only before `anchorAt`; after that, stopping it sets `untilAt` to now, so windows already started still run.
 
