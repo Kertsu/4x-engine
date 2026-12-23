@@ -4,36 +4,45 @@ import {
     type PlayerAction,
     type SavedAction,
 } from "@4x-engine/core";
-import { and, asc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, eq, lt, sql, type SQL } from "drizzle-orm";
 
+import { ACTION_KEY_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import { actionKeys } from "../schema.js";
+import { waitBriefly } from "./brief-wait.js";
 
 export class PgActionKeyRepository implements ActionKeyRepository {
     constructor(private readonly db: Executor) {}
 
+    /**
+     * Whoever saves a key holds its lock too, and only tries it at first: so a key that nobody else
+     * uses costs one query, and only a copy of an action in progress sets the limits of a wait.
+     */
     async claim<Result>(action: PlayerAction, at: Date): Promise<SavedAction<Result> | null> {
-        const { rowCount } = await this.db
-            .insert(actionKeys)
-            .values({ ...action, createdAt: at })
-            .onConflictDoNothing();
-        if (rowCount === 1) {
+        const key = keyLock(action);
+        if (await this.insert(action, at, sql`where pg_try_advisory_xact_lock(${key})`)) {
             return null;
         }
+        const saved = await this.find<Result>(action);
+        if (saved) {
+            return saved;
+        }
 
-        const [saved] = await this.db
-            .select({
-                requestHash: actionKeys.requestHash,
-                result: sql<Result>`${actionKeys.result}`,
-            })
-            .from(actionKeys)
-            .where(sameKey(action));
+        // Another unit of work is carrying it out: waits for its end, then has the key or finds it.
+        // Shared, so that the copies get the answer together and don't wait for each other.
+        const claimed = await waitBriefly(this.db, () =>
+            this.insert(action, at, sql`from pg_advisory_xact_lock_shared(${key})`)
+        );
+        if (claimed) {
+            return null;
+        }
+        const finished = await this.find<Result>(action);
         // Maintenance deleted it between the two queries, so the key is free again.
-        if (!saved) {
+        if (!finished) {
             throw new RetryWork();
         }
 
-        return saved;
+        return finished;
     }
 
     async saveResult(action: PlayerAction, result: unknown): Promise<void> {
@@ -68,8 +77,35 @@ export class PgActionKeyRepository implements ActionKeyRepository {
         const { rowCount } = await this.db.delete(actionKeys).where(sql`ctid = any(array(${old}))`);
         return rowCount ?? 0;
     }
+
+    /** Saves the key if `lock`, the end of the query, takes its lock and nobody saved it before. */
+    private async insert(action: PlayerAction, at: Date, lock: SQL): Promise<boolean> {
+        const { accountId, key, requestHash } = action;
+        const { rowCount } = await this.db.execute(sql`insert into ${actionKeys}
+                (account_id, key, request_hash, created_at)
+            select ${accountId}::uuid, ${key}::uuid, ${requestHash}, ${at.toISOString()}::timestamptz
+            ${lock}
+            on conflict do nothing`);
+        return rowCount === 1;
+    }
+
+    private async find<Result>(action: PlayerAction): Promise<SavedAction<Result> | undefined> {
+        const [saved] = await this.db
+            .select({
+                requestHash: actionKeys.requestHash,
+                result: sql<Result>`${actionKeys.result}`,
+            })
+            .from(actionKeys)
+            .where(sameKey(action));
+        return saved;
+    }
 }
 
 function sameKey({ accountId, key }: PlayerAction) {
     return and(eq(actionKeys.accountId, accountId), eq(actionKeys.key, key));
+}
+
+/** The arguments of the key's lock: the same for a key in capitals, as in the table. */
+function keyLock({ accountId, key }: PlayerAction): SQL {
+    return sql`${sql.raw(String(ACTION_KEY_LOCK_CLASS))}, hashtext(${`${accountId} ${key.toLowerCase()}`}::text)`;
 }

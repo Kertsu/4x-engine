@@ -4,9 +4,9 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../config/database.js";
 
 /**
- * How long a post waits for a row that posts take turns on, also behind others that wait: a turn
- * takes a few milliseconds, so a longer wait means one that hangs, and the others should give up
- * rather than hold their connections.
+ * How long a post waits for a row that posts take turns on, also behind others that wait, and a
+ * copy of an action for the first one: that takes a few milliseconds, so a longer wait means one
+ * that hangs, and the others should give up rather than hold their connections.
  */
 const BRIEF_WAIT_MS = MS_PER_SECOND;
 
