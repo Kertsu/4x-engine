@@ -16,7 +16,6 @@ import {
     runMigrations,
     schema,
 } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -25,7 +24,7 @@ import { createAccount } from "./accounts.js";
 import { unbootedPack } from "./content-packs.js";
 import { fixedRandom, type FixedRandom } from "./fixed-random.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
-import { WAIT } from "./test-database.js";
+import { startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -52,7 +51,7 @@ const byText = (left: string, right: string) => left.localeCompare(right);
 
 type Server = { app: FastifyInstance; services: Services };
 
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 /** Two servers' connections to one database. */
 let databases: Array<ReturnType<typeof connect>> = [];
 /** A connection of its own for watching the database while the servers' pools are busy. */
@@ -63,9 +62,10 @@ let beforeInsert: (base: Base) => Promise<void>;
 let transactionCount = 0;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    databases = [connect(container.getConnectionUri()), connect(container.getConnectionUri())];
-    observer = connect(container.getConnectionUri(), { poolSize: 1 });
+    postgres = await startPostgres();
+    const databaseUrl = await postgres.createDatabase();
+    databases = [connect(databaseUrl), connect(databaseUrl)];
+    observer = connect(databaseUrl, { poolSize: 1 });
     await runMigrations(databases[0].db);
     await openFirstWorld(databases[0].db, clock.now());
 });
@@ -88,7 +88,7 @@ afterAll(async () => {
     await Promise.all(
         [...databases, ...(observer ? [observer] : [])].map((database) => database.close())
     );
-    await container?.stop();
+    await postgres?.stop();
 });
 
 /** A server on connection `connection`, whose inserts of bases wait for `beforeInsert`. */

@@ -3,7 +3,6 @@ import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
@@ -11,6 +10,7 @@ import { createAccount } from "./accounts.js";
 import { createPack, writePackInfo } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -45,14 +45,14 @@ const files = {
 
 const start = new Date("2026-01-01T03:59:59.999Z");
 let now = start;
-let container: StartedPostgreSqlContainer;
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let connection: ReturnType<typeof connect>;
 let api: FastifyInstance;
 let withoutSignIn: FastifyInstance;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const databaseUrl = container.getConnectionUri();
+    postgres = await startPostgres();
+    const databaseUrl = await postgres.createDatabase();
     connection = connect(databaseUrl);
     const { signIn, ...filesWithoutSignIn } = files;
     const directory = await createPack(filesWithoutSignIn);
@@ -80,7 +80,7 @@ afterAll(async () => {
     await api?.close();
     await withoutSignIn?.close();
     await connection?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function signUp(app = api) {
