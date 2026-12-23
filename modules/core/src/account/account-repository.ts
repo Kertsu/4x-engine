@@ -47,6 +47,14 @@ export type AccountRepository = {
      * account, such as a base, wait for it, and it for them.
      */
     lockForDeletion(id: string): Promise<Account | null>;
+    /**
+     * Keeps the account from being deleted until the unit of work ends, for work on something of
+     * the account that must come before its deletion or not happen: a deletion waits for it, and
+     * nothing else does. False when the account was deleted, also by a deletion it waited for, or
+     * when the date of its deletion has come by `now`. Such an account isn't locked, so however
+     * much of this work there is, a deletion that is due gets this lock. Taken after every base.
+     */
+    holdOffDeletion(id: string, now: Date): Promise<boolean>;
     /** Records that the account's deletion was carried out at `at`. */
     markDeleted(id: string, at: Date): Promise<void>;
     /** Whether the account's deletion was carried out, as committed now. Takes no lock. */

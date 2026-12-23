@@ -718,14 +718,17 @@ function chatKindSchema(defaultKeep: number) {
 export const DEFAULT_WORLD_CHAT_KEEP = 200;
 /** The kept messages of an alliance channel when chat.json doesn't say. */
 export const DEFAULT_ALLIANCE_CHAT_KEEP = 500;
+/** The kept messages of a direct thread when chat.json doesn't say. */
+export const DEFAULT_DIRECT_CHAT_KEEP = 200;
 
 /**
  * chat.json: each kind of channel a pack lists is open, the others aren't. Later kinds and
- * settings (`direct`, `filter`, `match`, an alliance's `systemMessages`) join this object.
+ * settings (`filter`, `match`, an alliance's `systemMessages`) join this object.
  */
 export const ChatPackSchema = z.strictObject({
     world: chatKindSchema(DEFAULT_WORLD_CHAT_KEEP).optional(),
     alliance: chatKindSchema(DEFAULT_ALLIANCE_CHAT_KEEP).optional(),
+    direct: chatKindSchema(DEFAULT_DIRECT_CHAT_KEEP).optional(),
 });
 
 /**

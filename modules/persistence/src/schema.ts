@@ -801,15 +801,38 @@ export const allianceAnnouncements = pgTable(
 );
 
 /**
- * A chat channel, made by its first post: `world:<worldId>` or `alliance:<allianceId>`. Its row is
- * the lock every post of the channel takes, and `last_seq` the seq of its newest message.
+ * A chat channel, made by its first post: `world:<worldId>`, `alliance:<allianceId>` or
+ * `direct:<lower base id>:<higher base id>`. Its row is the lock every post of the channel takes,
+ * `last_seq` the seq of its newest message and `last_posted_at` that message's time. Only a direct
+ * thread names its two bases, for the list of a base's threads: it is in one index as the lower
+ * and in the other as the higher. They have no foreign key, which would lock the recipient's base
+ * in a thread's first post; a base is never deleted.
  */
-export const chatChannels = pgTable("chat_channels", {
-    key: text("key").primaryKey(),
-    kind: text("kind").notNull(),
-    lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
-    lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
-});
+export const chatChannels = pgTable(
+    "chat_channels",
+    {
+        key: text("key").primaryKey(),
+        kind: text("kind").notNull(),
+        lowerBaseId: uuid("lower_base_id"),
+        higherBaseId: uuid("higher_base_id"),
+        lastSeq: bigint("last_seq", { mode: "number" }).notNull(),
+        lastPostedAt: timestamp("last_posted_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (table) => [
+        index("chat_channels_lower_base_threads_idx")
+            .on(table.lowerBaseId, table.lastPostedAt, table.higherBaseId)
+            .where(sql`${table.lowerBaseId} is not null`),
+        index("chat_channels_higher_base_threads_idx")
+            .on(table.higherBaseId, table.lastPostedAt, table.lowerBaseId)
+            .where(sql`${table.higherBaseId} is not null`),
+        check(
+            "chat_channels_direct_pair",
+            sql`case when ${table.kind} = 'direct'
+                then coalesce(${table.lowerBaseId} < ${table.higherBaseId}, false)
+                else ${table.lowerBaseId} is null and ${table.higherBaseId} is null end`
+        ),
+    ]
+);
 
 /**
  * The messages a channel keeps, by seq. `author` is the author as they were when they posted.
