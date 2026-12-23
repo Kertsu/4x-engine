@@ -56,7 +56,7 @@ Who is owed what after a window ends, and what it is paid from:
 
 ## Reports
 
-The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter, so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
+The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter (a report that is [replaced](alliances.md#invites) goes in the transaction that adds the next one, dated no earlier), so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
 
 ## Action keys
 

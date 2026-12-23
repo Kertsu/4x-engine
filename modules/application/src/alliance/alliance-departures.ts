@@ -10,8 +10,8 @@ import { membershipRallyBaseIds } from "../rally/rally-locks.js";
 export type Departure = {
     alliance: Alliance;
     remaining: Alliance | null;
-    /** The departing bases, the outbound rallies that replay them, a new leader, and both ends
-     * of every reinforcement sent by or to a departing base. */
+    /** The departing bases, the outbound rallies that replay them, a new leader, both ends of
+     * every reinforcement sent by or to a departing base, and for a disband every invited base. */
     lockIds: ReadonlyArray<string>;
     /** The reinforcements that were active when planned, to be recalled. */
     reinforcementIds: ReadonlySet<string>;
@@ -23,7 +23,11 @@ export type Departure = {
  * `lockIds` with its own bases, in one `lockByIds`, before `completeDeparture`.
  */
 export async function planDeparture(
-    { rallies, reinforcements }: Pick<Repositories, "rallies" | "reinforcements">,
+    {
+        allianceInvites,
+        rallies,
+        reinforcements,
+    }: Pick<Repositories, "allianceInvites" | "rallies" | "reinforcements">,
     alliance: Alliance,
     remaining: Alliance | null,
     now: Date
@@ -34,6 +38,8 @@ export async function planDeparture(
         .filter((id) => !kept.has(id));
     const replayIds = await membershipRallyBaseIds(rallies, alliance.id, departedIds, now);
     const planned = await reinforcements.activeInvolving(departedIds);
+    // The alliance's lock keeps new invites out, so these are all that go with it.
+    const invitedIds = remaining ? [] : await allianceInvites.invitedBaseIds(alliance.id);
 
     return {
         alliance,
@@ -46,6 +52,7 @@ export async function planDeparture(
                 ? [remaining.leaderBaseId]
                 : []),
             ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
+            ...invitedIds,
         ],
         reinforcementIds: new Set(planned.map(({ id }) => id)),
     };

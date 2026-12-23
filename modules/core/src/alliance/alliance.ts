@@ -71,10 +71,10 @@ export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Dat
 export type Allied = (baseId: string, otherBaseId: string, at: Date) => boolean;
 
 /**
- * How a base came into an alliance that it didn't found: a member approved its request, or it
- * joined one that is `open`.
+ * How a base came into an alliance that it didn't found: a member approved its request, it joined
+ * one that is `open`, or it accepted an invite.
  */
-export type JoinedBy = "request" | "open";
+export type JoinedBy = "request" | "open" | "invite";
 
 /** No alliances: a base is only on its own side. */
 export const sameBase: Allied = (baseId, otherBaseId) => baseId === otherBaseId;
@@ -265,16 +265,18 @@ export function createAlliance(
 }
 
 /**
- * Adds a base that is in no alliance (the caller checks) at the lowest rank, with no title.
+ * Adds a base that is in no alliance (the caller checks) at the rank `rankId`, with no title. It is
+ * the lowest rank unless given, or when the pack no longer lists it.
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, `ALLIANCE_FULL` once the alliance has the pack's
- * `allianceSize` members, if set, and `RANK_FULL` when the lowest rank is at its cap.
+ * `allianceSize` members, if set, and `RANK_FULL` when that rank is at its cap.
  */
 export function joinAlliance(
     pack: ContentPack,
     alliance: Alliance,
     baseId: string,
-    now: Date
+    now: Date,
+    rankId: string | null = null
 ): Alliance {
     if (isMember(alliance, baseId)) {
         throw AllianceErrors.ALREADY_IN_ALLIANCE();
@@ -285,12 +287,14 @@ export function joinAlliance(
         throw AllianceErrors.ALLIANCE_FULL(`at most ${maxMembers} members`);
     }
 
-    const rankId = pack.base.allianceRanks[0]?.id ?? null;
-    requireRankRoom(pack, alliance, rankId);
+    const ranks = pack.base.allianceRanks;
+    const landing = ranks.find((rank) => rank.id === rankId) ?? ranks[0];
+    const landingId = landing?.id ?? null;
+    requireRankRoom(pack, alliance, landingId);
 
     return {
         ...alliance,
-        members: [...alliance.members, { baseId, joinedAt: now, rankId, titleId: null }],
+        members: [...alliance.members, { baseId, joinedAt: now, rankId: landingId, titleId: null }],
     };
 }
 
@@ -611,7 +615,7 @@ export function requirePermission(
  * Where a member stands: the leader above every rank, then ranks by their place in the pack. A
  * rank the pack no longer lists counts as the lowest.
  */
-function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
+export function rankIndex(pack: ContentPack, alliance: Alliance, member: AllianceMember): number {
     if (member.baseId === alliance.leaderBaseId) {
         return Infinity;
     }

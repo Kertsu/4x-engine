@@ -213,6 +213,7 @@ export class PgAllianceRepository implements AllianceRepository {
             .update(roles)
             .set({ endedAt: at })
             .where(and(eq(roles.allianceId, id), isNull(roles.endedAt)));
+        // Its announcements and invites go with it (on delete cascade).
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
     }
 
@@ -470,8 +471,8 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     /**
-     * Starts a stint for each member and deletes their requests: a member asks no alliance to
-     * join.
+     * Starts a stint for each member and deletes their requests and the invites they have: a
+     * member can't join another alliance.
      *
      * Throws `ALREADY_IN_ALLIANCE` when a member already has an open stint, which breaks the
      * unique index on open stints.
@@ -492,13 +493,10 @@ export class PgAllianceRepository implements AllianceRepository {
             throw error;
         }
 
-        const requests = schema.allianceJoinRequests;
-        await this.db.delete(requests).where(
-            inArray(
-                requests.baseId,
-                members.map((member) => member.baseId)
-            )
-        );
+        const { allianceJoinRequests: requests, allianceInvites: invites } = schema;
+        const memberIds = members.map((member) => member.baseId);
+        await this.db.delete(requests).where(inArray(requests.baseId, memberIds));
+        await this.db.delete(invites).where(inArray(invites.baseId, memberIds));
     }
 
     /** Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`. */

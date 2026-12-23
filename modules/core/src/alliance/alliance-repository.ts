@@ -7,7 +7,8 @@ export type CurrentMembership = { id: string; allianceId: string };
 /**
  * Alliances, their membership history and the requests to join them. A base is a member of at
  * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
- * Starting a stint deletes the base's request, and disbanding deletes the alliance's.
+ * Starting a stint, also by founding, deletes the base's request and the invites it has, and
+ * disbanding deletes the alliance's requests and invites.
  */
 export type AllianceRepository = {
     /**

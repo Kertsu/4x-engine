@@ -10,6 +10,8 @@ import type { SessionRevokeReason } from "@4x-engine/core";
  */
 export type DomainEvents = {
     "march.dispatched": MarchDispatched;
+    "alliance.invite-sent": AllianceInviteSent;
+    "alliance.invite-ended": AllianceInviteEnded;
     "alliance.disbanded": AllianceDisbanded;
     "account.sessions-revoked": SessionsRevoked;
 };
@@ -40,6 +42,39 @@ export type MarchDispatched = {
     arrivesAt: Date;
     /** When it is home again, unless it is recalled. For a march to a node, an estimate. */
     returnsAt: Date;
+};
+
+/**
+ * An alliance invited a base, or sent it a new invite in place of one that was waiting. Published
+ * by `POST /bases/:id/alliance/sent-invites`, while the rows of the alliance and of the invited
+ * base are locked.
+ */
+export type AllianceInviteSent = {
+    allianceId: string;
+    /** The base that is invited. */
+    baseId: string;
+    /** The member who sent it. */
+    byBaseId: string;
+    at: Date;
+    /** From then on the invite counts for nothing. No event tells when it expires. */
+    expiresAt: Date;
+    /** Whether it took the place of one that was waiting, so the base had heard of an invite. */
+    renewed: boolean;
+};
+
+/**
+ * An invite that was waiting is gone without a join. Published by
+ * `POST /bases/:id/alliance/invites/decline` and `POST /bases/:id/alliance/sent-invites/revoke`,
+ * while the invited base's row is locked. No event for each invite that goes with something else:
+ * all those a base has when it joins or founds an alliance or its account is deleted, and all those
+ * of an alliance that disbands (`alliance.disbanded`).
+ */
+export type AllianceInviteEnded = {
+    allianceId: string;
+    /** The base that was invited. */
+    baseId: string;
+    reason: "declined" | "revoked";
+    at: Date;
 };
 
 /**

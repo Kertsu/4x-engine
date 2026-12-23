@@ -320,7 +320,20 @@ export const ALLIANCE_PERMISSIONS = [
     "postAnnouncements",
     "editIdentity",
     "editJoinSettings",
+    "invite",
 ] as const;
+
+/** How long an invite to an alliance waits for an answer unless a pack says otherwise: 7 days. */
+export const DEFAULT_ALLIANCE_INVITE_SECONDS = 604_800;
+
+/** The longest a pack may let an invite wait: a year. */
+export const MAX_ALLIANCE_INVITE_SECONDS = 31_536_000;
+
+/** How many invites of one alliance may wait at once unless a pack says otherwise. */
+export const DEFAULT_ALLIANCE_INVITE_LIMIT = 50;
+
+/** The most a pack may set: a disband locks the base of each invite. */
+export const MAX_ALLIANCE_INVITE_LIMIT = 1000;
 
 export const AllianceRewardSchema = z
     .strictObject({
@@ -343,7 +356,7 @@ export const AllianceRankSchema = z.object({
     cap: z.number().int().positive().optional(),
     /**
      * Actions this rank can take: decide join requests, kick lower ranks, post announcements,
-     * change the alliance's name and tag, or change who may join it.
+     * change the alliance's name and tag, change who may join it, or invite bases to it.
      */
     permissions: z.array(z.enum(ALLIANCE_PERMISSIONS)).default([]),
     reward: AllianceRewardSchema.optional(),
@@ -382,6 +395,20 @@ export const BaseSettingsSchema = z.object({
      * disbanded) before it may found, ask to join or join an alliance; no wait if unset.
      */
     allianceCooldownSeconds: z.number().int().positive().optional(),
+    /** How long an invite to an alliance waits for an answer before it expires. */
+    allianceInviteSeconds: z
+        .number()
+        .int()
+        .positive()
+        .max(MAX_ALLIANCE_INVITE_SECONDS)
+        .default(DEFAULT_ALLIANCE_INVITE_SECONDS),
+    /** Most invites of one alliance that may wait for an answer at once. */
+    allianceInviteLimit: z
+        .number()
+        .int()
+        .positive()
+        .max(MAX_ALLIANCE_INVITE_LIMIT)
+        .default(DEFAULT_ALLIANCE_INVITE_LIMIT),
     /** Alliance ranks, lowest first. None: the leader alone can do anything. */
     allianceRanks: z.array(AllianceRankSchema).default([]),
     allianceTitles: z.array(AllianceTitleSchema).default([]),

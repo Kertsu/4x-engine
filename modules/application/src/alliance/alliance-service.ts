@@ -32,17 +32,17 @@ import {
 
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { toProfileView } from "../profile/profile-view.js";
 import { admissionLockIds, admitBase, requireNoAlliance } from "./alliance-admissions.js";
 import { completeDeparture, planDeparture } from "./alliance-departures.js";
+import { lockAllianceOf } from "./alliance-lock.js";
 import {
-    toAllianceView,
     toJoinRequestView,
     type AllianceView,
     type JoinRequestsView,
     type JoinRequestView,
     type MembershipView,
 } from "./alliance-view.js";
+import { readAlliance } from "./read-alliance.js";
 
 /**
  * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
@@ -226,7 +226,7 @@ export class AllianceService {
     ): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             const lockIds = await admissionLockIds(
                 repositories.rallies,
                 alliance,
@@ -260,7 +260,7 @@ export class AllianceService {
     ): Promise<JoinRequestsView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, requesterBaseId]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
@@ -390,7 +390,7 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await bases.lockByIds([ownedId]);
 
             const changed = changeJoinSettings(this.pack, alliance, ownedId, changes);
@@ -433,7 +433,7 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const { alliances, bases, reports } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await bases.lockByIds([ownedId]);
 
             const now = this.clock.now();
@@ -496,7 +496,7 @@ export class AllianceService {
         change: (alliance: Alliance) => Remaining
     ): Promise<Remaining> {
         const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-        const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+        const alliance = await lockAllianceOf(repositories, ownedId);
         const remaining = change(alliance);
         const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
         await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
@@ -514,7 +514,7 @@ export class AllianceService {
     ): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
-            const alliance = await this.getLockedAllianceOf(repositories, ownedId);
+            const alliance = await lockAllianceOf(repositories, ownedId);
             await repositories.bases.lockByIds([ownedId, ...lockAlso]);
             const changed = change(alliance, ownedId);
             const now = this.clock.now();
@@ -524,17 +524,8 @@ export class AllianceService {
         });
     }
 
-    private async allianceView(
-        repositories: Repositories,
-        alliance: Alliance
-    ): Promise<AllianceView> {
-        const rows = await repositories.bases.profilesByIds(
-            alliance.members.map(({ baseId }) => baseId)
-        );
-        return toAllianceView(
-            alliance,
-            new Map(rows.map((base) => [base.id, toProfileView(this.pack, base, alliance.tag)]))
-        );
+    private allianceView(repositories: Repositories, alliance: Alliance): Promise<AllianceView> {
+        return readAlliance(this.pack, repositories, alliance);
     }
 
     private async requireCooldownOver(repositories: Repositories, baseId: string, now: Date) {
@@ -563,22 +554,5 @@ export class AllianceService {
         baseId: string
     ): Promise<Pick<Base, "id" | "homeWorldId">> {
         return requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId);
-    }
-
-    /** The base's alliance, locked. Throws `NOT_IN_ALLIANCE` if it has none. */
-    private async getLockedAllianceOf(
-        repositories: Repositories,
-        baseId: string
-    ): Promise<Alliance> {
-        const allianceId = await repositories.alliances.allianceOf(baseId);
-        const alliance = allianceId
-            ? await repositories.alliances.findByIdForUpdate(allianceId)
-            : null;
-
-        if (!alliance?.members.some((member) => member.baseId === baseId)) {
-            throw AllianceErrors.NOT_IN_ALLIANCE();
-        }
-
-        return alliance;
     }
 }

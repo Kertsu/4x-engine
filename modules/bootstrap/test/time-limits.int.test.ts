@@ -66,6 +66,16 @@ const LISTS: Array<{ list: string; path: () => string; cursor: (time: string) =>
         cursor: (time) => `${time}/${ID}`,
     },
     {
+        list: "invites",
+        path: () => `/bases/${baseId}/alliance/invites?`,
+        cursor: (time) => `${time}/${ID}`,
+    },
+    {
+        list: "sent invites",
+        path: () => `/bases/${baseId}/alliance/sent-invites?`,
+        cursor: (time) => `${time}/${ID}`,
+    },
+    {
         list: "prizes",
         path: () => `/bases/${baseId}/prizes?`,
         cursor: (time) => `${time}/${ID}`,
