@@ -621,8 +621,15 @@
     {
       "idx": 88,
       "version": "7",
-      "when": 1798004955104,
-      "tag": "20261223054915_add_direct_chat",
+      "when": 1798033255535,
+      "tag": "20261223134055_add_alliance_member_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798039454440,
+      "tag": "20261223152414_add_direct_chat",
       "breakpoints": true
     }
   ]
