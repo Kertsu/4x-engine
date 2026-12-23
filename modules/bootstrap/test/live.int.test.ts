@@ -583,6 +583,64 @@ describe("a ticket", () => {
     });
 });
 
+/** Small budgets on a clock that stands still, so that only the test gives room again. */
+async function startLimited() {
+    let now = new Date();
+    const server = await startServer({
+        clock: { now: () => now },
+        rateLimitWritesPerSecond: 1,
+        rateLimitWritesBurst: 3,
+        rateLimitReadsPerSecond: 1,
+        rateLimitReadsBurst: 2,
+    });
+
+    return { server, later: () => (now = new Date(now.getTime() + 1000)) };
+}
+
+describe("the budgets of an account", () => {
+    it("count a ticket as a write, and a connect with the header as a read, but no socket", async () => {
+        const { server } = await startLimited();
+        // Founding the base was the first write.
+        const { accessToken, headers, baseId } = await player(server.app);
+        await issueTicket(server.app, headers);
+        await issueTicket(server.app, headers);
+        const third = await server.app.inject({ method: "POST", url: "/live/ticket", headers });
+        expect([third.statusCode, third.json().error]).toEqual([429, "RATE_LIMITED"]);
+        expect(await database.select().from(schema.liveTickets)).toHaveLength(2);
+
+        const client = await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
+        expect(await refusalOf(connectLive(server, baseId, { accessToken }))).toMatchObject({
+            status: 429,
+            body: { error: "RATE_LIMITED" },
+        });
+        // What the open sockets get counts nowhere.
+        const relay = await startRelay();
+        for (let cursor = 1; cursor <= 5; cursor += 1) {
+            await relay.publish(baseTopic(baseId), doorbell(cursor));
+        }
+        await client.received(6);
+    });
+
+    it("count a connect with a ticket for its address, and one over it doesn't spend the ticket", async () => {
+        const { server, later } = await startLimited();
+        const { accessToken, headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        for (const unknown of ["one", "two"]) {
+            const refusal = await refusalOf(connectLive(server, baseId, { ticket: unknown }));
+            expect(refusal.status).toBe(401);
+        }
+
+        const over = await refusalOf(connectLive(server, baseId, { ticket }));
+        expect(over).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
+        // The account's own budget is untouched.
+        await (await connectLive(server, baseId, { accessToken })).received(1);
+
+        later();
+        await (await connectLive(server, baseId, { ticket })).received(1);
+    });
+});
+
 describe("sockets", () => {
     it("closes a session's oldest socket as replaced when it opens one past its limit", async () => {
         const server = await startServer({ live: { connectionsPerSession: 2 } });
