@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { joinRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -13,6 +12,7 @@ import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -22,14 +22,14 @@ const clock = { now: () => new Date(timestamp) };
 const advance = (seconds: number) => {
     timestamp += seconds * 1000;
 };
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let app: FastifyInstance;
 let pack: ContentPack;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    postgres = await startPostgres();
     const directory = await copyFixturePack();
     try {
         const basePath = join(directory, "base.json");
@@ -66,7 +66,7 @@ beforeAll(async () => {
         });
         await writeFile(buildingsPath, JSON.stringify(buildings));
         pack = loadContentPack(directory);
-        const databaseUrl = container.getConnectionUri();
+        const databaseUrl = await postgres.createDatabase();
         app = await createApp({
             databaseUrl,
             contentPackDir: directory,
@@ -84,7 +84,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await database?.close();
     await app?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function player() {

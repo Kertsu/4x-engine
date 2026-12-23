@@ -14,7 +14,9 @@ pnpm build      # tsc -b over every module, in dependency order
 pnpm fmt        # format in place; `oxlint --type-aware --fix` applies lint fixes
 ```
 
-CI runs the first three commands and the [migration check](#migrations) with Node 24 and the pnpm version in `package.json`. To match CI locally, run them with Docker running and `TEST_DATABASE_URL` unset. The integration tests start Postgres 17 with Testcontainers. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
+CI runs the first three commands and the [migration check](#migrations) with Node 24 and the pnpm version in `package.json`. To match CI locally, run them with Docker running and `TEST_DATABASE_URL` unset. The integration tests start Postgres 17 with Testcontainers, one per test file, with its data in memory. To use an existing, disposable database instead, set `TEST_DATABASE_URL=postgres://...`.
+
+All these databases together take about 3 GB of Docker's memory with 3 test files at once, 5 GB with 7 and up to 7 GB with 13; Vitest runs one file fewer at once than the machine has cores. With too little, the kernel kills Postgres, and the tests fail with only `the database system is in recovery mode`. Give Docker more memory then, or run fewer files at once: `VITEST_MAX_WORKERS=2 pnpm test`.
 
 Run the server against the fixture pack (migrations run on boot):
 

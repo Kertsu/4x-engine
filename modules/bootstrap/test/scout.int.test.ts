@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -15,20 +14,21 @@ import { copyFixturePack } from "./content-packs.js";
 import { eventFreezer } from "./event-freezer.js";
 import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let app: FastifyInstance;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 let pack: ContentPack;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const databaseUrl = container.getConnectionUri();
+    postgres = await startPostgres();
+    const databaseUrl = await postgres.createDatabase();
     const directory = await copyFixturePack();
     try {
         const basePath = join(directory, "base.json");
@@ -109,7 +109,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await database?.close();
     await app?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function player(role?: string) {
