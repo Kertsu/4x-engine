@@ -180,7 +180,7 @@ async function player(app: FastifyInstance, session?: Session): Promise<Player> 
 async function act(
     server: Server,
     who: Player,
-    method: "GET" | "POST" | "PUT",
+    method: "GET" | "POST" | "PUT" | "PATCH",
     path: string,
     payload?: object
 ) {
@@ -377,6 +377,54 @@ describe("following an alliance", () => {
         expect(kickedSocket.messages.filter(ofType("member.left"))).toEqual([
             expect.objectContaining({ data: expect.objectContaining({ baseId: joiner.baseId }) }),
         ]);
+    });
+
+    it.each([
+        {
+            way: "joins an open alliance",
+            letIn: async (server: Server, leader: Player, joiner: Player, allianceId: string) => {
+                const opened = await act(server, leader, "PATCH", "/alliance/join-settings", {
+                    joinPolicy: "open",
+                });
+                expect(opened.statusCode).toBe(200);
+                const joined = await act(server, joiner, "POST", "/alliance/join", { allianceId });
+                expect(joined.statusCode).toBe(200);
+            },
+        },
+        {
+            way: "accepts an invite",
+            letIn: async (server: Server, leader: Player, joiner: Player, allianceId: string) => {
+                const invited = await act(server, leader, "POST", "/alliance/sent-invites", {
+                    baseId: joiner.baseId,
+                });
+                expect(invited.statusCode).toBe(201);
+                const accepted = await act(server, joiner, "POST", "/alliance/invites/accept", {
+                    allianceId,
+                });
+                expect(accepted.statusCode).toBe(200);
+            },
+        },
+    ])("starts for a base that $way, and tells the members", async ({ letIn }) => {
+        const [one, other] = [await startServer(), await startServer()];
+        const [leader, joiner] = [await player(one.app), await player(one.app)];
+        const allianceId = await alliance(one, leader);
+        const leaderSocket = await connectLive(other, leader);
+        const joinerSocket = await connectLive(other, joiner);
+
+        await letIn(one, leader, joiner, allianceId);
+
+        expect(await joinerSocket.next(ofType("alliance"))).toEqual({
+            type: "alliance",
+            alliance: {
+                id: allianceId,
+                feedCursor: { members: 2, announcements: null, rallies: null },
+            },
+        });
+        expect(await leaderSocket.next(ofType("member.joined"))).toMatchObject({
+            topic: allianceTopic(allianceId),
+            cursor: 2,
+            data: { baseId: joiner.baseId },
+        });
     });
 
     it("says hello with the alliance and where its feed stands", async () => {

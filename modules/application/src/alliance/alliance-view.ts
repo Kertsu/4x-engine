@@ -1,4 +1,10 @@
-import type { Alliance, AllianceMember, AllianceRewardPayout, JoinRequest } from "@4x-engine/core";
+import type {
+    Alliance,
+    AllianceMember,
+    AllianceRewardPayout,
+    JoinPolicy,
+    JoinRequest,
+} from "@4x-engine/core";
 
 import type { ProfileView } from "../profile/profile-view.js";
 
@@ -19,6 +25,8 @@ export type AllianceView = {
     tag: string | null;
     description: string;
     leaderBaseId: string;
+    /** Who may join it without an invite. */
+    joinPolicy: JoinPolicy;
     members: Array<AllianceMemberView>;
     createdAt: string;
 };
@@ -81,6 +89,7 @@ export function toAllianceView(
         tag: alliance.tag,
         description: alliance.description,
         leaderBaseId: alliance.leaderBaseId,
+        joinPolicy: alliance.joinPolicy,
         members: alliance.members.map((member) => {
             const profile = profiles.get(member.baseId);
             if (!profile) {

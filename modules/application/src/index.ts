@@ -11,6 +11,7 @@ import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
 import { AllianceBrowserService } from "./alliance-browser/alliance-browser-service.js";
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
+import { AllianceInviteService } from "./alliance-invite/alliance-invite-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
@@ -63,6 +64,8 @@ export * from "./alliance-announcement/alliance-announcement-view.js";
 export * from "./alliance-browser/alliance-browser-service.js";
 export * from "./alliance-browser/alliance-browser-view.js";
 export * from "./alliance-build-help/alliance-build-help-service.js";
+export * from "./alliance-invite/alliance-invite-service.js";
+export * from "./alliance-invite/alliance-invite-view.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
@@ -152,6 +155,7 @@ export type Services = {
     allianceAnnouncements: AllianceAnnouncementService;
     allianceBrowser: AllianceBrowserService;
     allianceBuildHelp: AllianceBuildHelpService;
+    allianceInvites: AllianceInviteService;
     allianceRewards: AllianceRewardService;
     chat: ChatService;
     events: EventService;
@@ -246,6 +250,7 @@ export function createServices({
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
         allianceBrowser: new AllianceBrowserService(pack, unitOfWork),
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
+        allianceInvites: new AllianceInviteService(pack, clock, unitOfWork, actions),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         chat: new ChatService(pack, clock, unitOfWork, actions),
         events,

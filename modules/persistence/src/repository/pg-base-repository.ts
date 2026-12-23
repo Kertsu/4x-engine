@@ -257,7 +257,8 @@ export class PgBaseRepository implements BaseRepository {
         await this.db
             .select({ id: bases.id })
             .from(bases)
-            .where(inArray(bases.id, required))
+            // One parameter however many there are: a statement takes 65,535 at most.
+            .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
             .orderBy(asc(bases.id))
             .for("update");
 

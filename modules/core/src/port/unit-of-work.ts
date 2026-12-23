@@ -4,6 +4,7 @@ import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
 import type { AllianceBrowserRepository } from "../alliance-browser/alliance-browser-repository.js";
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
+import type { AllianceInviteRepository } from "../alliance-invite/alliance-invite-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AnalyticsRepository } from "../analytics/analytics-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
@@ -44,6 +45,7 @@ export type Repositories = {
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBrowser: AllianceBrowserRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
+    allianceInvites: AllianceInviteRepository;
     chat: ChatRepository;
     events: EventRepository;
     worlds: WorldRepository;

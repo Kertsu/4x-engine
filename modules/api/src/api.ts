@@ -9,6 +9,7 @@ import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBrowserRoutes } from "./alliance-browser/alliance-browser-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
+import { registerAllianceInviteRoutes } from "./alliance-invite/alliance-invite-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
@@ -173,6 +174,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBrowserRoutes(context);
     registerAllianceBuildHelpRoutes(context);
+    registerAllianceInviteRoutes(context);
     registerChatRoutes(context);
     registerGameTimeRoutes(context);
     registerMapRoutes(context);

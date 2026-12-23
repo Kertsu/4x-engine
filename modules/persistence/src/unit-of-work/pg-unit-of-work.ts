@@ -17,6 +17,7 @@ import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBrowserRepository } from "../repository/pg-alliance-browser-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
+import { PgAllianceInviteRepository } from "../repository/pg-alliance-invite-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import {
     ANALYTICS_OFF,
@@ -167,6 +168,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBrowser: new PgAllianceBrowserRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
+        allianceInvites: new PgAllianceInviteRepository(executor),
         chat: new PgChatRepository(executor),
         events: new PgEventRepository(executor),
         worlds: new PgWorldRepository(executor),

@@ -10,6 +10,8 @@ import type { SessionRevokeReason } from "@4x-engine/core";
  */
 export type DomainEvents = {
     "march.dispatched": MarchDispatched;
+    "alliance.invite-sent": AllianceInviteSent;
+    "alliance.invite-ended": AllianceInviteEnded;
     "alliance.member-joined": AllianceMemberJoined;
     "alliance.member-left": AllianceMemberLeft;
     "alliance.disbanded": AllianceDisbanded;
@@ -46,10 +48,42 @@ export type MarchDispatched = {
 };
 
 /**
- * A base became a member of an alliance: its founder, or a base whose request was approved.
- * Published by `POST /bases/:id/alliance` and `POST /bases/:id/alliance/approve`, while the
- * alliance's row is locked and after its membership version rose. A way to join that comes later,
- * such as an open join or an invite (#124), publishes it too.
+ * An alliance invited a base, or sent it a new invite in place of one that was waiting. Published
+ * by `POST /bases/:id/alliance/sent-invites`, while the rows of the alliance and of the invited
+ * base are locked.
+ */
+export type AllianceInviteSent = {
+    allianceId: string;
+    /** The base that is invited. */
+    baseId: string;
+    /** The member who sent it. */
+    byBaseId: string;
+    at: Date;
+    /** From then on the invite counts for nothing. No event tells when it expires. */
+    expiresAt: Date;
+    /** Whether it took the place of one that was waiting, so the base had heard of an invite. */
+    renewed: boolean;
+};
+
+/**
+ * An invite that was waiting is gone without a join. Published by
+ * `POST /bases/:id/alliance/invites/decline` and `POST /bases/:id/alliance/sent-invites/revoke`,
+ * while the invited base's row is locked. No event for each invite that goes with something else:
+ * all those a base has when it joins or founds an alliance or its account is deleted, and all those
+ * of an alliance that disbands (`alliance.disbanded`).
+ */
+export type AllianceInviteEnded = {
+    allianceId: string;
+    /** The base that was invited. */
+    baseId: string;
+    reason: "declined" | "revoked";
+    at: Date;
+};
+
+/**
+ * A base became a member of an alliance: its founder, or a base that was approved, joined an open
+ * one or accepted an invite. Published by `POST /bases/:id/alliance`, and for every other way in by
+ * `admitBase`, while the alliance's row is locked and after its membership version rose.
  */
 export type AllianceMemberJoined = {
     allianceId: string;
