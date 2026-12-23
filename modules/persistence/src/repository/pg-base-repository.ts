@@ -58,8 +58,10 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
+import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
+import { PgEventRepository } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import {
@@ -102,6 +104,8 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 export class PgBaseRepository implements BaseRepository {
     constructor(
         private readonly db: Executor,
+        /** Takes the event snapshots its saves need, when the unit of work ends. */
+        private readonly snapshots: PendingSnapshots,
         private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF)
     ) {}
 
@@ -730,7 +734,10 @@ export class PgBaseRepository implements BaseRepository {
             return [];
         }
 
-        const windowIds = rows.map((row) => row.window.id);
+        const snapshotted = await new PgEventRepository(this.db, this.snapshots).withSnapshots(
+            rows.map((row) => row.window)
+        );
+        const windowIds = snapshotted.map((window) => window.id);
         const claims = await this.db
             .select()
             .from(schema.eventClaims)
@@ -763,8 +770,9 @@ export class PgBaseRepository implements BaseRepository {
         const givenToWorldsIn = (windowId: string) =>
             givenToWorlds.filter((entry) => entry.windowId === windowId);
 
-        return rows.map((row) => ({
+        return rows.map((row, index) => ({
             ...row,
+            window: snapshotted[index],
             claims: claims
                 .filter((claim) => claim.windowId === row.window.id)
                 .map(({ tier, scope, allianceId, credit }) => ({
@@ -793,6 +801,7 @@ export class PgBaseRepository implements BaseRepository {
      * a row is still marked delivered, so it is not loaded forever and cleanup can take it.
      */
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
+        this.snapshots.noteSaved(base);
         for (const progress of base.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
             const worldPoints = Object.entries(progress.worldPoints);

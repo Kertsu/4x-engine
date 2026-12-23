@@ -1,6 +1,6 @@
 # VIP
 
-`vip.json` is optional. Its `levels` array starts at level 0 with `points: 0`; each subsequent threshold is a strictly higher integer. The array index is the level and the last entry is the maximum.
+`vip.json` is optional. Its `levels` array starts at level 0 with `points: 0`; each subsequent threshold is a strictly higher integer. The array index is the level and the last entry is the maximum, so a patch [can only add levels at the end](versioning.md#lists-only-grow).
 
 ```json
 {

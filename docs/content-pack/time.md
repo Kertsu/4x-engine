@@ -16,7 +16,7 @@ Daily and weekly [quests](quests.md), [sign-in](sign-in.md), the [VIP daily rewa
 
 `GET /time` returns the engine's clock and when the current day, week and month end, so a client can show countdowns without knowing these settings.
 
-These settings can't change after launch. The engine doesn't check that yet. With other times, a quest period players are in would no longer count, and its progress and unclaimed rewards would be lost. A reward already claimed could be claimed again, and a sign-in or VIP day could come twice or be skipped.
+These settings can't change once a pack has been active: a server refuses to boot with others (`PACK_TIME_CHANGED`, see [what a patch may not change](versioning.md#the-start-of-the-day-stays)). With other times, a quest period players are in would no longer count, and its progress and unclaimed rewards would be lost. A reward already claimed could be claimed again, and a sign-in or VIP day could come twice or be skipped.
 
 Before this file, quests had a `reset` in `quests.json` and VIP a `dayResetHourUtc` in `vip.json`. A pack that still has one of them doesn't boot.
 

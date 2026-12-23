@@ -32,6 +32,14 @@ const found = (pack: ContentPack, now = start) =>
     foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now);
 const status = (pack: ContentPack, base: Base, questId: string, now: Date) =>
     questStatuses(pack, base, now).find((quest) => quest.questId === questId)!;
+/** One unit-a in training from the start until `endsAt`. */
+const job = (id: string, endsAt: Date) => ({
+    id,
+    unitId: "unit-a",
+    count: 1,
+    startedAt: start,
+    endsAt,
+});
 
 it("scores the same filtered training facts as events and pays each reached step once", () => {
     const count = {
@@ -385,4 +393,175 @@ it("keeps a weekly quest unlocked across resets after its permanent predecessor 
             payload: expect.objectContaining({ questId: "weekly", steps: [0] }),
         })
     );
+});
+
+it("hides a quest until its availableFrom and counts only facts from that instant on", () => {
+    const startsAt = at("01T12:00:00");
+    const before = at("01T11:59:59.999");
+    const count = { on: "unit.trained", points: 1 };
+    const pack = packWith([
+        {
+            id: "later",
+            reset: "daily",
+            availableFrom: "2026-01-01T12:00:00Z",
+            steps: [{ count, target: 2, reward }],
+        },
+        // A quest may follow one that hasn't started: it waits for it like any predecessor.
+        {
+            id: "follow",
+            after: "later-chain",
+            reset: "none",
+            steps: [{ count, target: 1, reward }],
+        },
+        {
+            id: "later-chain",
+            reset: "none",
+            availableFrom: "2026-01-01T12:00:00Z",
+            steps: [{ count, target: 1, reward }],
+        },
+    ]);
+    // Both jobs land in one settle after the instant: only the one that ended at it counts.
+    const base = {
+        ...found(pack),
+        trainingQueue: [job("early", before), job("on-time", startsAt)],
+    };
+    const ids = (settled: Base, now: Date) =>
+        questStatuses(pack, settled, now).map(({ questId }) => questId);
+
+    expect(ids(base, before)).toEqual(["follow"]);
+    expect(() => claimQuestStep(pack, base, "later", 0, before)).toThrow(
+        expect.objectContaining({ code: "QUEST_UNAVAILABLE" })
+    );
+
+    const now = at("01T13:00:00");
+    const settled = settle(pack, base, now);
+    expect(ids(settled, startsAt)).toEqual(["later", "follow", "later-chain"]);
+    expect(status(pack, settled, "later", now).steps[0]).toMatchObject({
+        points: 1,
+        reached: false,
+    });
+    expect(status(pack, settled, "later-chain", now).steps[0]).toMatchObject({ points: 1 });
+    expect(status(pack, settled, "follow", now)).toMatchObject({ locked: true });
+});
+
+it.each([
+    { claimScheduled: true, scoredStep: 0, after: "launch", effective: true },
+    { claimScheduled: false, scoredStep: 0, after: "launch", effective: true },
+    { claimScheduled: false, scoredStep: 1, after: "launch", effective: false },
+    { claimScheduled: false, scoredStep: 0, after: "unclaimed", effective: false },
+])(
+    "uses the effective claim time only at a relevant launch ($claimScheduled, $scoredStep, $after)",
+    ({ claimScheduled, scoredStep, after, effective }) => {
+        const startsAt = at("01T12:00:00");
+        const behind = at("01T11:59:59.999");
+        const availableFrom = startsAt.toISOString();
+        const pack = packWith([
+            {
+                id: "launch",
+                reset: "none",
+                availableFrom: claimScheduled ? availableFrom : undefined,
+                steps: [{ reach: [{ buildingId: "storehouse", level: 1 }], reward, activity: 2 }],
+            },
+            {
+                id: "unclaimed",
+                reset: "none",
+                steps: [{ reach: [{ buildingId: "storehouse", level: 1 }], reward }],
+            },
+            {
+                id: "chest",
+                after,
+                reset: "daily",
+                availableFrom,
+                steps: [
+                    {
+                        count: {
+                            on: "quest.claimed",
+                            where: { step: scoredStep },
+                            points: { per: "activity", points: 1 },
+                        },
+                        target: 2,
+                        reward,
+                    },
+                ],
+            },
+        ]);
+        const ready = settle(
+            pack,
+            {
+                ...found(pack),
+                buildQueue: [
+                    {
+                        id: "job",
+                        buildingId: "storehouse",
+                        slot: 0,
+                        targetLevel: 1,
+                        startedAt: start,
+                        endsAt: startsAt,
+                    },
+                ],
+            },
+            startsAt
+        );
+
+        expect(status(pack, ready, "chest", behind).locked).toBe(true);
+        const claimed = claimQuestStep(pack, ready, "launch", 0, behind).base;
+
+        expect(status(pack, claimed, "chest", behind)).toMatchObject({
+            locked: after === "unclaimed",
+            steps: [{ points: effective ? 2 : 0, reached: effective }],
+        });
+        const occurredAt = effective ? startsAt : behind;
+        expect(claimed.questProgress.find(({ questId }) => questId === "launch")).toMatchObject({
+            completedAt: occurredAt,
+        });
+        expect(claimed.analytics).toContainEqual(
+            expect.objectContaining({ kind: "quest.claimed", occurredAt })
+        );
+    }
+);
+
+it("delivers nothing at a reset for a quest that starts at or after it", () => {
+    const storehouse = { buildingId: "storehouse", level: 1 };
+    const boundary = at("02T00:00:00");
+    const pack = packWith([
+        {
+            id: "reach-later",
+            reset: "daily",
+            availableFrom: "2026-01-02T00:00:00Z",
+            steps: [{ reach: [storehouse], reward }],
+        },
+    ]);
+    const built = settle(
+        pack,
+        {
+            ...found(pack),
+            buildQueue: [
+                {
+                    id: "job",
+                    buildingId: "storehouse",
+                    slot: 0,
+                    targetLevel: 1,
+                    startedAt: start,
+                    endsAt: at("01T00:02:00"),
+                },
+            ],
+        },
+        at("01T00:02:00")
+    );
+
+    // The day that ends at the instant was before it: nothing to pay, and no claim.
+    const nextDay = settle(pack, built, at("02T00:01:00"));
+    expect(nextDay.items).toEqual({});
+    expect(nextDay.reports).toEqual([]);
+    expect(status(pack, nextDay, "reach-later", at("02T00:01:00")).steps[0]).toMatchObject({
+        reached: true,
+        claimed: false,
+    });
+
+    // The first day it runs is paid at its end like any other.
+    const dayAfter = settle(pack, nextDay, at("03T00:01:00"));
+    expect(dayAfter.items).toEqual({ "crate-alpha": 1 });
+    expect(dayAfter.reports).toMatchObject([
+        { type: "quest.rewarded", payload: { periodStart: boundary.toISOString() } },
+    ]);
 });

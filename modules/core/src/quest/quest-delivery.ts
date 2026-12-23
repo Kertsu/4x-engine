@@ -1,5 +1,6 @@
 import type { Base } from "../base/base.js";
 import { creditRewards } from "../base/reward.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, QuestDef } from "../content/content-pack.js";
 import { fileReport } from "../report/report.js";
 import type { Completion } from "../settle/completion.js";
@@ -39,6 +40,9 @@ function deliverQuests(
     const periodStartIso = periodStart.toISOString();
     let current = base;
     for (const quest of quests) {
+        if (!hasStarted(quest, beforeReset)) {
+            continue;
+        }
         const status = questStatus(pack, current, quest, beforeReset);
         const steps = status.steps.flatMap((step, index) =>
             step.reached && !step.claimed ? [index] : []

@@ -1,3 +1,5 @@
+import type { LockWait } from "../base/base-repository.js";
+import type { EventDefinition } from "./event-definition.js";
 import type { EventResult, RankedStanding, RankingCursor } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
 import type { AlliancePoints, EventScope, EventWindow } from "./event.js";
@@ -92,6 +94,21 @@ export type EventRepository = {
     /** Which of `windowIds` have a result. */
     finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>>;
     /**
+     * Saves `definition` as the window's snapshot unless it has one, and returns the one it has, as
+     * the freeze does for a window nothing scored in. Waits for a transaction that is taking the
+     * window's snapshot at the same moment, so a window gets one snapshot, for good. Every window
+     * this repository, or a base, gives back carries its snapshot, but those of
+     * resultsWithRankings, which only cleanup reads.
+     */
+    takeSnapshot(windowId: string, definition: EventDefinition): Promise<EventDefinition>;
+    /**
+     * The snapshots that the bases this work saves need are taken at its end, all in one order
+     * for every work, after anything else it does. Another transaction may be taking the same one:
+     * this gives up on it after `wait`, instead of the ordinary limit of a lock. The work then
+     * fails with `SERVER_BUSY` and saves nothing.
+     */
+    limitSnapshotWait(wait: LockWait): void;
+    /**
      * Takes the lock of each window until the transaction ends, in one order for all. Freezing a
      * window and refunding points in it both take it, so one waits for the other. Locks no row.
      */
@@ -101,7 +118,7 @@ export type EventRepository = {
      * this call did. Of several transactions freezing one window, exactly one succeeds. `window`
      * carries its claimEndsAt. Locks no base.
      */
-    finalize(window: Required<EventWindow>, at: Date): Promise<boolean>;
+    finalize(window: Required<Omit<EventWindow, "snapshot">>, at: Date): Promise<boolean>;
     /**
      * Windows without a result that bases have saved points in, or that a match counts, whatever
      * their end, with the latest end their points were saved with (null for a one-off window, whose

@@ -104,7 +104,7 @@ export class ReceiptService {
                 const granted = await receipts.countGranted(baseId, [
                     { productId: product.id, since: countedSince(window) },
                 ]);
-                requireReservable(this.pack, settled, product, granted.get(product.id) ?? 0);
+                requireReservable(this.pack, settled, product, granted.get(product.id) ?? 0, now);
 
                 const change = reserveProduct(product, baseId, reservations, window, now);
                 await receipts.saveReservation(change);

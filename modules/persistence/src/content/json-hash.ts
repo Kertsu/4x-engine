@@ -13,8 +13,11 @@ export function hashJson(json: unknown): string {
     return createHash("sha256").update(canonicalJson(json)).digest("hex");
 }
 
-/** JSON without whitespace and with sorted keys. The sort is by code unit, so no locale matters. */
-function canonicalJson(value: unknown): string {
+/**
+ * JSON without whitespace and with sorted keys: the text `hashJson` hashes, as UTF-8. The sort is
+ * by code unit, so no locale matters.
+ */
+export function canonicalJson(value: unknown): string {
     if (Array.isArray(value)) {
         return `[${value.map(canonicalJson).join(",")}]`;
     }

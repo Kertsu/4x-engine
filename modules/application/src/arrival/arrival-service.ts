@@ -911,7 +911,7 @@ export class ArrivalService {
         purpose: Purpose,
         trace: Trace
     ): Promise<Outcome> {
-        const { arrivals, bases } = repositories;
+        const { arrivals, bases, events } = repositories;
         const { lockWaitMs } = this.settings;
         // An operator waits as long as for any lock.
         const wait =
@@ -937,6 +937,9 @@ export class ArrivalService {
 
         await bases.lockByIds(involvement.baseIds, wait);
         await arrivals.lockPoints(involvement.points, wait);
+        if (wait) {
+            events.limitSnapshotWait(wait);
+        }
         const arrival = await arrivals.lockById(id);
         if (!arrival) {
             return { type: "gone" };

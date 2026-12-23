@@ -12,6 +12,9 @@ export type Kind = keyof ContentPackFiles;
 /** Where a kind comes from: its one file, or every file of its folder in the order of their names. */
 export type KindSource = { kind: Kind; folder: boolean; files: ReadonlyArray<PackFile> };
 
+/** Every file of a pack as read, before anything of it is checked. */
+export type PackFiles = { info: PackFile; kinds: Array<KindSource> };
+
 const PACK_INFO_FILE = "pack.json";
 
 /** Always one file. */
@@ -59,7 +62,7 @@ const ENTRY_FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/;
  * `INVALID_CONTENT_PACK` when a required file is missing, a file isn't JSON, or a kind's folder
  * can't be one, is empty or holds something else than `.json` files.
  */
-export function readPackFiles(directory: string): { info: PackFile; kinds: Array<KindSource> } {
+export function readPackFiles(directory: string): PackFiles {
     // Names as listed: a file system that ignores case would also open `Units.json`.
     const names = new Set(readdirSync(directory));
     const isFolder = (name: string) =>

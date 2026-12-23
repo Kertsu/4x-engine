@@ -13,7 +13,7 @@ Optional `signIn.json` defines a per-base sign-in ladder. Without it, sign-in is
 }
 ```
 
-The `days` array is nonempty. Each entry can grant a resource/item `reward`, positive integer `vipPoints` (requires [`vip.json`](vip.md)), both, or neither. Reward ids must be declared in the pack.
+The `days` array is nonempty. Each entry can grant a resource/item `reward`, positive integer `vipPoints` (requires [`vip.json`](vip.md)), both, or neither. Reward ids must be declared in the pack. A patch [can only add days at the end](versioning.md#lists-only-grow).
 
 `graceDays` is a nonnegative integer (default `0`). `afterLast` selects the final entry (`repeatLast`, default) or wraps back to the first entry (`cycle`).
 

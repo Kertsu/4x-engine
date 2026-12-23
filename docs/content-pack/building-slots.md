@@ -40,10 +40,10 @@ Training and hospitals pool their slots. A unit trains if any instance of its `t
 
 ## When the pack changes
 
-A base saved before its pack gained slots reads the slots it doesn't have as unbuilt, with no migration: building slot 2 of `[5]` gives `[5, 0, 1]`. Instances in slots a pack no longer has keep their levels and still count, also towards a requirement's `count`, but can't be upgraded (`UNKNOWN_SLOT`). Boot checks `count` and what can be reached against the slots the pack has now, so such a base may meet a `count` sooner than a new one.
+A base saved before its pack gained slots reads the slots it doesn't have as unbuilt, with no migration: building slot 2 of `[5]` gives `[5, 0, 1]`. A patch [can't take slots away](versioning.md#lists-only-grow). Instances in slots a pack no longer has, such as one that lost them before the server checked this, keep their levels and still count, also towards a requirement's `count`, but can't be upgraded (`UNKNOWN_SLOT`). Boot checks `count` and what can be reached against the slots the pack has now, so such a base may meet a `count` sooner than a new one.
 
 ## In the base view
 
-The [base view](../getting-started.md#api) shows `buildings` as `{ buildingId: [level, …] }` with one level per slot of the pack (0 for an unbuilt one), followed by any instance in a slot the pack no longer has. `slotsUnlocked` is `{ buildingId: [true | false, …] }`, one entry per entry of `buildings`: true for a built slot, and for an unbuilt one whose own `requires` and level 1's are met now. Costs and queues aren't part of it. A client draws a slot that is false as locked, and finds why in the slot's `requires` and level 1's, from the pack. Jobs in `buildQueue` carry their `slot`.
+The [base view](../getting-started.md#api) shows `buildings` as `{ buildingId: [level, …] }` with one level per slot of the pack (0 for an unbuilt one), followed by any instance in a slot the pack no longer has. `slotsUnlocked` is `{ buildingId: [true | false, …] }`, one entry per entry of `buildings`: true for a built slot, and for an unbuilt one whose own `requires` and level 1's are met now. Costs and queues aren't part of it. A client draws a slot that is false as locked, and finds why in the slot's `requires` and level 1's, from the pack. Every unbuilt slot of a [retired](versioning.md#retiring-an-entry) building is false. Jobs in `buildQueue` carry their `slot`.
 
 Alliance [build help](alliances.md#build-help) names the slot of the upgrade as a build does.
