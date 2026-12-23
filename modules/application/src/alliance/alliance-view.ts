@@ -1,4 +1,10 @@
-import type { Alliance, AllianceRewardPayout, JoinRequest } from "@4x-engine/core";
+import type {
+    Alliance,
+    AllianceMember,
+    AllianceRewardPayout,
+    JoinPolicy,
+    JoinRequest,
+} from "@4x-engine/core";
 
 import type { ProfileView } from "../profile/profile-view.js";
 
@@ -19,6 +25,8 @@ export type AllianceView = {
     tag: string | null;
     description: string;
     leaderBaseId: string;
+    /** Who may join it without an invite. */
+    joinPolicy: JoinPolicy;
     members: Array<AllianceMemberView>;
     createdAt: string;
 };
@@ -63,6 +71,14 @@ export function toJoinRequestView(request: JoinRequest): JoinRequestView {
     return { ...request, requestedAt: request.requestedAt.toISOString() };
 }
 
+/** One member as the roster shows it, also on the live alliance feed. */
+export function toAllianceMemberView(
+    member: AllianceMember,
+    profile: ProfileView
+): AllianceMemberView {
+    return { ...member, joinedAt: member.joinedAt.toISOString(), profile };
+}
+
 export function toAllianceView(
     alliance: Alliance,
     profiles: ReadonlyMap<string, ProfileView>
@@ -73,12 +89,13 @@ export function toAllianceView(
         tag: alliance.tag,
         description: alliance.description,
         leaderBaseId: alliance.leaderBaseId,
+        joinPolicy: alliance.joinPolicy,
         members: alliance.members.map((member) => {
             const profile = profiles.get(member.baseId);
             if (!profile) {
                 throw new Error(`Missing base ${member.baseId} for alliance roster`);
             }
-            return { ...member, joinedAt: member.joinedAt.toISOString(), profile };
+            return toAllianceMemberView(member, profile);
         }),
         createdAt: alliance.createdAt.toISOString(),
     };

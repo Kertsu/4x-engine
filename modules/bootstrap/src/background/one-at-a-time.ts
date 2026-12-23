@@ -17,13 +17,12 @@ export function queue(): Queue {
 /**
  * The server's background work: `unitOfWork`, but each unit waits until the one before it has
  * ended, whichever loop started it. So the loops that share it hold at most one database connection
- * together, and the rest of the pool is left for requests.
+ * together, and the rest of the pool is left for requests. Work that shares `inTurn` waits in the
+ * same line.
  *
  * Never start a unit inside another here: it would wait for itself.
  */
-export function oneAtATime(unitOfWork: UnitOfWork): UnitOfWork {
-    const inTurn = queue();
-
+export function oneAtATime(unitOfWork: UnitOfWork, inTurn = queue()): UnitOfWork {
     return {
         run: <T>(work: Work<T>) => inTurn(() => unitOfWork.run(work)),
         runWithoutWorkLock: <T>(work: Work<T>) => inTurn(() => unitOfWork.runWithoutWorkLock(work)),

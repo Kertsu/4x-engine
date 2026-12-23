@@ -1,7 +1,7 @@
 import type { Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { requireNotRetired } from "../content/retired.js";
-import { addMilliseconds, addSeconds, MS_PER_SECOND } from "../shared/time.js";
+import { addMilliseconds, addSeconds, capTime, LAST_TIME, MS_PER_SECOND } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
 import { emptyProgress, windowRuns, type EventWindow } from "./event.js";
 
@@ -308,7 +308,10 @@ export function withScheduledWindows(
     return added.length > 0 ? { ...base, events: [...base.events, ...added] } : base;
 }
 
-/** The slot's window in the period starting at `periodStartMs`, or null past untilAt. */
+/**
+ * The slot's window in the period starting at `periodStartMs`, or null past untilAt or when it
+ * wouldn't start before LAST_TIME, where a window ends at the latest.
+ */
 function windowAt(
     pack: ContentPack,
     schedule: EventSchedule,
@@ -318,7 +321,11 @@ function windowAt(
     const startsAt = addSeconds(new Date(periodStartMs), slot.offsetSeconds);
     const templateId = templateAt(schedule, slot, startsAt);
     const durationMs = slotDurationMs(pack, slot, templateId);
-    if (durationMs === 0 || (schedule.untilAt !== null && startsAt >= schedule.untilAt)) {
+    if (
+        durationMs === 0 ||
+        startsAt >= LAST_TIME ||
+        (schedule.untilAt !== null && startsAt >= schedule.untilAt)
+    ) {
         return null;
     }
 
@@ -326,7 +333,7 @@ function windowAt(
         id: scheduledWindowId(schedule.id, startsAt),
         templateId,
         startsAt,
-        endsAt: addMilliseconds(startsAt, durationMs),
+        endsAt: capTime(addMilliseconds(startsAt, durationMs)),
         createdAt: schedule.createdAt,
     };
 }

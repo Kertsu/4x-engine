@@ -9,7 +9,6 @@ import {
     type ProfileChanges,
 } from "@4x-engine/core";
 import { connect, openFirstWorld, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -18,12 +17,12 @@ import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
-import { WAIT } from "./test-database.js";
+import { startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let now = new Date("2026-01-01T00:00:00Z");
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 let pack: ContentPack;
@@ -83,8 +82,8 @@ beforeAll(async () => {
         await rm(directory, { force: true, recursive: true });
     }
 
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    database = connect(container.getConnectionUri());
+    postgres = await startPostgres();
+    database = connect(await postgres.createDatabase());
     await runMigrations(database.db);
     await openFirstWorld(database.db, new Date());
     transactions = new PgUnitOfWork(database.db);
@@ -103,7 +102,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await app?.close();
     await database?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 /**

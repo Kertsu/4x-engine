@@ -22,7 +22,7 @@ export class FakeReceiptProvider implements ReceiptProvider {
         }
     }
 
-    async listVoided(since: Date | null): Promise<Array<VoidedReceipt>> {
+    async listVoided(since: Date | null): Promise<Array<VoidedReceipt> | null> {
         return [...this.voids.values()].filter(
             (entry) => since === null || entry.voidedAt >= since
         );
@@ -35,6 +35,10 @@ export class FakeReceiptProvider implements ReceiptProvider {
             throw ReceiptErrors.INVALID_RECEIPT("invalid fake receipt");
         }
 
-        return { ...result.data, accountId: result.data.accountId ?? accountId };
+        return {
+            ...result.data,
+            accountId: result.data.accountId ?? accountId,
+            environment: "sandbox",
+        };
     }
 }

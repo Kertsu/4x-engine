@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const SendTransferRequest = z.object({
@@ -13,7 +13,7 @@ const ListTransfersRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([z.iso.datetime(), z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
         .optional(),
 });
 
@@ -34,7 +34,7 @@ export function registerTransferRoutes({ app, callers, services }: RouteContext)
         const { transfers, next } = await services.transfers.list(
             accountId,
             baseId,
-            after && { sentAt: new Date(after[0]), id: after[1] }
+            after && { sentAt: after[0], id: after[1] }
         );
         return reply.header("Cache-Control", "no-store").send({
             transfers,

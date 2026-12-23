@@ -38,17 +38,23 @@ export type BaseRepository = {
     findById(id: string): Promise<Base | null>;
     /** Immutable identity for authorizing work before planning its row locks. */
     findIdentity(id: string): Promise<Pick<Base, "id" | "accountId" | "homeWorldId"> | null>;
+    /** The base's version as saved, without loading the base and without a lock. */
+    findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null>;
     /**
      * The account's bases with their home worlds, lowest world number first. Their buildings are
      * as last saved: an upgrade that has finished since isn't in them.
      */
     listByAccount(
         accountId: string
-    ): Promise<Array<{ base: Pick<Base, "id" | "profile" | "buildings">; world: World }>>;
-    /** Reads profile state and its owner without loading gameplay state. */
-    findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
-    /** Profile state for a roster, without owners or gameplay state. */
-    profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile">>>;
+    ): Promise<
+        Array<{ base: Pick<Base, "id" | "profile" | "vipPoints" | "buildings">; world: World }>
+    >;
+    /** Reads profile state, VIP points and the owner without loading gameplay state. */
+    findProfile(
+        id: string
+    ): Promise<Pick<Base, "id" | "accountId" | "profile" | "vipPoints"> | null>;
+    /** Profile state and VIP points for a roster, without owners or gameplay state. */
+    profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile" | "vipPoints">>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
@@ -62,6 +68,16 @@ export type BaseRepository = {
      * them. With `wait`, gives up on them after its time instead of the ordinary limit.
      */
     lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void>;
+    /**
+     * Locks the reinforcements that saving these bases will write, all in ascending id order. Work
+     * that saves several bases of one world calls it before its first save: another base may be the
+     * other end of theirs, and its save takes them in that order without locking these bases. With
+     * `wait`, gives up on them after its time instead of the ordinary limit.
+     */
+    lockReinforcementsOf(
+        bases: ReadonlyArray<Pick<Base, "id" | "reinforcements">>,
+        wait?: LockWait
+    ): Promise<void>;
     /**
      * Locks the row for share until the transaction ends, for work that reads the base and must
      * not see it change: a save waits for it, other share locks don't. Such work never locks the
@@ -109,16 +125,19 @@ export type BaseRepository = {
     /** The id and tile of every base on the map of `mapWorldId`. */
     positions(mapWorldId: string): Promise<Array<BasePosition>>;
     /**
-     * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
-     * and the tag of each one's alliance now (null in none or in one without a tag), without
-     * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
-     * on the map's tile index. In order of `x`, then `y`.
+     * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state,
+     * VIP points and the tag of each one's alliance now (null in none or in one without a tag),
+     * without loading gameplay state. With `anchors`, only the bases anchored in that range, read
+     * by range on the map's tile index. In order of `x`, then `y`.
      */
     mapBases(
         mapWorldId: string,
         anchors?: AnchorRange
     ): Promise<
-        Array<BasePosition & Pick<Base, "homeWorldId" | "profile"> & { allianceTag: string | null }>
+        Array<
+            BasePosition &
+                Pick<Base, "homeWorldId" | "profile" | "vipPoints"> & { allianceTag: string | null }
+        >
     >;
     /**
      * The earliest arrival of the saved marches without a result that target this spawn or node on

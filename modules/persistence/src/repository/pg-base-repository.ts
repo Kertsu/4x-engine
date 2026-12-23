@@ -154,12 +154,22 @@ export class PgBaseRepository implements BaseRepository {
         return identity ?? null;
     }
 
+    async findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null> {
+        const { bases } = schema;
+        const [row] = await this.db
+            .select({ id: bases.id, accountId: bases.accountId, version: bases.version })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return row ?? null;
+    }
+
     async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
         const { bases, worlds } = schema;
         const rows = await this.db
             .select({
                 id: bases.id,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
                 buildings: bases.buildings,
                 world: worlds,
             })
@@ -168,19 +178,20 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, buildings, world }) => ({
-            base: { id, profile, buildings },
+        return rows.map(({ id, profile, vipPoints, buildings, world }) => ({
+            base: { id, profile, vipPoints, buildings },
             world,
         }));
     }
 
-    async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
+    async findProfile(id: string): ReturnType<BaseRepository["findProfile"]> {
         const { bases } = schema;
         const [found] = await this.db
             .select({
                 id: bases.id,
                 accountId: bases.accountId,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
             })
             .from(bases)
             .where(eq(bases.id, id));
@@ -190,7 +201,7 @@ export class PgBaseRepository implements BaseRepository {
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db
-            .select({ id: bases.id, profile: profileColumns })
+            .select({ id: bases.id, profile: profileColumns, vipPoints: bases.vipPoints })
             .from(bases)
             .where(inArray(bases.id, ids));
     }
@@ -252,7 +263,8 @@ export class PgBaseRepository implements BaseRepository {
             this.db
                 .select({ id: bases.id })
                 .from(bases)
-                .where(inArray(bases.id, required))
+                // One parameter however many there are: a statement takes 65,535 at most.
+                .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
                 .orderBy(asc(bases.id))
                 .for("update")
         );
@@ -545,6 +557,7 @@ export class PgBaseRepository implements BaseRepository {
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
                 allianceTag,
             })
             .from(bases)
@@ -986,10 +999,19 @@ export class PgBaseRepository implements BaseRepository {
      */
     private async saveReinforcements(base: Base): Promise<void> {
         const { reinforcements } = schema;
-        for (const row of base.reinforcements) {
-            if (row.hostBaseId !== base.id || row.defences.length === 0) {
-                continue;
-            }
+        const hosted = base.reinforcements.filter(
+            (row) => row.hostBaseId === base.id && row.defences.length > 0
+        );
+        const returnedIds = base.reinforcements
+            .filter((row) => row.senderBaseId === base.id && row.returned)
+            .map((row) => row.id);
+        // A single row needs no order, so it costs no query.
+        const writtenIds = [...hosted.map((row) => row.id), ...returnedIds];
+        if (writtenIds.length > 1) {
+            await this.lockReinforcements(writtenIds);
+        }
+
+        for (const row of hosted) {
             await this.db
                 .update(reinforcements)
                 .set({ defences: toStoredDefences(row.defences) })
@@ -1009,22 +1031,49 @@ export class PgBaseRepository implements BaseRepository {
                     );
             }
         }
-        await this.saveReinforcementReturns(base);
-    }
-
-    private async saveReinforcementReturns(base: Base): Promise<void> {
-        const ids = base.reinforcements
-            .filter((row) => row.senderBaseId === base.id && row.returned)
-            .map((row) => row.id);
-        if (ids.length > 0) {
-            const { reinforcements } = schema;
+        if (returnedIds.length > 0) {
             await this.db
                 .update(reinforcements)
                 .set({ returned: true })
                 .where(
-                    and(eq(reinforcements.senderBaseId, base.id), inArray(reinforcements.id, ids))
+                    and(
+                        eq(reinforcements.senderBaseId, base.id),
+                        inArray(reinforcements.id, returnedIds)
+                    )
                 );
         }
+    }
+
+    async lockReinforcementsOf(
+        savedBases: ReadonlyArray<Pick<Base, "id" | "reinforcements">>,
+        wait?: LockWait
+    ): Promise<void> {
+        const ids = savedBases.flatMap((base) =>
+            base.reinforcements
+                .filter(
+                    (row) =>
+                        (row.hostBaseId === base.id && row.defences.length > 0) ||
+                        (row.senderBaseId === base.id && row.returned)
+                )
+                .map((row) => row.id)
+        );
+        if (ids.length > 0) {
+            await withLockWait(this.db, wait, () => this.lockReinforcements(ids));
+        }
+    }
+
+    /**
+     * Locks the rows a save writes, by id, before it writes the first. A deployment's other end
+     * may save the same rows at the same time, since neither save locks the other's base.
+     */
+    private async lockReinforcements(ids: ReadonlyArray<string>): Promise<void> {
+        const { reinforcements } = schema;
+        await this.db
+            .select({ id: reinforcements.id })
+            .from(reinforcements)
+            .where(inArray(reinforcements.id, [...ids]))
+            .orderBy(asc(reinforcements.id))
+            .for("update");
     }
 
     /**

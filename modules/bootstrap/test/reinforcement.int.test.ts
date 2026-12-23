@@ -4,16 +4,16 @@ import { join } from "node:path";
 
 import { recallReinforcement, settle, startReinforcement, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
-import { WAIT } from "./test-database.js";
+import { startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -22,15 +22,15 @@ const army = { "unit-a": 3 };
 const pruneMarginMs = 5_000;
 let now = new Date("2026-01-01T00:00:00Z");
 const clock = { now: () => now };
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let app: FastifyInstance;
 let pack: ContentPack;
 let database: ReturnType<typeof connect>;
 let transactions: PgUnitOfWork;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    const databaseUrl = container.getConnectionUri();
+    postgres = await startPostgres();
+    const databaseUrl = await postgres.createDatabase();
     const directory = await copyFixturePack();
     try {
         const basePath = join(directory, "base.json");
@@ -61,7 +61,7 @@ beforeAll(async () => {
 afterAll(async () => {
     await database?.close();
     await app?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function player() {
@@ -370,9 +370,15 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
         return { name, avatar, allianceTag };
     };
     const reports = async (owner: Player) =>
-        (
-            await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
-        ).json<{ reports: Array<{ type: string; payload: Record<string, unknown> }> }>().reports;
+        withoutJoins(
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `${owner.url}/reports`,
+                    headers: owner.headers,
+                })
+            ).json<{ reports: Array<{ type: string; payload: Record<string, unknown> }> }>().reports
+        );
     expect(await reports(sender)).toMatchObject([
         {
             type: "garrison.fought",

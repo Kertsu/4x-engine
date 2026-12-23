@@ -41,7 +41,7 @@ A base that posted in the channel less than `postIntervalSeconds` ago gets `CHAT
 
 A message's `postedAt` is the time of the server that took it. Servers' clocks may differ a little, so times can go back a little from one message to the next: `seq` is the order.
 
-The message keeps its author as they were: `author` holds the name, avatar, frame and alliance tag of the moment it was posted, and `authorBaseId` leads to the base as it is now. Like any change a player asks for, a post needs an `Idempotency-Key`: sent again, it gets the first answer, also after the message is gone, and posts nothing.
+The message keeps its author as they were: `author` holds the name, avatar, frame and alliance tag of the moment it was posted, and `authorBaseId` leads to the base as it is now. In a pack that makes VIP levels [public](vip.md#public-level), `author` also has `vipLevel`, the level at that moment. A message posted while levels weren't public has none, and while a pack keeps them private, reading a channel shows none. Like any change a player asks for, a post needs an `Idempotency-Key`: sent again, it gets the first answer, also after the message is gone, and posts nothing.
 
 ## Reading
 
