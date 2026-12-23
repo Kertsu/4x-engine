@@ -285,7 +285,7 @@ curl -X POST http://localhost:3000/bases/$BASE_ID/training \
     -d '{ "unitId": "unit-a", "count": 5 }'
 ```
 
-A repeat changes nothing. It gets the status and the result of the first, with the header `Idempotent-Replayed: true`. A result that is the caller's base is the base as it is now. Any other result is as it was, such as what a claim gave. A repeat sent while the first is still running waits for it.
+A repeat changes nothing. It gets the status and the result of the first, with the header `Idempotent-Replayed: true`. A result that is the caller's base is the base as it is now. Any other result is as it was, such as what a claim gave. A repeat sent while the first is still running waits for it, for about a second, and gets its result when it is done by then. When it isn't, the repeat gets [`503 SERVER_BUSY`](#busy-server) with `Retry-After`: nothing was changed by the repeat, and the first may still go through. The client waits as long as `Retry-After` says and sends the same request with the same key again, until it gets another answer. It never makes a new key for it, or the action could run twice.
 
 | Error                          | When                                                                                                                                                                                 |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

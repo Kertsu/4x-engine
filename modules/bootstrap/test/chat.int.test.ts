@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { untilTaken } from "./action-requests.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { connectForTest, startPostgres, WAIT } from "./test-database.js";
@@ -305,15 +306,9 @@ async function expectWaiting(query: string, count: number) {
  * Not for tests that look for a deadlock: a post's short wait can end one before Postgres finds
  * it, and that is SERVER_BUSY too.
  */
-async function postUntilTaken(player: Player, kind: Kind, text: string, on?: FastifyInstance) {
+function postUntilTaken(player: Player, kind: Kind, text: string, on?: FastifyInstance) {
     const key = crypto.randomUUID();
-    const end = performance.now() + WAIT.timeout;
-    for (;;) {
-        const answer = await player.post(kind, text, { on, key });
-        if (answer.statusCode !== 503 || performance.now() > end) {
-            return answer;
-        }
-    }
+    return untilTaken(() => player.post(kind, text, { on, key }));
 }
 
 const WAITING_FOR_HOLD = 'insert into "chat_messages"%';
@@ -1308,6 +1303,46 @@ describe("the lock order", () => {
         expect(answers.map((answer) => answer.json().error)).toEqual(
             posters.map(() => "SERVER_BUSY")
         );
+    });
+
+    it("leaves connections for reads while copies of one post wait for a stuck channel", async () => {
+        const pool = connectForTest(databaseUrl, { poolSize: CONNECTIONS });
+        const server = await serverWith({ world: {} }, 0, pool);
+        await openWorld(server);
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        await posted(other.post("world", "Makes the channel"));
+
+        const channel = await hold(
+            `select * from chat_channels where key = '${await worldKey(player)}' for update`
+        );
+        const key = crypto.randomUUID();
+        // Sent again while the channel hangs: a slow machine may need longer than the second that
+        // each waits to get enough of them in line.
+        const enough = new AbortController();
+        onTestFinished(() => enough.abort());
+        const copies = Array.from({ length: 2 * CONNECTIONS }, async () => {
+            const refusals: Array<LightMyRequestResponse> = [];
+            do {
+                refusals.push(await player.post("world", "Sent many times", { key }));
+            } while (!enough.signal.aborted);
+            return refusals;
+        });
+        await expectWaiting('insert into "action_keys"%', CONNECTIONS - 1);
+        const start = performance.now();
+        const read = await other.read("world");
+        const ms = performance.now() - start;
+        enough.abort();
+        const refusals = (await Promise.all(copies)).flat();
+        await channel.release();
+
+        expect(read.statusCode).toBe(200);
+        // As for posts with keys of their own: they give up during the same second or two.
+        expect(ms).toBeLessThan(3000);
+        expect(new Set(refusals.map((answer) => answer.json().error))).toEqual(
+            new Set(["SERVER_BUSY"])
+        );
+        await posted(player.post("world", "Sent many times", { key }));
+        expect(await storedSeqs(await worldKey(player))).toEqual([1, 2]);
     });
 
     it("waits as long as ever for anything after the channel", async () => {
