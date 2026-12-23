@@ -10,7 +10,7 @@ At `arrivesAt` the attacker's army fights the defender's garrison (see [Formatio
 
 ## Base rallies
 
-A [rally](rallies.md) can target a base. Starting uses the same ally and shield checks as a solo attack. Starting or joining a base rally ends the sender's shield perks. The target cannot join its own attack. At arrival the leader and target are checked again for alliance and the target for a shield; an invalid landing is `no-target` for all participants.
+A [rally](rallies.md) can target a base. Starting uses the same ally and shield checks as a solo attack. Starting or joining a base rally ends the sender's shield perks and [beginner protection](#beginner-protection). The target cannot join its own attack. At arrival the leader and target are checked again for alliance and the target for a shield; an invalid landing is `no-target` for all participants.
 
 The defender sees one incoming rally from start, with a live gathering roster and a fixed launch roster; a cancellation or recall removes it from view. Army sizes are hidden. A rally that lands files one `base.attacked` report with the participant base ids. A cancelled rally files no defender report.
 
@@ -36,6 +36,52 @@ The attacker's march result is the defender's state at the landing, so settling 
 
 ## Shields
 
-A base whose `shield` grant is above 0 can't be attacked: sending to it fails with `TARGET_SHIELDED` (409). A shield normally comes from a perk (`"grants": { "shield": 1 }`), so it lasts the perk's `seconds`, but any grant source works. Marches already on their way are judged when they land: if the defender is shielded at `arrivesAt`, even by a shield used after the march was sent, the attack gets `{ "outcome": "no-target" }`, nothing is fought or taken, every unit comes home, and the defender still gets a `base.attacked` report with that result and `lost: {}`. A shield that has ended by the landing doesn't count. Sending an attack ends the sender's own shield perks at once, so a shield can't cover a base that is attacking; shields from other sources (a building, research or role) stay.
+A base whose `shield` grant is above 0 can't be attacked: sending to it fails with `TARGET_SHIELDED` (409). A shield normally comes from a perk (`"grants": { "shield": 1 }`), so it lasts the perk's `seconds`, but any grant source works, and new bases can have [one from the start](#beginner-protection). Marches already on their way are judged when they land: if the defender is shielded at `arrivesAt`, even by a shield used after the march was sent, the attack gets `{ "outcome": "no-target" }`, nothing is fought or taken, every unit comes home, and the defender still gets a `base.attacked` report with that result and `lost: {}`. A shield that has ended by the landing doesn't count. Sending an attack or a [scout](scouting.md) at a base, or starting or joining a [rally on one](#base-rallies), ends the sender's own shield perks and beginner protection at once, so neither can cover a base that is attacking; shields from other sources (a building, research, role or VIP) stay.
+
+## Beginner protection
+
+A pack can shield new bases for a while, so that a veteran can't wipe out a player on their first day. In `base.json`:
+
+```json
+{
+    "beginnerProtection": {
+        "seconds": 259200,
+        "untilBuilding": { "buildingId": "hall", "level": 6 }
+    }
+}
+```
+
+Without it, new bases have no protection. `seconds` is a whole number from 1 to 315,360,000 (ten years). `untilBuilding` is optional. Boot rejects a building that is unknown or [retired](versioning.md#retiring-an-entry), and a level that the building doesn't have or that every new base starts with.
+
+Protection is one more source of `shield`, so everything under [Shields](#shields) holds for it: nobody can attack, rally on or scout the base, and its marches on nodes aren't covered. It ends at the first of:
+
+- **Time:** `seconds` after the base was founded. At that very moment it is over.
+- **Building:** `untilBuilding` finishes its level. It is counted as [requirements](README.md#requirements) count: any [slot](building-slots.md) of the building at that level or higher is enough, and a level still being built doesn't count.
+- **Forfeit:** the base's first attack on a base, scout, or start or join of a rally on a base. Marches to spawns and nodes, spawn rallies, reinforcements, transfers and joining an alliance don't forfeit it. The server doesn't ask first, so a client should.
+
+Once ended, it doesn't come back, unless [the pack changes](#when-the-pack-changes). Recalling the march, rally or scout doesn't undo a forfeit, and moving the base starts nothing anew. A base founded before the engine kept founding times has none.
+
+### Protection at a landing
+
+A march or scout is judged by the protection at its `arrivesAt`, however much later that is worked out. The base's own changes due in the same millisecond come first, so a building that finishes exactly then has already ended the protection, and the march fights. An action of the base comes last: it settles the base before it changes it, so a march landing in the very millisecond of a forfeit still finds the base protected. Since nothing can be sent at a protected base, a march only meets protection when a new pack brought it while the march was on its way.
+
+### When the pack changes
+
+Only the founding and the first forfeit are stored; everything else is read from the pack that runs now. So a new pack counts at once, for bases that exist too, and for landings from before it that [aren't worked out yet](versioning.md#changed-numbers-in-a-live-game):
+
+- More `seconds`, or an `untilBuilding` with a higher level, another building or none at all, protects a base again that is still within them, even if its protection had ended by the old numbers. Fewer or lower ends it at once.
+- Without the setting nobody is protected. Added again, it counts from each base's founding, as if it had never been gone.
+- A forfeit always stays. It is recorded whether or not the pack has the setting or the base was still protected, so no later pack protects a base that has acted against another.
+
+### Farm accounts
+
+Protection takes nothing away: a protected base can still send resources and troops to its alliance. So a player could found bases on other accounts only to feed a main one from behind the shield. These settings limit what such a base can hand over:
+
+- **Sending resources:** grant [`transfers`](transfers.md) only at levels of the `untilBuilding` building from the one that ends protection on, and in no other source that a new base can get, such as `base.json`, a role or an item. Then no protected base can send resources.
+- **How much:** if new bases may send, keep `transferLoad` small at low levels. `transferTaxPercent` doesn't limit small shipments: the tax on each resource is rounded down, so at 5 % it takes nothing from fewer than 20 units.
+- **Troops:** a host's [`garrisonCapacity`](reinforcements.md) caps the allied troops it can hold, whoever sends them. Unset, there is no cap.
+- **Build help:** `maxHelpers` of [`allianceBuildHelp`](alliances.md#build-help) caps how many bases can shorten one upgrade.
+
+Limits on what a base can receive aren't part of the engine yet.
 
 A solo recall before arrival deletes the attack row in the same transaction. A rally recall is replayed from the rally row instead. Attack rows are pruned once all sides have saved past them (see [Pruning arrival rows](pruning.md)).

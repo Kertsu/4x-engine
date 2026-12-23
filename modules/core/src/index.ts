@@ -79,6 +79,7 @@ export * from "./live/live-ticket-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";
+export * from "./base/beginner-protection.js";
 export * from "./base/base-repository.js";
 export * from "./base/economy.js";
 export * from "./base/effects.js";

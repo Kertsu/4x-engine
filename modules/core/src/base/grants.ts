@@ -4,6 +4,7 @@ import { currentResearchLevels } from "../research/research.js";
 import { roleOf } from "../role/role.js";
 import { vipStatus } from "../vip/vip.js";
 import type { Base } from "./base.js";
+import { beginnerProtectionGrants } from "./beginner-protection.js";
 import { currentBuildingLevels } from "./economy.js";
 
 /** Sums grant sources. A size cap stays null unless some source sets it. */
@@ -58,6 +59,7 @@ export function sumGrants(sources: Array<GrantSource>): Grants {
 /**
  * Permanent grants from base settings, building and research levels, role and VIP, summed.
  * Only the current level of each source counts. `extra` takes caller-supplied active grants.
+ * What a base has at a moment, a shield above all, is grantsAt's to say.
  */
 export function grantsFor(
     pack: ContentPack,
@@ -74,12 +76,20 @@ export function grantsFor(
     ]);
 }
 
-/** Grants from every source, including the perks and any extra grants active at `now`. */
+/**
+ * Grants of a base settled to `now` from every source: the permanent ones, the perks active then,
+ * its beginner protection and any extra grants. Every check of a shield, and the owner's view, go
+ * through here, so a new source that depends on time is added here once.
+ */
 export function grantsAt(
     pack: ContentPack,
     base: Base,
     now: Date,
     extra: Array<GrantSource> = []
 ): Grants {
-    return grantsFor(pack, base, [...perkGrants(pack, base, now), ...extra]);
+    return grantsFor(pack, base, [
+        ...perkGrants(pack, base, now),
+        ...beginnerProtectionGrants(pack, base, now),
+        ...extra,
+    ]);
 }

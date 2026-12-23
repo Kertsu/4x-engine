@@ -2,10 +2,9 @@ import {
     activePerks,
     economy,
     formationsAt,
-    grantsFor,
+    grantsAt,
     hospitalFor,
     marchPhase,
-    perkGrants,
     retiredHoldings,
     SECONDS_PER_HOUR,
     slotLevels,
@@ -151,7 +150,7 @@ export type ItemUseView = BaseView & { opened?: DropOpening };
 export function toBaseView(pack: ContentPack, base: Base, unclaimedPrizes: number): BaseView {
     const asOf = base.resourcesAt;
     const { ratePerSecond, caps } = economy(pack, base.buildings, base.resources, base.debt);
-    const grants = grantsFor(pack, base, perkGrants(pack, base, asOf));
+    const grants = grantsAt(pack, base, asOf);
     const retired = retiredHoldings(pack, base);
 
     return {

@@ -122,6 +122,7 @@ export function validateContentPack(pack: UncheckedPack, ctx: z.RefinementCtx): 
             report([...path, "vipPoints"], "sign-in vipPoints require vip.json");
         }
     });
+    validateBeginnerProtection(pack, report);
     validateGrantSpeeds(pack, report);
     requireKnownResources(pack.base.scoutCost, known, ["base", "scoutCost"], report, "forbidden");
     validateItemCosts(pack, known, report);
@@ -246,6 +247,24 @@ function validateProfile(profile: UncheckedPack["profile"], known: KnownIds, rep
     requireKnownItems(profile.renameCost.items, known, ["profile", "renameCost", "items"], report);
     if (profile.levelBuildingId !== undefined && !known.buildings.has(profile.levelBuildingId)) {
         report(["profile", "levelBuildingId"], `unknown building "${profile.levelBuildingId}"`);
+    }
+}
+
+/** `untilBuilding` names a building the pack has, and a level of it that no new base starts with. */
+function validateBeginnerProtection(pack: UncheckedPack, report: ReportIssue) {
+    const until = pack.base.beginnerProtection?.untilBuilding;
+    if (!until) {
+        return;
+    }
+
+    const path = ["base", "beginnerProtection", "untilBuilding"];
+    const building = pack.buildings.find(({ id }) => id === until.buildingId);
+    if (!building) {
+        report([...path, "buildingId"], `unknown building "${until.buildingId}"`);
+    } else if (until.level > building.levels.length) {
+        report([...path, "level"], `"${building.id}" has ${building.levels.length} levels`);
+    } else if (until.level <= building.startingLevel) {
+        report([...path, "level"], `a new base already has "${building.id}" at this level`);
     }
 }
 

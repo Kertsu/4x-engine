@@ -53,7 +53,8 @@ type Amounts = Readonly<Record<string, number>>;
  * building with `startingLevel` count, since every new base would get them; so does an `anyOf`
  * whose options are all retired. An `anyOf` with a live option doesn't depend on the others. A
  * live quest's count step counts too when its `where` keeps only retired ids for an attribute that
- * names them: no base could finish it, and quests `after` it would stay locked for good.
+ * names them: no base could finish it, and quests `after` it would stay locked for good. So does
+ * the building whose level ends beginner protection: no new base could reach that level.
  */
 export function findRetiredReferences(pack: ContentPack): Array<RetiredReference> {
     const retired: Record<ReferencedKind, ReadonlySet<string>> = {
@@ -188,6 +189,10 @@ export function findRetiredReferences(pack: ContentPack): Array<RetiredReference
     );
     pack.signIn?.days.forEach((day, index) => reward(`signIn.days[${index}].reward`, day.reward));
     amounts("base.scoutCost", "resources", pack.base.scoutCost);
+    const { untilBuilding } = pack.base.beginnerProtection ?? {};
+    if (untilBuilding) {
+        name("base.beginnerProtection.untilBuilding", "buildings", untilBuilding.buildingId);
+    }
     for (const rank of pack.base.allianceRanks) {
         reward(`base.allianceRanks.${rank.id}.reward`, rank.reward);
     }
