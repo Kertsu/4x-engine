@@ -60,6 +60,7 @@ import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
+import { PgEventRepository } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import {
@@ -106,6 +107,7 @@ export class PgBaseRepository implements BaseRepository {
     ) {}
 
     async insert(base: Base): Promise<void> {
+        await this.takeEventSnapshots([base]);
         try {
             await this.db.insert(schema.bases).values(toBaseRow(base));
         } catch (error) {
@@ -315,7 +317,27 @@ export class PgBaseRepository implements BaseRepository {
         return this.withChildren(row, active, includeEventWindows);
     }
 
+    /**
+     * By the pack's definition, for every window a base scored or was paid in that has none saved
+     * (see core's EventSnapshot). When a window has another one, the work runs again by that one.
+     */
+    async takeEventSnapshots(bases: ReadonlyArray<Base>): Promise<void> {
+        const wanted = bases
+            .flatMap(({ events }) => events)
+            .flatMap(({ window }) =>
+                window.snapshot && !window.snapshot.saved
+                    ? [{ windowId: window.id, definition: window.snapshot.definition }]
+                    : []
+            );
+        const taken = await new PgEventRepository(this.db).takeSnapshots(wanted);
+        if ([...taken.values()].some((snapshot) => !snapshot.asked)) {
+            throw new RetryWork();
+        }
+    }
+
     async update(base: Base, { replaceEventClaimsIn = [] }: BaseSaveOptions = {}): Promise<void> {
+        // Before it writes a row another work may wait for: that one may hold a definition.
+        await this.takeEventSnapshots([base]);
         const updated = await this.db
             .update(schema.bases)
             .set({ ...toBaseRow(base), version: base.version + 1 })
@@ -730,7 +752,10 @@ export class PgBaseRepository implements BaseRepository {
             return [];
         }
 
-        const windowIds = rows.map((row) => row.window.id);
+        const snapshotted = await new PgEventRepository(this.db).withSnapshots(
+            rows.map((row) => row.window)
+        );
+        const windowIds = snapshotted.map((window) => window.id);
         const claims = await this.db
             .select()
             .from(schema.eventClaims)
@@ -763,8 +788,9 @@ export class PgBaseRepository implements BaseRepository {
         const givenToWorldsIn = (windowId: string) =>
             givenToWorlds.filter((entry) => entry.windowId === windowId);
 
-        return rows.map((row) => ({
+        return rows.map((row, index) => ({
             ...row,
+            window: snapshotted[index],
             claims: claims
                 .filter((claim) => claim.windowId === row.window.id)
                 .map(({ tier, scope, allianceId, credit }) => ({

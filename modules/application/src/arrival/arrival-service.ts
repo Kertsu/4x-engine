@@ -998,6 +998,8 @@ export class ArrivalService {
             }
             settled.set(base.id, base);
         }
+        // Of all of them, before the first save: each save by itself would take them in turn.
+        await guarded.bases.takeEventSnapshots([...settled.values()]);
         for (const base of settled.values()) {
             await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));
         }

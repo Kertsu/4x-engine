@@ -104,6 +104,14 @@ export type BaseRepository = {
      * holds no other block's lock, so two never wait for each other.
      */
     lockBlock(mapWorldId: string, block: Tile): Promise<void>;
+    /**
+     * Takes the event definitions that saving these bases needs (see EventSnapshot), all in one
+     * order, so two works that take the same ones never wait for each other in turn. Work that
+     * saves more than one base calls it once with all of them, as it will save them, after its
+     * locks and before it saves the first; `update` does it for its one base. Throws `RetryWork`
+     * when a server with another pack took one first.
+     */
+    takeEventSnapshots(bases: ReadonlyArray<Base>): Promise<void>;
     /** Optimistic save; throws NAME_TAKEN for a profile name conflict in its world. */
     update(base: Base, options?: BaseSaveOptions): Promise<void>;
     /** The id and tile of every base on the map of `mapWorldId`. */

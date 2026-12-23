@@ -13,6 +13,7 @@ import {
     SessionRevoked,
     type AccountDeletion,
     type Alliance,
+    type Base,
     type Clock,
     type ContentPack,
     type DueDeletion,
@@ -276,14 +277,16 @@ export class AccountDeletionService {
         for (const departure of departures) {
             await completeDeparture(repositories, departure, now);
         }
+        const settled: Array<Base> = [];
         for (const baseId of baseIds) {
             await alliances.deleteRequest(baseId);
-            const base = await settleBase(
-                this.pack,
-                repositories,
-                (await bases.findByIdForUpdate(baseId))!,
-                now
-            );
+            const base = (await bases.findByIdForUpdate(baseId))!;
+            settled.push(await settleBase(this.pack, repositories, base, now));
+        }
+        // Of all of them, before the first save: each save by itself would take them in turn.
+        await bases.takeEventSnapshots(settled);
+        for (const base of settled) {
+            const baseId = base.id;
             const renamed = await resetToFallbackName(this.pack, bases, base, now, {
                 reportId: randomUUID(),
                 pick: picks.get(baseId)!,

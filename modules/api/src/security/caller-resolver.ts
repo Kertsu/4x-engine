@@ -1,4 +1,9 @@
-import { CommonErrors, type Authenticator, type VerifiedAccess } from "@4x-engine/core";
+import {
+    CommonErrors,
+    type Authenticator,
+    type SignedAccount,
+    type VerifiedAccess,
+} from "@4x-engine/core";
 import type { FastifyRequest } from "fastify";
 
 const BEARER_PREFIX = "Bearer ";
@@ -37,6 +42,18 @@ export class CallerResolver {
     /** The account of the request; throws as `callerOf` does. */
     async accountIdOf(request: FastifyRequest): Promise<string> {
         return (await this.callerOf(request)).accountId;
+    }
+
+    /**
+     * The account the request's bearer token names, and whether its time is up, from its
+     * signature alone: null without a token this server signed. Reads nothing, and says nothing
+     * about its session (see `Authenticator.signedAccountOf`), so it decides no access, only whose
+     * budget a request uses.
+     */
+    signedAccountOf(request: FastifyRequest): SignedAccount | null {
+        const token = bearerTokenOf(request);
+
+        return token ? this.authenticator.signedAccountOf(token) : null;
     }
 
     private async resolve(request: FastifyRequest): Promise<VerifiedAccess> {
