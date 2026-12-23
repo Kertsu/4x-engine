@@ -181,13 +181,21 @@ export class AccountDeletionService {
      * of a player's leave, loses its request to join one and the invites it has, and gets its
      * fallback name, as an operator's reset gives it, in its chat messages too, and loses the
      * names it had before. Then its sessions end (`deletion`) and go, with its identities and its
-     * action keys. The bases stay on their maps. Returns whether it deleted the account.
+     * action keys. Last, the direct threads of its bases go whose other account is deleted too.
+     * The bases stay on their maps. Returns whether it deleted the account.
      *
      * It takes the locks in their order: the alliances of its bases, by id, then its bases and
      * those the departures need, then their fallback names by world number, the account (also
-     * locked by sign-in, link and cancel), and its sessions. A cancel that comes first wins.
+     * locked by sign-in, link and cancel), its sessions, and its bases' direct threads, by key. A
+     * cancel that comes first wins.
+     *
+     * It has the long limits of maintenance: how long it takes grows with what its bases wrote in
+     * chat, and one that hits a limit would hit it again in every pass.
      */
     private async deleteAccount(accountId: string): Promise<boolean> {
+        const longWork: Pick<UnitOfWork, "run"> = {
+            run: (work) => this.unitOfWork.runLong(work),
+        };
         for (;;) {
             const baseWorlds = await this.unitOfWork.run(
                 async ({ bases }) =>
@@ -204,7 +212,7 @@ export class AccountDeletionService {
                     [...baseWorlds.keys()],
                     this.random,
                     (picks) =>
-                        this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+                        this.domainEvents.run(longWork, (repositories, domainEvents) =>
                             this.deleteIn(
                                 { ...repositories, domainEvents },
                                 accountId,
@@ -291,6 +299,9 @@ export class AccountDeletionService {
         await repositories.identities.removeAll(accountId);
         await repositories.actionKeys.deleteByAccount(accountId);
         await accounts.markDeleted(accountId, now);
+        // Last: it reads that this account is deleted, and two deletions take turns on the threads
+        // they share only from here to the commit.
+        await chat.deleteUnreadableThreads(baseIds);
         return true;
     }
 

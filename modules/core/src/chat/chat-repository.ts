@@ -47,7 +47,11 @@ export type ChatRepository = {
     lastPostedAt(key: string, baseId: string): Promise<Date | null>;
     /** Saves the message, and its time as its author's last post in the channel. */
     insert(message: ChatMessage): Promise<void>;
-    /** Deletes the channel's messages up to and including `seq`; returns how many. */
+    /**
+     * Deletes the channel's messages up to and including `seq`; returns how many. One that another
+     * transaction holds, such as the deletion of its author's account, stays for a later call, so
+     * a post never waits for that.
+     */
     trimThrough(key: string, seq: number): Promise<number>;
     /**
      * Gives every kept message the base posted the name `name` in its author, in place of the name
@@ -56,4 +60,13 @@ export type ChatRepository = {
     renameAuthor(baseId: string, name: string): Promise<void>;
     /** Deletes the channel with all of its messages, if it has a row. */
     deleteChannel(key: string): Promise<void>;
+    /**
+     * Deletes the direct threads of the bases that nobody can read any more, with their messages:
+     * those whose two bases belong to deleted accounts. For the deletion of the bases' account,
+     * once it is marked as deleted and no post to or from them is in progress.
+     *
+     * Locks all of the bases' threads first, by key. So of two deletions at once that share a
+     * thread, one waits for the other's commit, and then finds both accounts deleted.
+     */
+    deleteUnreadableThreads(baseIds: ReadonlyArray<string>): Promise<void>;
 };
