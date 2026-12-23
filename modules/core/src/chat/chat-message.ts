@@ -11,6 +11,8 @@ export type ChatAuthor = {
     avatar: string;
     frame: string | null;
     allianceTag: string | null;
+    /** The VIP level they had; absent when the pack didn't make levels public then. */
+    vipLevel?: number;
 };
 
 /** A message a base posted. `seq` counts up from 1 in its channel, without gaps. */

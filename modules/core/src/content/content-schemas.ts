@@ -585,6 +585,8 @@ const VipLevelSchema = z.strictObject({
 
 export const VipPackSchema = z.strictObject({
     levels: z.array(VipLevelSchema).min(1),
+    /** Whether other players see a base's level. Its points stay its owner's either way. */
+    public: z.boolean().default(false),
     dayResetHourUtc: z
         .never({ error: "dayResetHourUtc moved to time.json; set dayStartsAtHourUtc there" })
         .optional(),

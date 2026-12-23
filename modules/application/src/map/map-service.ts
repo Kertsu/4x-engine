@@ -135,12 +135,12 @@ export class MapService {
                 width,
                 height,
                 baseSize,
-                bases: bases.map(({ id, homeWorldId, x, y, profile, allianceTag }) => ({
+                bases: bases.map(({ id, homeWorldId, x, y, profile, vipPoints, allianceTag }) => ({
                     id,
                     homeWorldId,
                     x,
                     y,
-                    profile: toProfileView(this.pack, { id, profile }, allianceTag),
+                    profile: toProfileView(this.pack, { id, profile, vipPoints }, allianceTag),
                 })),
                 spawns: spawnViews,
                 nodes: nodeViews,
