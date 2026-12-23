@@ -130,7 +130,10 @@ export class ReceiptRefundService {
             await bases.update(recordReceiptVoid(this.pack, payer.base, receipt.productId, at), {
                 replaceEventClaimsIn: unfinalizedWindows,
             });
-            await accounts.recordRefund(receipt.accountId);
+            // Nobody paid for a test purchase, so its refund says nothing about the player.
+            if (receipt.environment === "production") {
+                await accounts.recordRefund(receipt.accountId);
+            }
             return true;
         });
     }
