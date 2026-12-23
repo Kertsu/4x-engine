@@ -596,6 +596,27 @@
       "when": 1797663406513,
       "tag": "20261219065646_add_build_job_slots",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797701782713,
+      "tag": "20261219173622_add_event_definitions",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797822627229,
+      "tag": "20261221031027_add_pack_retired_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797935425787,
+      "tag": "20261222103025_add_pack_shape",
+      "breakpoints": true
     }
   ]
 }

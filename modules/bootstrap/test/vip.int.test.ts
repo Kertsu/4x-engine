@@ -106,7 +106,15 @@ beforeAll(async () => {
             { ...config, contentPackDir: directory, receiptsFake: true, maintenanceToken },
             fakeReceipts
         );
-        withoutVip = await createApp({ ...config, contentPackDir: fixturePack });
+        // Another game, so in a database of its own.
+        await connection.db.execute("create database without_vip");
+        const otherUrl = new URL(databaseUrl);
+        otherUrl.pathname = "without_vip";
+        withoutVip = await createApp({
+            ...config,
+            databaseUrl: otherUrl.href,
+            contentPackDir: fixturePack,
+        });
     } finally {
         await rm(directory, { recursive: true, force: true });
     }

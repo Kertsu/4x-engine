@@ -24,7 +24,7 @@ Each file covers one topic, so read only the one you need.
 | Building slots: several instances of one building      | [docs/content-pack/building-slots.md](docs/content-pack/building-slots.md)                 |
 | Accounts, sessions and their tokens                    | [docs/content-pack/accounts.md](docs/content-pack/accounts.md)                             |
 | Limits per account on the game's routes                | [docs/content-pack/rate-limits.md](docs/content-pack/rate-limits.md)                       |
-| Pack identity and versions                             | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
+| Pack identity, versions, serving, oldest app version   | [docs/content-pack/versioning.md](docs/content-pack/versioning.md)                         |
 | Game days, weeks and months                            | [docs/content-pack/time.md](docs/content-pack/time.md)                                     |
 | Research                                               | [docs/content-pack/research.md](docs/content-pack/research.md)                             |
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |

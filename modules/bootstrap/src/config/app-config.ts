@@ -2,7 +2,7 @@ import type { TrustProxy } from "@4x-engine/api";
 import type { DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
-import type { FastifyBaseLogger } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
@@ -14,8 +14,23 @@ export type AppConfig = {
     /** Each one left out keeps its default (see DEFAULT_DATABASE_LIMITS). */
     databaseLimits?: Partial<DatabaseLimits>;
     contentPackDir: string;
+    /**
+     * Makes the server reachable, such as `app.listen`. Called before the pack becomes the active
+     * one, so a server that can't listen leaves the others serving.
+     */
+    listen?: (app: FastifyInstance) => Promise<unknown>;
     /** Lets a pack run again that is older than the active one, for development. */
     allowPackDowngrade?: boolean;
+    /** Lets a pack leave out ids that earlier packs had, for development. */
+    allowPackIdRemoval?: boolean;
+    /** Lets a pack start the game's days and weeks at another time, for development. */
+    allowPackTimeChange?: boolean;
+    /**
+     * If set, the server checks this often that its pack is still the active one, and stops taking
+     * requests once it isn't. The environment's default is 5 seconds; unset here, tests may run
+     * servers with several packs on one database.
+     */
+    packActiveCheckMs?: number;
     /**
      * Lets `POST /accounts` create an account without signing in, for development and tests
      * (DEV_AUTH). Off by default.

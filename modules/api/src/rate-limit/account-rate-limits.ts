@@ -1,6 +1,8 @@
 import { RateLimited, type Clock, type SignedAccount } from "@4x-engine/core";
 import type { FastifyInstance, FastifyRequest, onRequestHookHandler } from "fastify";
 
+import { CONTENT_ROUTES } from "../content/content-routes.js";
+import { HEALTH_ROUTES } from "../health/health-routes.js";
 import type { CallerResolver } from "../security/caller-resolver.js";
 import { isAuthRoute } from "./auth-rate-limits.js";
 import { addressKeyOf } from "./client-address.js";
@@ -21,11 +23,16 @@ const READING_METHODS = new Set(["GET", "HEAD"]);
 
 /**
  * Routes that no account's budget covers: an operator's, with a token of their own; a store's
- * notifications, which come from no account; and the checks of a load balancer, which must
- * always get through.
+ * notifications, which come from no account; the checks of a load balancer, which must always
+ * get through; and the pack's files, which this server sends from memory without a session, and
+ * which many players behind one address download at once after a patch, mostly without a token.
  */
 const EXEMPT_PREFIXES = ["/admin/", "/maintenance/", "/webhooks/"];
-const EXEMPT_ROUTES = new Set(["/health", "/ready"]);
+const EXEMPT_ROUTES = new Set<string>([
+    HEALTH_ROUTES.health,
+    HEALTH_ROUTES.ready,
+    CONTENT_ROUTES.file,
+]);
 
 export type AccountRateLimitOptions = {
     /** Writes per account; null turns the budget off. Default DEFAULT_WRITES_BUDGET. */
@@ -57,8 +64,11 @@ type Budgets = { writes: TokenBuckets | null; reads: TokenBuckets | null };
  * minute, with a valid or an expired token, logs a warning with the account, the budget, the
  * route and whether the token had expired; an address's refusals log nothing.
  *
- * The routes of `registerAuthRateLimits`, the operators' and the stores' routes, and the health
- * checks aren't counted. Counted in this server's memory: each server has its own buckets.
+ * The routes of `registerAuthRateLimits`, the operators' and the stores' routes, the health
+ * checks and the pack's files aren't counted. A request that a server starting or outdated
+ * refuses, or that the floor of the app versions refuses, takes nothing either: those refusals
+ * are hooks of the whole server, which run before this one of the route. Counted in this
+ * server's memory: each server has its own buckets.
  *
  * Must be called before any route is registered.
  */

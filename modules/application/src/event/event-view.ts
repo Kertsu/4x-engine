@@ -16,8 +16,12 @@ export type EventWindowView = {
     createdAt: string;
 };
 
-/** A window and its state now. */
-export type EventView = EventWindowView & { state: EventState; claimEndsAt: string };
+/** A window and its state now; `retired` is set on a window of a retired template. */
+export type EventView = EventWindowView & {
+    state: EventState;
+    claimEndsAt: string;
+    retired?: true;
+};
 
 /** A base's standing in one window, and its current alliance's (null outside one). */
 export type BaseEventView = Omit<EventStatus, "startsAt" | "endsAt" | "claimEndsAt" | "unmet"> & {

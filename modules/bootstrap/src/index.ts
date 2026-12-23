@@ -17,9 +17,12 @@ const port = portFromEnvironment();
 const signals = exitOnSignals(shutdownTimeoutFromEnvironment());
 
 try {
-    const app = await createApp(config);
-
-    await app.listen({ host: LISTEN_HOST, port });
+    // Listening first: a server that can't take the place of the others doesn't make its pack
+    // active.
+    const app = await createApp({
+        ...config,
+        listen: (server) => server.listen({ host: LISTEN_HOST, port }),
+    });
     signals.serve(app);
 } catch (error) {
     // Through the logger, which leaves out the values of a query that failed.

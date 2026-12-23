@@ -11,9 +11,11 @@ import type {
     ProfileUnlocks,
     Reward,
     EventContribution,
+    EventDefinition,
     EventClaim,
     EventScope,
     MarchResult,
+    PackShape,
     PackVersion,
     PrizeDetails,
     PrizeKind,
@@ -973,6 +975,29 @@ export const eventSlotChoices = pgTable(
 );
 
 /**
+ * Event definitions by content: `hash` is the SHA-256 of the definition's JSON as `hashJson` sees
+ * it, so windows that run by the same one share its row. A row is only added, never changed, and
+ * never deleted while a window refers to it.
+ */
+export const eventDefinitions = pgTable("event_definitions", {
+    hash: text("hash").primaryKey(),
+    definition: jsonb("definition").$type<EventDefinition>().notNull(),
+});
+
+/**
+ * The definition each window runs by, taken once, when the window first scores or pays, or when
+ * its rankings freeze: a one-off window by its `event_windows` id, a schedule's by
+ * `<scheduleId>:<startsAt>`, and any other window worked out from its times the same way. A row
+ * is never changed or deleted. A window without one (it ran before snapshots) runs by the pack.
+ */
+export const eventWindowDefinitions = pgTable("event_window_definitions", {
+    windowId: text("window_id").primaryKey(),
+    definitionHash: text("definition_hash")
+        .notNull()
+        .references(() => eventDefinitions.hash),
+});
+
+/**
  * A base's points in a window, counted at settle (arrival rows that scored them may be pruned
  * since). `delivered` is set once the base's unclaimed tiers were credited after the claim
  * period. Only windows where the base scored or claimed have a row.
@@ -1292,6 +1317,16 @@ export const packVersions = pgTable(
         idManifest: jsonb("id_manifest").$type<PackVersion["idManifest"]>().notNull(),
         firstBootedAt: timestamp("first_booted_at", { withTimezone: true, mode: "date" }).notNull(),
         active: boolean("active").notNull(),
+        /**
+         * When each entry this pack retires was retired, as ISO times by `<kind>.<id>`: set when
+         * the pack becomes active (see activatePack). Null for a row from before it was kept.
+         */
+        retiredAt: jsonb("retired_at").$type<Record<string, string>>(),
+        /**
+         * What the next pack is compared with (see packShape). Null for a row that was last made
+         * active before it was kept; it gets one when a server boots that pack again.
+         */
+        shape: jsonb("shape").$type<PackShape>(),
     },
     (t) => [
         uniqueIndex("pack_versions_active_key")

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 
 import { cryptoRandom, loadContentPack, type AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { routesOf } from "./api-routes.js";
 import { unbootedPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { spawnServer } from "./server-process.js";
@@ -642,26 +643,6 @@ const ROUTES_WITHOUT_KEY = [
     "POST /admin/seasons/:seasonId/close",
     "POST /maintenance/prune",
 ];
-
-/** "POST /bases/:baseId/training" for each route the server really has. */
-async function routesOf(app: FastifyInstance): Promise<Array<string>> {
-    await app.ready();
-    const parents: Array<string> = [];
-
-    return app
-        .printRoutes({ commonPrefix: false })
-        .split("\n")
-        .filter((line) => line !== "")
-        .flatMap((line) => {
-            // Each level of the tree is indented by four characters.
-            const [, indent, path, methods] = /^([│├└─\s]*)(\S+) \((.+)\)$/.exec(line)!;
-            const level = indent.length / 4;
-            const url = `${parents[level - 1] ?? ""}${path}`;
-            parents[level] = url;
-
-            return methods.split(", ").map((method) => `${method} ${url}`);
-        });
-}
 
 it("takes a key on every changing route, but for the ones listed", async () => {
     const app = await startApp();

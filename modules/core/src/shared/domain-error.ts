@@ -11,6 +11,8 @@ export type ErrorKind =
     | "not_found"
     | "conflict"
     | "rate_limited"
+    /** The app is too old for the server: the player has to update it first. */
+    | "update_required"
     | "unavailable"
     | "internal";
 
@@ -44,4 +46,6 @@ export const CommonErrors = defineErrors({
     NOT_FOUND: "not_found",
     CONFLICT: "conflict",
     SERVER_STOPPING: "unavailable",
+    /** The server listens, but doesn't take requests yet: its pack isn't the active one yet. */
+    SERVER_STARTING: "unavailable",
 });

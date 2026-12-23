@@ -4,6 +4,7 @@ import { grantsAt } from "../base/grants.js";
 import { deductItems, deductResources } from "../base/inventory.js";
 import { requireLevels } from "../base/requirements.js";
 import type { BuildingLevel, ContentPack, UnitDef } from "../content/content-pack.js";
+import { requireNotRetired } from "../content/retired.js";
 import { settle } from "../settle/settle.js";
 import { addSeconds } from "../shared/time.js";
 import { TrainingErrors } from "./training-errors.js";
@@ -14,7 +15,8 @@ import { getUnit, requireValidCount } from "./unit.js";
  * Each training building runs its own queue, up to the `trainingQueues` grant jobs at once,
  * however many instances of it are built.
  *
- * Throws `UNKNOWN_UNIT`, `INVALID_COUNT`, `TRAINING_BUSY` when the unit's building has no free
+ * Throws `UNKNOWN_UNIT`, `RETIRED` for a retired unit (its trained units, and a job already
+ * training, are unaffected), `INVALID_COUNT`, `TRAINING_BUSY` when the unit's building has no free
  * queue, `TRAINING_BUILDING_NOT_BUILT` when no instance of that building is built,
  * `TRAINING_CAPACITY_EXCEEDED` for more than its built instances train per job together,
  * `PREREQUISITE_NOT_MET`, and `INSUFFICIENT_RESOURCES` or `INSUFFICIENT_ITEMS`.
@@ -27,6 +29,7 @@ export function startTraining(
 ): Base {
     const settled = settle(pack, base, now);
     const unit = getUnit(pack, unitId);
+    requireNotRetired("unit", unit);
 
     requireValidCount(count);
     requireFreeTrainingQueue(pack, settled, unit, now);

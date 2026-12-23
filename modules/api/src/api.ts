@@ -1,5 +1,5 @@
 import type { Services } from "@4x-engine/application";
-import type { Clock } from "@4x-engine/core";
+import type { ClientFloor, ClientPack, Clock } from "@4x-engine/core";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
@@ -9,10 +9,13 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
+import { refuseOldClients } from "./client/client-floor.js";
+import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
+import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
 import { registerIdentityRoutes } from "./identity/identity-routes.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
@@ -79,8 +82,26 @@ export type ApiOptions = {
      * for callers that send it as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
-    /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
+    /**
+     * The pack this server runs, as clients see it: serves its manifest and files under
+     * `/content`, and names its hash in `X-Pack-Hash` on every answer. Without it neither exists.
+     */
+    pack?: ClientPack;
+    /**
+     * Aborted when the server stops, or must start no more work: a maintenance pass in progress then
+     * starts no other step.
+     */
     stopping?: AbortSignal;
+    /**
+     * Why the server takes no request now, such as `PACK_OUTDATED`; undefined while it does. Every
+     * new request but `GET /health` then gets that error.
+     */
+    refusal?: () => Error | undefined;
+    /**
+     * The oldest app version of each platform, from the pack this server runs: an older app gets
+     * `CLIENT_UPDATE_REQUIRED` on most routes. Without it any app may use every route.
+     */
+    clientFloor?: ClientFloor;
 };
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
@@ -109,10 +130,22 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     const callers = new CallerResolver(services.authenticator);
     const clock = options.clock ?? SYSTEM_CLOCK;
     const rateLimits = registerAuthRateLimits(app, { clock, ...options.authRateLimits });
+    // On each route's own onRequest, which Fastify runs after the server's: so a server that is
+    // starting or outdated, and the floor of app versions, refuse a request before it takes from
+    // a budget.
     registerAccountRateLimits(app, callers, { clock, ...options.accountRateLimits });
     const context: RouteContext = { app, services, callers, rateLimits };
 
+    if (options.pack) {
+        sendPackHash(app, options.pack.manifest.hash);
+    }
     registerErrorHandler(app);
+    if (options.refusal) {
+        refuseRequests(app, options.refusal);
+    }
+    if (options.clientFloor) {
+        refuseOldClients(app, options.clientFloor);
+    }
     requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);
@@ -141,6 +174,10 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
+    registerHealthRoutes(app);
+    if (options.pack) {
+        registerContentRoutes(context, options.pack);
+    }
 
     const { adminToken } = options;
     if (adminToken) {

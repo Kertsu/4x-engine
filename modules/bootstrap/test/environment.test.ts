@@ -39,6 +39,7 @@ it("uses the defaults for what is unset or empty", () => {
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
+        packActiveCheckMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -60,6 +61,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
     vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "30");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
+    vi.stubEnv("PACK_ACTIVE_CHECK_SECONDS", "2.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
         databasePoolSize: 20,
@@ -79,6 +81,7 @@ it("reads each limit in seconds", () => {
         maxSessionsPerAccount: 3,
         accountDeletionGraceDays: 30,
         eventFreezePollMs: 500,
+        packActiveCheckMs: 2500,
     });
 });
 
@@ -135,6 +138,10 @@ it.each([
     ["ACCOUNT_DELETION_GRACE_DAYS", "two weeks"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
+    // A server that never checks would serve an outdated pack for good.
+    ["PACK_ACTIVE_CHECK_SECONDS", "0"],
+    ["PACK_ACTIVE_CHECK_SECONDS", "5s"],
+    ["PACK_ACTIVE_CHECK_SECONDS", "-1"],
 ])("refuses %s=%s by name", (name, value) => {
     vi.stubEnv(name, value);
 
@@ -155,45 +162,42 @@ it("refuses a shutdown without a time limit", () => {
     expect(() => shutdownTimeoutFromEnvironment()).toThrow(/^SHUTDOWN_TIMEOUT_SECONDS must be/);
 });
 
-it.each([
-    [undefined, false],
-    ["", false],
-    ["false", false],
-    ["true", true],
-])("reads PACK_ALLOW_DOWNGRADE=%s", (value, allowPackDowngrade) => {
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
+describe.each([
+    ["PACK_ALLOW_DOWNGRADE", "allowPackDowngrade"],
+    ["PACK_ALLOW_ID_REMOVAL", "allowPackIdRemoval"],
+    ["PACK_ALLOW_TIME_CHANGE", "allowPackTimeChange"],
+])("%s", (name, setting) => {
+    it.each([
+        [undefined, false],
+        ["", false],
+        ["false", false],
+        ["true", true],
+    ])("reads %j", (value, allowed) => {
+        vi.stubEnv(name, value);
 
-    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade });
-});
+        expect(appConfigFromEnvironment()).toMatchObject({ [setting]: allowed });
+    });
 
-it.each(["1", "yes", "TRUE"])("refuses PACK_ALLOW_DOWNGRADE=%s by name", (value) => {
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", value);
-
-    expect(() => appConfigFromEnvironment()).toThrow(
-        `PACK_ALLOW_DOWNGRADE must be "true" or "false"; got "${value}"`
-    );
-});
-
-it.each(["production", "Production", "PRODUCTION", " production "])(
-    "refuses a pack downgrade with NODE_ENV=%j",
-    (nodeEnv) => {
-        vi.stubEnv("NODE_ENV", nodeEnv);
-        vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
+    it.each(["1", "yes", "TRUE"])("refuses %j by name", (value) => {
+        vi.stubEnv(name, value);
 
         expect(() => appConfigFromEnvironment()).toThrow(
-            'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+            `${name} must be "true" or "false"; got "${value}"`
         );
-    }
-);
+    });
 
-it("refuses a pack downgrade in production", () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "false");
-    expect(appConfigFromEnvironment()).toMatchObject({ allowPackDowngrade: false });
+    it.each(["production", "Production", "PRODUCTION", " production "])(
+        "is refused with NODE_ENV=%j, unless it is off",
+        (nodeEnv) => {
+            vi.stubEnv("NODE_ENV", nodeEnv);
+            vi.stubEnv(name, "false");
+            expect(appConfigFromEnvironment()).toMatchObject({ [setting]: false });
 
-    vi.stubEnv("PACK_ALLOW_DOWNGRADE", "true");
-    expect(() => appConfigFromEnvironment()).toThrow(
-        'PACK_ALLOW_DOWNGRADE must not be "true" with NODE_ENV=production'
+            vi.stubEnv(name, "true");
+            expect(() => appConfigFromEnvironment()).toThrow(
+                `${name} must not be "true" with NODE_ENV=production`
+            );
+        }
     );
 });
 

@@ -47,10 +47,13 @@ import {
     VipPackSchema,
 } from "./content-schemas.js";
 import { validateContentPack } from "./content-validation.js";
+import { findRetiredReferences } from "./retired-references.js";
 
 export const ContentErrors = defineErrors({
     INVALID_CONTENT_PACK: "internal",
     PACK_DUPLICATE_KIND_SOURCE: "internal",
+    /** Live content grants, costs, produces, trains in or requires a retired entry. */
+    PACK_RETIRED_REFERENCE: "internal",
 });
 
 export const ContentPackSchema = z
@@ -192,7 +195,8 @@ export type EntryFiles = Partial<Record<keyof ContentPackFiles, ReadonlyArray<st
  *
  * Throws `INVALID_CONTENT_PACK`, listing every problem, for a pack that fails validation. A problem
  * in an entry that `entryFiles` knows names its file. Throws `HIDDEN_ODDS_FOR_SALE` for a valid
- * pack that sells a drop table whose chances it hides.
+ * pack that sells a drop table whose chances it hides, and `PACK_RETIRED_REFERENCE`, listing each
+ * place as `<from> → <retired id>`, for one whose live content depends on retired content.
  */
 export function parseContentPack(
     files: ContentPackFiles,
@@ -211,8 +215,20 @@ export function parseContentPack(
     }
 
     requireOddsShownForSale(result.data);
+    requireNoRetiredReferences(result.data);
 
     return result.data;
+}
+
+/** Throws `PACK_RETIRED_REFERENCE` when live content depends on retired content. */
+function requireNoRetiredReferences(pack: ContentPack): void {
+    const references = findRetiredReferences(pack);
+    if (references.length > 0) {
+        const lines = references.map(({ from, retired }) => `${from} → ${retired}`);
+        throw ContentErrors.PACK_RETIRED_REFERENCE(
+            `live content depends on retired content:\n${lines.join("\n")}`
+        );
+    }
 }
 
 /** The first number in the path of a problem is the entry's index: `["quests", "quests", 3]`. */

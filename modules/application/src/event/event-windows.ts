@@ -1,6 +1,7 @@
 import {
     findScheduledWindow,
     scheduleIdOf,
+    windowRuns,
     type ContentPack,
     type EventWindow,
     type Repositories,
@@ -9,7 +10,8 @@ import {
 /**
  * The windows among `ids` that exist, by id: a one-off window's, or a schedule's as
  * `<scheduleId>:<startsAt>`. One with fixed times (see core's SavedWindows) has those; a schedule's
- * window without them exists only while the pack has its template.
+ * window without them exists only while the pack has its template. A window that doesn't run (see
+ * windowRuns) exists for nobody, also when a server with an older pack saved points in it.
  */
 export async function windowsIn(
     pack: ContentPack,
@@ -29,5 +31,7 @@ export async function windowsIn(
         }
     }
 
-    return new Map(windows.map((window) => [window.id, window]));
+    return new Map(
+        windows.filter((window) => windowRuns(pack, window)).map((window) => [window.id, window])
+    );
 }

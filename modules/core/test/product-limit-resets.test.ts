@@ -269,9 +269,9 @@ describe("slots of a limit that resets", () => {
 
     it("stays sold out, and refuses a reservation, when receipts paid without one pass the limit", () => {
         expect(entry(3, [today])).toMatchObject({ soldOut: true });
-        expect(() => requireReservable(pack, base, productOf("daily"), 3)).toThrow(
+        expect(() => requireReservable(pack, base, productOf("daily"), 3, now)).toThrow(
             expect.objectContaining({ code: "PURCHASE_LIMIT_REACHED" })
         );
-        expect(() => requireReservable(pack, base, productOf("daily"), 0)).not.toThrow();
+        expect(() => requireReservable(pack, base, productOf("daily"), 0, now)).not.toThrow();
     });
 });

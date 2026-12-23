@@ -72,7 +72,9 @@ export function ruleAttribute(
     return type && resourceId === undefined ? { name, type } : undefined;
 }
 
-function ruleValue(fact: Fact, path: string): string | number | undefined {
+type ScorableFact = Pick<Fact, "kind" | "attributes">;
+
+function ruleValue(fact: ScorableFact, path: string): string | number | undefined {
     const attribute = ruleAttribute(attributesOf(fact.kind), path);
     if (!attribute) {
         return undefined;
@@ -88,7 +90,7 @@ function ruleValue(fact: Fact, path: string): string | number | undefined {
 }
 
 /** Unweighted points for a matching fact, or zero if the fact does not match. */
-export function pointsForFact(rule: FactRule, fact: Fact): number {
+export function pointsForFact(rule: FactRule, fact: ScorableFact): number {
     if (rule.on !== fact.kind || !matches(rule, fact)) {
         return 0;
     }
@@ -102,7 +104,7 @@ export function pointsForFact(rule: FactRule, fact: Fact): number {
         : 0;
 }
 
-function matches(rule: FactRule, fact: Fact): boolean {
+function matches(rule: FactRule, fact: ScorableFact): boolean {
     return Object.entries(rule.where).every(([key, filter]) => {
         const value = ruleValue(fact, key);
 

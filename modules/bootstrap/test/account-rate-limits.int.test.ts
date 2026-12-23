@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { rm } from "node:fs/promises";
 
 import type { Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -8,9 +9,9 @@ import { z } from "zod";
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount, type TestAccount } from "./accounts.js";
-import { fixturePack } from "./content-packs.js";
-import { createApp } from "./test-app.js";
-import { connectForTest, startPostgres } from "./test-database.js";
+import { copyFixturePack, fixturePack, writePackInfo } from "./content-packs.js";
+import { createApp, createAppAsSent } from "./test-app.js";
+import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -18,6 +19,9 @@ const START = new Date("2026-01-01T00:00:00Z");
 
 /** The advisory lock every unit of work holds shared (WORK_LOCK in persistence). */
 const WORK_LOCK = 4_000_000_001;
+
+/** PACK_LOCK, which the engine keeps to itself: holding it keeps a booting server waiting. */
+const PACK_LOCK = 4_000_000_003;
 
 const PLAYER = "203.0.113.5";
 const NEIGHBOUR = "198.51.100.7";
@@ -403,9 +407,7 @@ describe("routes outside the budgets", () => {
 
     it("health checks and store notifications are never limited, should they exist", async () => {
         const app = await startApp({ rateLimitReadsBurst: 1, rateLimitWritesBurst: 1 });
-        for (const url of ["/health", "/ready"]) {
-            app.get(url, async () => ({ ok: true }));
-        }
+        // The server has its own /health and /ready; no store notifies it yet.
         app.post("/webhooks/store", async () => ({ ok: true }));
         const player = await createAccount(app);
 
@@ -477,5 +479,185 @@ describe("the warning of a refused account", () => {
         await refuse(player);
         expect(warnings()).toHaveLength(3);
         expect(warnings()[2]).toMatchObject({ accountId: player.accountId });
+    });
+});
+
+/** The fixture as a version of its own, with `info` in its pack.json. */
+async function packFolder(info: Record<string, unknown> = {}): Promise<string> {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writePackInfo(directory, info);
+
+    return directory;
+}
+
+type Manifest = { hash: string; files: Record<string, string> };
+
+async function manifestOf(app: FastifyInstance, account: TestAccount): Promise<Manifest> {
+    const answer = await app.inject({
+        method: "GET",
+        url: "/content/manifest",
+        headers: account.headers,
+    });
+    expect(answer.statusCode).toBe(200);
+
+    return answer.json<Manifest>();
+}
+
+describe("beside the refusals of the server and of old apps", () => {
+    it("a server that is starting answers SERVER_STARTING over the budget, and takes nothing from it", async () => {
+        const player = await createAccount(await startApp());
+        const turn = await database.$client.connect();
+        onTestFinished(() => turn.release());
+        await turn.query(`select pg_advisory_lock(${PACK_LOCK})`);
+        let url = "";
+        // As sent: a listening server takes no more hooks.
+        const starting = createAppAsSent({
+            databaseUrl,
+            contentPackDir: await packFolder(),
+            authSecret: "test",
+            clock: { now: () => now },
+            ...SMALL,
+            listen: async (app) => void (url = await app.listen({ host: "127.0.0.1", port: 0 })),
+        });
+        await expectSessions(
+            database,
+            "wait_event = 'advisory' and query like '%pg_advisory_lock(%'",
+            1
+        );
+
+        for (let count = 0; count < 6; count += 1) {
+            const refused = await fetch(`${url}/accounts/me`, { headers: player.headers });
+            expect([refused.status, (await refused.json()).error]).toEqual([
+                503,
+                "SERVER_STARTING",
+            ]);
+        }
+
+        await turn.query(`select pg_advisory_unlock(${PACK_LOCK})`);
+        const app = await starting;
+        onTestFinished(() => app.close());
+        const answers = [];
+        for (let count = 0; count < 4; count += 1) {
+            answers.push((await fetch(`${url}/accounts/me`, { headers: player.headers })).status);
+        }
+        expect(answers).toEqual([200, 200, 200, 429]);
+    });
+
+    it("an outdated server answers PACK_OUTDATED, also to an account past its budget", async () => {
+        const old = await startApp({ packActiveCheckMs: 20 });
+        const player = await createAccount(old);
+        expect(await statuses([1, 2, 3].map(() => read(old, player.headers)))).toEqual([
+            200, 200, 200,
+        ]);
+        expectRateLimited(await read(old, player.headers), 1);
+
+        const current = await startApp({ contentPackDir: await packFolder() });
+        await expect
+            .poll(async () => (await old.inject({ method: "GET", url: "/ready" })).statusCode, WAIT)
+            .toBe(503);
+
+        for (const send of [read, write]) {
+            const answer = await send(old, player.headers);
+            expect(answer.statusCode).toBe(503);
+            expect(answer.json()).toMatchObject({ error: "PACK_OUTDATED" });
+            expect(answer.headers["retry-after"]).toBe("1");
+        }
+        // The server with the new pack counts in buckets of its own.
+        expect(await statuses([1, 2, 3].map(() => read(current, player.headers)))).toEqual([
+            200, 200, 200,
+        ]);
+    });
+
+    it("an app older than the floor gets CLIENT_UPDATE_REQUIRED over the budget, and it takes nothing from it", async () => {
+        const app = await startApp({
+            contentPackDir: await packFolder({ minClientVersion: { ios: "1.4" } }),
+        });
+        const player = await createAccount(app);
+        const old = { ...player.headers, "x-client-platform": "ios", "x-client-version": "1.3" };
+        const updated = {
+            ...player.headers,
+            "x-client-platform": "ios",
+            "x-client-version": "1.4",
+        };
+
+        for (let count = 0; count < 6; count += 1) {
+            for (const send of [read, write]) {
+                const answer = await send(app, old);
+                expect(answer.statusCode).toBe(426);
+                expect(answer.json()).toMatchObject({ error: "CLIENT_UPDATE_REQUIRED" });
+            }
+        }
+
+        expect(await statuses([1, 2, 3].map(() => read(app, updated)))).toEqual([200, 200, 200]);
+        expectRateLimited(await read(app, updated), 1);
+        expect(await statuses([write(app, updated), write(app, updated)])).toEqual([404, 404]);
+        expectRateLimited(await write(app, updated), 1);
+        expect((await read(app, old)).statusCode).toBe(426);
+    });
+
+    it("a 429 names the pack and isn't kept by caches, as every other answer of the API", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+        const { hash } = await manifestOf(app, player);
+        await statuses([read(app, player.headers), read(app, player.headers)]);
+        await statuses([read(app, {}), read(app, {}), read(app, {})]);
+
+        // An account's refusal, and an address's.
+        for (const refused of [await read(app, player.headers), await read(app, {})]) {
+            expectRateLimited(refused, 1);
+            expect(refused.headers["x-pack-hash"]).toBe(hash);
+            expect(refused.headers["cache-control"]).toBe("no-store");
+        }
+    });
+
+    it("the manifest is a read of its account, as any other", async () => {
+        const app = await startApp();
+        const player = await createAccount(app);
+
+        await manifestOf(app, player);
+        await manifestOf(app, player);
+        await manifestOf(app, player);
+        expectRateLimited(
+            await app.inject({ method: "GET", url: "/content/manifest", headers: player.headers }),
+            1
+        );
+    });
+
+    it("the pack's files are never limited, so players behind one address can download a patch at once", async () => {
+        const app = await startApp({ rateLimitReadsBurst: 1 });
+        const player = await createAccount(app);
+        const keys = Object.values((await manifestOf(app, player)).files);
+        expect(keys.length).toBeGreaterThan(1);
+        later(1);
+
+        // Twenty players behind one carrier's address, each without a token, and one with.
+        for (const headers of [...Array.from({ length: 20 }, () => ({})), player.headers]) {
+            const answers = await Promise.all(
+                [...keys, "0".repeat(64)].map((key) =>
+                    app.inject({
+                        method: "GET",
+                        url: `/content/files/${key}`,
+                        headers,
+                        remoteAddress: PLAYER,
+                    })
+                )
+            );
+            expect(answers.map(({ statusCode }) => statusCode)).toEqual([
+                ...keys.map(() => 200),
+                404,
+            ]);
+        }
+        const head = await app.inject({
+            method: "HEAD",
+            url: `/content/files/${keys[0]}`,
+            remoteAddress: PLAYER,
+        });
+        expect(head.statusCode).toBe(200);
+
+        // Neither the address's budget nor the player's was touched.
+        expect((await read(app, {}, PLAYER)).statusCode).toBe(401);
+        expect((await read(app, player.headers)).statusCode).toBe(200);
+        expectRateLimited(await read(app, player.headers), 1);
     });
 });

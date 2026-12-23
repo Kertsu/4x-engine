@@ -7,6 +7,8 @@ import {
     chooseSlotTemplate,
     createSchedule,
     historyEndsAt,
+    isRetired,
+    requireNotRetired,
     scheduledWindows,
     stopSchedule,
     SECONDS_PER_HOUR,
@@ -23,6 +25,7 @@ import {
     requireUpcoming,
     scheduleWindow,
     templateOf,
+    windowRuns,
     type AlliancePoints,
     type Clock,
     type Base,
@@ -111,11 +114,15 @@ export class EventService {
         return this.unitOfWork.run(async (repositories) => {
             const now = this.clock.now();
 
-            return (await this.openWindows(repositories, now)).map((window) => ({
-                ...toEventWindowView(window),
-                state: eventState(this.pack, window, now),
-                claimEndsAt: claimEndsAt(templateOf(this.pack, window)!, window).toISOString(),
-            }));
+            return (await this.openWindows(repositories, now)).map((window) => {
+                const template = templateOf(this.pack, window)!;
+                return {
+                    ...toEventWindowView(window),
+                    state: eventState(this.pack, window, now),
+                    claimEndsAt: claimEndsAt(template, window).toISOString(),
+                    ...(isRetired(template) && { retired: true as const }),
+                };
+            });
         });
     }
 
@@ -315,8 +322,8 @@ export class EventService {
 
     /**
      * Chooses the template the schedule's selective slot at `offsetSeconds` runs in every window
-     * whose cutoff is still ahead. Throws `UNKNOWN_EVENT` for an unknown schedule, and what
-     * chooseSlotTemplate throws.
+     * whose cutoff is still ahead. Throws `UNKNOWN_EVENT` for an unknown schedule, `RETIRED` for a
+     * retired template, and what chooseSlotTemplate throws.
      */
     chooseSlotTemplate(
         scheduleId: string,
@@ -325,6 +332,10 @@ export class EventService {
     ): Promise<EventScheduleView> {
         return this.unitOfWork.run(async (repositories) => {
             const schedule = await this.getSchedule(repositories, scheduleId);
+            requireNotRetired(
+                "event",
+                this.pack.events.find((template) => template.id === templateId)
+            );
             const choice = chooseSlotTemplate(
                 schedule,
                 offsetSeconds,
@@ -401,6 +412,7 @@ export class EventService {
         const result = await repositories.events.findResult(id);
         const window = result?.window ?? (await this.getWindow(repositories, id));
         const isClosed =
+            !windowRuns(this.pack, window) ||
             result?.hasRankings === false ||
             this.clock.now() >= historyEndsAt(this.pack, window, this.historyMs);
         if (isClosed) {
@@ -429,7 +441,9 @@ export class EventService {
             ])
         );
 
-        return windows.map((window) => saved.get(window.id) ?? window);
+        return windows
+            .filter((window) => windowRuns(this.pack, window))
+            .map((window) => saved.get(window.id) ?? window);
     }
 
     private async openWindows(repositories: Repositories, now: Date): Promise<Array<EventWindow>> {

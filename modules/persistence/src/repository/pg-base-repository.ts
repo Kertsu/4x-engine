@@ -58,6 +58,7 @@ import {
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
+import { PgEventRepository } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import {
@@ -713,7 +714,10 @@ export class PgBaseRepository implements BaseRepository {
             return [];
         }
 
-        const windowIds = rows.map((row) => row.window.id);
+        const snapshotted = await new PgEventRepository(this.db).withSnapshots(
+            rows.map((row) => row.window)
+        );
+        const windowIds = snapshotted.map((window) => window.id);
         const claims = await this.db
             .select()
             .from(schema.eventClaims)
@@ -746,8 +750,9 @@ export class PgBaseRepository implements BaseRepository {
         const givenToWorldsIn = (windowId: string) =>
             givenToWorlds.filter((entry) => entry.windowId === windowId);
 
-        return rows.map((row) => ({
+        return rows.map((row, index) => ({
             ...row,
+            window: snapshotted[index],
             claims: claims
                 .filter((claim) => claim.windowId === row.window.id)
                 .map(({ tier, scope, allianceId, credit }) => ({
@@ -776,6 +781,7 @@ export class PgBaseRepository implements BaseRepository {
      * a row is still marked delivered, so it is not loaded forever and cleanup can take it.
      */
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
+        await this.takeEventSnapshots(base);
         for (const progress of base.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
             const worldPoints = Object.entries(progress.worldPoints);
@@ -869,6 +875,23 @@ export class PgBaseRepository implements BaseRepository {
             }
         }
         await this.saveEventClaims(base, replaceEventClaimsIn);
+    }
+
+    /**
+     * Takes the snapshot of every window the base scored or was paid in by the pack's definition
+     * (see core's EventSnapshot). Throws `RetryWork` when a window has another one: a server with
+     * another pack took it first, and the work runs again by that one.
+     */
+    private async takeEventSnapshots(base: Base) {
+        const wanted = base.events.flatMap(({ window }) =>
+            window.snapshot && !window.snapshot.saved
+                ? [{ windowId: window.id, definition: window.snapshot.definition }]
+                : []
+        );
+        const taken = await new PgEventRepository(this.db).takeSnapshots(wanted);
+        if ([...taken.values()].some((snapshot) => !snapshot.asked)) {
+            throw new RetryWork();
+        }
     }
 
     private async saveEventClaims(
