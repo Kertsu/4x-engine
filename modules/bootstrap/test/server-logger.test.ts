@@ -156,8 +156,9 @@ it("hides every live ticket, together with the values of a query", () => {
     // Every spelling Fastify reads as the same key, and repeated.
     log.info(`Route GET:/live?%74icket=${TICKET}&TICKET=${TICKET}&Ti%63KeT=${TICKET} not found`);
     log.info({ url: `/live?ticket=${TICKET}&ticket=${TICKET}#ticket` }, "twice");
+    log.info({ url: `/live#ticket=${TICKET}` }, "behind a hash");
 
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(8);
     for (const line of lines) {
         expect(line).not.toContain(TICKET);
         expect(line).not.toContain(MARKER);

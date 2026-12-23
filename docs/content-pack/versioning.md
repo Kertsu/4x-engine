@@ -303,7 +303,7 @@ Raise a floor only once every player can get the app it asks for, or players are
 
 Apps get `pack.json` with the pack, `minClientVersion` included, so an app can see a floor above its own version before it is refused, and ask the player to update.
 
-During a rolling deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack's floor. An app between the two floors can get a `426` from one server and an answer from the next. Once it got a `426`, the app shows that the player must update and stays there, until the app is started again: a later answer from an old server doesn't make it new enough. The old servers stop taking requests within seconds anyway.
+During a rolling deploy, servers with the old pack and servers with the new one answer side by side, each with its own pack's floor. An app between the two floors can get a `426` from one server and an answer from the next. Once it got `CLIENT_UPDATE_REQUIRED`, the app shows that the player must update and stays there, until the app is started again: a later answer from an old server doesn't make it new enough. The old servers stop taking requests within seconds anyway.
 
 ### Browsers
 

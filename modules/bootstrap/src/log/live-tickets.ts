@@ -1,8 +1,9 @@
 /**
  * A parameter of a query string, as a log line holds it: in a URL, a message, or JSON. It ends
- * where the next parameter, the fragment, a space, a quote or a JSON escape starts.
+ * where the next parameter, the fragment, a space, a quote or a JSON escape starts. Fastify reads
+ * what follows a `#` as a query too, when no `?` comes before it.
  */
-const QUERY_PARAMETER = /([?&])([^=&#\s"\\]+)=([^&#\s"\\]*)/g;
+const QUERY_PARAMETER = /([?&#])([^=&#\s"\\]+)=([^&#\s"\\]*)/g;
 
 /** The name of a live ticket's parameter, as Fastify reads the key: decoded, in any case. */
 const TICKET = "ticket";

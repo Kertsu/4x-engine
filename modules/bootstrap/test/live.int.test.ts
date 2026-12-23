@@ -179,7 +179,13 @@ function connectLive(
     } else {
         headers.authorization = `Bearer ${access.accessToken}`;
     }
-    const socket = new WebSocket(`${server.url}/live?${query}`, { headers, ...options });
+
+    return connectTo(`${server.url}/live?${query}`, { headers, ...options });
+}
+
+/** Opens a socket at `url`, as `connectLive` does. */
+function connectTo(url: string, options: ClientOptions = {}): Promise<Client> {
+    const socket = new WebSocket(url, options);
     onTestFinished(() => socket.terminate());
     const messages: Client["messages"] = [];
     let pings = 0;
@@ -243,7 +249,7 @@ function openConnection(server: Pick<Server, "url">) {
     socket.on("end", () => (ended = true));
 
     return {
-        write: (text: string) => void socket.write(text),
+        write: (text: string) => void socket.write(text, "latin1"),
         received: () => received,
         /** The status of each answer so far. */
         statuses: () =>
@@ -377,6 +383,72 @@ describe("connecting", () => {
 
         await vi.waitUntil(() => connection.received().includes('"type":"hello"'), WAIT);
         expect(connection.statuses()).toEqual([200, 101]);
+    });
+
+    it.each([
+        ["an absolute URL", "http://localhost/live"],
+        ["an absolute URL in capitals", "HTTPS://LOCALHOST:443/live"],
+        ["escapes", "/l%69v%65"],
+    ])("works with %s", async (_name, target) => {
+        const server = await startServer();
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const connection = openConnection(server);
+
+        connection.write(textOf(`GET ${target}?baseId=${baseId}&ticket=${ticket}`, ...WEBSOCKET));
+
+        await vi.waitUntil(() => connection.received().includes('"type":"hello"'), WAIT);
+        expect(connection.statuses()).toEqual([101]);
+    });
+
+    const without = (name: string) => WEBSOCKET.filter((header) => !header.startsWith(name));
+    it.each([
+        ["for no WebSocket", []],
+        ["for another protocol besides", [...without("upgrade"), "upgrade: websocket, h2c"]],
+        ["without a key", without("sec-websocket-key")],
+        [
+            "for an unknown version",
+            [...without("sec-websocket-version"), "sec-websocket-version: 9"],
+        ],
+        ["for a broken subprotocol", [...WEBSOCKET, "sec-websocket-protocol: a, a"]],
+        // No space of HTTP, though `trim` drops it.
+        ["for an odd subprotocol", [...WEBSOCKET, "sec-websocket-protocol: a,\u00a0b"]],
+    ])(
+        "answers 426 to a connect that asks %s, whose ticket still works",
+        async (_name, headers) => {
+            const server = await startServer();
+            const me = await player(server.app);
+            const { ticket } = await issueTicket(server.app, me.headers);
+            const connection = openConnection(server);
+
+            connection.write(textOf(`GET /live?baseId=${me.baseId}&ticket=${ticket}`, ...headers));
+
+            await vi.waitUntil(connection.ended, WAIT);
+            expect(connection.received()).toMatch(/^HTTP\/1.1 426 [^]*upgrade: websocket\r\n/i);
+            expect(connection.received()).toContain('"error":"WEBSOCKET_REQUIRED"');
+            await (await connectLive(server, me.baseId, { ticket })).received(1);
+        }
+    );
+
+    it("answers 426 to a connect behind a request that waits, whose ticket still works", async () => {
+        const server = await startServer();
+        const me = await player(server.app);
+        const { ticket } = await issueTicket(server.app, me.headers);
+        const holder = await database.$client.connect();
+        await holder.query("begin; lock table sessions in access exclusive mode");
+        const connection = openConnection(server);
+        connection.write(
+            textOf("GET /accounts/me", `authorization: ${me.headers.authorization}`) +
+                textOf(`GET /live?baseId=${me.baseId}&ticket=${ticket}`, ...WEBSOCKET)
+        );
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        await holder.query("rollback");
+        holder.release();
+
+        await vi.waitUntil(connection.ended, WAIT);
+        expect(connection.statuses()).toEqual([200, 426]);
+        expect(connection.received()).toContain('"error":"WEBSOCKET_REQUIRED"');
+        await (await connectLive(server, me.baseId, { ticket })).received(1);
     });
 
     it.each([
@@ -552,18 +624,21 @@ describe("a ticket", () => {
         const [used, encoded, upper, first, second, withHeader, astray, one, two] = tickets;
         const status = async (path: string, sent: object = {}) =>
             (await fetch(`${url}${path}`, { headers: { ...sent } })).status;
+        const refused = (path: string) => refusalOf(connectTo(`${toWebSocket(url)}${path}`));
 
         const client = await connectLive({ url: toWebSocket(url) }, baseId, { ticket: used });
         await client.received(1);
         // Refused, and each ticket is spent all the same, in whatever spelling it came.
-        expect(await status(`/live?baseId=nope&%74icket=${encoded}`)).toBe(400);
-        expect(await status(`/live?baseId=nope&TiCkEt=${upper}`)).toBe(400);
-        expect(await status(`/live?baseId=nope&ticket=${first}&ticket=${second}`)).toBe(400);
-        const twice = await fetch(`${url}/live?baseId=${baseId}&ticket=${one}&TICKET=${two}`);
-        expect([twice.status, await twice.json()]).toEqual([
-            400,
-            { error: "TOO_MANY_TICKETS", message: "send one ticket" },
-        ]);
+        const badRequest = { status: 400, body: { error: "BAD_REQUEST" } };
+        expect(await refused(`/live?baseId=nope&%74icket=${encoded}`)).toMatchObject(badRequest);
+        expect(await refused(`/live?baseId=nope&TiCkEt=${upper}`)).toMatchObject(badRequest);
+        expect(await refused(`/live?baseId=nope&ticket=${first}&ticket=${second}`)).toMatchObject(
+            badRequest
+        );
+        expect(await refused(`/live?baseId=${baseId}&ticket=${one}&TICKET=${two}`)).toEqual({
+            status: 400,
+            body: { error: "TOO_MANY_TICKETS", message: "send one ticket" },
+        });
         await connectLive({ url: toWebSocket(url) }, baseId, {
             accessToken,
             query: { ticket: withHeader },

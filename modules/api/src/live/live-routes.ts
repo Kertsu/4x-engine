@@ -12,7 +12,7 @@ import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
 import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
-import { LIVE_PATH } from "./live-upgrades.js";
+import { ASK_FOR_WEBSOCKET, LIVE_PATH } from "./live-upgrades.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -133,11 +133,19 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
             LIVE_PATH,
             {
                 websocket: true,
-                preHandler: async (request) => {
-                    // Spent first, whatever comes of this request: a ticket in a URL may have
+                preHandler: async (request, reply) => {
+                    // Not a 404, which means the base doesn't exist (see mayUpgrade).
+                    if (!request.ws) {
+                        reply.headers(ASK_FOR_WEBSOCKET);
+                        throw LiveErrors.WEBSOCKET_REQUIRED(
+                            "connect with a WebSocket, on a connection with no request in progress"
+                        );
+                    }
+
+                    // Spent first, whatever comes of this connect: a ticket in a URL may have
                     // been seen on its way, so it opens nothing later. Only the refusals of the
-                    // whole server and of the budgets come before, and leave the ticket as it is:
-                    // they do no work on the database.
+                    // whole server and of the budgets, and the one above, come before, and leave
+                    // the ticket as it is: they do no work on the database.
                     const tickets = ticketsIn(request.query);
                     const ticket =
                         tickets.length > 0 ? await services.live.spendTickets(tickets) : null;

@@ -12,6 +12,7 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
     conflict: StatusCodes.CONFLICT,
     rate_limited: StatusCodes.TOO_MANY_REQUESTS,
     update_required: StatusCodes.UPGRADE_REQUIRED,
+    upgrade_required: StatusCodes.UPGRADE_REQUIRED,
     unavailable: StatusCodes.SERVICE_UNAVAILABLE,
     internal: StatusCodes.INTERNAL_SERVER_ERROR,
 };

@@ -285,6 +285,30 @@ const TIME = textOf("GET /time");
 /** Without a token, so it is refused. */
 const LIVE = upgradeOf("/live");
 
+it("answers a connect on an open connection with 503 while it stops", async () => {
+    const server = spawnServer(databaseUrl, PATIENT);
+    const url = await server.listening();
+    const live = await connectLive(url);
+    const open = openConnection(url);
+    await open.connected;
+    // It keeps the server, and so the open connection, until the connect has its answer.
+    const unlock = await lockTable("accounts");
+    const inProgress = send(keepAliveAgent(), url, "/accounts");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGTERM");
+    // From then on nothing takes an upgraded connection.
+    expect(await live.closed).toBe(1012);
+    open.write(LIVE);
+    await open.closed;
+
+    expect(open.received()).toMatch(/^HTTP\/1.1 503 [^]*connection: close/i);
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+    expect((await inProgress).status).toBe(201);
+    expect(await server.exited).toBe(0);
+}, 120_000);
+
 it("exits with 0 at once whatever a client sent together with an upgrade", async () => {
     const server = spawnServer(databaseUrl);
     const url = await server.listening();
