@@ -163,7 +163,9 @@ Maintenance polls each enabled provider's `listVoided(since)` before it [freezes
 
 **An old answer never counts by itself**, since the store may have changed its mind. One that another pass has overtaken, on this server or another, is dropped, and the store is asked again. One older than ten minutes waits until the store has also told what happened since, which then wins. That second question gets the 15 seconds too. So when even a short one takes longer than that, run maintenance more often than every ten minutes; else the store is never read.
 
-Voids are idempotent, including when several passes run at once. There are no webhooks.
+**A refund that the store takes back** makes the purchase paid again. If the engine had seen the refund before any grant, it forgets it, and the receipt is granted when it is sent again. If the engine had taken the goods back, they stay gone, and `refundCount` keeps the refund: giving back what a player has lived without for days isn't something the engine can work out. The log says `a store took back a refund whose goods are gone` with the account, base and product, once per server start for as long as the store lists it, so an operator can make up for it.
+
+Voids are idempotent, including when several passes run at once, and a store may list one again. There are no webhooks.
 
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
 

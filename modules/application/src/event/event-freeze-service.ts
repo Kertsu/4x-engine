@@ -756,9 +756,13 @@ function refundState(refunds?: RefundPass): { reconciled: boolean; error: unknow
     if (!refunds) {
         return { reconciled: false, error: undefined };
     }
-    const failed = refunds.failedPolls.map(({ provider }) => provider);
+    // Nobody paid in a store's test environment, so no ranking waits for it.
+    const failed = refunds.failedPolls.filter(({ isSandbox }) => !isSandbox);
 
     return failed.length === 0
         ? { reconciled: true, error: undefined }
-        : { reconciled: false, error: new Error(`no refunds of ${failed.join(", ")}`) };
+        : {
+              reconciled: false,
+              error: new Error(`no refunds of ${failed.map(({ name }) => name).join(", ")}`),
+          };
 }

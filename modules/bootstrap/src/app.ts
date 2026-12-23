@@ -222,7 +222,7 @@ export async function createApp(
         receiptProviders,
         // One of each for both sets of services: an outage is one line however it is met, and a
         // loop and an operator's pass never ask a store twice at once.
-        refundPolls: { onPolled: refundLog(() => app?.log), readings: new RefundReadings() },
+        refundPolls: { ...refundLog(() => app?.log), readings: new RefundReadings() },
         identityProviders,
         liveRelay: relay || undefined,
     };

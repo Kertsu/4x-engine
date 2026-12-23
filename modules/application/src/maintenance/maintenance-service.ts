@@ -34,7 +34,7 @@ export class MaintenanceService {
             frozenWindows,
             waitingWindows,
             refundedReceipts: refunds.refundedReceipts,
-            failedRefundPolls: refunds.failedPolls.map(({ provider }) => provider),
+            failedRefundPolls: refunds.failedPolls.map(({ name }) => name),
         };
     }
 }

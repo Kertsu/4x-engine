@@ -7,6 +7,7 @@ import {
     DEFAULT_FREEZE_DELAY_MS,
     DomainEventBus,
     RefundReadings,
+    type ReversedPurchase,
     type ServiceDependencies,
 } from "@4x-engine/application";
 import {
@@ -14,6 +15,7 @@ import {
     foundBase,
     MS_PER_HOUR,
     type ContentPack,
+    type ReceiptProvider,
     type VoidedReceipt,
 } from "@4x-engine/core";
 import {
@@ -85,12 +87,14 @@ beforeEach(async () => {
     now = start;
 });
 
+type RefundAnswer = ReturnType<ReceiptProvider["listVoided"]>;
+
 /** A store whose answers a test gives when it wants to, or as the fake one's by default. */
 class TestStore extends FakeReceiptProvider {
     readonly asked: Array<Date | null> = [];
-    answer?: () => Promise<Array<VoidedReceipt> | null>;
+    answer?: () => RefundAnswer;
 
-    override listVoided(since: Date | null): Promise<Array<VoidedReceipt> | null> {
+    override listVoided(since: Date | null): RefundAnswer {
         this.asked.push(since);
         return this.answer ? this.answer() : super.listVoided(since);
     }
@@ -101,6 +105,7 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
     const slow = new TestStore();
     const good = new TestStore();
     const polled: Array<[string, unknown]> = [];
+    const reversed: Array<ReversedPurchase> = [];
     const services = createServices({
         pack,
         packIdentity: unbootedPack,
@@ -115,18 +120,19 @@ function startServer(changes: Partial<ServiceDependencies> = {}) {
         ]),
         refundPolls: {
             patienceMs: PATIENCE_MS,
-            onPolled: (provider, error) => polled.push([provider, error]),
+            onPolled: (name, error) => polled.push([name, error]),
+            onReversed: (receipt) => reversed.push(receipt),
         },
         ...changes,
     });
 
-    return { ...services, slow, good, polled };
+    return { ...services, slow, good, polled, reversed };
 }
 
 type Server = ReturnType<typeof startServer>;
 
-/** A purchase of a new player at each of the stores, by store. */
-async function buyAtBoth(server: Server) {
+/** A new player with a base, who can buy. */
+async function player(server: Server) {
     const { accountId } = await server.accounts.createAccount();
     const [{ id: homeWorldId }] = await database.select().from(schema.worlds);
     const base = foundBase(
@@ -135,12 +141,20 @@ async function buyAtBoth(server: Server) {
         start
     );
     await new PgUnitOfWork(database).run(({ bases }) => bases.insert(base));
-    for (const provider of ["slow", "good"]) {
-        await server.receipts.grant(accountId, base.id, {
+    const buy = (provider: string, transactionId: string, environment?: string) =>
+        server.receipts.grant(accountId, base.id, {
             provider,
-            receipt: { transactionId: "order", productId: "pack" },
+            receipt: { transactionId, productId: "pack", environment },
         });
-    }
+
+    return { accountId, buy };
+}
+
+/** A purchase of a new player at each of the stores. */
+async function buyAtBoth(server: Server) {
+    const { buy } = await player(server);
+    await buy("slow", "order");
+    await buy("good", "order");
 }
 
 async function statuses() {
@@ -429,4 +443,191 @@ it("waits for all slow stores together, and no longer once the server stops", as
 
     expect(await pass).toBe(reason);
     expect(performance.now() - stoppedAt).toBeLessThan(5000);
+});
+
+it("grants a purchase whose refund the store took back before it was granted", async () => {
+    const server = startServer();
+    const { buy } = await player(server);
+    now = addSeconds(start, 60);
+    server.good.void("order", now);
+    await server.maintenance.run(MARGIN_MS);
+    await expect(buy("good", "order")).rejects.toMatchObject({ code: "RECEIPT_VOIDED" });
+
+    server.good.answer = async () => [{ transactionId: "order", reversedAt: now }];
+    await server.maintenance.run(MARGIN_MS);
+
+    expect(await buy("good", "order")).toMatchObject({ status: "granted" });
+    // The store goes on listing it for a while.
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ refundedReceipts: 0 });
+    expect(await statuses()).toEqual({ good: "granted" });
+    expect(server.reversed).toEqual([]);
+});
+
+it("tells of a purchase that is paid after all once its goods are gone", async () => {
+    const server = startServer();
+    const { buy, accountId } = await player(server);
+    await buy("good", "order");
+    now = addSeconds(start, 60);
+    server.good.void("order", now);
+    await server.maintenance.run(MARGIN_MS);
+
+    server.good.answer = async () => [{ transactionId: "order", reversedAt: now }];
+    await server.maintenance.run(MARGIN_MS);
+
+    expect(server.reversed).toMatchObject([
+        { provider: "good", transactionId: "order", accountId },
+    ]);
+    expect(await statuses()).toEqual({ good: "voided" });
+});
+
+it("lists known voids again without stopping other work", async () => {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const alone = vi.spyOn(unitOfWork, "runAlone");
+    const server = startServer({ unitOfWork });
+    const { buy } = await player(server);
+    await buy("good", "granted");
+    now = addSeconds(start, 60);
+    const voids = ["granted", "never seen"].map((transactionId) => ({
+        transactionId,
+        voidedAt: now,
+    }));
+    server.good.answer = async () => voids;
+
+    await server.maintenance.run(MARGIN_MS);
+    expect(alone).toHaveBeenCalledTimes(2);
+    await server.maintenance.run(MARGIN_MS);
+
+    expect(alone).toHaveBeenCalledTimes(2);
+    expect(await database.$count(schema.unmatchedReceiptVoids)).toBe(1);
+});
+
+it("reads a store's sandbox by itself, and lets no ranking wait for it", async () => {
+    const store = new TestStore();
+    const sandbox = new TestStore();
+    const provider: ReceiptProvider = {
+        verify: (receipt, accountId) => store.verify(receipt, accountId),
+        listVoided: (since) => store.listVoided(since),
+        listSandboxVoided: (since) => sandbox.listVoided(since),
+    };
+    const server = startServer({ receiptProviders: new Map([["store", provider]]) });
+    const { buy, accountId } = await player(server);
+    await buy("store", "paid", "production");
+    await buy("store", "tested");
+    await database.insert(schema.eventWindows).values({
+        id: randomUUID(),
+        templateId: "spending",
+        startsAt: start,
+        endsAt: addSeconds(start, 3600),
+        createdAt: start,
+    });
+    now = new Date(addSeconds(start, 3600).getTime() + DEFAULT_FREEZE_DELAY_MS + 1000);
+    store.void("paid", now);
+    sandbox.answer = () => Promise.reject(new Error("HTTP 500"));
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        refundedReceipts: 1,
+        failedRefundPolls: ["store:sandbox"],
+        frozenWindows: 1,
+    });
+    expect([await cursorOf("store"), await cursorOf("store:sandbox")]).toEqual([now, null]);
+
+    sandbox.answer = undefined;
+    sandbox.void("tested", now);
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        refundedReceipts: 1,
+        failedRefundPolls: [],
+    });
+    expect(await cursorOf("store:sandbox")).toEqual(now);
+    const account = await new PgUnitOfWork(database).run(({ accounts }) =>
+        accounts.findById(accountId)
+    );
+    expect(account).toMatchObject({ refundCount: 1 });
+});
+
+it("takes nothing back by an answer that is older than one another server has used", async () => {
+    const [late, server] = [startServer(), startServer()];
+    const { buy, accountId } = await player(server);
+    now = addSeconds(start, 60);
+    const refundedAt = now;
+    // The store says "refunded", but so slowly that the pass goes on without its answer.
+    const { promise, resolve } = Promise.withResolvers<Array<VoidedReceipt>>();
+    late.slow.answer = () => promise;
+    expect(await late.maintenance.run(MARGIN_MS)).toMatchObject({ failedRefundPolls: ["slow"] });
+    resolve([{ transactionId: "order", voidedAt: refundedAt }]);
+
+    // The other server hears of the refund, and a day later that the store took it back.
+    server.slow.void("order", refundedAt);
+    await server.maintenance.run(MARGIN_MS);
+    now = addSeconds(now, 24 * 3600);
+    server.slow.answer = async () => [{ transactionId: "order", reversedAt: now }];
+    await server.maintenance.run(MARGIN_MS);
+    expect(await buy("slow", "order")).toMatchObject({ status: "granted" });
+
+    // Two weeks on, no store lists either any more.
+    now = addSeconds(now, 14 * 24 * 3600);
+    late.slow.answer = async () => [];
+    server.slow.answer = async () => [];
+    await late.maintenance.run(MARGIN_MS);
+
+    expect(late.reversed).toEqual([]);
+    expect(await statuses()).toEqual({ slow: "granted" });
+    const account = await new PgUnitOfWork(database).run(({ accounts }) =>
+        accounts.findById(accountId)
+    );
+    expect(account).toMatchObject({ refundCount: 0 });
+});
+
+it("takes nothing back by an old answer when the store reversed the refund since", async () => {
+    const server = startServer();
+    const { buy, accountId } = await player(server);
+    const askedAt = addSeconds(start, 60);
+    now = askedAt;
+    const { promise, resolve } = Promise.withResolvers<Array<VoidedReceipt>>();
+    server.slow.answer = () => promise;
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ failedRefundPolls: ["slow"] });
+    resolve(["order", "other"].map((transactionId) => ({ transactionId, voidedAt: askedAt })));
+
+    // The store took one refund back, and the player sent that receipt. No pass came between.
+    now = addSeconds(now, 24 * 3600);
+    const reversedAt = addSeconds(now, -60);
+    expect(await buy("slow", "order", "production")).toMatchObject({ status: "granted" });
+    server.slow.answer = async () => [{ transactionId: "order", reversedAt }];
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        refundedReceipts: 0,
+        failedRefundPolls: [],
+    });
+    expect(server.slow.asked).toEqual([null, askedAt]);
+    expect(await cursorOf("slow")).toEqual(now);
+    expect(await statuses()).toEqual({ slow: "granted" });
+    expect(server.reversed).toEqual([]);
+    // The rest of the old answer counts.
+    await expect(buy("slow", "other")).rejects.toMatchObject({ code: "RECEIPT_VOIDED" });
+    const account = await new PgUnitOfWork(database).run(({ accounts }) =>
+        accounts.findById(accountId)
+    );
+    expect(account).toMatchObject({ refundCount: 0 });
+});
+
+it("keeps a void when another server has moved the cursor past its reversal", async () => {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const { buy } = await player(server);
+    now = addSeconds(start, 60);
+    server.slow.void("order", now);
+    await server.maintenance.run(MARGIN_MS);
+
+    // Meanwhile the other server heard that the store refunded it once more.
+    now = addSeconds(now, 60);
+    server.slow.answer = async () => [{ transactionId: "order", reversedAt: now }];
+    const runAlone = unitOfWork.runAlone.bind(unitOfWork);
+    vi.spyOn(unitOfWork, "runAlone").mockImplementationOnce(async (work) => {
+        await new PgUnitOfWork(database).run(({ receipts }) =>
+            receipts.advanceVoidCursor("slow", now)
+        );
+        return runAlone(work);
+    });
+    await server.maintenance.run(MARGIN_MS);
+
+    await expect(buy("slow", "order")).rejects.toMatchObject({ code: "RECEIPT_VOIDED" });
 });
