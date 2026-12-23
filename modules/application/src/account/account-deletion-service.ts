@@ -186,8 +186,14 @@ export class AccountDeletionService {
      * It takes the locks in their order: the alliances of its bases, by id, then its bases and
      * those the departures need, then their fallback names by world number, the account (also
      * locked by sign-in, link and cancel), and its sessions. A cancel that comes first wins.
+     *
+     * It has the long limits of maintenance: how long it takes grows with what its bases wrote in
+     * chat, and one that hits a limit would hit it again in every pass.
      */
     private async deleteAccount(accountId: string): Promise<boolean> {
+        const longWork: Pick<UnitOfWork, "run"> = {
+            run: (work) => this.unitOfWork.runLong(work),
+        };
         for (;;) {
             const baseWorlds = await this.unitOfWork.run(
                 async ({ bases }) =>
@@ -204,7 +210,7 @@ export class AccountDeletionService {
                     [...baseWorlds.keys()],
                     this.random,
                     (picks) =>
-                        this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) =>
+                        this.domainEvents.run(longWork, (repositories, domainEvents) =>
                             this.deleteIn(
                                 { ...repositories, domainEvents },
                                 accountId,

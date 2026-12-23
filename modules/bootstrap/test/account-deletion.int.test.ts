@@ -937,6 +937,27 @@ describe("a pass", () => {
         expect(await database.select().from(schema.accountIdentities)).toEqual([]);
     });
 
+    it("has the long limits of maintenance for an account with many chat messages", async () => {
+        const app = await startApp();
+        const player = await device(app, "player");
+        const baseId = await found(app, player);
+        expect((await post(app, player, baseId, "world")).statusCode).toBe(201);
+        await askToDelete(app, player.headers);
+        // As when there are hundreds of thousands of them to rename.
+        await database.execute(`
+            create function slow_rename() returns trigger language plpgsql as $$ begin
+                perform pg_sleep(3);
+                return new;
+            end $$;
+            create trigger slow_rename before update of author on chat_messages
+                for each row execute function slow_rename();
+        `);
+        now = DUE;
+
+        const limited = await startApp({ databaseLimits: { queryMs: 2000 } });
+        expect(await deleteDue(limited)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
+
     it("on two servers at once deletes once", async () => {
         const recorder = recordingBus();
         const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
