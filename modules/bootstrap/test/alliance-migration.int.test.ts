@@ -45,3 +45,31 @@ it("puts each existing alliance in its leader's current world", async () => {
     const { rows } = await db.execute("select world_id from alliances order by id");
     expect(rows.map((alliance) => alliance.world_id)).toEqual(["red", null]);
 }, 120_000);
+
+it("leaves the alliances there are joining by request", async () => {
+    const postgres = await startPostgres();
+    const { db, close } = connect(await postgres.createDatabase());
+    onTestFinished(async () => {
+        await close();
+        await postgres.stop();
+    });
+
+    const history = (await readdir(migrations)).filter((name) => name.endsWith(".sql")).toSorted();
+    const migration = history.findIndex((name) => name.endsWith("_add_alliance_invites.sql"));
+    expect(migration).toBeGreaterThan(0);
+    for (const file of history.slice(0, migration)) {
+        await db.execute(await readFile(join(migrations, file), "utf8"));
+    }
+
+    await db.execute(`
+        INSERT INTO worlds (id, number, name, opened_at) VALUES
+            ('00000000-0000-0000-0000-000000000001', 1, 'First', now());
+        INSERT INTO alliances (id, world_id, name, description, leader_base_id, created_at) VALUES
+            ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000001', 'Red', 'old',
+                '00000000-0000-0000-0000-000000000001', now());
+    `);
+    await db.execute(await readFile(join(migrations, history[migration]), "utf8"));
+
+    const { rows } = await db.execute("select name, description, join_policy from alliances");
+    expect(rows).toEqual([{ name: "Red", description: "old", join_policy: "request" }]);
+}, 120_000);

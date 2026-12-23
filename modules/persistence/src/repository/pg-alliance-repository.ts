@@ -5,6 +5,8 @@ import {
     type AllianceRepository,
     type AllianceRewardClaims,
     type AllianceRoleStint,
+    type AllianceRoster,
+    type CurrentAlliance,
     type CurrentMembership,
     type JoinRequest,
     type Membership,
@@ -150,6 +152,44 @@ export class PgAllianceRepository implements AllianceRepository {
         return new Map(rows.flatMap(({ baseId, tag }) => (tag === null ? [] : [[baseId, tag]])));
     }
 
+    async rosterOf(allianceId: string): Promise<AllianceRoster | null> {
+        const { alliances, allianceMemberships: memberships } = schema;
+        // One statement, so the members and the version are of the same moment.
+        const rows = await this.db
+            .select({ membershipVersion: alliances.membershipVersion, baseId: memberships.baseId })
+            .from(alliances)
+            .leftJoin(
+                memberships,
+                and(eq(memberships.allianceId, alliances.id), isNull(memberships.leftAt))
+            )
+            .where(eq(alliances.id, allianceId));
+        if (rows.length === 0) {
+            return null;
+        }
+
+        return {
+            membershipVersion: rows[0].membershipVersion,
+            baseIds: rows.flatMap(({ baseId }) => (baseId ? [baseId] : [])),
+        };
+    }
+
+    async currentAlliances(baseIds: ReadonlyArray<string>): Promise<Array<CurrentAlliance>> {
+        if (baseIds.length === 0) {
+            return [];
+        }
+
+        const { alliances, allianceMemberships: memberships } = schema;
+        return this.db
+            .select({
+                baseId: memberships.baseId,
+                allianceId: memberships.allianceId,
+                membershipVersion: alliances.membershipVersion,
+            })
+            .from(memberships)
+            .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(and(inArray(memberships.baseId, [...baseIds]), isNull(memberships.leftAt)));
+    }
+
     async lockCurrentMembership(baseId: string): Promise<CurrentMembership | null> {
         const initial = await this.currentMembershipOf(baseId);
         if (!initial) {
@@ -195,6 +235,7 @@ export class PgAllianceRepository implements AllianceRepository {
                 identityChangedAt: alliance.identityChangedAt,
                 leaderBaseId: alliance.leaderBaseId,
                 description: alliance.description,
+                joinPolicy: alliance.joinPolicy,
             })
             .where(eq(schema.alliances.id, alliance.id))
             .catch(rethrowIdentityConflict);
@@ -214,14 +255,13 @@ export class PgAllianceRepository implements AllianceRepository {
     async remove(id: string, at: Date): Promise<void> {
         await this.keepTagThrough(id, at);
         await this.endStints(id, at);
-        await this.db
-            .delete(schema.allianceJoinRequests)
-            .where(eq(schema.allianceJoinRequests.allianceId, id));
+        await this.deleteRequestsTo(id);
         const roles = schema.allianceRoleStints;
         await this.db
             .update(roles)
             .set({ endedAt: at })
             .where(and(eq(roles.allianceId, id), isNull(roles.endedAt)));
+        // Its announcements and invites go with it (on delete cascade).
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
     }
 
@@ -261,6 +301,18 @@ export class PgAllianceRepository implements AllianceRepository {
             .returning({ baseId: requests.baseId });
 
         return removed.length > 0;
+    }
+
+    async deleteRequestsTo(allianceId: string): Promise<Array<string>> {
+        // Waits for a base that is asking another alliance instead: its request isn't one of these
+        // any more then, and Postgres checks that again before it deletes.
+        const requests = schema.allianceJoinRequests;
+        const removed = await this.db
+            .delete(requests)
+            .where(eq(requests.allianceId, allianceId))
+            .returning({ baseId: requests.baseId });
+
+        return removed.map(({ baseId }) => baseId);
     }
 
     async memberships(baseIds: Array<string>): Promise<Array<Membership>> {
@@ -385,7 +437,8 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
-        const { memberCount: _stored, ...alliance } = row;
+        // The version is for live updates, which read it on its own (see rosterOf).
+        const { memberCount: _stored, membershipVersion: _version, ...alliance } = row;
         return { ...alliance, members };
     }
 
@@ -486,8 +539,8 @@ export class PgAllianceRepository implements AllianceRepository {
     }
 
     /**
-     * Starts a stint for each member and deletes their requests: a member asks no alliance to
-     * join.
+     * Starts a stint for each member and deletes their requests and the invites they have: a
+     * member can't join another alliance.
      *
      * Throws `ALREADY_IN_ALLIANCE` when a member already has an open stint, which breaks the
      * unique index on open stints.
@@ -508,13 +561,10 @@ export class PgAllianceRepository implements AllianceRepository {
             throw error;
         }
 
-        const requests = schema.allianceJoinRequests;
-        await this.db.delete(requests).where(
-            inArray(
-                requests.baseId,
-                members.map((member) => member.baseId)
-            )
-        );
+        const { allianceJoinRequests: requests, allianceInvites: invites } = schema;
+        const memberIds = members.map((member) => member.baseId);
+        await this.db.delete(requests).where(inArray(requests.baseId, memberIds));
+        await this.db.delete(invites).where(inArray(invites.baseId, memberIds));
     }
 
     /** Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`. */

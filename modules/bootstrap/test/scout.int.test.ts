@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
 import { eventFreezer } from "./event-freezer.js";
 import { behindAllianceLock, behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
@@ -398,10 +399,10 @@ it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", 
         expect((await post(target, "/role", { roleId: "shielded" })).statusCode).toBe(200);
     }
     now = new Date(scout.arrivesAt);
-    expect((await read(target, "/reports")).json().reports).toMatchObject([
+    expect(withoutJoins((await read(target, "/reports")).json().reports)).toMatchObject([
         { id: scout.id, type: "base.scouted", payload: { senderBaseId: sender.id } },
     ]);
-    expect((await read(sender, "/reports")).json().reports).toEqual([
+    expect(withoutJoins((await read(sender, "/reports")).json().reports)).toEqual([
         {
             id: scout.id,
             type: "scout.blocked",

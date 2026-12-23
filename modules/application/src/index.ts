@@ -11,6 +11,7 @@ import { PlayerActions } from "./action/player-actions.js";
 import { AllianceAnnouncementService } from "./alliance-announcement/alliance-announcement-service.js";
 import { AllianceBrowserService } from "./alliance-browser/alliance-browser-service.js";
 import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-help-service.js";
+import { AllianceInviteService } from "./alliance-invite/alliance-invite-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
@@ -22,6 +23,9 @@ import { EventFreezeService } from "./event/event-freeze-service.js";
 import { DEFAULT_EVENT_HISTORY_MS, EventService } from "./event/event-service.js";
 import { GameTimeService } from "./game-time/game-time-service.js";
 import { IdentityService } from "./identity/identity-service.js";
+import { listenForLiveAlliance } from "./live/live-alliance-feed.js";
+import { LivePublisher } from "./live/live-publisher.js";
+import { LiveService } from "./live/live-service.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
@@ -60,6 +64,8 @@ export * from "./alliance-announcement/alliance-announcement-view.js";
 export * from "./alliance-browser/alliance-browser-service.js";
 export * from "./alliance-browser/alliance-browser-view.js";
 export * from "./alliance-build-help/alliance-build-help-service.js";
+export * from "./alliance-invite/alliance-invite-service.js";
+export * from "./alliance-invite/alliance-invite-view.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
@@ -80,6 +86,12 @@ export * from "./game-time/game-time-view.js";
 export * from "./identity/identity-service.js";
 export * from "./identity/identity-view.js";
 export * from "./world/world-service.js";
+export * from "./live/live-alliance-feed.js";
+export * from "./live/live-publisher.js";
+export * from "./live/live-service.js";
+export * from "./live/live-session-ends.js";
+export * from "./live/live-topics.js";
+export * from "./live/live-view.js";
 export * from "./maintenance/maintenance-service.js";
 export * from "./maintenance/prune-service.js";
 export * from "./prize/prize-service.js";
@@ -127,6 +139,8 @@ export type Services = {
     accountDeletions: AccountDeletionService;
     /** What operators do to accounts, under ADMIN_TOKEN. */
     accountAdmin: AccountAdminService;
+    /** Who may open the live socket, and its hello. */
+    live: LiveService;
     bases: BaseService;
     profiles: ProfileService;
     marches: MarchService;
@@ -141,6 +155,7 @@ export type Services = {
     allianceAnnouncements: AllianceAnnouncementService;
     allianceBrowser: AllianceBrowserService;
     allianceBuildHelp: AllianceBuildHelpService;
+    allianceInvites: AllianceInviteService;
     allianceRewards: AllianceRewardService;
     chat: ChatService;
     events: EventService;
@@ -168,6 +183,7 @@ export function createServices({
     freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
     identityProviders = new Map(),
+    liveRelay,
 }: ServiceDependencies): Services {
     const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
     const unitOfWork = actions.otherWork;
@@ -185,6 +201,9 @@ export function createServices({
         auth.accountDeletionGraceDays ?? DEFAULT_ACCOUNT_DELETION_GRACE_DAYS
     );
     listenForChat(domainEvents);
+    if (liveRelay) {
+        listenForLiveAlliance(domainEvents, new LivePublisher(liveRelay), pack);
+    }
     const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
 
@@ -216,6 +235,7 @@ export function createServices({
             sessions,
             accountDeletions
         ),
+        live: new LiveService(clock, unitOfWork),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),
@@ -230,6 +250,7 @@ export function createServices({
         allianceAnnouncements: new AllianceAnnouncementService(pack, clock, unitOfWork, actions),
         allianceBrowser: new AllianceBrowserService(pack, unitOfWork),
         allianceBuildHelp: new AllianceBuildHelpService(pack, clock, unitOfWork, actions),
+        allianceInvites: new AllianceInviteService(pack, clock, unitOfWork, actions),
         allianceRewards: new AllianceRewardService(pack, clock, unitOfWork, actions),
         chat: new ChatService(pack, clock, unitOfWork, actions),
         events,

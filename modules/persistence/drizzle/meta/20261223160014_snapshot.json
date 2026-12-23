@@ -1,6 +1,6 @@
 {
-  "id": "3963bb0c-7a1e-43ee-8b97-c9fbdd763a07",
-  "prevId": "88c86452-a187-4cb5-ae31-a518fc87a907",
+  "id": "cdea2e02-9b62-4e64-8b71-7ce2903d135d",
+  "prevId": "36e17327-c893-4aab-a527-b34e753bc5a0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -443,6 +443,173 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.alliance_invites": {
+      "name": "alliance_invites",
+      "schema": "",
+      "columns": {
+        "alliance_id": {
+          "name": "alliance_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_id": {
+          "name": "base_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "by_base_id": {
+          "name": "by_base_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rank_id": {
+          "name": "rank_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "invited_at": {
+          "name": "invited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "alliance_invites_alliance_idx": {
+          "name": "alliance_invites_alliance_idx",
+          "columns": [
+            {
+              "expression": "alliance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "invited_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "base_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "alliance_invites_base_idx": {
+          "name": "alliance_invites_base_idx",
+          "columns": [
+            {
+              "expression": "base_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "invited_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "alliance_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "alliance_invites_expires_at_idx": {
+          "name": "alliance_invites_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "alliance_invites_alliance_id_alliances_id_fk": {
+          "name": "alliance_invites_alliance_id_alliances_id_fk",
+          "tableFrom": "alliance_invites",
+          "tableTo": "alliances",
+          "columnsFrom": [
+            "alliance_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "alliance_invites_base_id_bases_id_fk": {
+          "name": "alliance_invites_base_id_bases_id_fk",
+          "tableFrom": "alliance_invites",
+          "tableTo": "bases",
+          "columnsFrom": [
+            "base_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "alliance_invites_by_base_id_bases_id_fk": {
+          "name": "alliance_invites_by_base_id_bases_id_fk",
+          "tableFrom": "alliance_invites",
+          "tableTo": "bases",
+          "columnsFrom": [
+            "by_base_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "alliance_invites_alliance_id_base_id_pk": {
+          "name": "alliance_invites_alliance_id_base_id_pk",
+          "columns": [
+            "alliance_id",
+            "base_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.alliance_join_requests": {
       "name": "alliance_join_requests",
       "schema": "",
@@ -854,11 +1021,25 @@
           "primaryKey": false,
           "notNull": true
         },
+        "join_policy": {
+          "name": "join_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'request'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "membership_version": {
+          "name": "membership_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "member_count": {
           "name": "member_count",
@@ -1560,18 +1741,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "lower_base_id": {
-          "name": "lower_base_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "higher_base_id": {
-          "name": "higher_base_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "last_seq": {
           "name": "last_seq",
           "type": "bigint",
@@ -1585,74 +1754,12 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "chat_channels_lower_base_threads_idx": {
-          "name": "chat_channels_lower_base_threads_idx",
-          "columns": [
-            {
-              "expression": "lower_base_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "last_posted_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "higher_base_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"chat_channels\".\"lower_base_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "chat_channels_higher_base_threads_idx": {
-          "name": "chat_channels_higher_base_threads_idx",
-          "columns": [
-            {
-              "expression": "higher_base_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "last_posted_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "lower_base_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"chat_channels\".\"higher_base_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "chat_channels_direct_pair": {
-          "name": "chat_channels_direct_pair",
-          "value": "case when \"chat_channels\".\"kind\" = 'direct'\n                then coalesce(\"chat_channels\".\"lower_base_id\" < \"chat_channels\".\"higher_base_id\", false)\n                else \"chat_channels\".\"lower_base_id\" is null and \"chat_channels\".\"higher_base_id\" is null end"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.chat_messages": {
@@ -2865,6 +2972,79 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.live_tickets": {
+      "name": "live_tickets",
+      "schema": "",
+      "columns": {
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "access_expires_at": {
+          "name": "access_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "live_tickets_expires_at_idx": {
+          "name": "live_tickets_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "live_tickets_session_id_sessions_id_fk": {
+          "name": "live_tickets_session_id_sessions_id_fk",
+          "tableFrom": "live_tickets",
+          "tableTo": "sessions",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.marches": {
       "name": "marches",
       "schema": "",
@@ -3941,6 +4121,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'production'"
         },
         "product_id": {
           "name": "product_id",

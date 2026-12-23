@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+
 import type { Services } from "@4x-engine/application";
 import type { ClientFloor, ClientPack, Clock } from "@4x-engine/core";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
@@ -7,6 +9,7 @@ import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBrowserRoutes } from "./alliance-browser/alliance-browser-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
+import { registerAllianceInviteRoutes } from "./alliance-invite/alliance-invite-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
@@ -18,6 +21,8 @@ import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-rou
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
 import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
 import { registerIdentityRoutes } from "./identity/identity-routes.js";
+import { registerLiveRoutes, type LiveOptions } from "./live/live-routes.js";
+import { mayUpgrade } from "./live/live-upgrades.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -103,6 +108,8 @@ export type ApiOptions = {
      * `CLIENT_UPDATE_REQUIRED` on most routes. Without it any app may use every route.
      */
     clientFloor?: ClientFloor;
+    /** Enables the live socket and its tickets. Without it neither route exists. */
+    live?: LiveOptions;
 };
 
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
@@ -123,10 +130,13 @@ function trustProxyOption(trustProxy: TrustProxy | undefined) {
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
     const trustProxy = trustProxyOption(options.trustProxy);
-    const app = Fastify(
+    const http = options.live && {
+        shouldUpgradeCallback: (request: IncomingMessage) => mayUpgrade(app.server, request),
+    };
+    const app: FastifyInstance = Fastify(
         options.logger
-            ? { loggerInstance: options.logger, trustProxy }
-            : { logger: false, trustProxy }
+            ? { loggerInstance: options.logger, trustProxy, http }
+            : { logger: false, trustProxy, http }
     );
     const callers = new CallerResolver(services.authenticator);
     const clock = options.clock ?? SYSTEM_CLOCK;
@@ -164,6 +174,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBrowserRoutes(context);
     registerAllianceBuildHelpRoutes(context);
+    registerAllianceInviteRoutes(context);
     registerChatRoutes(context);
     registerGameTimeRoutes(context);
     registerMapRoutes(context);
@@ -179,6 +190,9 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerHealthRoutes(app);
     if (options.pack) {
         registerContentRoutes(context, options.pack);
+    }
+    if (options.live) {
+        registerLiveRoutes(context, options.live);
     }
 
     const { adminToken } = options;

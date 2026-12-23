@@ -9,7 +9,7 @@ import {
     type ChatThreadsPage,
     type SessionsRevoked,
 } from "@4x-engine/application";
-import { approveRequest } from "@4x-engine/core";
+import { joinAlliance } from "@4x-engine/core";
 import { schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -620,7 +620,12 @@ describe("carrying a deletion out", () => {
         await deleteDue(app);
 
         expect(await database.select().from(schema.receipts)).toEqual([
-            expect.objectContaining({ accountId: player.accountId, transactionId: "t-1" }),
+            expect.objectContaining({
+                accountId: player.accountId,
+                transactionId: "t-1",
+                // A row from before the column, as this one without it, is a real purchase.
+                environment: "production",
+            }),
         ]);
         expect(await accountRow(player.accountId)).toBeDefined();
     });
@@ -880,12 +885,8 @@ describe("the alliances of a deleted account's bases", () => {
             () => [deleteDue(app)],
             async (_bases, { alliances }) => {
                 const alliance = (await alliances.findByIdForUpdate(allianceId))!;
-                const request = await alliances.findRequest(own.baseId);
                 const pack = loadContentPack(contentPackDir);
-                await alliances.update(
-                    approveRequest(pack, alliance, theirs.baseId, request, now),
-                    now
-                );
+                await alliances.update(joinAlliance(pack, alliance, own.baseId, now), now);
                 await alliances.deleteRequest(own.baseId);
             }
         );

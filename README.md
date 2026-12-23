@@ -19,6 +19,7 @@ Each file covers one topic, so read only the one you need.
 | Stack, setup, environment and HTTP API                 | [docs/getting-started.md](docs/getting-started.md)                                         |
 | Modules and their dependency graph                     | [docs/architecture.md](docs/architecture.md)                                               |
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
+| Live updates over WebSocket                            | [docs/live-updates.md](docs/live-updates.md)                                               |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |
 | Resources, buildings, units, training, and pack grants | [docs/content-pack/README.md](docs/content-pack/README.md)                                 |
 | Building slots: several instances of one building      | [docs/content-pack/building-slots.md](docs/content-pack/building-slots.md)                 |

@@ -1,3 +1,4 @@
+import { JOIN_POLICIES } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
@@ -10,6 +11,8 @@ const TagSchema = z.string().max(MAX_NAME_LENGTH);
 const CreateAllianceRequest = z.object({ name: NameSchema, tag: TagSchema.optional() });
 
 const JoinRequestRequest = z.object({ allianceId: z.uuid() });
+
+const JoinAllianceRequest = z.object({ allianceId: z.uuid() });
 
 const RequesterRequest = z.object({ baseId: z.uuid() });
 
@@ -27,6 +30,8 @@ const ChangeIdentityRequest = z.strictObject({
     name: NameSchema.optional(),
     tag: TagSchema.optional(),
 });
+
+const ChangeJoinSettingsRequest = z.strictObject({ joinPolicy: z.enum(JOIN_POLICIES).optional() });
 
 const ListRewardsRequest = z.object({
     after: z
@@ -60,6 +65,13 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         return reply
             .status(StatusCodes.CREATED)
             .send(await alliances.createAlliance(accountId, baseId, identity));
+    });
+
+    app.post("/bases/:baseId/alliance/join", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const { allianceId } = JoinAllianceRequest.parse(request.body);
+
+        return alliances.joinOpenAlliance(await callers.accountIdOf(request), baseId, allianceId);
     });
 
     app.post("/bases/:baseId/alliance/request", async (request) => {
@@ -148,6 +160,14 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
         const accountId = await callers.accountIdOf(request);
 
         return alliances.changeIdentity(accountId, baseId, changes);
+    });
+
+    app.patch("/bases/:baseId/alliance/join-settings", async (request) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const changes = ChangeJoinSettingsRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return alliances.changeJoinSettings(accountId, baseId, changes);
     });
 
     app.post("/bases/:baseId/alliance/disband", async (request) => {

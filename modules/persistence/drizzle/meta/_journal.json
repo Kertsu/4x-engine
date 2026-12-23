@@ -628,8 +628,36 @@
     {
       "idx": 89,
       "version": "7",
-      "when": 1798039454440,
-      "tag": "20261223152414_add_direct_chat",
+      "when": 1798039455862,
+      "tag": "20261223152415_add_receipt_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798040988239,
+      "tag": "20261223154948_live_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1798040989908,
+      "tag": "20261223154949_alliance_membership_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1798041614120,
+      "tag": "20261223160014_add_alliance_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1798050017245,
+      "tag": "20261223182017_add_direct_chat",
       "breakpoints": true
     }
   ]

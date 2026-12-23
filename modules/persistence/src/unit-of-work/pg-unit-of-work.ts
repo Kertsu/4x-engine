@@ -17,6 +17,7 @@ import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
 import { PgAllianceBrowserRepository } from "../repository/pg-alliance-browser-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
+import { PgAllianceInviteRepository } from "../repository/pg-alliance-invite-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import {
     ANALYTICS_OFF,
@@ -28,6 +29,7 @@ import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgChatRepository } from "../repository/pg-chat-repository.js";
 import { PgEventRepository } from "../repository/pg-event-repository.js";
 import { PgIdentityRepository } from "../repository/pg-identity-repository.js";
+import { PgLiveTicketRepository } from "../repository/pg-live-ticket-repository.js";
 import { PgMatchRepository } from "../repository/pg-match-repository.js";
 import { PgNodeRepository } from "../repository/pg-node-repository.js";
 import { PgPrizeRepository } from "../repository/pg-prize-repository.js";
@@ -153,6 +155,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         accountBans: new PgAccountBanRepository(executor),
         sessions: new PgSessionRepository(executor),
         identities: new PgIdentityRepository(executor),
+        liveTickets: new PgLiveTicketRepository(executor),
         bases: new PgBaseRepository(executor, analytics),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
@@ -165,6 +168,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBrowser: new PgAllianceBrowserRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
+        allianceInvites: new PgAllianceInviteRepository(executor),
         chat: new PgChatRepository(executor),
         events: new PgEventRepository(executor),
         worlds: new PgWorldRepository(executor),
