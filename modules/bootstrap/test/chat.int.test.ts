@@ -283,18 +283,37 @@ const holdPosts = () => hold(`select pg_advisory_xact_lock(${HOLD_LOCK})`);
 const holdMembership = ({ id }: Player) =>
     hold(`select id from alliance_memberships where base_id = '${id}' for update`);
 
+/** How many sessions wait for a lock in a statement that matches `query`. */
+async function countWaiting(query: string): Promise<number> {
+    const { rows } = await database.db.execute<{ count: number }>(`
+        select count(*)::int as count from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+        and query ilike '${query}'
+    `);
+    return rows[0].count;
+}
+
 /** Waits until `count` sessions wait for a lock in a statement that matches `query`. */
 async function expectWaiting(query: string, count: number) {
-    await expect
-        .poll(async () => {
-            const { rows } = await database.db.execute<{ count: number }>(`
-                select count(*)::int as count from pg_stat_activity
-                where datname = current_database() and wait_event_type = 'Lock'
-                and query ilike '${query}'
-            `);
-            return rows[0].count;
-        }, WAIT)
-        .toBe(count);
+    await expect.poll(() => countWaiting(query), WAIT).toBe(count);
+}
+
+/**
+ * Posts as a client does: sent again with the same key while the answer is SERVER_BUSY. For tests
+ * that make a post wait for its base, which it does for a second at most: a slow machine may need
+ * longer to get everything in line. A post still refused after WAIT's time returns the refusal.
+ * Not for tests that look for a deadlock: a post's short wait can end one before Postgres finds
+ * it, and that is SERVER_BUSY too.
+ */
+async function postUntilTaken(player: Player, kind: Kind, text: string, on?: FastifyInstance) {
+    const key = crypto.randomUUID();
+    const end = performance.now() + WAIT.timeout;
+    for (;;) {
+        const answer = await player.post(kind, text, { on, key });
+        if (answer.statusCode !== 503 || performance.now() > end) {
+            return answer;
+        }
+    }
 }
 
 const WAITING_FOR_HOLD = 'insert into "chat_messages"%';
@@ -545,7 +564,7 @@ describe("the posting interval", () => {
         const channel = await hold(
             `select * from chat_channels where key = '${await worldKey(player)}' for update`
         );
-        const posts = [one, two].map((on) => player.post("world", "Both at once", { on }));
+        const posts = [one, two].map((on) => postUntilTaken(player, "world", "Both at once", on));
         // One waits for the channel, the other for the base that one holds.
         await expectWaiting(WAITING_FOR_CHANNEL, 1);
         await expectWaiting(WAITING_FOR_BASE_POST, 1);
@@ -908,7 +927,7 @@ describe("alliance chat", () => {
         const membership = await holdMembership(again);
         const secondKick = leader.alliance("/kick", { baseId: again.id });
         await expectWaiting(WAITING_FOR_MEMBERSHIP, 1);
-        const late = again.post("alliance", "After the kick");
+        const late = postUntilTaken(again, "alliance", "After the kick");
         await expectWaiting(WAITING_FOR_BASE_POST, 1);
         await membership.release();
         expect((await secondKick).statusCode).toBe(200);
@@ -950,7 +969,7 @@ describe("alliance chat", () => {
         const membership = await holdMembership(member);
         const secondDisband = leader.alliance("/disband");
         await expectWaiting(WAITING_FOR_MEMBERSHIP, 1);
-        const late = member.post("alliance", "Too late");
+        const late = postUntilTaken(member, "alliance", "Too late");
         await expectWaiting(WAITING_FOR_BASE_POST, 1);
         await membership.release();
         expect((await secondDisband).statusCode).toBe(200);
@@ -1063,8 +1082,8 @@ describe("what posts can't hold up", () => {
         await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
         // The world's channel is free, so a post that could pass the waiting work would be done.
         const [late, elsewhere] = [
-            member.post("alliance", "Too late"),
-            member.post("world", "Behind it too"),
+            postUntilTaken(member, "alliance", "Too late"),
+            postUntilTaken(member, "world", "Behind it too"),
         ];
         await expectWaiting(WAITING_FOR_BASE_POST, 2);
         await held.release();
@@ -1096,7 +1115,10 @@ describe("what posts can't hold up", () => {
             payload: { name: "Saved Between" },
         });
         await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
-        const late = [member.post("world", "After"), member.post("alliance", "After")];
+        const late = [
+            postUntilTaken(member, "world", "After"),
+            postUntilTaken(member, "alliance", "After"),
+        ];
         await expectWaiting(WAITING_FOR_BASE_POST, 2);
         await held.release();
 
@@ -1119,7 +1141,9 @@ describe("what posts can't hold up", () => {
         // It has the others' bases by now, since it takes them by id.
         const disband = leader.alliance("/disband");
         await expectWaiting(WAITING_FOR_BASE_UPDATE, 1);
-        const late = [leader, member, poster].map((player) => player.post("alliance", "Too late"));
+        const late = [leader, member, poster].map((player) =>
+            postUntilTaken(player, "alliance", "Too late")
+        );
         await expectWaiting(WAITING_FOR_BASE_POST, 3);
         await held.release();
 
@@ -1139,7 +1163,7 @@ describe("the lock order", () => {
         const { id } = await allianceOf(leader, member);
 
         const save = await hold(`select id from bases where id = '${member.id}' for update`);
-        const post = member.post("alliance", "After the save");
+        const post = postUntilTaken(member, "alliance", "After the save");
         await expectWaiting(WAITING_FOR_BASE_POST, 1);
         // The waiting post holds neither the alliance nor the channel.
         await (
@@ -1176,6 +1200,85 @@ describe("the lock order", () => {
             expect(ms).toBeLessThan(1900);
         }
         expect(await storedSeqs(await worldKey(posters[0]))).toEqual([1]);
+    });
+
+    it("lets a base be saved and kicked behind a burst of its posts to a hung channel", async () => {
+        const burst = 10;
+        const pool = connectForTest(databaseUrl, { poolSize: burst + 2 });
+        const server = await serverWith({ world: { postIntervalSeconds: 0 } }, 0, pool);
+        await openWorld(server);
+        const [leader, member] = [await foundPlayer(server), await foundPlayer(server)];
+        await allianceOf(leader, member);
+        await posted(member.post("world", "Makes the channel"));
+
+        const channel = await hold(
+            `select * from chat_channels where key = '${await worldKey(member)}' for update`
+        );
+        // Sent again while the channel hangs: a slow machine may need longer than the second that
+        // each waits to get enough of them in line.
+        const enough = new AbortController();
+        onTestFinished(() => enough.abort());
+        const posts = Array.from({ length: burst }, async () => {
+            const refusals: Array<LightMyRequestResponse> = [];
+            do {
+                refusals.push(await member.post("world", "Never arrives"));
+            } while (!enough.signal.aborted);
+            return refusals;
+        });
+        // One waits for the channel, and so many for the base that a second for each of them
+        // would be more than the 5 seconds that the save and the kick wait for a lock.
+        await expect.poll(() => countWaiting(WAITING_FOR_BASE_POST), WAIT).toBeGreaterThan(5);
+        const start = performance.now();
+        const save = server.inject({
+            method: "PATCH",
+            url: `/bases/${member.id}/profile`,
+            headers: member.headers,
+            payload: { name: `Saved ${member.id.slice(0, 8)}` },
+        });
+        const kick = leader.alliance("/kick", { baseId: member.id });
+        const answers = await Promise.all([save, kick]);
+        const ms = performance.now() - start;
+        // Only now: both were done while the channel still hung.
+        enough.abort();
+        const refusals = (await Promise.all(posts)).flat();
+        await channel.release();
+
+        expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+        // A second for the base and one for the channel, with room for a slow machine.
+        expect(ms).toBeLessThan(4000);
+        expect(new Set(refusals.map((answer) => answer.json().error))).toEqual(
+            new Set(["SERVER_BUSY"])
+        );
+        expect(await storedSeqs(await worldKey(member))).toEqual([1]);
+    });
+
+    it("gives up on its base after a second, and posts once when sent again", async () => {
+        const server = await serverWith({ world: { postIntervalSeconds: 0 } });
+        await openWorld(server);
+        const player = await foundPlayer(server);
+        const key = crypto.randomUUID();
+        const send = () => player.post("world", "Behind a long save", { key });
+
+        const save = await hold(`select id from bases where id = '${player.id}' for update`);
+        const start = performance.now();
+        const early = await send();
+        const ms = performance.now() - start;
+        await save.release();
+        expect({ status: early.statusCode, error: early.json().error }).toEqual({
+            status: 503,
+            error: "SERVER_BUSY",
+        });
+        // A second, with room for a slow machine; the next limit is 5 seconds.
+        expect(ms).toBeLessThan(1900);
+        // Nor much sooner, or a post behind an ordinary save would be refused.
+        expect(ms).toBeGreaterThan(900);
+
+        const [again, repeat] = [await send(), await send()];
+        expect(again.statusCode, again.body).toBe(201);
+        expect(again.headers["idempotent-replayed"]).toBeUndefined();
+        expect(repeat.headers["idempotent-replayed"]).toBe("true");
+        expect(repeat.json()).toEqual(again.json());
+        expect(await storedSeqs(await worldKey(player))).toEqual([1]);
     });
 
     it("leaves connections for reads while posts wait for a stuck channel", async () => {
@@ -1565,7 +1668,7 @@ describe("direct chat", () => {
         // A deletion takes its bases, then its account. Two bases that write to each other while
         // both are deleted would wait in a circle if a post took the account first.
         const save = await hold(base);
-        const behindBase = player.post(threadWith(other), "Behind the base");
+        const behindBase = postUntilTaken(player, threadWith(other), "Behind the base");
         await expectWaiting(WAITING_FOR_BASE_POST, 1);
         await (await hold(`${account} nowait`)).release();
         await (await hold(`${thread} nowait`)).release();
