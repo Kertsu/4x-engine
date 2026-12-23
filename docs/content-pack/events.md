@@ -91,6 +91,26 @@ A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an o
 
 Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. Freezing a window's rankings fixes the end of its claim period, so a pack that changes `claimSeconds` later neither reopens nor shortens it. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
 
+## Rules frozen per window
+
+A patch to a template doesn't change a window that is running: the window keeps the template's rules as they were when it started to count, and the next window gets the new ones. What a window keeps is its **definition**: `requires`, `scopes`, `rules`, `tiers`, `allianceTiers`, `rankRewards` and `prizeExpiresDays`. Scoring, tier claims, the tiers the event lists show, the delivery after the claim period, the rank prizes of the [freeze](#leaderboards-and-freezing) and when they expire all go by it.
+
+- A window takes its definition from the pack once, when a base first saves points or a paid tier in it, or when its rankings freeze if nobody did. This is the same for one-off and scheduled windows, and for any other window worked out from its times, such as a world calendar's.
+- Until then it follows the pack, so a fix deployed before a window starts, or before anyone scores in it, applies to it.
+- Two servers with different packs that score a window's first point at the same moment get the same definition: the second waits for the first, then does its work again by the definition the first saved.
+- A window that already ran when snapshots came in has none, and follows the pack until it next scores or freezes.
+- Its times follow the pack, as before: `durationSeconds` (see [Schedules](#schedules) for a window with points), `claimSeconds` until the rankings freeze, and `settleSeconds`. So does whether the window runs at all: a window whose template has left the pack is treated as [before](#leaderboards-and-freezing).
+
+Definitions are stored once each, by the hash of their JSON (`event_definitions`), the same however its keys are ordered, and each window names its own (`event_window_definitions`). Neither row ever changes, and no definition is deleted while a window names it. An operator can't change a window's definition: a fix applies to the next window.
+
+## Retired templates
+
+A [retired](versioning.md#retiring-an-entry) template starts no new windows: creating a window or a schedule with it, also as a slot's option, and choosing it for a selective slot, answer 409 `RETIRED`.
+
+Whether one of its windows runs goes by [when it was retired](versioning.md#when-it-was-retired): a window, one-off or a schedule's, that started before that moment runs to its end, ranks, freezes and pays its tiers and prizes as before, also for facts that occurred before the patch and are settled after it, and also when no base had saved points in it yet. One that starts at or after that moment never opens and, as long as the template stays retired, does nothing at all: no base scores in it, the event lists leave it out, it is never frozen, so it gets no result, no [definition](#rules-frozen-per-window) and no rankings, its tiers can't be claimed and are never delivered, and its leaderboard answers `404 UNKNOWN_EVENT`, as for a window that doesn't exist. That holds also for points a server with the older pack saved in it during a [rolling deploy](versioning.md#recreate-or-rolling), before it noticed the patch: they pay nothing. Such a server may have saved a definition for the window; it stays unused.
+
+Making the template live again brings such windows back, for the bases that settle only after that: a base whose player was away scores the facts it hadn't settled in one, and once the window freezes it ranks there and gets its prizes and tiers. Bases that settled while the template was retired scored nothing there and get nothing back; nobody loses anything. Points an old server saved in one, already marked delivered without pay, count in its ranking and can win its rank prize, but never its tiers. To bring a template back without that, give it a new id. A window that runs on keeps its [frozen definition](#rules-frozen-per-window), so retiring changes none of its rules. `GET /events` and `GET /bases/:id/events` show it with `retired: true`.
+
 ## Schedules
 
 A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.

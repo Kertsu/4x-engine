@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
-import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { connectForTest, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
@@ -73,7 +73,11 @@ async function serverWith(
             auth: TEST_AUTH,
         });
         const server = withActionKeys(
-            buildApi(services, { adminToken: "admin", maintenanceToken: "maintenance" })
+            buildApi(services, {
+                ...TEST_API,
+                adminToken: "admin",
+                maintenanceToken: "maintenance",
+            })
         );
         onTestFinished(() => server.close());
         return server;

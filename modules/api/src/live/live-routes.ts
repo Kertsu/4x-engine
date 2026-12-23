@@ -68,6 +68,15 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         sessionEnds.missed();
     });
 
+    // Once a client asks for an upgrade, Node leaves its connection to the plugin, which ends the
+    // one of a refused upgrade only when its own onRequest hook has run. The hooks that refuse for
+    // the whole server come before that one, and a connection left open would hold up the shutdown.
+    // An upgrade that is granted gets no response, so this doesn't run for it.
+    app.addHook("onResponse", async ({ headers, raw }) => {
+        if (headers.upgrade !== undefined) {
+            raw.socket.destroy();
+        }
+    });
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.

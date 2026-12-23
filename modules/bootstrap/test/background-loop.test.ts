@@ -1,3 +1,4 @@
+import { defineErrors } from "@4x-engine/core";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -75,6 +76,27 @@ it("waits for the pass in progress when it stops, and says so when that pass gav
     await stoppedLoop;
     expect(error).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledWith({ loop: "freezing" }, "freezing stopped for shutdown");
+});
+
+it("starts no pass once its signal is aborted, and names the reason when it isn't shutdown", async () => {
+    const { log, error, info } = recordingLog();
+    const { pass, ends } = heldPasses();
+    const stopping = new AbortController();
+    const stop = startLoop(
+        log,
+        { name: "freezing", intervalMs: 1000, stopping: stopping.signal },
+        pass
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+
+    stopping.abort(defineErrors({ SOMETHING_ELSE: "unavailable" }).SOMETHING_ELSE());
+    ends[0].reject(stopping.signal.reason);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(pass).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith({ loop: "freezing" }, "freezing stopped (SOMETHING_ELSE)");
+    await stop();
 });
 
 it("runs the background units of work one after another", async () => {

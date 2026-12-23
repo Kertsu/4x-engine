@@ -3,6 +3,7 @@ import {
     SessionRevoked,
     type Authenticator,
     type Clock,
+    type SignedAccount,
     type UnitOfWork,
     type VerifiedAccess,
 } from "@4x-engine/core";
@@ -47,5 +48,16 @@ export class SessionAuthenticator implements Authenticator {
         }
 
         return claims;
+    }
+
+    signedAccountOf(accessToken: string): SignedAccount | null {
+        const claims = this.tokens.read(accessToken);
+
+        return (
+            claims && {
+                accountId: claims.accountId,
+                expired: this.clock.now() >= claims.expiresAt,
+            }
+        );
     }
 }
