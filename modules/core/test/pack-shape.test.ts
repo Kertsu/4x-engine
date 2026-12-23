@@ -1,0 +1,59 @@
+import { expect, it } from "vitest";
+
+import { packShape, parseContentPack } from "../src/index.js";
+
+const files = { resources: [{ id: "food", defaultStorage: 100 }], buildings: [] };
+const shapeOf = (extra: object) => packShape(parseContentPack({ ...files, ...extra }));
+
+const step = { count: { on: "unit.trained", points: 1 }, target: 1 };
+const reward = { resources: { food: 1 } };
+
+it("has the length of every append-only list", () => {
+    const shape = shapeOf({
+        buildings: [
+            { id: "hall", levels: [{ buildSeconds: 1 }, { buildSeconds: 2 }] },
+            { id: "mine", levels: [{ buildSeconds: 1 }], slots: [{}, {}, {}] },
+        ],
+        research: [{ id: "logistics", levels: [{ researchSeconds: 1 }] }],
+        quests: {
+            quests: [
+                {
+                    id: "daily",
+                    reset: "daily",
+                    steps: [
+                        { ...step, reward },
+                        { ...step, target: 2, reward },
+                    ],
+                },
+            ],
+        },
+        signIn: { days: [{ reward }, { reward }, { reward }] },
+        vip: { levels: [{ points: 0 }, { points: 10 }] },
+    });
+
+    expect(shape.listLengths).toEqual({
+        "buildings.hall.levels": 2,
+        "buildings.hall.slots": 1,
+        "buildings.mine.levels": 1,
+        "buildings.mine.slots": 3,
+        "research.logistics.levels": 1,
+        "quests.daily.steps": 2,
+        "signIn.days": 3,
+        "vip.levels": 2,
+    });
+});
+
+it("counts a missing vip.json or signIn.json as empty lists", () => {
+    expect(shapeOf({}).listLengths).toEqual({ "signIn.days": 0, "vip.levels": 0 });
+});
+
+it("fills in the defaults of time.json", () => {
+    const time = { dayStartsAtHourUtc: 0, weekStartsOn: "monday" };
+
+    expect(shapeOf({}).time).toEqual(time);
+    expect(shapeOf({ time }).time).toEqual(time);
+    expect(shapeOf({ time: { weekStartsOn: "sunday" } }).time).toEqual({
+        ...time,
+        weekStartsOn: "sunday",
+    });
+});

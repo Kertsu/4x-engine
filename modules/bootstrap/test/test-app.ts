@@ -1,3 +1,4 @@
+import type { ApiOptions } from "@4x-engine/api";
 import type { AuthSettings } from "@4x-engine/application";
 import type { FastifyInstance } from "fastify";
 
@@ -17,6 +18,12 @@ export const TEST_AUTH = {
     refreshTokenTtlDays: TEST_LIFETIME_DAYS,
 } satisfies AuthSettings;
 
+/**
+ * Options for a server that a test builds itself with `buildApi`: it limits no account, as
+ * `createAppAsSent` doesn't, since some tests send many requests at once.
+ */
+export const TEST_API = { accountRateLimits: { writes: null, reads: null } } satisfies ApiOptions;
+
 /** The server as a client that never repeats itself sees it: each request gets a key of its own. */
 export async function createApp(
     ...options: Parameters<typeof createRealApp>
@@ -26,8 +33,9 @@ export async function createApp(
 
 /**
  * The server, with requests as the test sends them. Its sessions and tokens outlast the test, it
- * creates accounts with `POST /accounts`, and it limits no address, since every request of a test
- * comes from the same one, unless `config` says otherwise.
+ * creates accounts with `POST /accounts`, and it limits no address and no account, since every
+ * request of a test comes from the same address, and some send many at once, unless `config` says
+ * otherwise.
  */
 export function createAppAsSent(
     config: Parameters<typeof createRealApp>[0],
@@ -42,6 +50,8 @@ export function createAppAsSent(
             devAuth,
             authRequestsPerMinutePerIp: 0,
             authNewAccountsPerHourPerIp: 0,
+            rateLimitWritesPerSecond: 0,
+            rateLimitReadsPerSecond: 0,
             ...config,
         },
         ...options

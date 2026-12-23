@@ -6,7 +6,7 @@
 export const LiveCloseCodes = {
     /** The client sent a message; it has nothing to say on this socket. Don't connect again. */
     POLICY_VIOLATION: 1008,
-    /** The server stops. Connect again, after a short random pause. */
+    /** The server stops, or its pack is outdated. Connect again, after a short random pause. */
     SERVER_RESTARTING: 1012,
     /** The server couldn't read where the topics stand. Connect again after a pause. */
     TRY_AGAIN_LATER: 1013,

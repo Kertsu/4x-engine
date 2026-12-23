@@ -1,0 +1,1 @@
+ALTER TABLE "pack_versions" ADD COLUMN "retired_at" jsonb;

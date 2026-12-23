@@ -39,6 +39,7 @@ Nothing of an [event window](events.md#leaderboards-and-freezing) is deleted bef
 - **What a base did in it** (`event_progress`, with its points and claims) goes once the claim period ended more than the margin ago and that base has received what it was owed: its tiers are marked delivered, and it was saved at or past the end of the claim period. Both are read from what is stored, however long ago the event was. A base whose player is away keeps its rows until a settle after they return has paid them.
 - **Personal and world rankings** go once the [history](events.md#history) (`EVENT_HISTORY_DAYS`) ended. A short step that runs alone first closes the window's leaderboards for good, so no read is part-way through them; the rows then go beside requests. The worlds' totals of a window that a [match](worlds.md#matches) counts stay, as its standings are worked out from them on every read.
 - **Alliance totals** stay forever, a few small rows per window: they pay a member who returns years later, also one without points. So does the row that says the window was frozen.
+- **Definitions** stay forever too: each window's row in `event_window_definitions`, one per window that scored, was paid or froze (an empty scheduled window included), and the [definitions](events.md#rules-frozen-per-window) they name in `event_definitions`, one per distinct definition.
 
 Both deletes work in batches of 1,000 rows, each in a transaction of its own. The pass returns `eventProgress` (one per base and window) and `eventRankings` (ranks).
 

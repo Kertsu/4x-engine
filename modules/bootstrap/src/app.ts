@@ -1,4 +1,10 @@
-import { buildApi, DEFAULT_PRUNE_MARGIN_MS } from "@4x-engine/api";
+import {
+    buildApi,
+    DEFAULT_PRUNE_MARGIN_MS,
+    DEFAULT_READS_BUDGET,
+    DEFAULT_WRITES_BUDGET,
+    type Budget,
+} from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
@@ -6,16 +12,21 @@ import {
     LivePublisher,
 } from "@4x-engine/application";
 import {
+    applyRetiredTimes,
+    clientFloorOf,
     CommonErrors,
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
     type IdentityProvider,
+    PackErrors,
+    retiredKeys,
     type ReceiptProvider,
 } from "@4x-engine/core";
 import {
     activatePack,
     connect,
     DEFAULT_DATABASE_LIMITS,
+    openActivePackCheck,
     openFirstWorld,
     PgLiveRelay,
     PgUnitOfWork,
@@ -24,8 +35,9 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
-import { startLoop } from "./background/background-loop.js";
+import { startLoop, type LoopPass } from "./background/background-loop.js";
 import { oneAtATime } from "./background/one-at-a-time.js";
+import { refuseWork } from "./background/refuse-work.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
@@ -67,16 +79,35 @@ function analyticsSettings(
         : { enabled };
 }
 
+/** A budget per account from its two settings: none for 0 per second, the default's for unset. */
+function budgetOf(
+    perSecond: number | undefined,
+    burst: number | undefined,
+    fallback: Budget
+): Budget | null {
+    if (perSecond === 0) {
+        return null;
+    }
+
+    return { perSecond: perSecond ?? fallback.perSecond, burst: burst ?? fallback.burst };
+}
+
 /**
  * Composition root: validates the pack, migrates the database, opens its first world if it has
- * none, makes the pack its active one and wires every layer.
+ * none, wires every layer, calls `listen` if given, and only then makes the pack the active one,
+ * so a server that can't serve never takes the place of the others. Until then every request but
+ * `GET /health` gets `SERVER_STARTING`, and no background work starts.
  *
- * Closing the app closes the live sockets and finishes the requests in progress, then stops the
- * background work, then lets the after-commit work of domain events finish, then closes the live
- * relay's connection and the connection pool. Throws
- * `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a broken
- * pack, those of `activatePack` for one that this database refuses, and an error for an unknown
- * kind in `ANALYTICS_DISABLED_KINDS`.
+ * With `packActiveCheckMs`, once another server has made its pack the active one, this one answers
+ * every new request but `GET /health` with `PACK_OUTDATED`, closes its live sockets, starts no other
+ * unit of work, and stops its background work after the step in progress, for good: it waits to be
+ * stopped. Closing the app closes the live sockets and finishes the requests in progress, then
+ * stops the background work, then lets the after-commit work of domain events finish, then closes
+ * the live relay's connection and the connection pools.
+ *
+ * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
+ * broken pack, those of `activatePack` for one that this database refuses, and an error for an
+ * unknown kind in `ANALYTICS_DISABLED_KINDS`.
  */
 export async function createApp(
     config: AppConfig,
@@ -129,7 +160,6 @@ export async function createApp(
     try {
         await runMigrations(db);
         await openFirstWorld(db, clock.now());
-        await activatePack(db, pack.version, { allowDowngrade: config.allowPackDowngrade });
     } catch (error) {
         await close();
         throw error;
@@ -142,7 +172,18 @@ export async function createApp(
         );
 
     const { packId, version, hash } = pack.version;
-    const unitOfWork = new PgUnitOfWork(db, limits, analytics);
+    const outdated = new AbortController();
+    // Aborts `outdated` too, so that a loop that gets it from its work knows it was stopped.
+    const outdatedError = PackErrors.PACK_OUTDATED();
+    let active = false;
+    const refusal = () =>
+        outdated.signal.aborted
+            ? outdatedError
+            : active
+              ? undefined
+              : CommonErrors.SERVER_STARTING();
+    // A request admitted before the server knew starts no work after it.
+    const unitOfWork = refuseWork(new PgUnitOfWork(db, limits, analytics), refusal);
     const dependencies = {
         pack: pack.content,
         packIdentity: { packId, version, hash },
@@ -196,6 +237,9 @@ export async function createApp(
     }
 
     const stopping = new AbortController();
+    // Every loop and maintenance pass stops with the others: when the server stops, and for good
+    // once its pack is outdated.
+    const halted = AbortSignal.any([stopping.signal, outdated.signal]);
     app = buildApi(services, {
         logger: config.logger,
         trustProxy: config.trustProxy,
@@ -204,10 +248,25 @@ export async function createApp(
             requestsPerMinute: config.authRequestsPerMinutePerIp,
             newAccountsPerHour: config.authNewAccountsPerHourPerIp,
         },
+        accountRateLimits: {
+            writes: budgetOf(
+                config.rateLimitWritesPerSecond,
+                config.rateLimitWritesBurst,
+                DEFAULT_WRITES_BUDGET
+            ),
+            reads: budgetOf(
+                config.rateLimitReadsPerSecond,
+                config.rateLimitReadsBurst,
+                DEFAULT_READS_BUDGET
+            ),
+        },
         maintenanceToken: config.maintenanceToken,
         pruneMarginMs,
         adminToken: config.adminToken,
-        stopping: stopping.signal,
+        pack: pack.client,
+        clientFloor: clientFloorOf(pack.info),
+        stopping: halted,
+        refusal,
         live: relay
             ? {
                   relay,
@@ -216,37 +275,37 @@ export async function createApp(
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
                   endedSessions: (sessionIds) => background.live.endedSessions(sessionIds),
                   sessionCheckRetryMs: config.live?.sessionCheckRetryMs,
+                  outdated: outdated.signal,
               }
             : undefined,
     });
 
     const loops: Array<() => Promise<void>> = [];
+    const { log } = app;
+    // Every loop starts here, once the pack is active, and stops with the others.
+    const starts: Array<() => void> = [];
+    const startBackground = (name: string, intervalMs: number, pass: LoopPass) =>
+        starts.push(() => loops.push(startLoop(log, { name, intervalMs, stopping: halted }, pass)));
+    const activePack = openActivePackCheck(db, hash, limits);
+    if (config.packActiveCheckMs) {
+        startBackground("active pack check", config.packActiveCheckMs, async (signal) => {
+            if (!(await untilAborted(activePack.isActive(), signal))) {
+                log.warn("another pack is active: refusing requests and stopping background work");
+                outdated.abort(outdatedError);
+            }
+        });
+    }
     if (config.eventFreezePollMs) {
-        const schedule = {
-            name: "event freezing",
-            intervalMs: config.eventFreezePollMs,
-            stopping: stopping.signal,
-        };
-        const logPass = freezeLog(app.log);
-        loops.push(
-            startLoop(app.log, schedule, async (signal) =>
-                logPass(await background.freezer.freezeDue({ signal }))
-            )
+        const logPass = freezeLog(log);
+        startBackground("event freezing", config.eventFreezePollMs, async (signal) =>
+            logPass(await background.freezer.freezeDue({ signal }))
         );
     }
     if (config.pruneIntervalMs) {
-        const { log } = app;
-        const schedule = {
-            name: "maintenance",
-            intervalMs: config.pruneIntervalMs,
-            stopping: stopping.signal,
-        };
-        loops.push(
-            startLoop(log, schedule, async (signal) => {
-                const counts = await background.maintenance.run(pruneMarginMs, signal);
-                log.info({ counts }, "maintenance complete");
-            })
-        );
+        startBackground("maintenance", config.pruneIntervalMs, async (signal) => {
+            const counts = await background.maintenance.run(pruneMarginMs, signal);
+            log.info({ counts }, "maintenance complete");
+        });
     }
     drainConnections(app);
     // Fastify refuses new requests, then runs preClose, waits for the requests in progress, and
@@ -260,8 +319,51 @@ export async function createApp(
         // messages go out on the relay's connection, so that closes after it.
         await Promise.all([domainEvents.idle(), backgroundEvents.idle()]);
         await relay?.close();
-        await close();
+        await Promise.all([close(), activePack.close()]);
     });
 
+    try {
+        await config.listen?.(app);
+        const retiredTimes = await activatePack(
+            db,
+            pack.version,
+            {
+                allowDowngrade: config.allowPackDowngrade,
+                allowIdRemoval: config.allowPackIdRemoval,
+                allowTimeChange: config.allowPackTimeChange,
+            },
+            retiredKeys(pack.content)
+        );
+        // Before any request or loop: the rules of retired entries read these times.
+        applyRetiredTimes(pack.content, retiredTimes);
+    } catch (error) {
+        await app.close();
+        throw error;
+    }
+    active = true;
+    for (const start of starts) {
+        start();
+    }
+
     return app;
+}
+
+/**
+ * What `promise` gives, unless `signal` is aborted first: then its reason, at once. What `promise`
+ * gives later is dropped.
+ */
+async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    signal.throwIfAborted();
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+        return await Promise.race([promise, aborted]);
+    } finally {
+        if (onAbort) {
+            signal.removeEventListener("abort", onAbort);
+        }
+    }
 }

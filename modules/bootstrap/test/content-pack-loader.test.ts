@@ -62,7 +62,7 @@ it("reads what pack.json says about the pack", async () => {
         id: "my-game",
         version: "2026-12-16 hotfix",
         serverOnly: ["buildings.json"],
-        minClientVersion: { ios: "1.4.0", web: "12" },
+        minClientVersion: { ios: "1.4.0", android: "2.0.0.17+321", web: "12" },
     };
 
     expect(loadPack(await packWith({ "pack.json": info })).info).toEqual(info);
@@ -100,6 +100,10 @@ it.each([
     ["an unknown field", { minClientVersions: {} }, "minClientVersions"],
     ["an unknown platform", { minClientVersion: { windows: "1" } }, "windows"],
     ["a client version with a suffix", { minClientVersion: { ios: "1.4-beta" } }, "ios"],
+    ["a client version with a v", { minClientVersion: { android: "v1.4" } }, "android"],
+    ["a client version with a space", { minClientVersion: { web: "1.4 " } }, "web"],
+    ["an empty client version", { minClientVersion: { ios: "" } }, "ios"],
+    ["a client version of 33 characters", { minClientVersion: { ios: "1".repeat(33) } }, "ios"],
     ["a server-only file it doesn't have", { serverOnly: ["events.json"] }, "serverOnly[0]"],
     ["itself as a server-only file", { serverOnly: ["pack.json"] }, "serverOnly[0]"],
 ])("refuses a pack.json with %s", async (_, info, problem) => {

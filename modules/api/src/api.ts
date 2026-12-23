@@ -1,5 +1,7 @@
+import type { IncomingMessage } from "node:http";
+
 import type { Services } from "@4x-engine/application";
-import type { Clock } from "@4x-engine/core";
+import type { ClientFloor, ClientPack, Clock } from "@4x-engine/core";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from "fastify";
 
 import { registerAccountAdminRoutes, registerAccountRoutes } from "./account/account-routes.js";
@@ -9,12 +11,16 @@ import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
+import { refuseOldClients } from "./client/client-floor.js";
+import { registerContentRoutes, sendPackHash } from "./content/content-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
 import { registerErrorHandler } from "./error/error-handler.js";
 import { registerEventAdminRoutes, registerEventRoutes } from "./event/event-routes.js";
 import { registerGameTimeRoutes } from "./game-time/game-time-routes.js";
+import { refuseRequests, registerHealthRoutes } from "./health/health-routes.js";
 import { registerIdentityRoutes } from "./identity/identity-routes.js";
 import { registerLiveRoutes, type LiveOptions } from "./live/live-routes.js";
+import { mayUpgrade } from "./live/live-upgrades.js";
 import {
     DEFAULT_PRUNE_MARGIN_MS,
     registerMaintenanceRoutes,
@@ -25,6 +31,10 @@ import { registerPrizeRoutes } from "./prize/prize-routes.js";
 import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
 import { registerRallyRoutes } from "./rally/rally-routes.js";
+import {
+    registerAccountRateLimits,
+    type AccountRateLimitOptions,
+} from "./rate-limit/account-rate-limits.js";
 import {
     registerAuthRateLimits,
     type AuthRateLimitOptions,
@@ -57,6 +67,11 @@ export type ApiOptions = {
     trustProxy?: TrustProxy;
     /** The limits on signing in per address. On by default (see registerAuthRateLimits). */
     authRateLimits?: Partial<AuthRateLimitOptions>;
+    /**
+     * The budgets of each account on the game's routes. On by default (see
+     * registerAccountRateLimits).
+     */
+    accountRateLimits?: Partial<AccountRateLimitOptions>;
     /** The server's clock, for the windows of the limits. The system's by default. */
     clock?: Clock;
     /**
@@ -71,8 +86,26 @@ export type ApiOptions = {
      * for callers that send it as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
-    /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
+    /**
+     * The pack this server runs, as clients see it: serves its manifest and files under
+     * `/content`, and names its hash in `X-Pack-Hash` on every answer. Without it neither exists.
+     */
+    pack?: ClientPack;
+    /**
+     * Aborted when the server stops, or must start no more work: a maintenance pass in progress then
+     * starts no other step.
+     */
     stopping?: AbortSignal;
+    /**
+     * Why the server takes no request now, such as `PACK_OUTDATED`; undefined while it does. Every
+     * new request but `GET /health` then gets that error.
+     */
+    refusal?: () => Error | undefined;
+    /**
+     * The oldest app version of each platform, from the pack this server runs: an older app gets
+     * `CLIENT_UPDATE_REQUIRED` on most routes. Without it any app may use every route.
+     */
+    clientFloor?: ClientFloor;
     /** Enables the live socket and its tickets. Without it neither route exists. */
     live?: LiveOptions;
 };
@@ -95,19 +128,33 @@ function trustProxyOption(trustProxy: TrustProxy | undefined) {
 /** The HTTP API over `services`: every route, with request validation and error mapping. */
 export function buildApi(services: Services, options: ApiOptions = {}): FastifyInstance {
     const trustProxy = trustProxyOption(options.trustProxy);
-    const app = Fastify(
+    const http = options.live && {
+        shouldUpgradeCallback: (request: IncomingMessage) => mayUpgrade(app.server, request),
+    };
+    const app: FastifyInstance = Fastify(
         options.logger
-            ? { loggerInstance: options.logger, trustProxy }
-            : { logger: false, trustProxy }
+            ? { loggerInstance: options.logger, trustProxy, http }
+            : { logger: false, trustProxy, http }
     );
     const callers = new CallerResolver(services.authenticator);
-    const rateLimits = registerAuthRateLimits(app, {
-        clock: options.clock ?? SYSTEM_CLOCK,
-        ...options.authRateLimits,
-    });
+    const clock = options.clock ?? SYSTEM_CLOCK;
+    const rateLimits = registerAuthRateLimits(app, { clock, ...options.authRateLimits });
+    // On each route's own onRequest, which Fastify runs after the server's: so a server that is
+    // starting or outdated, and the floor of app versions, refuse a request before it takes from
+    // a budget.
+    registerAccountRateLimits(app, callers, { clock, ...options.accountRateLimits });
     const context: RouteContext = { app, services, callers, rateLimits };
 
+    if (options.pack) {
+        sendPackHash(app, options.pack.manifest.hash);
+    }
     registerErrorHandler(app);
+    if (options.refusal) {
+        refuseRequests(app, options.refusal);
+    }
+    if (options.clientFloor) {
+        refuseOldClients(app, options.clientFloor);
+    }
     requireActionKeys(app, services, callers);
 
     registerAccountRoutes(context);
@@ -136,6 +183,10 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerVipRoutes(context);
     registerSignInRoutes(context);
     registerReceiptRoutes(context);
+    registerHealthRoutes(app);
+    if (options.pack) {
+        registerContentRoutes(context, options.pack);
+    }
     if (options.live) {
         registerLiveRoutes(context, options.live);
     }

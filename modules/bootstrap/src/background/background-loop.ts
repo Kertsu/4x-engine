@@ -1,3 +1,4 @@
+import { DomainError } from "@4x-engine/core";
 import type { FastifyBaseLogger } from "fastify";
 
 export type LoopOptions = {
@@ -5,8 +6,8 @@ export type LoopOptions = {
     name: string;
     intervalMs: number;
     /**
-     * Aborted when the server stops. A pass gets it, and starts no other unit of work once it is
-     * aborted.
+     * Aborted when the loop must stop, such as when the server stops. A pass gets it, and starts no
+     * other unit of work once it is aborted; and no pass starts after it.
      */
     stopping: AbortSignal;
 };
@@ -15,10 +16,11 @@ export type LoopOptions = {
 export type LoopPass = (stopping: AbortSignal) => Promise<void>;
 
 /**
- * Runs `pass` every `intervalMs` until the returned function is called, which waits for a pass in
- * progress to end. Passes never overlap: one still running when the next is due takes its place.
- * A pass that fails is logged as one line, and the next one runs as usual; one that ends because
- * the server stops is logged as that. The timer is unref'd, so it never holds the process open.
+ * Runs `pass` every `intervalMs` until `stopping` is aborted or the returned function is called,
+ * which waits for a pass in progress to end. Passes never overlap: one still running when the next
+ * is due takes its place. A pass that fails is logged as one line, and the next one runs as usual;
+ * one that ends because the loop stops is logged as that, with the reason when it isn't the
+ * server's shutdown. The timer is unref'd, so it never holds the process open.
  *
  * Every loop of a server shares one database connection: give its pass services built on the
  * server's background work (see oneAtATime).
@@ -35,7 +37,7 @@ export function startLoop(
             await pass(stopping);
         } catch (error) {
             if (stopping.aborted && error === stopping.reason) {
-                log.info({ loop: name }, `${name} stopped for shutdown`);
+                log.info({ loop: name }, `${name} stopped ${stopReason(error)}`);
             } else {
                 log.error({ err: error, loop: name }, `${name} failed`);
             }
@@ -45,9 +47,19 @@ export function startLoop(
         running ??= runPass().finally(() => (running = undefined));
     }, intervalMs);
     timer.unref();
+    stopping.addEventListener("abort", () => clearInterval(timer), { once: true });
 
     return async () => {
         clearInterval(timer);
         await running;
     };
+}
+
+/** "for shutdown", or the code of whatever else stopped the loop. */
+function stopReason(reason: unknown): string {
+    if (reason instanceof DomainError && reason.code !== "SERVER_STOPPING") {
+        return `(${reason.code})`;
+    }
+
+    return "for shutdown";
 }

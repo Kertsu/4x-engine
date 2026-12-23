@@ -16,7 +16,7 @@ export type LiveConnectionLimits = {
 
 /**
  * The live sockets of this server. It keeps each session to its limit, pings every socket and
- * drops those that stop answering, and closes them all when the server stops.
+ * drops those that stop answering, and closes them all when the server stops or is outdated.
  */
 export class LiveConnections {
     private readonly bySession = new Map<string, Array<LiveConnection>>();
@@ -34,7 +34,7 @@ export class LiveConnections {
 
     /**
      * Adds a new socket, and closes the oldest of its session's when there are more than the
-     * limit. When the server stops, closes and ends the new one instead, as `closeAll` does.
+     * limit. After `closeAll`, closes and ends the new one instead, as that does.
      */
     add(connection: LiveConnection): void {
         if (this.stopping) {
@@ -75,6 +75,7 @@ export class LiveConnections {
     /**
      * Closes every socket with "server restarting", and those still open after a second at once,
      * so none holds up the shutdown. Sockets that open later are closed and ended the same way.
+     * May be called again, to wait for those still open.
      */
     async closeAll(): Promise<void> {
         this.stopping = true;

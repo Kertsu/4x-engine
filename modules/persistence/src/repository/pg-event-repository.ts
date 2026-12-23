@@ -1,27 +1,31 @@
-import type {
-    AlliancePoints,
-    AlliancePointsQuery,
-    EventRepository,
-    EventResult,
-    EventSchedule,
-    EventScope,
-    EventWindow,
-    PassedWindows,
-    ProgressKey,
-    RankingPage,
-    RankingQuery,
-    SlotChoice,
+import {
+    EventDefinitionSchema,
+    type AlliancePoints,
+    type AlliancePointsQuery,
+    type EventDefinition,
+    type EventRepository,
+    type EventResult,
+    type EventSchedule,
+    type EventScope,
+    type EventWindow,
+    type PassedWindows,
+    type ProgressKey,
+    type RankingPage,
+    type RankingQuery,
+    type SlotChoice,
 } from "@4x-engine/core";
 import { and, asc, eq, gt, gte, inArray, lt, lte, ne, sql, sum, type SQL } from "drizzle-orm";
 
 import { EVENT_WINDOW_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
+import { hashJson } from "../content/json-hash.js";
 import * as schema from "../schema.js";
 
 const {
     bases,
     eventAlliancePoints,
     eventClaims,
+    eventDefinitions,
     eventFreezeCursor,
     eventPassedWindows,
     eventSettleFailures,
@@ -29,9 +33,16 @@ const {
     eventProgress,
     eventRankings,
     eventResults,
+    eventWindowDefinitions,
     eventWindows,
     matches,
 } = schema;
+
+/** A window's snapshot to take: see PgEventRepository.takeSnapshots. */
+export type WantedSnapshot = { windowId: string; definition: EventDefinition };
+
+/** The snapshot a window has, and whether it is the one that was asked for. */
+export type TakenSnapshot = { definition: EventDefinition; asked: boolean };
 
 /** The cursor's one row. */
 const CURSOR_ROW = 1;
@@ -127,6 +138,11 @@ const toResult = (row: typeof eventResults.$inferSelect): EventResult => ({
     hasRankings: row.rankings === "kept",
 });
 
+/** Compares by the text `keyOf` gives, code unit by code unit, the same on every server. */
+function byText<T>(keyOf: (value: T) => string): (left: T, right: T) => number {
+    return (left, right) => (keyOf(left) < keyOf(right) ? -1 : keyOf(left) > keyOf(right) ? 1 : 0);
+}
+
 /** Event windows and schedules; base progress is stored by PgBaseRepository. */
 export class PgEventRepository implements EventRepository {
     constructor(private readonly db: Executor) {}
@@ -140,29 +156,37 @@ export class PgEventRepository implements EventRepository {
             return [];
         }
 
-        return this.db.select().from(eventWindows).where(inArray(eventWindows.id, ids));
+        return this.withSnapshots(
+            await this.db.select().from(eventWindows).where(inArray(eventWindows.id, ids))
+        );
     }
 
-    windows(): Promise<Array<EventWindow>> {
-        return this.db
-            .select()
-            .from(schema.eventWindows)
-            .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id));
+    async windows(): Promise<Array<EventWindow>> {
+        return this.withSnapshots(
+            await this.db
+                .select()
+                .from(schema.eventWindows)
+                .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id))
+        );
     }
 
-    windowsEndingAfter(after: Date): Promise<Array<EventWindow>> {
-        return this.db
-            .select()
-            .from(schema.eventWindows)
-            .where(gt(schema.eventWindows.endsAt, after))
-            .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id));
+    async windowsEndingAfter(after: Date): Promise<Array<EventWindow>> {
+        return this.withSnapshots(
+            await this.db
+                .select()
+                .from(schema.eventWindows)
+                .where(gt(schema.eventWindows.endsAt, after))
+                .orderBy(asc(schema.eventWindows.startsAt), asc(schema.eventWindows.id))
+        );
     }
 
-    windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>> {
-        return this.db
-            .select()
-            .from(eventWindows)
-            .where(and(gt(eventWindows.endsAt, after), lte(eventWindows.endsAt, upTo)));
+    async windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>> {
+        return this.withSnapshots(
+            await this.db
+                .select()
+                .from(eventWindows)
+                .where(and(gt(eventWindows.endsAt, after), lte(eventWindows.endsAt, upTo)))
+        );
     }
 
     async deleteWindow(id: string): Promise<void> {
@@ -256,7 +280,100 @@ export class PgEventRepository implements EventRepository {
             )
         `);
 
-        return rows.map(toWindow);
+        return this.withSnapshots(rows.map(toWindow));
+    }
+
+    async takeSnapshot(windowId: string, definition: EventDefinition): Promise<EventDefinition> {
+        const taken = await this.takeSnapshots([{ windowId, definition }]);
+
+        return taken.get(windowId)!.definition;
+    }
+
+    /**
+     * Takes the snapshot of each window that has none, and returns the one each has. A window
+     * another transaction is taking one of meanwhile waits for it, and gets that one. Definitions
+     * go in by hash and windows by id, so two calls never wait for each other in turn.
+     */
+    async takeSnapshots(wanted: Array<WantedSnapshot>): Promise<Map<string, TakenSnapshot>> {
+        if (wanted.length === 0) {
+            return new Map();
+        }
+
+        const asked = new Map(
+            wanted.map(({ windowId, definition }) => {
+                // As the stored row reads back: JSON, which leaves out what is undefined.
+                const json = EventDefinitionSchema.parse(JSON.parse(JSON.stringify(definition)));
+                return [windowId, { hash: hashJson(json), definition: json }];
+            })
+        );
+        const definitions = new Map([...asked.values()].map((entry) => [entry.hash, entry]));
+        await this.db
+            .insert(eventDefinitions)
+            .values([...definitions.values()].toSorted(byText((entry) => entry.hash)))
+            .onConflictDoNothing();
+        await this.db
+            .insert(eventWindowDefinitions)
+            .values(
+                [...asked.entries()]
+                    .map(([windowId, { hash }]) => ({ windowId, definitionHash: hash }))
+                    .toSorted(byText((entry) => entry.windowId))
+            )
+            .onConflictDoNothing();
+
+        const stored = await this.snapshotsOf([...asked.keys()]);
+        return new Map(
+            [...asked.entries()].map(([windowId, { hash }]) => {
+                const snapshot = stored.get(windowId)!;
+                return [
+                    windowId,
+                    { definition: snapshot.definition, asked: snapshot.hash === hash },
+                ];
+            })
+        );
+    }
+
+    /** The windows, each with its snapshot if it has one, read in one query by id. */
+    async withSnapshots<Window extends EventWindow>(
+        windows: Array<Window>
+    ): Promise<Array<Window>> {
+        const ids = windows.filter((window) => !window.snapshot?.saved).map(({ id }) => id);
+        if (ids.length === 0) {
+            return windows;
+        }
+
+        const snapshots = await this.snapshotsOf([...new Set(ids)]);
+        return windows.map((window) => {
+            const snapshot = window.snapshot?.saved ? undefined : snapshots.get(window.id);
+            return snapshot
+                ? { ...window, snapshot: { definition: snapshot.definition, saved: true } }
+                : window;
+        });
+    }
+
+    /** The windows' snapshots, with their hashes, by window id. */
+    private async snapshotsOf(
+        windowIds: Array<string>
+    ): Promise<Map<string, { hash: string; definition: EventDefinition }>> {
+        const rows = await this.db
+            .select({
+                windowId: eventWindowDefinitions.windowId,
+                hash: eventDefinitions.hash,
+                definition: eventDefinitions.definition,
+            })
+            .from(eventWindowDefinitions)
+            .innerJoin(
+                eventDefinitions,
+                eq(eventDefinitions.hash, eventWindowDefinitions.definitionHash)
+            )
+            .where(inArray(eventWindowDefinitions.windowId, windowIds));
+
+        // Parsed, so that a field added to definitions later gets its default.
+        return new Map(
+            rows.map(({ windowId, hash, definition }) => [
+                windowId,
+                { hash, definition: EventDefinitionSchema.parse(definition) },
+            ])
+        );
     }
 
     async alliancePoints({
@@ -319,8 +436,13 @@ export class PgEventRepository implements EventRepository {
             left join lateral (${progressWindow(sql`live.window_id`)}) as scheduled on true
         `);
 
-        return rows.map(({ allianceId, points, final, ...window }) => ({
-            window: toWindow(window),
+        const windows = await this.withSnapshots(
+            rows.map(({ allianceId: _allianceId, points: _points, final: _final, ...window }) =>
+                toWindow(window)
+            )
+        );
+        return rows.map(({ allianceId, points, final }, index) => ({
+            window: windows[index],
             allianceId,
             points: Number(points),
             final,
@@ -423,7 +545,13 @@ export class PgEventRepository implements EventRepository {
             .from(eventResults)
             .where(eq(eventResults.windowId, windowId));
 
-        return row ? toResult(row) : null;
+        if (!row) {
+            return null;
+        }
+
+        const result = toResult(row);
+        const [window] = await this.withSnapshots([result.window]);
+        return { ...result, window };
     }
 
     async finalizedWindowIds(windowIds: Array<string>): Promise<Array<string>> {
@@ -452,11 +580,19 @@ export class PgEventRepository implements EventRepository {
         }
     }
 
-    async finalize(window: Required<EventWindow>, at: Date): Promise<boolean> {
-        const { id: windowId, ...times } = window;
+    async finalize(window: Required<Omit<EventWindow, "snapshot">>, at: Date): Promise<boolean> {
+        const { id: windowId, templateId, startsAt, endsAt, createdAt, claimEndsAt } = window;
         const saved = await this.db
             .insert(eventResults)
-            .values({ windowId, ...times, finalizedAt: at })
+            .values({
+                windowId,
+                templateId,
+                startsAt,
+                endsAt,
+                createdAt,
+                claimEndsAt,
+                finalizedAt: at,
+            })
             .onConflictDoNothing()
             .returning({ windowId: eventResults.windowId });
         if (saved.length === 0) {

@@ -2,6 +2,7 @@ import { BaseErrors } from "../base/base-errors.js";
 import type { Base } from "../base/base.js";
 import { unmetRequirements } from "../base/requirements.js";
 import type { BuildingDef, ContentPack, Requirement } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 
 /** How many instances the pack lets a base build: one for a building without `slots`. */
 export function slotCount(building: BuildingDef): number {
@@ -55,8 +56,8 @@ export function buildSlotRequirements(building: BuildingDef, slot: number): Arra
 
 /**
  * For every building, one entry per instance as `slotLevels` lists them: whether it is built, or
- * its requirements for being built are met now. A slot the pack no longer has stays locked unless
- * it is built. Costs and queues aren't looked at.
+ * its requirements for being built are met now. A slot the pack no longer has, or any slot of a
+ * retired building, stays locked unless it is built. Costs and queues aren't looked at.
  */
 export function slotsUnlocked(
     pack: ContentPack,
@@ -69,6 +70,7 @@ export function slotsUnlocked(
                 (level, slot) =>
                     level > 0 ||
                     (slot < slotCount(building) &&
+                        !isRetired(building) &&
                         unmetRequirements(base, buildSlotRequirements(building, slot)).length === 0)
             ),
         ])

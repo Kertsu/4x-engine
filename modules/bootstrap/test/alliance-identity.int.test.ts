@@ -17,7 +17,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
-import { TEST_AUTH, withActionKeys } from "./test-app.js";
+import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -56,7 +56,7 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
             domainEvents: new DomainEventBus(() => {}),
             auth: TEST_AUTH,
         });
-        return withActionKeys(buildApi(services, { adminToken: "admin" }));
+        return withActionKeys(buildApi(services, { ...TEST_API, adminToken: "admin" }));
     } finally {
         await rm(directory, { force: true, recursive: true });
     }

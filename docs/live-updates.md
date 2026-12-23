@@ -11,17 +11,22 @@ A socket is for one of the account's bases: `GET /live?baseId=<id>`. To watch an
 - **Mobile and other clients that can set headers** send `Authorization: Bearer <access token>`, as on every route.
 - **Browsers**, which can't set a header on a WebSocket, first get a ticket with `POST /live/ticket` and the bearer header. The answer is `{ ticket, expiresAt }` (201). Then they connect to `GET /live?baseId=<id>&ticket=<ticket>`. A ticket opens one socket, on any server of the same database, within 30 seconds, and never after the access token it was issued with expires. Ask for a new one for every connect. It takes no `Idempotency-Key`: an unused ticket just expires.
 
-The server doesn't check the `Origin` of a socket: it opens only with an access token or a ticket, never with a cookie, so a page of another site can't open one in a player's name. Every ticket sent to `/live` is spent before anything else, whatever comes of the request: also when it is refused, when a header is used instead, when it is sent twice, and under any spelling of its key that Fastify reads as `ticket` (any case, `%xx` escapes). Only one ticket opens a socket: a request without a header that sends two gets 400 `TOO_MANY_TICKETS`. The server keeps only a hash of each ticket, and every log line shows `=[hidden]` in place of the value of every such key (see [logging](conventions.md)), so a ticket that was logged is spent already.
+The server doesn't check the `Origin` of a socket: it opens only with an access token or a ticket, never with a cookie, so a page of another site can't open one in a player's name. Every ticket sent to `/live` is spent before anything else the route does, whatever comes of the request: also when it is refused, when a header is used instead, when it is sent twice, and under any spelling of its key that Fastify reads as `ticket` (any case, `%xx` escapes). Only one ticket opens a socket: a request without a header that sends two gets 400 `TOO_MANY_TICKETS`. The server keeps only a hash of each ticket, and every log line shows `=[hidden]` in place of the value of every such key (see [logging](conventions.md)), so a ticket that was logged is spent already. The refusals that come before the route (503 of a server that is starting, outdated or stopping, 426 and 429 in the table below) read nothing from the database, so they don't spend it: it still works until its 30 seconds are over.
 
-The server checks everything before it upgrades the connection, so a refused connect is an ordinary HTTP answer, as on the other routes:
+The server checks everything before it upgrades the connection, so a refused connect is an ordinary HTTP answer, as on the other routes, after which the server closes the connection:
 
-| Status | `error`                                   | When                                                                                                                                 |
-| ------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | `BAD_REQUEST`                             | `baseId` is missing or not a UUID.                                                                                                   |
-| 401    | `UNAUTHORIZED`                            | No valid access token, or a ticket that is unknown, spent or expired.                                                                |
-| 401    | `ACCESS_TOKEN_EXPIRED`, `SESSION_REVOKED` | As on the other routes. A ticket's session is read again on connect, so one that ended since is refused.                             |
-| 404    | `NOT_FOUND`                               | The base doesn't exist or belongs to another account. Both get the same answer.                                                      |
-| 503    | `SERVER_BUSY`                             | The database is busy, as on the other routes. Connect again after `Retry-After`. A server that is stopping answers with a plain 503. |
+| Status | `error`                                   | When                                                                                                                                                                                                             |
+| ------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `BAD_REQUEST`                             | `baseId` is missing or not a UUID.                                                                                                                                                                               |
+| 401    | `UNAUTHORIZED`                            | No valid access token, or a ticket that is unknown, spent or expired.                                                                                                                                            |
+| 401    | `ACCESS_TOKEN_EXPIRED`, `SESSION_REVOKED` | As on the other routes. A ticket's session is read again on connect, so one that ended since is refused.                                                                                                         |
+| 404    | `NOT_FOUND`                               | The base doesn't exist or belongs to another account. Both get the same answer.                                                                                                                                  |
+| 426    | `CLIENT_UPDATE_REQUIRED`                  | The app is older than the pack's [floor](content-pack/versioning.md#the-oldest-app-version), as on the other routes. A browser sends no version on a WebSocket, so it is refused on `POST /live/ticket` instead. |
+| 429    | `RATE_LIMITED`                            | Over the [budget](content-pack/rate-limits.md) of reads. Connect again after `Retry-After`.                                                                                                                      |
+| 503    | `SERVER_STARTING`, `PACK_OUTDATED`        | The server [takes no players](content-pack/versioning.md#deploying-a-new-pack) yet, or no more. Connect again after `Retry-After`.                                                                               |
+| 503    | `SERVER_BUSY`                             | The database is busy, as on the other routes. Connect again after `Retry-After`. A server that is stopping answers with a plain 503.                                                                             |
+
+Connect on a new connection, or on one whose earlier requests all have their answer, and send nothing more before the server answers. A connect behind a request that still waits opens no socket: it gets an ordinary answer.
 
 ## Messages
 
@@ -53,7 +58,7 @@ The client sends nothing. It answers the server's pings, which browsers and WebS
 | ---- | --------------------------------------------------- | -------------------------------------------------- |
 | 1008 | It sent a message.                                  | Stops: it has a bug.                               |
 | 1009 | It sent a message over 1 KiB.                       | Stops: it has a bug.                               |
-| 1012 | The server stops.                                   | Connects again after a short random pause.         |
+| 1012 | The server stops, or its pack is outdated.          | Connects again after a short random pause.         |
 | 1013 | The server couldn't read the hello.                 | Connects again after a pause.                      |
 | 4000 | A newer socket of the same session took its place.  | Doesn't connect again by itself.                   |
 | 4001 | The access token it connected with has expired.     | Refreshes the session, then connects again.        |
@@ -79,7 +84,7 @@ The account's other sessions keep their sockets, and so does a session that star
 
 Every server passes on to its sockets what any server publishes, through a relay. A single server uses the same path. The relay is Postgres `LISTEN`/`NOTIFY` on the channel `live_updates`:
 
-- Each server holds **one more connection** than `DATABASE_POOL_SIZE`, outside the pool, for as long as it runs. It listens on it and sends on it, so live messages take no connection from requests. `pg_stat_activity` shows it as `4x-engine live relay`.
+- Each server holds **one more connection** for it, outside the pool and besides the one of the [pack check](getting-started.md#outdated-server), for as long as it runs. It listens on it and sends on it, so live messages take no connection from requests. `pg_stat_activity` shows it as `4x-engine live relay`.
 - `LISTEN` needs a session of its own. It doesn't work through a pooler in transaction mode, such as PgBouncer with `pool_mode = transaction`: point `DATABASE_URL` at Postgres or at a pooler in session mode, or turn live updates off.
 - When that connection is lost, the server connects again, waiting from half a second up to 30 seconds between tries, and sends `resync` to every socket once it listens again: what was sent meanwhile is gone. Its sockets stay open meanwhile, and it closes those whose session ended meanwhile (see [above](#when-its-session-ends)).
 - It checks every 30 seconds that the connection still answers; one that doesn't counts as lost.
@@ -96,5 +101,7 @@ A message is published once the action that caused it has committed, never when 
 | `LIVE_CONNECTIONS_PER_SESSION` | 2       | Sockets one session may hold on one server, from 1 to 100.                          |
 
 When the server stops, it closes every socket with 1012 before it finishes the requests in progress, and ends those that haven't closed a second later, so a socket never holds up the shutdown. A socket that opens while it stops, because its connect was already under way, is closed and ended the same way. A [check of their sessions](#when-its-session-ends) in progress isn't tried again. The server waits for it only after the requests in progress, when it accepts no more connections, and before it closes its database connections.
+
+A server whose pack is [outdated](content-pack/versioning.md#deploying-a-new-pack) closes its sockets the same way as soon as it notices, and stops checking their sessions: it reads nothing more from the database, so it couldn't tell which have ended. It gives no tickets and takes no sockets either (`503 PACK_OUTDATED`), so the clients end up on a server with the new pack. One that reaches an outdated server first tries again.
 
 Maintenance deletes [tickets that expired unused](content-pack/pruning.md#live-tickets).

@@ -11,6 +11,7 @@ import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
 import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
 import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
+import { LIVE_PATH } from "./live-upgrades.js";
 
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
@@ -42,6 +43,11 @@ export type LiveOptions = LiveConnectionLimits & {
     endedSessions: ReadEndedSessions;
     /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
     sessionCheckRetryMs?: number;
+    /**
+     * Aborted when the server takes no more requests, for good, though it goes on running: its pack
+     * is outdated. Every socket then closes as when the server stops.
+     */
+    outdated?: AbortSignal;
 };
 
 /** Who opened a socket, for which base: settled before the upgrade, used after it. */
@@ -67,17 +73,30 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         connections.broadcast({ type: "resync" });
         sessionEnds.missed();
     });
+    /** For good: a socket that opens later is closed too. May be called again, to wait. */
+    const closeSockets = async () => {
+        stopListening();
+        void sessionEnds.stop();
+        await connections.closeAll();
+    };
+    options.outdated?.addEventListener("abort", () => void closeSockets(), { once: true });
 
+    // Node has left the connection of an upgrade to the plugin (see mayUpgrade), which ends the one
+    // of a refused upgrade only when its own onRequest hook has run. The hooks that refuse for the
+    // whole server come before that one, and a connection left open would hold up the shutdown. An
+    // upgrade that is granted gets no response, so this doesn't run for it.
+    app.addHook("onResponse", async ({ raw }) => {
+        // Node sets it for the requests it upgrades; its types lack it.
+        if ("upgrade" in raw && raw.upgrade === true) {
+            raw.socket.destroy();
+        }
+    });
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
         // Fastify gives a hook 10 seconds here, so a check of the sessions that is in progress is
         // only told to stop.
-        preClose: async () => {
-            stopListening();
-            void sessionEnds.stop();
-            await connections.closeAll();
-        },
+        preClose: closeSockets,
     });
 
     app.register(async (live) => {
@@ -93,12 +112,14 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         });
 
         live.get(
-            "/live",
+            LIVE_PATH,
             {
                 websocket: true,
                 preHandler: async (request) => {
                     // Spent first, whatever comes of this request: a ticket in a URL may have
-                    // been seen on its way, so it opens nothing later.
+                    // been seen on its way, so it opens nothing later. Only the refusals of the
+                    // whole server and of the budgets come before, and leave the ticket as it is:
+                    // they do no work on the database.
                     const tickets = ticketsIn(request.query);
                     const ticket =
                         tickets.length > 0 ? await services.live.spendTickets(tickets) : null;
