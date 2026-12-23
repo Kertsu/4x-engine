@@ -13,6 +13,7 @@ import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { IdentityRepository } from "../identity/identity-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
+import type { NotificationRepository } from "../notification/notification-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
 import type { ReceiptRepository } from "../receipt/receipt-repository.js";
@@ -43,6 +44,7 @@ export type Repositories = {
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
     chat: ChatRepository;
+    notifications: NotificationRepository;
     events: EventRepository;
     worlds: WorldRepository;
     matches: MatchRepository;

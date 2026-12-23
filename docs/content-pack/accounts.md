@@ -367,7 +367,8 @@ It takes one account at a time, each in a transaction of its own, so a failure, 
 
 - **Every base of the account, in every world, leaves its alliance** by the rules of a player's [leave](alliances.md): a leader's alliance passes to the highest-ranked member left, the last member's alliance disbands, its reinforcements at allies and the allies' reinforcements at it go home, and rallies use membership at launch, as after any leave. A leave refuses nothing a deletion could meet, so the deletion never waits for a rally or a march. A base's request to join an alliance goes too.
 - **Each base gets its fallback name** (`Base-<start of its id>`), by the rules of an operator's reset of a profile: no motto, the reset's report in its own inbox. The names and avatars it had before are forgotten, so no report filed later shows them, and the messages it posted in chat show the fallback name as their author.
-- **The account's sessions end** with `deletion`, through the one way sessions end, so that devices and live connections hear of it; then they are deleted, with their spent refresh tokens. So are its identities and the [keys of its actions](../getting-started.md#sending-a-request-twice), with what they saved.
+- **Each base's [notification settings](notifications.md#settings-of-a-base) go.**
+- **The account's sessions end** with `deletion`, through the one way sessions end, so that devices and live connections hear of it; then they are deleted, with their spent refresh tokens and the [push devices](notifications.md#devices) they registered. So are its identities and the [keys of its actions](../getting-started.md#sending-a-request-twice), with what they saved.
 - **The account's row stays**, with `deletedAt`, for its receipts and its bases.
 
 The bases stay on their maps, inert: nobody plays them any more, and other players can attack, scout and help them as any base of a player who stopped playing. Removing them from the map may come later.
@@ -385,7 +386,7 @@ This is what an operator can tell a player, and what the game's privacy page can
 | Identities: the Google, Apple or guest subject               | Deleted. The same Google or Apple account can start a new game account.                                                             |
 | Sessions, refresh tokens, device labels                      | Deleted.                                                                                                                            |
 | The keys of the account's actions and their saved answers    | Deleted.                                                                                                                            |
-| Push devices                                                 | Deleted, once the game has them (#131).                                                                                             |
+| Push devices, and which pushes each base gets                | Deleted (see [notifications](notifications.md)).                                                                                    |
 | Base names, mottos, earlier names                            | Replaced by the fallback name; the motto and every earlier name and avatar are gone.                                                |
 | Chat messages the bases posted                               | Kept, with the fallback name as their author. Their text stays, and leaves the channel when newer messages push it out (`keep`).    |
 | Alliance announcements the bases posted                      | Kept, with their text, while the alliance keeps them; they name the base by id, so they show its fallback name.                     |
