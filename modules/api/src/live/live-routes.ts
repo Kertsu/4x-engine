@@ -115,7 +115,9 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                 websocket: true,
                 preHandler: async (request) => {
                     // Spent first, whatever comes of this request: a ticket in a URL may have
-                    // been seen on its way, so it opens nothing later.
+                    // been seen on its way, so it opens nothing later. Only the refusals of the
+                    // whole server and of the budgets come before, and leave the ticket as it is:
+                    // they do no work on the database.
                     const tickets = ticketsIn(request.query);
                     const ticket =
                         tickets.length > 0 ? await services.live.spendTickets(tickets) : null;
