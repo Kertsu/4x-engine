@@ -4,6 +4,7 @@ import {
     type Clock,
     type ContentPack,
     type IdentityProvider,
+    type NotificationAdapter,
     type PackIdentity,
     type RandomSource,
     type ReceiptProvider,
@@ -12,6 +13,10 @@ import {
 
 import type { ArrivalKind } from "../arrival/arrival-kinds.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type {
+    NotificationSourceFailure,
+    NotificationSources,
+} from "../notification/notification-listeners.js";
 import type { AuthSettings } from "../session/auth-settings.js";
 
 /** What every service is built from; bootstrap supplies the implementations. */
@@ -36,6 +41,14 @@ export type ServiceDependencies = {
      */
     freezeDelayMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
+    /** Sends pushes. Without one, nothing is written to the outbox and nothing is sent. */
+    notificationAdapter?: NotificationAdapter;
+    /** See DispatcherOptions.savesOn. */
+    notificationSavesOn?: UnitOfWork;
+    /** What events ask for pushes; the engine's triggers unless a test gives its own. */
+    notificationSources?: NotificationSources;
+    /** Reports a notification source that threw; by default nobody hears of it. */
+    onNotificationSourceFailure?: NotificationSourceFailure;
     /** The ways players sign in, each under its name, such as "guest". None by default. */
     identityProviders?: ReadonlyMap<string, IdentityProvider>;
     /** How requests catch their bases up on overdue arrivals (see catchingUp). */

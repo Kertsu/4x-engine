@@ -7,6 +7,7 @@ import {
     type BuildHelp,
     type ChatAuthor,
     type CombatModifier,
+    type DevicePlatform,
     type DropCount,
     type ProfileUnlocks,
     type Reward,
@@ -16,6 +17,7 @@ import {
     type EventScope,
     type FailureGroup,
     type MarchResult,
+    type NotificationData,
     type PackShape,
     type PackVersion,
     type PrizeDetails,
@@ -231,6 +233,34 @@ export const actionKeys = pgTable(
 );
 
 /**
+ * The devices that get each account's pushes (see docs/content-pack/notifications.md), each while
+ * the session that registered it lasts. `token` is a secret that only the adapter gets; the unique
+ * key is on its SHA-256, so an error about the key never shows it, and a long token fits the index.
+ */
+export const notificationDevices = pgTable(
+    "notification_devices",
+    {
+        accountId: uuid("account_id")
+            .notNull()
+            .references(() => accounts.id, { onDelete: "cascade" }),
+        deviceId: text("device_id").notNull(),
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        platform: text("platform").$type<DevicePlatform>().notNull(),
+        token: text("token").notNull(),
+        /** SHA-256 of the token, in hex: one device per token, of any account. */
+        tokenHash: text("token_hash").notNull(),
+        registeredAt: timestamp("registered_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.accountId, t.deviceId] }),
+        unique("notification_devices_token_hash_key").on(t.tokenHash),
+        index("notification_devices_session_id_idx").on(t.sessionId),
+    ]
+);
+
+/**
  * Game worlds. A new database gets World 1 when the first server boots (see openFirstWorld), and
  * an operator opens the next ones. None is ever deleted.
  */
@@ -326,6 +356,64 @@ export const bases = pgTable(
         uniqueIndex(BASE_NAME_INDEX).on(t.homeWorldId, baseNameKey(t.name)),
     ]
 );
+
+/** Where a push is: waiting or sending, or ended one of three ways. */
+export type NotificationStatus = "pending" | "sending" | "sent" | "skipped" | "failed";
+
+/**
+ * The notification outbox (see docs/content-pack/notifications.md): one row per source key, the
+ * newest push asked for it, written in the transaction of the change that asks for it.
+ *
+ * No foreign keys: a listener's write must never lock or wait for a base or an account row.
+ * `due_at` is when a dispatcher may claim it: its time, a retry's time, or when a claim's lease
+ * ends. `claim_id` names the claim that is sending it; an outcome with another one is old.
+ */
+export const notificationIntents = pgTable(
+    "notification_intents",
+    {
+        id: uuid("id").primaryKey(),
+        sourceKey: text("source_key").notNull(),
+        trigger: text("trigger").notNull(),
+        accountId: uuid("account_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        worldId: uuid("world_id").notNull(),
+        data: jsonb("data").$type<NotificationData>().notNull(),
+        status: text("status").$type<NotificationStatus>().notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date" }).notNull(),
+        attempts: integer("attempts").notNull().default(0),
+        claimId: uuid("claim_id"),
+        /** The last time a push of this key was sent, kept when the key is asked for again. */
+        lastSentAt: timestamp("last_sent_at", { withTimezone: true, mode: "date" }),
+        finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        unique("notification_intents_source_key_key").on(t.sourceKey),
+        index("notification_intents_due_at_idx")
+            .on(t.dueAt)
+            .where(sql`${t.status} in ('pending', 'sending')`),
+        index("notification_intents_finished_at_idx")
+            .on(t.finishedAt)
+            .where(sql`${t.finishedAt} is not null`),
+        check(
+            "notification_intents_status_check",
+            sql`${t.status} in ('pending', 'sending', 'sent', 'skipped', 'failed')`
+        ),
+        check(
+            "notification_intents_finished_check",
+            sql`(${t.finishedAt} is null) = (${t.status} in ('pending', 'sending'))`
+        ),
+    ]
+);
+
+/** The triggers a player turned off for a base; a base without a row gets all the pack enables. */
+export const notificationSettings = pgTable("notification_settings", {
+    baseId: uuid("base_id")
+        .primaryKey()
+        .references(() => bases.id, { onDelete: "cascade" }),
+    disabled: jsonb("disabled").$type<Array<string>>().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+});
 
 export const baseProfileHistory = pgTable(
     "base_profile_history",

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { requireOddsShownForSale } from "../drop/odds-for-sale.js";
+import { NotificationPackSchema } from "../notification/notification.js";
 import { defineErrors } from "../shared/domain-error.js";
 import type {
     ALLIANCE_PERMISSIONS,
@@ -70,6 +71,7 @@ export const ContentPackSchema = z
         vip: VipPackSchema.optional(),
         signIn: SignInPackSchema.optional(),
         chat: ChatPackSchema.optional(),
+        notifications: NotificationPackSchema.optional(),
         base: BaseSettingsSchema.prefault({}),
         time: TimeSettingsSchema,
         profile: ProfileSchema,
@@ -171,6 +173,8 @@ export type ContentPackFiles = {
     signIn?: unknown;
     /** Optional: a pack without chat.json has no chat. */
     chat?: unknown;
+    /** Optional: a pack without notifications.json pushes nothing. */
+    notifications?: unknown;
     /** Optional: a pack without map.json gets a 100 × 100 map with no spawns. */
     map?: unknown;
     /** Optional: a pack without events.json has no event templates. */

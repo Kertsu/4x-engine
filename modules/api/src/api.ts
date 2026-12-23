@@ -24,6 +24,7 @@ import {
 } from "./maintenance/maintenance-routes.js";
 import { registerMapRoutes } from "./map/map-routes.js";
 import { registerMarchRoutes } from "./march/march-routes.js";
+import { registerNotificationRoutes } from "./notification/notification-routes.js";
 import { registerPrizeRoutes } from "./prize/prize-routes.js";
 import { registerProfileRoutes } from "./profile/profile-routes.js";
 import { registerQuestRoutes } from "./quest/quest-routes.js";
@@ -164,6 +165,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     registerAllianceAnnouncementRoutes(context);
     registerAllianceBuildHelpRoutes(context);
     registerChatRoutes(context);
+    registerNotificationRoutes(context);
     registerGameTimeRoutes(context);
     registerMapRoutes(context);
     registerEventRoutes(context);

@@ -996,6 +996,34 @@ describe("at the same moment on two servers", () => {
         expect(identities.filter((row) => row.accountId === phone.accountId)).toHaveLength(1);
     });
 
+    it("a push device that waits for the ban is refused, and takes no other's token", async () => {
+        const recorder = holdingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const phone = await device(other, "player");
+        const friend = await device(other, "friend");
+        const register = (headers: object) =>
+            other.inject({
+                method: "PUT",
+                url: "/accounts/me/devices/phone",
+                headers,
+                payload: { platform: "ios", token: "shared-token" },
+            });
+        expect((await register(friend.headers)).statusCode).toBe(200);
+        const held = recorder.hold();
+
+        const banning = ban(one, phone.accountId, { reasonCode: "spam" });
+        await held.inside;
+        const registering = register(phone.headers);
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        held.release();
+
+        expect((await banning).statusCode).toBe(201);
+        expect((await registering).json()).toMatchObject(revokedByBan);
+        expect(await database.select().from(schema.notificationDevices)).toMatchObject([
+            { accountId: friend.accountId },
+        ]);
+    });
+
     it("two bans at once give one, and publish one event", async () => {
         const recorder = holdingBus();
         const [one, other] = [

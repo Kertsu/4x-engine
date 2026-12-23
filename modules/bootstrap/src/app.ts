@@ -10,7 +10,9 @@ import {
     ARRIVAL_LOCK_WAIT_MS,
     ArrivalService,
     createServices,
+    DEFAULT_REFRESH_TOKEN_TTL_DAYS,
     DomainEventBus,
+    NotificationDispatcher,
 } from "@4x-engine/application";
 import {
     applyRetiredTimes,
@@ -19,6 +21,7 @@ import {
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
     type IdentityProvider,
+    MS_PER_DAY,
     PackErrors,
     retiredKeys,
     type ReceiptProvider,
@@ -97,13 +100,15 @@ function budgetOf(
  * `GET /health` gets `SERVER_STARTING`, and no background work starts.
  *
  * With `packActiveCheckMs`, once another server has made its pack the active one, this one answers
- * every new request but `GET /health` with `PACK_OUTDATED`, starts no other unit of work, and stops
- * its background work after the step in progress, for good: it waits to be stopped. Closing the app
+ * every new request but `GET /health` with `PACK_OUTDATED`, starts no other unit of work but to save
+ * which pushes it has sent, and stops its background work after the step in progress, for good: it
+ * waits to be stopped. Closing the app
  * finishes the requests in progress, then stops the background work, then lets the after-commit
  * work of domain events finish, then closes the connection pools.
  *
- * Background work holds at most two connections of the pool at a time: one for arrivals, which
- * have to be on time, and one for every other loop. The rest is left for requests; the check of the
+ * Background work holds at most two connections of the pool at a time, one in each of two lanes: the
+ * prompt lane, for the short steps that have to be on time (arrivals, and the claims and saves of
+ * push notifications), and one for every other loop. The rest is left for requests; the check of the
  * active pack has one of its own.
  *
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
@@ -184,7 +189,8 @@ export async function createApp(
               ? undefined
               : CommonErrors.SERVER_STARTING();
     // A request admitted before the server knew starts no work after it.
-    const unitOfWork = refuseWork(new PgUnitOfWork(db, limits, analytics), refusal);
+    const anyWork = new PgUnitOfWork(db, limits, analytics);
+    const unitOfWork = refuseWork(anyWork, refusal);
     const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {
         pack: pack.content,
@@ -209,9 +215,17 @@ export async function createApp(
         // Kinds publish on the app's bus, which has the listeners, also when a background loop
         // catches a base up.
         arrivals: { kinds: arrivalKinds, domainEvents, isTemporary: isTemporaryDatabaseError },
+        notificationAdapter: config.notificationAdapter,
+        notificationSavesOn: anyWork,
+        notificationSources: config.notificationSources,
+        onNotificationSourceFailure: (error: unknown, type: string) =>
+            app?.log.error(
+                { err: error, type },
+                "a notification source failed; its pushes are lost"
+            ),
     };
     const services = createServices(dependencies);
-    // The same, for the loops but arrivals: together they hold one connection at a time. On the
+    // The same, for the loops outside the prompt lane (below): together they hold one connection at a time. On the
     // app's unit of work, so the bases they settle write analytics as a request's would.
     // With a bus of their own: the services register their listeners on the bus they get, and
     // these loops carry out no player's action, so they publish nothing.
@@ -223,12 +237,17 @@ export async function createApp(
         ),
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
-    // A lane of their own, as a maintenance step may hold the other one for minutes. On the app's
-    // bus, which has the listeners and which the shutdown waits for: kinds publish what happened.
+    // The prompt lane, for short steps that can't wait behind a maintenance step, which may hold the
+    // other lane for minutes. Each of its loops awaits one unit at a time, and the lane runs them in
+    // turn, so one waits for at most one unit of each other loop. Its loops refuse work as every
+    // other does, but for the save of pushes that were sent.
+    const prompt = oneAtATime(anyWork);
+    // On the app's bus, which has the listeners and which the shutdown waits for: kinds publish
+    // what happened.
     const arrivals = new ArrivalService(
         pack.content,
         clock,
-        oneAtATime(unitOfWork),
+        refuseWork(prompt, refusal),
         domainEvents,
         arrivalKinds,
         {
@@ -273,9 +292,11 @@ export async function createApp(
     const loops: Array<() => Promise<void>> = [];
     const { log } = app;
     // Every loop starts here, once the pack is active, and stops with the others.
-    const starts: Array<() => void> = [];
+    const starts = new Map<string, () => void>();
     const startBackground = (name: string, intervalMs: number, pass: LoopPass) =>
-        starts.push(() => loops.push(startLoop(log, { name, intervalMs, stopping: halted }, pass)));
+        starts.set(name, () =>
+            loops.push(startLoop(log, { name, intervalMs, stopping: halted }, pass))
+        );
     const activePack = openActivePackCheck(db, hash, limits);
     if (config.packActiveCheckMs) {
         startBackground("active pack check", config.packActiveCheckMs, async (signal) => {
@@ -295,6 +316,25 @@ export async function createApp(
         const report = arrivalLog(log);
         startBackground("arrivals", config.arrivalsPollMs, async (signal) => {
             await arrivals.processDue({ signal, report });
+        });
+    }
+    // Its claims and saves use the prompt lane; its sends hold no connection.
+    const dispatcher = config.notificationAdapter
+        ? new NotificationDispatcher(
+              pack.content,
+              clock,
+              refuseWork(prompt, refusal),
+              config.notificationAdapter,
+              (config.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY,
+              { savesOn: prompt }
+          )
+        : null;
+    if (dispatcher && config.notificationPollMs) {
+        startBackground("notifications", config.notificationPollMs, async (signal) => {
+            const counts = await dispatcher.dispatch(signal);
+            if (Object.values(counts).some((count) => count > 0)) {
+                log.info({ counts }, "notifications dispatched");
+            }
         });
     }
     if (config.pruneIntervalMs) {
@@ -339,9 +379,16 @@ export async function createApp(
         throw error;
     }
     active = true;
-    for (const start of starts) {
+    for (const start of starts.values()) {
         start();
     }
+    log.info(
+        {
+            loops: [...starts.keys()],
+            notifications: dispatcher ? "on" : "off, as there is no notification adapter",
+        },
+        "background work"
+    );
 
     return app;
 }
