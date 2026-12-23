@@ -123,7 +123,8 @@ export class ChatService {
     /**
      * Posts `text` and returns the message; a repeat returns it again, also once it is trimmed.
      * Locks, in this order, the base, the other base's account against its deletion (direct chat),
-     * then the channel. Settles the base without saving it when the kind has `requires`.
+     * then the channel; waits for the base and for the channel about a second each at most, and then
+     * throws `SERVER_BUSY`. Settles the base without saving it when the kind has `requires`.
      *
      * Also throws `INVALID_CHAT_TEXT` for a text that is blank once trimmed or has a NUL or half of
      * a surrogate pair, `CHAT_TEXT_TOO_LONG` above `maxLength` code points,
