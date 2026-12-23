@@ -2,6 +2,7 @@ import type { AccountBanRepository } from "../account/account-ban-repository.js"
 import type { AccountRepository } from "../account/account-repository.js";
 import type { ActionKeyRepository } from "../action/action-key-repository.js";
 import type { AllianceAnnouncementRepository } from "../alliance-announcement/alliance-announcement-repository.js";
+import type { AllianceBrowserRepository } from "../alliance-browser/alliance-browser-repository.js";
 import type { AllianceBuildHelpRepository } from "../alliance-build-help/alliance-build-help-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AnalyticsRepository } from "../analytics/analytics-repository.js";
@@ -39,6 +40,7 @@ export type Repositories = {
     attacks: AttackRepository;
     alliances: AllianceRepository;
     allianceAnnouncements: AllianceAnnouncementRepository;
+    allianceBrowser: AllianceBrowserRepository;
     allianceBuildHelp: AllianceBuildHelpRepository;
     chat: ChatRepository;
     events: EventRepository;
