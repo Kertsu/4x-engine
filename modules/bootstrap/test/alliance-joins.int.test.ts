@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, 
 import { allianceOf, foundPlayer, memberIds, type Player } from "./alliance-players.js";
 import { createPack } from "./content-packs.js";
 import { behindBaseLock, inAllianceLockOrder } from "./postgres-locks.js";
+import { pruneHiddenReports } from "./report-pruning.js";
 import { createApp } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
 
@@ -351,7 +352,8 @@ const fileOthers = (player: { id: string }, count: number) =>
 const inboxOf = ({ id }: { id: string }) =>
     new PgUnitOfWork(database).run(({ reports }) => reports.inbox(id));
 
-const pruneReports = () => new PgUnitOfWork(database).run(({ reports }) => reports.pruneHidden());
+const pruneReports = () =>
+    new PgUnitOfWork(database).run(({ reports }) => pruneHiddenReports(reports));
 
 /** How many queries it takes to replace a report in this many inboxes. */
 const queriesFor = async (members: number) => {
@@ -511,7 +513,7 @@ describe("the report of a join", () => {
 
         const joined = Promise.withResolvers<number>();
         await new PgUnitOfWork(database).run(async ({ reports }) => {
-            await (reader ? reports.markRead(leader.id, "all") : reports.pruneHidden());
+            await (reader ? reports.markRead(leader.id, "all") : pruneHiddenReports(reports));
             void joining
                 .post("/join", { allianceId })
                 .then(({ statusCode }) => joined.resolve(statusCode), joined.reject);
