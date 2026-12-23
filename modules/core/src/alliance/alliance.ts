@@ -7,6 +7,14 @@ import { AllianceErrors } from "./alliance-errors.js";
 export const MAX_ALLIANCE_DESCRIPTION_LENGTH = 500;
 
 /**
+ * Who may join an alliance without an invite: any base of its world at once (`open`), one whose
+ * request a member approves (`request`, as a new alliance starts), or none (`closed`).
+ */
+export const JOIN_POLICIES = ["open", "request", "closed"] as const;
+
+export type JoinPolicy = (typeof JOIN_POLICIES)[number];
+
+/**
  * `rankId` is one of the pack's allianceRanks, or null for the leader and when the pack has none.
  * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
  */
