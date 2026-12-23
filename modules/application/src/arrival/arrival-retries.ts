@@ -1,0 +1,171 @@
+import { type Clock, type ListedArrival } from "@4x-engine/core";
+
+/**
+ * How many tries of arrivals that failed before a pass makes at most between two searches for
+ * those that never failed, and after how long it starts no further one: an arrival that never
+ * failed waits for at most one such slice, about 250 ms, or one try that runs long. It is also how
+ * far ahead the time of tries that fail again is saved up (see RetryCredit), and how long a queue's
+ * turn goes on while its tries are applied (see RetryLine.note).
+ */
+export const RETRY_SLICE_TRIES = 20;
+export const RETRY_SLICE_MS = 250;
+
+/**
+ * How long tries that fail again may take on one credit, against the time that passes otherwise: a
+ * third, so a quarter of a server's time; in tries, a slice is a third of a batch of those that
+ * never failed while they keep coming (and at least one).
+ */
+export const RETRY_SHARE = 1 / 3;
+
+/**
+ * How long, in milliseconds, tries on this server of arrivals that failed before may still fail:
+ * it grows by a third of the time that passes otherwise (RETRY_SHARE), up to RETRY_SLICE_MS, and
+ * each such try that fails again spends what it took. Nothing else spends it: not the first try of
+ * an arrival, nor one that is applied, busy, held back or gone.
+ *
+ * Such a try starts only while there is some left, so it is never further below 0 than one try
+ * took (and its safe ending, if that fails too), which the time limits of a transaction bound:
+ * three times as long pays it back.
+ *
+ * It grows by the server's clock: one that jumps ahead adds RETRY_SLICE_MS at most, and one that
+ * goes back nothing.
+ */
+class RetryCredit {
+    private ms = RETRY_SLICE_MS;
+    /** When it last grew or was spent; null before then. */
+    private at: number | null = null;
+
+    left(now: Date): number {
+        const passedMs = Math.max(0, now.getTime() - (this.at ?? now.getTime()));
+        this.ms = Math.min(this.ms + passedMs * RETRY_SHARE, RETRY_SLICE_MS);
+        this.at = now.getTime();
+        return this.ms;
+    }
+
+    /** Spends what a try took, which adds nothing itself. */
+    spend(tookMs: number, now: Date): void {
+        this.ms -= tookMs;
+        this.at = now.getTime();
+    }
+}
+
+/**
+ * Whose turn it is among the arrivals that failed before, on this server: the line their queues
+ * (see queueOf) stand in, and what their tries that fail again may still spend.
+ */
+export class RetryLine {
+    /** What tries that fail again may still spend on this server, by creditOf. */
+    private readonly credits = new Map<string, RetryCredit>();
+    /**
+     * The queues with one to try, first to last, and how long the turn of each has taken so far
+     * (see next).
+     */
+    private readonly line = new Map<string, number>();
+    /** Whether the last try was of one that ran past a time limit (see next). */
+    private lastTryWasSlow = false;
+
+    constructor(private readonly clock: Clock) {}
+
+    /**
+     * The queues of these, which are due for their next try. Of those their kind failed, each
+     * starts anywhere among them, so that servers that search at the same time don't go along the
+     * same ones side by side, each trying what the other does.
+     */
+    queuesOf(due: ReadonlyArray<ListedArrival>): Map<string, Array<ListedArrival>> {
+        const queues = new Map<string, Array<ListedArrival>>();
+        for (const arrival of due) {
+            const queue = queueOf(arrival);
+            queues.set(queue, [...(queues.get(queue) ?? []), arrival]);
+        }
+        for (const [queue, waiting] of queues) {
+            if (!isSlow(waiting[0])) {
+                const from = Math.floor(Math.random() * waiting.length);
+                queues.set(queue, [...waiting.slice(from), ...waiting.slice(0, from)]);
+            }
+        }
+        return queues;
+    }
+
+    /**
+     * Takes the next one to try out of `queues`: of the first queue in line whose credit isn't
+     * spent. A queue joins the line at its end when it has one to try, leaves it when it has none,
+     * and keeps its place in between, also while its credit is spent, until its turn is over (see
+     * note). So of the queues that share a credit, none has two turns while another waits for one.
+     *
+     * After a try of one that ran past a time limit, which may take that long again, it is the
+     * turn of the first queue of those that didn't, if any.
+     */
+    next(queues: ReadonlyMap<string, Array<ListedArrival>>): ListedArrival | null {
+        const now = this.clock.now();
+        for (const queue of this.line.keys()) {
+            if (!queues.get(queue)?.length) {
+                this.line.delete(queue);
+            }
+        }
+        for (const [queue, { length }] of queues) {
+            if (length > 0) {
+                this.line.set(queue, this.line.get(queue) ?? 0);
+            }
+        }
+
+        const ready = [...this.line.keys()]
+            .map((queue) => queues.get(queue)!)
+            .filter(([first]) => this.creditOf(first).left(now) > 0);
+        const next =
+            (this.lastTryWasSlow ? ready.find(([first]) => !isSlow(first)) : undefined) ?? ready[0];
+        if (!next) {
+            return null;
+        }
+
+        this.lastTryWasSlow = isSlow(next[0]);
+        return next.shift()!;
+    }
+
+    /**
+     * Notes how a try of one that had failed before went. If it failed again, it spends its queue's
+     * credit. The queue's turn is over, and it goes to the end of the line, unless the try was
+     * applied and the turn has taken less than RETRY_SLICE_MS: so those that work don't wait for a
+     * turn each.
+     */
+    note(
+        arrival: ListedArrival,
+        tookMs: number,
+        { applied, failed }: { applied: boolean; failed: boolean }
+    ): void {
+        if (failed) {
+            this.creditOf(arrival).spend(tookMs, this.clock.now());
+        }
+
+        const queue = queueOf(arrival);
+        const turnMs = (this.line.get(queue) ?? 0) + tookMs;
+        const goesOn = applied && turnMs < RETRY_SLICE_MS;
+        if (!goesOn) {
+            this.line.delete(queue);
+        }
+        this.line.set(queue, goesOn ? turnMs : 0);
+    }
+
+    /**
+     * What tries of these that fail again spend. Those that ran past a time limit share one credit
+     * for all kinds, so that however many kinds do, their long tries take no more of a server's
+     * time; only those that have for long have one of their own, so they hold up no others. The
+     * failures of a kind's own code are charged to that kind alone.
+     */
+    private creditOf(arrival: ListedArrival): RetryCredit {
+        const slow = arrival.failure?.group === "slowForLong" ? "slowForLong" : "slow";
+        const key = isSlow(arrival) ? slow : queueOf(arrival);
+        const credit = this.credits.get(key) ?? new RetryCredit();
+        this.credits.set(key, credit);
+        return credit;
+    }
+}
+
+/** The queue a failed arrival waits in for its next try: each kind has one for each group. */
+function queueOf({ kind, failure }: ListedArrival): string {
+    return `${failure?.group} ${kind}`;
+}
+
+/** Whether it ran past a time limit when it last failed. */
+function isSlow({ failure }: ListedArrival): boolean {
+    return failure !== null && failure.group !== "brief" && failure.group !== "often";
+}

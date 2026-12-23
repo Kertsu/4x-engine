@@ -34,6 +34,7 @@ import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { ArrivalGuard, CatchUpNeeded } from "./arrival-guard.js";
 import { involvementOf } from "./arrival-involvement.js";
 import type { ArrivalKind } from "./arrival-kinds.js";
+import { RETRY_SHARE, RETRY_SLICE_MS, RETRY_SLICE_TRIES, RetryLine } from "./arrival-retries.js";
 import { toArrivalCursor, toArrivalView, type ArrivalPageView } from "./arrival-view.js";
 
 /**
@@ -71,23 +72,6 @@ const DEFAULT_BATCH_SIZE = 100;
  * it going for as long as it lasts.
  */
 export const PASS_MS = 10 * MS_PER_SECOND;
-
-/**
- * How many tries of arrivals that failed before a pass makes at most between two searches for
- * those that never failed, and after how long it starts no further one: an arrival that never
- * failed waits for at most one such slice, about 250 ms, or one try that runs long. It is also how
- * far ahead the time of tries that fail again is saved up (see RetryCredit), and how long a queue's
- * turn goes on while its tries are applied (see noteRetry).
- */
-export const RETRY_SLICE_TRIES = 20;
-export const RETRY_SLICE_MS = 250;
-
-/**
- * How long tries that fail again may take on one credit, against the time that passes otherwise: a
- * third, so a quarter of a server's time; in tries, a slice is a third of a batch of those that
- * never failed while they keep coming (and at least one).
- */
-const RETRY_SHARE = 1 / 3;
 
 /**
  * How long a batch of those that never failed goes on, besides the last of them, before a slice of
@@ -291,38 +275,6 @@ type Trace = {
 type Ending = Pick<ArrivalTries, "tries" | "failedAt">;
 
 /**
- * How long, in milliseconds, tries on this server of arrivals that failed before may still fail:
- * it grows by a third of the time that passes otherwise (RETRY_SHARE), up to RETRY_SLICE_MS, and
- * each such try that fails again spends what it took. Nothing else spends it: not the first try of
- * an arrival, nor one that is applied, busy, held back or gone.
- *
- * Such a try starts only while there is some left, so it is never further below 0 than one try
- * took (and its safe ending, if that fails too), which the time limits of a transaction bound:
- * three times as long pays it back.
- *
- * It grows by the server's clock: one that jumps ahead adds RETRY_SLICE_MS at most, and one that
- * goes back nothing.
- */
-class RetryCredit {
-    private ms = RETRY_SLICE_MS;
-    /** When it last grew or was spent; null before then. */
-    private at: number | null = null;
-
-    left(now: Date): number {
-        const passedMs = Math.max(0, now.getTime() - (this.at ?? now.getTime()));
-        this.ms = Math.min(this.ms + passedMs * RETRY_SHARE, RETRY_SLICE_MS);
-        this.at = now.getTime();
-        return this.ms;
-    }
-
-    /** Spends what a try took, which adds nothing itself. */
-    spend(tookMs: number, now: Date): void {
-        this.ms -= tookMs;
-        this.at = now.getTime();
-    }
-}
-
-/**
  * Processes due arrivals on time, each in a transaction of its own, oldest first, so that what
  * players share happens once, in the decided order (see compareScheduledArrivals), whether anyone
  * reads it or not. Every server runs it; they share the work through the locks. Requests use it
@@ -340,15 +292,8 @@ export class ArrivalService {
     private readonly kinds: ReadonlyMap<string, ArrivalKind>;
     /** When this server last looked for kinds it doesn't know, by its clock. */
     private lastUnknownCheck: Date | null = null;
-    /** What tries that fail again may still spend on this server, by creditOf. */
-    private readonly retryCredits = new Map<string, RetryCredit>();
-    /**
-     * The line of the queues of failed arrivals (see queueOf) with one to try, first to last, and
-     * how long the turn of each has taken so far (see nextRetry).
-     */
-    private readonly retryLine = new Map<string, number>();
-    /** Whether the last try was of one that ran past a time limit (see nextRetry). */
-    private lastTryWasSlow = false;
+    /** Whose turn it is among those that failed before, on this server. */
+    private readonly retryLine: RetryLine;
     /**
      * How many that never failed were taken since the last slice of failed ones, also in the pass
      * before: one that ended in between owes them their slice, and the next one starts with it.
@@ -373,6 +318,7 @@ export class ArrivalService {
             byName.set(kind.kind, kind);
         }
         this.kinds = byName;
+        this.retryLine = new RetryLine(clock);
     }
 
     /**
@@ -384,7 +330,7 @@ export class ArrivalService {
      * Those that never failed come first: after each batch of them, the pass tries one slice of
      * those that failed before and whose next try has come, at most RETRY_SLICE_TRIES, and while
      * those that never failed keep coming, at most a third of the batch before it. The queues they
-     * wait in (each kind's, by how they failed) take turns at it (see nextRetry).
+     * wait in (each kind's, by how they failed) take turns at it (see RetryLine).
      *
      * The order per base and per map point stays as it is: an arrival behind a failing one waits
      * for it. First the pass wakes the resting arrivals of kinds whose pause ran out, and after
@@ -480,7 +426,10 @@ export class ArrivalService {
             } finally {
                 // However the try ends, also when it throws and ends the pass.
                 if (arrival.failure) {
-                    this.noteRetry(arrival, outcome?.type ?? null, performance.now() - started);
+                    this.retryLine.note(arrival, performance.now() - started, {
+                        applied: outcome?.type === "applied",
+                        failed: outcome?.type === "failed",
+                    });
                 }
             }
             if (trace.pausedWith !== null) {
@@ -579,12 +528,20 @@ export class ArrivalService {
                 batch > 0
                     ? Math.max(1, Math.min(RETRY_SLICE_TRIES, Math.floor(batch * RETRY_SHARE)))
                     : RETRY_SLICE_TRIES;
-            const retries = await this.dueRetries([...skipIds, ...waitingIds, ...tried]);
+            const query = {
+                now: this.clock.now(),
+                kinds: [...this.kinds.keys()],
+                skipIds: [...skipIds, ...waitingIds, ...tried],
+                limit: RETRY_SLICE_TRIES,
+            };
+            const retries = this.retryLine.queuesOf(
+                await this.unitOfWork.run(({ arrivals }) => arrivals.dueRetries(query))
+            );
             this.takenSinceSlice = 0;
             const sliceStarted = performance.now();
             let slice = 0;
             while (slice < sliceTries && performance.now() - sliceStarted < RETRY_SLICE_MS) {
-                const arrival = this.nextRetry(retries);
+                const arrival = this.retryLine.next(retries);
                 if (!arrival) {
                     break;
                 }
@@ -597,106 +554,6 @@ export class ArrivalService {
                 return;
             }
         }
-    }
-
-    /**
-     * Those that failed before and whose next try has come: the first RETRY_SLICE_TRIES of each
-     * queue. Of those their kind failed, it starts anywhere among them, so that servers that search
-     * at the same time don't go along the same ones side by side, each trying what the other does.
-     */
-    private async dueRetries(
-        skipIds: ReadonlyArray<string>
-    ): Promise<Map<string, Array<ListedArrival>>> {
-        const query = {
-            now: this.clock.now(),
-            kinds: [...this.kinds.keys()],
-            skipIds,
-            limit: RETRY_SLICE_TRIES,
-        };
-        const found = await this.unitOfWork.run(({ arrivals }) => arrivals.dueRetries(query));
-
-        const queues = new Map<string, Array<ListedArrival>>();
-        for (const arrival of found) {
-            const queue = queueOf(arrival);
-            queues.set(queue, [...(queues.get(queue) ?? []), arrival]);
-        }
-        for (const [queue, due] of queues) {
-            if (!isSlow(due[0])) {
-                const from = Math.floor(Math.random() * due.length);
-                queues.set(queue, [...due.slice(from), ...due.slice(0, from)]);
-            }
-        }
-        return queues;
-    }
-
-    /**
-     * Takes the next one to try out of `queues`: of the first queue in line whose credit isn't
-     * spent. A queue joins the line at its end when it has one to try, leaves it when it has none,
-     * and keeps its place in between, also while its credit is spent, until its turn is over (see
-     * noteRetry). So of the queues that share a credit, none has two turns while another waits for
-     * one.
-     *
-     * After a try of one that ran past a time limit, which may take that long again, it is the
-     * turn of the first queue of those that didn't, if any.
-     */
-    private nextRetry(queues: ReadonlyMap<string, Array<ListedArrival>>): ListedArrival | null {
-        const now = this.clock.now();
-        for (const queue of this.retryLine.keys()) {
-            if (!queues.get(queue)?.length) {
-                this.retryLine.delete(queue);
-            }
-        }
-        for (const [queue, { length }] of queues) {
-            if (length > 0) {
-                this.retryLine.set(queue, this.retryLine.get(queue) ?? 0);
-            }
-        }
-
-        const ready = [...this.retryLine.keys()]
-            .map((queue) => queues.get(queue)!)
-            .filter(([first]) => this.creditOf(first).left(now) > 0);
-        const next =
-            (this.lastTryWasSlow ? ready.find(([first]) => !isSlow(first)) : undefined) ?? ready[0];
-        if (!next) {
-            return null;
-        }
-
-        this.lastTryWasSlow = isSlow(next[0]);
-        return next.shift()!;
-    }
-
-    /**
-     * Notes what a try of one that had failed before came to, or null if it threw. If it failed
-     * again, it spends its queue's credit. The queue's turn is over, and it goes to the end of the
-     * line, unless the try was applied and the turn has taken less than RETRY_SLICE_MS: so those
-     * that work don't wait for a turn each.
-     */
-    private noteRetry(arrival: ListedArrival, outcome: Outcome["type"] | null, tookMs: number) {
-        if (outcome === "failed") {
-            this.creditOf(arrival).spend(tookMs, this.clock.now());
-        }
-
-        const queue = queueOf(arrival);
-        const turnMs = (this.retryLine.get(queue) ?? 0) + tookMs;
-        const goesOn = outcome === "applied" && turnMs < RETRY_SLICE_MS;
-        if (!goesOn) {
-            this.retryLine.delete(queue);
-        }
-        this.retryLine.set(queue, goesOn ? turnMs : 0);
-    }
-
-    /**
-     * What tries of these that fail again spend. Those that ran past a time limit share one credit
-     * for all kinds, so that however many kinds do, their long tries take no more of a server's
-     * time; only those that have for long have one of their own, so they hold up no others. The
-     * failures of a kind's own code are charged to that kind alone.
-     */
-    private creditOf(arrival: ListedArrival): RetryCredit {
-        const slow = arrival.failure?.group === "slowForLong" ? "slowForLong" : "slow";
-        const key = isSlow(arrival) ? slow : queueOf(arrival);
-        const credit = this.retryCredits.get(key) ?? new RetryCredit();
-        this.retryCredits.set(key, credit);
-        return credit;
     }
 
     /**
@@ -1240,16 +1097,6 @@ function newTrace(arrival: ListedArrival | null): Trace {
         wakes: false,
         inKind: null,
     };
-}
-
-/** The queue a failed arrival waits in for its next try: each kind has one for each group. */
-function queueOf({ kind, failure }: ListedArrival): string {
-    return `${failure?.group} ${kind}`;
-}
-
-/** Whether it ran past a time limit when it last failed. */
-function isSlow({ failure }: ListedArrival): boolean {
-    return failure !== null && failure.group !== "brief" && failure.group !== "often";
 }
 
 function notePaused(pass: ArrivalPass, kind: string, failing: number) {

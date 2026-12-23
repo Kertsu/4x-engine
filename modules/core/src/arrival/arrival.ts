@@ -137,7 +137,7 @@ export const SLOW_FOR_LONG_MS = 45 * MS_PER_SECOND;
 
 /**
  * The queues failed arrivals wait in for their next try, each kind with its own, so that those that
- * cost much or keep failing hold up no others (see ArrivalService.nextRetry in application). By
+ * cost much or keep failing hold up no others (see RetryLine in application). By
  * how it failed last:
  *
  * - `brief`: its kind failed it, fewer than MAX_TRIES times: most work at the next try;
