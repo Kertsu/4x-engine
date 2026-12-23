@@ -5,6 +5,7 @@ import {
     allianceTopic,
     baseTopic,
     LiveService,
+    LiveTickets,
     membershipTopic,
     type AllianceMemberView,
     type LiveAllianceView,
@@ -1228,7 +1229,10 @@ describe("when reads fail or are slow", () => {
 });
 
 /** The reads of a server's sockets, on the test's own connection. */
-const ownReads = () => new LiveService({ now: () => new Date() }, new PgUnitOfWork(database));
+const ownReads = () => {
+    const clock = { now: () => new Date() };
+    return new LiveService(clock, new PgUnitOfWork(database), new LiveTickets("test", clock));
+};
 
 /**
  * A stand-in for one read of a server: it reads at once, and answers once `release` is called.

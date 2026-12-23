@@ -13,6 +13,8 @@ export type ErrorKind =
     | "rate_limited"
     /** The app is too old for the server: the player has to update it first. */
     | "update_required"
+    /** The route speaks another protocol, and the request has to ask for an upgrade to it. */
+    | "upgrade_required"
     | "unavailable"
     | "internal";
 

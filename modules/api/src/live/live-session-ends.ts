@@ -1,5 +1,5 @@
 import { sessionsTopic, SESSIONS_ENDED, type EndedSession } from "@4x-engine/application";
-import type { LiveEnvelope, LiveRelay } from "@4x-engine/core";
+import { DomainError, type LiveEnvelope, type LiveRelay } from "@4x-engine/core";
 import { z } from "zod";
 
 import { LiveCloseCodes } from "./live-close-codes.js";
@@ -39,7 +39,10 @@ export class LiveSessionEnds {
         private readonly connections: LiveConnections,
         /** For a socket that connects: the request's own read. */
         private readonly readNow: ReadEndedSessions,
-        /** For the check after missed messages: background work, one at a time. */
+        /**
+         * For the check after missed messages: background work, one at a time. Throws
+         * `SERVER_STOPPING` when its turn comes only after the server began to stop.
+         */
         private readonly readInBackground: ReadEndedSessions,
         private readonly onProblem: (problem: string, error: unknown) => void,
         /** How long the first new check waits after one failed; each next one twice as long. */
@@ -88,8 +91,9 @@ export class LiveSessionEnds {
 
     /**
      * Starts no more checks, ends a wait for one, and resolves once the one in progress ended,
-     * which isn't tried again when it fails. That may take as long as the background work it
-     * waits behind. May be called again, to wait.
+     * which isn't tried again when it fails. One still queued reads nothing (see
+     * `readInBackground`), but ends only after the background work it waits behind. May be called
+     * again, to wait.
      */
     async stop(): Promise<void> {
         this.stopped = true;
@@ -122,7 +126,10 @@ export class LiveSessionEnds {
                 this.retry.worked();
             } catch (error) {
                 if (this.stopped) {
-                    this.onProblem("couldn't check the sessions of the live sockets", error);
+                    // One that never started isn't a problem: its sockets are gone.
+                    if (!(error instanceof DomainError && error.code === "SERVER_STOPPING")) {
+                        this.onProblem("couldn't check the sessions of the live sockets", error);
+                    }
                     return;
                 }
 

@@ -175,10 +175,10 @@ function developmentSwitchEnv(name: string, on = "true", off = "false"): boolean
 }
 
 /**
- * The key that signs access tokens. With DEV_AUTH=true it may be unset or empty, which gives
- * "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH characters
- * besides spaces at its ends, which count for nothing. A blank
- * one is refused either way. The messages never show the secret.
+ * The key that signs access tokens and live tickets. With DEV_AUTH=true it may be unset or empty,
+ * which gives "dev-secret". Without, it must be set and have at least MIN_AUTH_SECRET_LENGTH
+ * characters besides spaces at its ends, which count for nothing. A blank one is refused either
+ * way. The messages never show the secret.
  */
 function authSecretEnv(devAuth: boolean): string {
     const secret = process.env.AUTH_SECRET;

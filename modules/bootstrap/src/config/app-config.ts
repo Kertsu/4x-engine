@@ -46,7 +46,7 @@ export type AppConfig = {
     googleSignIn?: IdTokenConfig;
     /** Enables the `apple` identity provider for these client ids (APPLE_CLIENT_IDS). */
     appleSignIn?: IdTokenConfig;
-    /** Signs access tokens (AUTH_SECRET). */
+    /** Signs access tokens and live tickets (AUTH_SECRET). */
     authSecret: string;
     /** How long an access token works; default 900 seconds. */
     accessTokenTtlSeconds?: number;
