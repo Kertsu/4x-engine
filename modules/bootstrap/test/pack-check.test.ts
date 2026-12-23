@@ -176,6 +176,24 @@ it("lists added, retired and changed entries by file, with their old and new val
     );
 });
 
+it("passes a patch that makes the VIP level public or private again, as a new version", async () => {
+    const makePublic = { ...files, vip: { ...files.vip, public: true } };
+    const before = await packOf(files, { version: "1" });
+    const after = await packOf(makePublic, { version: "2" });
+
+    const { exitCode, report } = await check(after, "--against", before);
+    expect(exitCode).toBe(0);
+    expect(report.changes!.files).toContainEqual(
+        only("vip.json", { settings: [{ path: "vip.public", after: true }] })
+    );
+    expect((await check(before, "--against", after)).exitCode).toBe(0);
+
+    const reused = await packOf(makePublic, { version: "1" });
+    const refused = await check(reused, "--against", before);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.report.violations.map(({ code }) => code)).toEqual(["PACK_VERSION_REUSED"]);
+});
+
 it("reports every rule the previous pack shows, and exits with 1", async () => {
     const before = await packOf(files, { version: "1" });
     const after = await packOf(

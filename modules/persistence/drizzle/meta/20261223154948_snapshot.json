@@ -1,6 +1,6 @@
 {
-  "id": "d408dd0d-b72d-4a6c-baa8-5d8535623d4c",
-  "prevId": "0613a049-52ee-43a5-90cb-157f664404e4",
+  "id": "028a33cf-0b4b-4848-b416-fa743663921b",
+  "prevId": "e693f92b-3eee-482e-ad41-24d9e0124ee4",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -859,13 +859,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "membership_version": {
-          "name": "membership_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "member_count": {
           "name": "member_count",
@@ -3947,6 +3940,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'production'"
         },
         "product_id": {
           "name": "product_id",

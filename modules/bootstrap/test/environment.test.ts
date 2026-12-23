@@ -19,6 +19,8 @@ beforeEach(() => {
     vi.stubEnv("GOOGLE_CLIENT_IDS", undefined);
     vi.stubEnv("APPLE_CLIENT_IDS", undefined);
     vi.stubEnv("RECEIPTS_FAKE", undefined);
+    vi.stubEnv("APP_STORE_BUNDLE_ID", undefined);
+    vi.stubEnv("APPLE_SANDBOX", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -576,5 +578,51 @@ describe("GOOGLE_CLIENT_IDS and APPLE_CLIENT_IDS", () => {
 
         expect(appConfigFromEnvironment).toThrow("entry 2 isn't one");
         expect(appConfigFromEnvironment).not.toThrow("GOCSPX");
+    });
+});
+
+describe("APP_STORE_BUNDLE_ID and APPLE_SANDBOX", () => {
+    it.each([undefined, ""])("leave the App Store off with the bundle id %j", (value) => {
+        vi.stubEnv("APP_STORE_BUNDLE_ID", value);
+        vi.stubEnv("APPLE_SANDBOX", "on");
+
+        expect(appConfigFromEnvironment().appStore).toBeUndefined();
+    });
+
+    it.each([
+        [undefined, false],
+        ["", false],
+        ["off", false],
+        ["on", true],
+    ])("turn it on, with the sandbox as APPLE_SANDBOX=%j, also in production", (value, sandbox) => {
+        vi.stubEnv("NODE_ENV", "production");
+        vi.stubEnv("APP_STORE_BUNDLE_ID", "com.example.Game-1");
+        vi.stubEnv("APPLE_SANDBOX", value);
+
+        // Exactly these: nothing in the environment can name a root certificate.
+        expect(appConfigFromEnvironment().appStore).toStrictEqual({
+            bundleId: "com.example.Game-1",
+            sandbox,
+        });
+    });
+
+    it.each([
+        "game",
+        " com.example.game",
+        "com.example.*",
+        "com.example.game,com.example.two",
+        " ",
+    ])("stop the boot for the bundle id %j", (value) => {
+        vi.stubEnv("APP_STORE_BUNDLE_ID", value);
+
+        expect(appConfigFromEnvironment).toThrow("APP_STORE_BUNDLE_ID must be one bundle id");
+    });
+
+    it.each(["true", "ON", "1", " on"])("stop the boot for APPLE_SANDBOX=%j", (value) => {
+        vi.stubEnv("APPLE_SANDBOX", value);
+
+        expect(appConfigFromEnvironment).toThrow(
+            `APPLE_SANDBOX must be "on" or "off"; got "${value}"`
+        );
     });
 });

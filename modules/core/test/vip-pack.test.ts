@@ -25,6 +25,7 @@ const levels = [
 it("opts into VIP", () => {
     expect(parseContentPack(files).vip).toBeUndefined();
     expect(parseContentPack({ ...files, vip: { levels } }).vip).toEqual({
+        public: false,
         pointsPerPremiumSpent: {},
         levels: [{ points: 0, grants: {}, modifiers: [], effects: [] }, levels[1]],
     });
@@ -32,6 +33,7 @@ it("opts into VIP", () => {
 
 it.each([
     { levels: [] },
+    { levels: [{ points: 0 }], public: "yes" },
     { levels: [{ points: 1 }] },
     { levels: [{ points: 0 }, { points: 10 }, { points: 10 }] },
     { levels: [{ points: 0 }, { points: 10 }, { points: 5 }] },

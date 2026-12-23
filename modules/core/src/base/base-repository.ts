@@ -40,11 +40,15 @@ export type BaseRepository = {
      */
     listByAccount(
         accountId: string
-    ): Promise<Array<{ base: Pick<Base, "id" | "profile" | "buildings">; world: World }>>;
-    /** Reads profile state and its owner without loading gameplay state. */
-    findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null>;
-    /** Profile state for a roster, without owners or gameplay state. */
-    profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile">>>;
+    ): Promise<
+        Array<{ base: Pick<Base, "id" | "profile" | "vipPoints" | "buildings">; world: World }>
+    >;
+    /** Reads profile state, VIP points and the owner without loading gameplay state. */
+    findProfile(
+        id: string
+    ): Promise<Pick<Base, "id" | "accountId" | "profile" | "vipPoints"> | null>;
+    /** Profile state and VIP points for a roster, without owners or gameplay state. */
+    profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile" | "vipPoints">>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
@@ -102,16 +106,19 @@ export type BaseRepository = {
     /** The id and tile of every base on the map of `mapWorldId`. */
     positions(mapWorldId: string): Promise<Array<BasePosition>>;
     /**
-     * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state
-     * and the tag of each one's alliance now (null in none or in one without a tag), without
-     * loading gameplay state. With `anchors`, only the bases anchored in that range, read by range
-     * on the map's tile index. In order of `x`, then `y`.
+     * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state,
+     * VIP points and the tag of each one's alliance now (null in none or in one without a tag),
+     * without loading gameplay state. With `anchors`, only the bases anchored in that range, read
+     * by range on the map's tile index. In order of `x`, then `y`.
      */
     mapBases(
         mapWorldId: string,
         anchors?: AnchorRange
     ): Promise<
-        Array<BasePosition & Pick<Base, "homeWorldId" | "profile"> & { allianceTag: string | null }>
+        Array<
+            BasePosition &
+                Pick<Base, "homeWorldId" | "profile" | "vipPoints"> & { allianceTag: string | null }
+        >
     >;
     /**
      * The earliest arrival of the saved marches without a result that target this spawn or node on

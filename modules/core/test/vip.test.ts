@@ -6,6 +6,7 @@ import {
     foundBase,
     grantsAt,
     parseContentPack,
+    publicVip,
     purchaseOffer,
     questStatuses,
     useItem,
@@ -174,4 +175,24 @@ it("scores configured premium spend only on successful store purchases", () => {
         expect.objectContaining({ code: "INSUFFICIENT_RESOURCES" })
     );
     expect(purchased.vipPoints).toBe(6);
+});
+
+const shownToOthers = (pack: object, vipPoints: number) =>
+    publicVip(parseContentPack(pack), { vipPoints });
+
+it("shows others the level by the pack's ladder, only when the pack makes it public", () => {
+    const { resources, buildings, vip } = files;
+    const privatePacks = [
+        { resources, buildings },
+        files,
+        { ...files, vip: { ...vip, public: false } },
+    ];
+    for (const pack of privatePacks) {
+        expect(shownToOthers(pack, 12)).toStrictEqual({});
+    }
+
+    const publicPack = { ...files, vip: { ...vip, public: true } };
+    expect([0, 4, 5, 9, 10, 99].map((points) => shownToOthers(publicPack, points))).toStrictEqual(
+        [0, 0, 1, 1, 2, 2].map((vipLevel) => ({ vipLevel }))
+    );
 });

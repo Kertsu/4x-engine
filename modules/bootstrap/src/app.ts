@@ -51,6 +51,7 @@ import {
     DEFAULT_LIVE_PING_INTERVAL_MS,
 } from "./live/live-defaults.js";
 import { cryptoRandom } from "./random/crypto-random.js";
+import { AppStoreReceiptProvider } from "./receipt/app-store-receipt-provider.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
 import { drainConnections } from "./shutdown/connection-drain.js";
@@ -126,6 +127,9 @@ export async function createApp(
             "google-play",
             new GooglePlayReceiptProvider(config.googlePlay, clock)
         );
+    }
+    if (config.appStore) {
+        receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore));
     }
     const identityProviders = new Map<string, IdentityProvider>([
         ["guest", new GuestIdentityProvider()],
