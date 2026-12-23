@@ -40,7 +40,10 @@ export class CatchUpNeeded extends Error {
  * One query per base: the first arrival involving it, whenever it is due, is noted, and a later
  * load or save of the base before that needs no other. A base locked by the unit of work keeps its
  * first arrival: whoever adds or applies one that involves it holds its lock, or adds it at a later
- * time than now (see docs/arrivals.md, "Clocks").
+ * time than now (see docs/arrivals.md, "Clocks"). What was noted before the lock is asked again.
+ *
+ * A base loaded without its lock is checked before it is read, so an arrival applied meanwhile is
+ * either found on the list or in what is read. Checked after, it could be in neither.
  */
 export class ArrivalGuard {
     /** By base: the first arrival involving it when it was last asked, or null for none. */
@@ -97,10 +100,26 @@ export class ArrivalGuard {
             get: (target, key, receiver) => {
                 switch (key) {
                     case "findById":
-                        return async (id: string) => this.loaded(await target.findById(id));
+                        return async (id: string) => {
+                            await this.require(id, this.loadedAt());
+                            return target.findById(id);
+                        };
                     case "findByIdForUpdate":
-                        return async (id: string, includeEventWindows?: Array<string>) =>
-                            this.loaded(await target.findByIdForUpdate(id, includeEventWindows));
+                        return async (id: string, includeEventWindows?: Array<string>) => {
+                            const base = await target.findByIdForUpdate(id, includeEventWindows);
+                            this.first.delete(id);
+                            if (base) {
+                                await this.require(id, this.loadedAt());
+                            }
+                            return base;
+                        };
+                    case "lockByIds":
+                        return async (...[ids, wait]: Parameters<BaseRepository["lockByIds"]>) => {
+                            await target.lockByIds(ids, wait);
+                            for (const id of ids) {
+                                this.first.delete(id);
+                            }
+                        };
                     case "update":
                         return async (...[base, options]: Parameters<BaseRepository["update"]>) => {
                             await this.require(base.id, this.savedAt(base));
@@ -115,13 +134,5 @@ export class ArrivalGuard {
         });
 
         return { ...repositories, bases };
-    }
-
-    private async loaded(base: Base | null): Promise<Base | null> {
-        if (base) {
-            await this.require(base.id, this.loadedAt());
-        }
-
-        return base;
     }
 }

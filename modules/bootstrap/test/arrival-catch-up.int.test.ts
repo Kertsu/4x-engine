@@ -344,6 +344,53 @@ it("refuses to save a base past an arrival involving it that is still on the lis
     expect(await settledAt(state, id)).toEqual(savedAt);
 });
 
+it("doesn't take a base as it was before an arrival that is applied while it is read", async () => {
+    const kind = testKind();
+    const [id] = await insertBases(state, 1);
+    const arrival = await add(state, { dueAt: state.now, baseIds: [id] });
+    const worker = startWorker(state, [kind]);
+
+    const reading = transaction(state, (repositories) => {
+        const { bases } = repositories;
+        const read = async (baseId: string) => {
+            const base = await bases.findById(baseId);
+            // Applied, saved and off the list by the time the read is done.
+            await worker.processDue();
+            return base;
+        };
+        const slow = Object.assign(Object.create(bases), { findById: read });
+        const guard = new ArrivalGuard([kind], repositories, () => endOf(state.now));
+        return guard.guard({ ...repositories, bases: slow }).bases.findById(id);
+    });
+
+    await expect(reading).rejects.toMatchObject({ name: "CatchUpNeeded", first: { id: arrival } });
+});
+
+it.each(["lockByIds", "findByIdForUpdate"] as const)(
+    "asks again after %s for a base that it read before it had the lock",
+    async (lock) => {
+        const kind = testKind();
+        const [id] = await insertBases(state, 1);
+
+        const saving = transaction(state, async (repositories) => {
+            const { bases } = new ArrivalGuard(
+                [kind],
+                repositories,
+                () => endOf(state.now),
+                (base) => endOf(base.resourcesAt)
+            ).guard(repositories);
+            const base = (await bases.findById(id))!;
+            // Another action adds it, and it comes due while this one waits for the lock.
+            await add(state, { dueAt: addSeconds(state.now, 1), baseIds: [id] });
+            state.now = addSeconds(state.now, 2);
+            await (lock === "lockByIds" ? bases.lockByIds([id]) : bases.findByIdForUpdate(id));
+            await bases.update({ ...base, resourcesAt: state.now });
+        });
+
+        await expect(saving).rejects.toMatchObject({ name: "CatchUpNeeded" });
+    }
+);
+
 it("answers ARRIVAL_PENDING, not a server error, for work that forgot to catch up", async () => {
     const app = await server(testKind());
     const arrival = testArrival({ dueAt: after(0), baseIds: [randomUUID()] });
