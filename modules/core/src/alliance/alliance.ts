@@ -61,6 +61,9 @@ export type JoinRequest = { baseId: string; allianceId: string; requestedAt: Dat
  */
 export type Allied = (baseId: string, otherBaseId: string, at: Date) => boolean;
 
+/** How a base came into an alliance that it didn't found: a member approved its request. */
+export type JoinedBy = "request";
+
 /** No alliances: a base is only on its own side. */
 export const sameBase: Allied = (baseId, otherBaseId) => baseId === otherBaseId;
 
@@ -249,8 +252,7 @@ export function createAlliance(
 }
 
 /**
- * Adds a base that is in no alliance (the caller checks) at the lowest rank, with no title. A
- * base is admitted by approving its request (see approveRequest).
+ * Adds a base that is in no alliance (the caller checks) at the lowest rank, with no title.
  *
  * Throws `ALREADY_IN_ALLIANCE` for a member, `ALLIANCE_FULL` once the alliance has the pack's
  * `allianceSize` members, if set, and `RANK_FULL` when the lowest rank is at its cap.
@@ -280,27 +282,10 @@ export function joinAlliance(
 }
 
 /**
- * A member with `approveRequests` admits the base behind `request` (null when it has none).
- *
- * Throws `NOT_PERMITTED` when `byBaseId` may not, `UNKNOWN_REQUEST` when the request is missing
- * or for another alliance, and what joinAlliance throws.
- */
-export function approveRequest(
-    pack: ContentPack,
-    alliance: Alliance,
-    byBaseId: string,
-    request: JoinRequest | null,
-    now: Date
-): Alliance {
-    requireRequestTo(pack, alliance, byBaseId, request);
-
-    return joinAlliance(pack, alliance, request!.baseId, now);
-}
-
-/**
  * Checks that `byBaseId` may approve and reject requests, and that `request` asks to join.
  *
- * Throws `NOT_PERMITTED` and `UNKNOWN_REQUEST` as approveRequest does.
+ * Throws `NOT_PERMITTED` when it may not, and `UNKNOWN_REQUEST` when the request is missing (null)
+ * or for another alliance.
  */
 export function requireRequestTo(
     pack: ContentPack,

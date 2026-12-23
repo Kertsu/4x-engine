@@ -9,10 +9,11 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindAllianceLock, behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
-import { startPostgres } from "./test-database.js";
+import { expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -134,9 +135,11 @@ const send = (owner: Player, spawnId: string) =>
         payload: { spawnId, army: { "unit-a": 3 } },
     });
 const reports = async (owner: Player) =>
-    (
-        await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
-    ).json().reports;
+    withoutJoins(
+        (
+            await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
+        ).json().reports
+    );
 const identity = async (owner: Player) => {
     const response = await app.inject({ url: `${owner.url}/profile`, headers: owner.headers });
     const { name, avatar, allianceTag } = response.json();
@@ -229,6 +232,15 @@ const requestRally = (owner: Player, path = "", payload?: object) =>
         payload,
     });
 
+/** Settles the base and saves it, whether that files a report or not. */
+const saveBase = (owner: Player) =>
+    app.inject({
+        method: "PUT",
+        url: `${owner.url}/formations/0`,
+        headers: owner.headers,
+        payload: { army: {}, defends: false },
+    });
+
 const getBase = async (owner: Player) =>
     (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
 
@@ -310,13 +322,6 @@ it("shows one private base rally roster and retains the landing until every marc
             },
         },
     ]);
-    const saveBase = (owner: Player) =>
-        app.inject({
-            method: "PUT",
-            url: `${owner.url}/formations/0`,
-            headers: owner.headers,
-            payload: { army: {}, defends: false },
-        });
     expect((await saveBase(leader)).statusCode).toBe(200);
 
     advance(25 * 3600);
@@ -552,4 +557,73 @@ it("locks a gathering rally's defender when its leader leaves", async () => {
     expect(left.statusCode).toBe(200);
     timestamp = Date.parse(arrivesAt);
     expect(await reports(defender)).toEqual([]);
+});
+
+const postAlliance = (owner: Player, path: string, payload: object) =>
+    app.inject({
+        method: "POST",
+        url: `${owner.url}/alliance${path}`,
+        headers: owner.headers,
+        payload,
+    });
+
+it("holds a rally's participants back while its target joins their alliance", async () => {
+    const [leader, joiner, target] = [await player(), await player(), await player()];
+    const allianceId = await allies(leader, joiner);
+    const army = { "unit-a": 2 };
+    const started = await requestRally(leader, "", { baseId: target.id, army, waitSeconds });
+    const [{ rallyId, arrivesAt }] = started.json().marches;
+    advance(1);
+    expect((await requestRally(joiner, `/${rallyId}/join`, { army })).statusCode).toBe(201);
+    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
+
+    // The approval is dated just before the landing, and stops where it drops the request.
+    timestamp = Date.parse(arrivesAt) - 1;
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = transactions.run(async ({ alliances }) => {
+        await alliances.saveRequest((await alliances.findRequest(target.id))!);
+        held.resolve();
+        await release.promise;
+    });
+    await held.promise;
+    const approving = (async () => postAlliance(leader, "/approve", { baseId: target.id }))();
+    let saved = false;
+    let saving: ReturnType<typeof saveBase> | undefined;
+    try {
+        await expectSessions(
+            database.db,
+            `wait_event_type = 'Lock' and query like 'delete from "alliance_join_requests"%'`,
+            1
+        );
+        // After the landing, a participant is settled and saved. Without the approval it would
+        // decide that it fought, and keep the loot.
+        timestamp = Date.parse(arrivesAt) + 1;
+        saving = (async () => saveBase(joiner))().finally(() => {
+            saved = true;
+        });
+        await expect
+            .poll(async () => {
+                const { rows } = await database.db.execute(`
+                    select from pg_stat_activity where datname = current_database()
+                    and wait_event_type = 'Lock' and query like '%from "bases"%for update'
+                `);
+                return saved || rows.length > 0;
+            }, WAIT)
+            .toBe(true);
+    } finally {
+        release.resolve();
+    }
+    await holder;
+    expect((await approving).statusCode).toBe(200);
+    expect((await saving)?.statusCode).toBe(200);
+
+    // They are allied at the landing, for every base that took part: nobody fought.
+    const missed = { outcome: "no-target" };
+    expect(await reports(target)).toMatchObject([
+        { type: "base.attacked", payload: { rallyId, result: missed } },
+    ]);
+    for (const participant of [leader, joiner]) {
+        expect((await getBase(participant)).marches[0].result).toEqual(missed);
+    }
 });

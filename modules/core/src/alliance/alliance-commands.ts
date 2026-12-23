@@ -3,7 +3,7 @@ import { deductItems, deductResources } from "../base/inventory.js";
 import type { ContentPack } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import type { Report } from "../report/report.js";
-import type { Alliance } from "./alliance.js";
+import type { Alliance, JoinedBy } from "./alliance.js";
 
 /**
  * Charges `base`, settled to `now`, for changing its alliance from `before` to `after` (see
@@ -58,6 +58,25 @@ export function tagChangedReport(details: {
         type: "alliance.tagChanged",
         at,
         payload: { allianceId: alliance.id, oldTag, newTag: alliance.tag, byBaseId },
+        read: false,
+    };
+}
+
+/** Tells a member that `baseId` joined the alliance at `at`, and how it came in. */
+export function memberJoinedReport(details: {
+    reportId: string;
+    allianceId: string;
+    baseId: string;
+    joinedBy: JoinedBy;
+    at: Date;
+}): Report {
+    const { reportId, allianceId, baseId, joinedBy, at } = details;
+
+    return {
+        id: reportId,
+        type: "alliance.memberJoined",
+        at,
+        payload: { allianceId, baseId, joinedBy },
         read: false,
     };
 }

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
-    approveRequest,
     changeAllianceIdentity,
     chargeIdentityChange,
     createAlliance,
@@ -29,7 +28,7 @@ import {
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
-import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { admissionLockIds, admitBase } from "./alliance-admissions.js";
 import { completeDeparture, planDeparture } from "./alliance-departures.js";
 import {
     toAllianceView,
@@ -195,20 +194,22 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await this.getLockedAllianceOf(repositories, ownedId);
-            const replayIds = await membershipRallyBaseIds(
+            const lockIds = await admissionLockIds(
                 repositories.rallies,
-                alliance.id,
-                [requesterBaseId],
+                alliance,
+                requesterBaseId,
                 this.clock.now()
             );
-            await repositories.bases.lockByIds([ownedId, requesterBaseId, ...replayIds]);
+            await repositories.bases.lockByIds([ownedId, ...lockIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
-            // A request is only ever to an alliance of the base's world, which never changes.
             requireRequestTo(this.pack, alliance, ownedId, request);
 
-            const now = this.clock.now();
-            const joined = approveRequest(this.pack, alliance, ownedId, request, now);
-            await repositories.alliances.update(joined, now);
+            const joined = await admitBase(
+                this.pack,
+                repositories,
+                { alliance, baseId: requesterBaseId, joinedBy: "request" },
+                this.clock.now()
+            );
 
             return this.allianceView(repositories, joined);
         });

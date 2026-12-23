@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import {
     allianceAt,
-    approveRequest,
     changeAllianceIdentity,
     cooldownEndsAt,
     createAlliance,
@@ -14,6 +13,7 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    requireRequestTo,
     requireSameWorld,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
@@ -21,6 +21,8 @@ import {
     setMemberTitle,
     transferLeadership,
     type Alliance,
+    type ContentPack,
+    type JoinRequest,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -35,6 +37,18 @@ const capped = parseContentPack({ ...files, base: { allianceSize: 2 } });
 const cooling = parseContentPack({ ...files, base: { allianceCooldownSeconds: 60 } });
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
+
+/** `byBaseId` approves `request`: it must be allowed to, and the alliance must have room. */
+function approveRequest(
+    rules: ContentPack,
+    alliance: Alliance,
+    byBaseId: string,
+    request: JoinRequest | null,
+    now: Date
+): Alliance {
+    requireRequestTo(rules, alliance, byBaseId, request);
+    return joinAlliance(rules, alliance, request!.baseId, now);
+}
 
 describe("alliances", () => {
     const founded = createAlliance(pack, { id: "x", name: "X", worldId: "world" }, "a", t0);
