@@ -1,10 +1,10 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { hashJson } from "@4x-engine/persistence";
 import { expect, it, onTestFinished } from "vitest";
 
 import { loadPack } from "../src/app.js";
-import { hashJson } from "../src/content/json-hash.js";
 import { copyFixturePack, createPack, writePackInfo } from "./content-packs.js";
 
 const hashOf = (text: string) => hashJson(JSON.parse(text));

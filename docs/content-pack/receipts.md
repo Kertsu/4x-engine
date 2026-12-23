@@ -13,17 +13,20 @@ Optional `products.json` maps verified store products to base rewards. Use the e
 
 Product ids are nonempty and unique. Rewards have the same shape as [store offers](store.md): `resources` and/or `items` with known ids and positive integer quantities. Invalid products stop boot. Without this file, no receipt products are configured.
 
-Products may also set the same `requires` as [store offers](store.md), a positive integer `limit`, `limitResets` and `reservationSeconds`. `limitResets` is `"daily"`, `"weekly"` or `"monthly"`, so the `limit` holds per [game day, week or month](#limits-that-reset); it needs a `limit`, and without it the limit holds for life. `reservationSeconds` is how long a [reservation](#reservations) of the product holds its slot before the player pays: a positive integer of at most 604800 (7 days, as long as a receipt can still use the reservation), default 900. A larger value, or a `limitResets` without a `limit` or with another value, stops the boot.
+Products may also set the same `requires` as [store offers](store.md), a positive integer `limit`, `limitResets` and `reservationSeconds`. `limitResets` is `"daily"`, `"weekly"` or `"monthly"`, so the `limit` holds per [game day, week or month](#limits-that-reset); it needs a `limit`, and without it the limit holds for life. `reservationSeconds` is how long a [reservation](#reservations) of the product holds its slot before the player pays: a positive integer of at most 604800 (7 days, as long as a receipt can still use the reservation), default 900. A larger value, or a `limitResets` without a `limit` or with another value, stops the boot. A product may also wait for its time with [`availableFrom`](#not-yet-available).
 
-The owner-only `GET /bases/:id/products` lists products in pack order with `reservationSeconds`, `limitResets`, `limitResetsAt` (when the current period ends, or null for a limit for life), `locked` (unmet prerequisites), `soldOut` (the base's grants that aren't voided of the current period and its active reservation of that period reach its limit) and `reservedUntil` (when the base's active reservation expires, of the current period or an earlier one, the last if it holds several, or null). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked products, and sold-out products whose `reservedUntil` is null or past. A sold-out product with a `reservedUntil` still to come holds a slot the base reserved: keep it available until then, so the player can finish the purchase they reserved it for. The receipt grant never checks either flag, since the player already paid. Display badges are client data.
+The owner-only `GET /bases/:id/products` lists products in pack order, but for those [not yet available](#not-yet-available), with `reservationSeconds`, `availableFrom`, `limitResets`, `limitResetsAt` (when the current period ends, or null for a limit for life), `locked` (unmet prerequisites), `soldOut` (the base's grants that aren't voided of the current period and its active reservation of that period reach its limit) and `reservedUntil` (when the base's active reservation expires, of the current period or an earlier one, the last if it holds several, or null). Grants from all providers count; replays do not count again. With no limit, `soldOut` is false. Clients should hide or disable locked products, and sold-out products whose `reservedUntil` is null or past. A sold-out product with a `reservedUntil` still to come holds a slot the base reserved: keep it available until then, so the player can finish the purchase they reserved it for. The receipt grant never checks either flag, since the player already paid. Display badges are client data.
+
+A retired product is left out of `GET /bases/:id/products` and can't be reserved, but a verified [receipt](#submitting-a-receipt) for it still grants its `reward`: the player paid. That holds also before its `availableFrom`: a retired product that hasn't started is left out, and reserving it gets the same `OFFER_UNAVAILABLE`.
 
 ## Reservations
 
 Reserve a product before opening the store's purchase flow: `POST /bases/:id/products/:productId/reserve` with the player's bearer token and an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice). Every product can be reserved, also one without `requires` or `limit`, so clients have one flow for all of them. The server locks and settles the base, then checks:
 
-1. the product exists (404 `NOT_FOUND`);
-2. the base meets its `requires` (403 `OFFER_LOCKED`);
-3. the base's grants that aren't voided are fewer than its `limit`, in the current period with `limitResets` (409 `PURCHASE_LIMIT_REACHED`). The base's reservations don't count here: its own one of the period is the one this refreshes.
+1. the product exists (404 `NOT_FOUND`) and isn't [retired](versioning.md#retiring-an-entry) (409 `OFFER_UNAVAILABLE`);
+2. its [`availableFrom`](#not-yet-available), if it has one, has come (409 `OFFER_UNAVAILABLE`);
+3. the base meets its `requires` (403 `OFFER_LOCKED`);
+4. the base's grants that aren't voided are fewer than its `limit`, in the current period with `limitResets` (409 `PURCHASE_LIMIT_REACHED`). The base's reservations don't count here: its own one of the period is the one this refreshes.
 
 It answers `{ productId, reservedUntil }`. For a limit for life, a base has at most one reservation of a product. Reserving it again while it's active refreshes it: `reservedUntil` moves to `reservationSeconds` from now, and the reservation keeps when it was first made, so a player who cancels and retries is never locked out and never holds two slots. Once expired, a reservation holds nothing, and reserving again starts a new one. Times are the server's, read after the base's lock. The same `Idempotency-Key` sent again gets the first answer, also once that `reservedUntil` has passed: the repeat doesn't refresh anything, so send a new key to reserve again.
 
@@ -32,6 +35,16 @@ With `limitResets`, a reservation belongs to the period it was first made in, an
 A receipt for the product uses the base's oldest reservation of it, by when it was first made, that was last reserved at most 7 days before the receipt arrives, active or expired, so a slow or pending payment isn't flagged. It deletes it, so one reservation serves one receipt: of two receipts for one reservation, the first to get the base's lock uses it. A receipt without one is still granted, since the player paid, and its ledger row is marked `unreserved` for review. Nothing tells the player. The 7 days are counted by the server's clock when the receipt arrives; the store's purchase time isn't read, so a purchase made more than 7 days ago that arrives now only matches a reservation made since. A replay changes nothing, also its flag.
 
 Maintenance deletes a reservation once it has expired and was last reserved more than 7 days and the [margin](pruning.md#product-reservations) ago, so never one that a receipt can still use, of any period.
+
+## Not yet available
+
+A product may set `availableFrom`, an instant written as an ISO time with its zone, such as `"2026-03-01T00:00:00Z"` or `"2026-03-01T09:00:00+09:00"`, so a pack can be deployed before a launch ([patch early, gate by time](versioning.md#patch-early-gate-by-time)). A time without a zone, or one that doesn't exist, stops the boot, as for [store offers](store.md). Until that instant, by the server's clock, the product hasn't started:
+
+- `GET /bases/:id/products` leaves it out. From the instant itself on it is listed, with its `availableFrom`.
+- Reserving it is refused with 409 `OFFER_UNAVAILABLE`. The time is the server's, read after the base's lock, so a reserve that waits for the lock across the instant goes by the time after it.
+- **A verified receipt for it still grants**, also before the instant: the player paid, such as when a store started selling it early or a test purchase came through. It counts toward its limit and scores in events and quests like any other grant; without a reservation it is `unreserved`, as always. The engine has no store webhooks; [refunds](#refunds) are polled, and treat it like any other grant.
+
+Clients get `products.json` with `availableFrom` as the pack writes it, unless the pack keeps the file [server-only](versioning.md#serving-the-pack-to-clients), so an app can show a countdown. A product that must stay secret until its launch stays out of the pack until then.
 
 ## Limits that reset
 

@@ -126,4 +126,4 @@ What counts as bought starts from what is sold: the rewards of every real-money 
 
 The check stops at rewards for having paid: an event tier or a quest step that counts purchases (`receipt.granted`, or `purchase.made` in anything players can buy) or the use of something bought (`item.used`, such as "open 10 eggs" for eggs sold for gems), VIP points, and the VIP daily reward. **Don't let such a reward give a drop item whose table hides its chances.** Players earn it by paying, so it is likely to count as sold, and the engine doesn't stop that pack. A table that can only be reached through rewards nobody pays for, such as encounters, sign-in or offers priced in something that isn't sold, may hide its chances.
 
-`drops.json` is a file that only servers read, as if it were listed in [`serverOnly`](versioning.md#packjson), since it can hold the chances of a hidden table.
+`drops.json`, or a `drops/` folder, is only read by servers and never [sent to clients](versioning.md#serving-the-pack-to-clients), as if it were listed in [`serverOnly`](versioning.md#packjson), since it can hold the chances of a hidden table.

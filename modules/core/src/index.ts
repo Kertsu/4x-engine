@@ -29,11 +29,20 @@ export {
     SpawnDefSchema,
     UnitDefSchema,
 } from "./content/content-schemas.js";
+export * from "./content/available-from.js";
 export * from "./content/content-pack.js";
 export * from "./content/pack-errors.js";
 export * from "./content/pack-history.js";
 export * from "./content/pack-info.js";
+export * from "./content/pack-shape.js";
 export * from "./content/pack-version.js";
+export * from "./content/retired.js";
+export * from "./content/retired-references.js";
+export * from "./content/retired-times.js";
+
+export * from "./client/client-errors.js";
+export * from "./client/client-floor.js";
+export * from "./client/client-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
@@ -72,6 +81,7 @@ export * from "./base/grants.js";
 export * from "./base/inventory.js";
 export * from "./base/modifiers.js";
 export * from "./base/requirements.js";
+export * from "./base/retired-holdings.js";
 export * from "./base/reward.js";
 export * from "./game-time/game-time.js";
 export * from "./game-time/period-count.js";
@@ -101,6 +111,7 @@ export {
     scheduleWindow,
     scoreFact,
     templateOf,
+    windowRuns,
     type AlliancePoints,
     type ClaimOptions,
     type EventClaim,
@@ -115,6 +126,7 @@ export {
     type TierScope,
     type WindowRequest,
 } from "./event/event.js";
+export * from "./event/event-definition.js";
 export * from "./event/event-schedule.js";
 export * from "./event/event-ranking.js";
 export * from "./event/event-errors.js";

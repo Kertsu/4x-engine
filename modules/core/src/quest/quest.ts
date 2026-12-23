@@ -1,7 +1,9 @@
 import type { Base } from "../base/base.js";
 import { unmetRequirements } from "../base/requirements.js";
 import { clawBackRewards, type CountRewardCredit, type RewardClawback } from "../base/reward.js";
+import { hasStarted } from "../content/available-from.js";
 import type { ContentPack, QuestDef, QuestStep, Requirement } from "../content/content-pack.js";
+import { isRetired } from "../content/retired.js";
 import { pointsForFact, type Fact } from "../fact/fact.js";
 import { questPeriod, type QuestPeriod } from "./quest-period.js";
 
@@ -34,12 +36,24 @@ export type QuestStatus = {
     locked: boolean;
     unmet: Array<Requirement>;
     steps: Array<QuestStepStatus>;
+    /** Set on a retired quest, which is shown only while it has a step to claim. */
+    retired?: true;
 };
 
-/** What the base sees of its quests at `now`, in pack order. The base is already settled. */
+/**
+ * What the base sees of its quests at `now`, in pack order, without the quests that haven't
+ * started yet (see hasStarted). The base is already settled. A retired quest is left out too,
+ * unless it has a step the base reached and hasn't claimed.
+ */
 export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<QuestStatus> {
     const at = questTime(base, now);
-    return pack.quests.quests.map((quest) => questStatus(pack, base, quest, at));
+    return pack.quests.quests
+        .filter((quest) => hasStarted(quest, at))
+        .flatMap((quest) => {
+            const status = questStatus(pack, base, quest, at);
+            const claimable = status.steps.some((step) => step.reached && !step.claimed);
+            return !status.retired || claimable ? [status] : [];
+        });
 }
 
 /**
@@ -47,7 +61,8 @@ export function questStatuses(pack: ContentPack, base: Base, now: Date): Array<Q
  * that is later. Later happens when another server's clock is ahead and settled the base already:
  * past a reset, that settle delivered the period before it and the base no longer holds its
  * progress, so a server that is behind counts, shows and claims in the later period too, and never
- * pays the period that ended again. Within one period this changes nothing.
+ * pays the period that ended again. The same time decides whether a quest has started,
+ * even in an unchanged period.
  */
 export function questTime(base: Pick<Base, "resourcesAt">, at: Date): Date {
     return base.resourcesAt > at ? base.resourcesAt : at;
@@ -63,6 +78,7 @@ export function questStatus(pack: ContentPack, base: Base, quest: QuestDef, at: 
         periodStart: progress.periodEnd === null ? null : progress.periodStart,
         resetsAt: progress.periodEnd,
         after: quest.after,
+        ...(isRetired(quest) && { retired: true as const }),
         locked,
         unmet,
         steps: quest.steps.map((step, index) => {
@@ -75,7 +91,7 @@ export function questStatus(pack: ContentPack, base: Base, quest: QuestDef, at: 
             return {
                 ...step,
                 unmet: unmetReach,
-                reached: !locked && unmetReach.length === 0,
+                reached: !locked && reachCounts(quest) && unmetReach.length === 0,
                 claimed,
             };
         }),
@@ -99,18 +115,24 @@ function questGate(base: Base, quest: QuestDef, at: Date) {
 
 /**
  * Scores each matching count step of a quest the fact's time unlocks, in the period the fact
- * counts in (see questTime).
+ * counts in (see questTime). A quest counts only facts that occurred from its `availableFrom` on,
+ * also when they land later, such as a march that arrived just before and is settled after it. A
+ * retired quest counts only facts that occurred before it was retired, by the same rule.
  */
 export function recordQuestFact(pack: ContentPack, base: Base, fact: Fact) {
     const at = questTime(base, fact.occurredAt);
     let current = base;
     const contributions: Array<QuestContribution> = [];
-    for (const quest of pack.quests.quests) {
+    for (const quest of pack.quests.quests.filter((candidate) => countsAt(candidate, fact))) {
         const scored = quest.steps.flatMap((step, index) => {
             const points = "count" in step ? pointsForFact(step.count, fact) : 0;
             return points > 0 ? [{ index, points }] : [];
         });
-        if (scored.length === 0 || questGate(base, quest, fact.occurredAt).locked) {
+        if (
+            scored.length === 0 ||
+            !hasStarted(quest, fact.occurredAt) ||
+            questGate(base, quest, fact.occurredAt).locked
+        ) {
             continue;
         }
 
@@ -202,5 +224,35 @@ function samePeriod(
 ): boolean {
     return (
         left.questId === right.questId && left.periodStart.getTime() === right.periodStart.getTime()
+    );
+}
+
+/**
+ * Whether a quest counts `fact`: a retired one only when the fact occurred before its `retiredAt`,
+ * and never without one.
+ */
+function countsAt(quest: QuestDef, fact: Pick<Fact, "occurredAt">): boolean {
+    return (
+        !isRetired(quest) || (quest.retiredAt !== undefined && fact.occurredAt < quest.retiredAt)
+    );
+}
+
+/**
+ * Whether a reach step of the quest can count as reached. Reaching isn't stored, so a retired
+ * quest's step is judged by the base's levels now: a quest that never resets pays it at most once,
+ * also to a base that reaches it after the retirement, but one that resets would pay it again in
+ * every period, so its reach steps no longer count. Nor do those of a quest that hadn't started
+ * when it was retired: its `availableFrom` must come before its `retiredAt`, as for a fact, so
+ * one that starts at the very instant it is retired never counted anything.
+ */
+function reachCounts(quest: QuestDef): boolean {
+    if (!isRetired(quest)) {
+        return true;
+    }
+    const { retiredAt, availableFrom } = quest;
+    return (
+        quest.reset === "none" &&
+        retiredAt !== undefined &&
+        (availableFrom === undefined || availableFrom < retiredAt)
     );
 }

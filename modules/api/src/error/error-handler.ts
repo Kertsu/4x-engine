@@ -18,12 +18,16 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
     not_found: StatusCodes.NOT_FOUND,
     conflict: StatusCodes.CONFLICT,
     rate_limited: StatusCodes.TOO_MANY_REQUESTS,
+    update_required: StatusCodes.UPGRADE_REQUIRED,
     unavailable: StatusCodes.SERVICE_UNAVAILABLE,
     internal: StatusCodes.INTERNAL_SERVER_ERROR,
 };
 
 /** When a client that got a 503 may try again. */
 const RETRY_AFTER_SECONDS = 2;
+
+/** Codes whose client may try again sooner: another server can take the request at once. */
+const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = { PACK_OUTDATED: 1 };
 
 /**
  * Answers a domain error with its code, its details and the status of its kind (a 503 also says
@@ -56,7 +60,9 @@ export function registerErrorHandler(app: FastifyInstance) {
             if (error.kind === "unavailable") {
                 reply.header(
                     "retry-after",
-                    error instanceof ArrivalPending ? error.retryAfterSeconds : RETRY_AFTER_SECONDS
+                    error instanceof ArrivalPending
+                        ? error.retryAfterSeconds
+                        : (RETRY_SOONER_SECONDS[error.code] ?? RETRY_AFTER_SECONDS)
                 );
             }
             if (error instanceof RateLimited) {

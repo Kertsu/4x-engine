@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
-import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
+import { createApp, TEST_API, TEST_AUTH, withActionKeys } from "./test-app.js";
 import { connectForTest, expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -39,6 +39,24 @@ const inBand = ({ x, y }: Tile) =>
 const BAND = BLOCKS.filter(inBand);
 const INSIDE = BLOCKS.filter((block) => !inBand(block));
 const key = ({ x, y }: Tile) => `${x},${y}`;
+
+/**
+ * `tiles` in an order that looks random but is the same in every run: a linear congruential
+ * generator drives a Fisher-Yates shuffle.
+ */
+function scattered(tiles: ReadonlyArray<Tile>): Array<Tile> {
+    let state = 0x4b1d;
+    const next = () => {
+        state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+        return state / 2 ** 32;
+    };
+    const result = [...tiles];
+    for (let index = result.length - 1; index > 0; index--) {
+        const other = Math.floor(next() * (index + 1));
+        [result[index], result[other]] = [result[other], result[index]];
+    }
+    return result;
+}
 
 const start = new Date("2026-01-01T00:00:00Z");
 
@@ -383,7 +401,9 @@ describe("blocks claimed by other foundings", () => {
 
 /**
  * Counts the rows of `bases` that the last ordinary unit of work read: in all, and in its lookups
- * of free blocks.
+ * of free blocks. A row counts when a seq scan reads it or an index scan returns its entry, so the
+ * count doesn't depend on the plan's kind: an index-only scan fetches no row from a page that a
+ * vacuum (or autovacuum, after the seeding) has marked all-visible, and would count none.
  */
 class CountingUnitOfWork extends PgUnitOfWork {
     rowsRead = 0;
@@ -395,8 +415,12 @@ class CountingUnitOfWork extends PgUnitOfWork {
             // Postgres adds up what a session read, also over earlier transactions.
             const countRows = async () => {
                 const { rows } = await db.execute<{ count: number }>(`
-                    select (seq_tup_read + coalesce(idx_tup_fetch, 0))::int as count
-                    from pg_stat_xact_user_tables where relname = 'bases'
+                    select (
+                        pg_stat_get_xact_tuples_returned('bases'::regclass) + (
+                            select coalesce(sum(pg_stat_get_xact_tuples_returned(indexrelid)), 0)
+                            from pg_index where indrelid = 'bases'::regclass
+                        )
+                    )::int as count
                 `);
                 return rows[0]?.count ?? 0;
             };
@@ -427,12 +451,18 @@ describe("what a founding reads", () => {
     const bigBand = ({ x, y }: Tile) =>
         Math.min(x, y, bigMap.width - 1 - x, bigMap.height - 1 - y) < EDGE_BAND;
     const blocks = (count: number) => {
-        // The band first, then the inside, both row by row, as full maps fill up.
+        // The band first, then the inside, each taken at scattered blocks, as foundings leave a
+        // map. Taken in rows, they would line up with the order of some base ids (a small step,
+        // or one near half the band): such a founding passes many taken blocks before a free one,
+        // and about 1 run in 75 failed.
         const all = Array.from({ length: bigMap.width * bigMap.height }, (_, index) => ({
             x: index % bigMap.width,
             y: Math.floor(index / bigMap.width),
         }));
-        return [...all.filter(bigBand), ...all.filter((tile) => !bigBand(tile))].slice(0, count);
+        return [
+            ...scattered(all.filter(bigBand)),
+            ...scattered(all.filter((tile) => !bigBand(tile))),
+        ].slice(0, count);
     };
 
     async function foundingAmong(bases: number) {
@@ -455,7 +485,8 @@ describe("what a founding reads", () => {
                     unitOfWork,
                     domainEvents: new DomainEventBus(() => {}),
                     auth: TEST_AUTH,
-                })
+                }),
+                TEST_API
             )
         );
         onTestFinished(() => app.close());

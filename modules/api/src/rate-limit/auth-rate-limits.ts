@@ -68,7 +68,7 @@ export function registerAuthRateLimits(
         // On the route's own onRequest, so the limit runs before its body is read, and only on
         // the routes it is for.
         app.addHook("onRoute", (route) => {
-            if ([route.method].flat().some((method) => isLimited(method, route.url))) {
+            if ([route.method].flat().some((method) => isAuthRoute(method, route.url))) {
                 route.onRequest = [limitRequest, ...[route.onRequest ?? []].flat()];
             }
         });
@@ -94,6 +94,7 @@ export function registerAuthRateLimits(
     };
 }
 
-function isLimited(method: string, url: string): boolean {
+/** The routes these limits are for: those under `/auth/`, and `POST /accounts`. */
+export function isAuthRoute(method: string, url: string): boolean {
     return url.startsWith("/auth/") || (method === "POST" && url === "/accounts");
 }

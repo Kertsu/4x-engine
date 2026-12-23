@@ -153,7 +153,7 @@ function beginWith({ queryMs, lockMs, transactionMs, idleTransactionMs }: Transa
  * Fails the query in progress at once, and every later one. `client.end()` would say goodbye first
  * and wait for an answer. pg has no public way to do this; its pool reaches for the stream too.
  */
-function destroyConnection(client: PoolClient) {
+export function destroyConnection(client: PoolClient) {
     const { connection } = client as PoolClient & { connection: { stream: Duplex } };
     connection.stream.destroy();
 }

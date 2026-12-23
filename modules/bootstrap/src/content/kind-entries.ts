@@ -12,6 +12,9 @@ const INNER_LISTS: Partial<Record<Kind, ReadonlyArray<string>>> = {
     profile: ["avatars", "frames"],
 };
 
+/** An entry of a pack file. An id from a list inside the file has the list's name in front. */
+export type DefinedEntry = { id: string; json: unknown };
+
 /** The form of `quests.json`. */
 type QuestFile = { quests: unknown };
 
@@ -35,19 +38,39 @@ export function mergeKind({ kind, folder, files }: KindSource): MergedKind {
 }
 
 /**
- * The ids one file of a kind defines, in its order. An id from a list inside the file has the list's
- * name in front: `spawns.north-camp`.
+ * The entries with an id that one file of a kind defines, in its order. An id from a list inside
+ * the file has the list's name in front: `spawns.north-camp`.
  */
-export function definedIds(kind: Kind, json: unknown): Array<string> {
+export function definedEntries(kind: Kind, json: unknown): Array<DefinedEntry> {
     const lists = INNER_LISTS[kind];
     if (!lists) {
-        return idsOf(entriesOf(kind, json));
+        return withIds(entriesOf(kind, json));
     }
 
     return lists.flatMap((list) => {
         const entries = isRecord(json) ? json[list] : undefined;
-        return Array.isArray(entries) ? idsOf(entries).map((id) => `${list}.${id}`) : [];
+        return Array.isArray(entries)
+            ? withIds(entries).map((entry) => ({ ...entry, id: `${list}.${entry.id}` }))
+            : [];
     });
+}
+
+/** The ids of `definedEntries`. */
+export function definedIds(kind: Kind, json: unknown): Array<string> {
+    return definedEntries(kind, json).map(({ id }) => id);
+}
+
+/**
+ * What a file of a kind says outside its entries, such as the size of the map or all of
+ * `vip.json`; undefined for a file that is only entries.
+ */
+export function settingsOf(kind: Kind, json: unknown): Record<string, unknown> | undefined {
+    if (!isRecord(json) || definedEntries(kind, json).some((entry) => entry.json === json)) {
+        return undefined;
+    }
+
+    const lists = kind === "quests" ? ["quests"] : (INNER_LISTS[kind] ?? []);
+    return Object.fromEntries(Object.entries(json).filter(([field]) => !lists.includes(field)));
 }
 
 /** The entries of one file: a list of them, a single one, or the quests in a `quests.json`. */
@@ -57,10 +80,14 @@ function entriesOf(kind: Kind, json: unknown): ReadonlyArray<unknown> {
     return Array.isArray(entries) ? entries : [entries];
 }
 
-function idsOf(entries: ReadonlyArray<unknown>): Array<string> {
-    return entries.flatMap((entry) =>
-        isRecord(entry) && typeof entry.id === "string" ? [entry.id] : []
+function withIds(entries: ReadonlyArray<unknown>): Array<DefinedEntry> {
+    return entries.flatMap((json) =>
+        isRecord(json) && typeof json.id === "string" ? [{ id: json.id, json }] : []
     );
+}
+
+function idsOf(entries: ReadonlyArray<unknown>): Array<string> {
+    return withIds(entries).map(({ id }) => id);
 }
 
 /** The same id twice in one file is left to the pack's validation, as for a kind of one file. */
@@ -89,6 +116,6 @@ function isQuestFile(json: unknown): json is QuestFile {
     return isRecord(json) && "quests" in json;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -4,6 +4,7 @@ import type { Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
+import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
@@ -62,7 +63,12 @@ let ahead: FastifyInstance;
 let behind: FastifyInstance;
 
 /** Boots a server on `databaseUrl`, whose clock is `offset` ms off. The caller closes it. */
-async function boot(url: string, packFiles: Record<string, unknown> = files, offset = 0) {
+async function boot(
+    url: string,
+    packFiles: Record<string, unknown> = files,
+    offset = 0,
+    config: Partial<AppConfig> = {}
+) {
     const directory = await createPack(packFiles);
     try {
         return await createApp({
@@ -70,6 +76,7 @@ async function boot(url: string, packFiles: Record<string, unknown> = files, off
             authSecret: "test",
             clock: { now: () => new Date(now.getTime() + offset) },
             contentPackDir: directory,
+            ...config,
         });
     } finally {
         await rm(directory, { recursive: true, force: true });
@@ -300,7 +307,7 @@ it("keeps every purchase's report through pack updates that change limitResets",
         store: Array<unknown>,
         use: (app: FastifyInstance) => Promise<void>
     ) => {
-        const app = await boot(url, { ...files, store });
+        const app = await boot(url, { ...files, store }, 0, { allowPackIdRemoval: true });
         onTestFinished(() => app.close());
         await use(app);
         await app.close();
