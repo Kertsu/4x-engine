@@ -30,7 +30,7 @@ The leader, or a member whose rank has `invite`, invites a base that is in no al
 
 | Setting                 | Meaning                                                                                                                                                                       | Default          |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `allianceInviteSeconds` | How long an invite waits, at most 31,536,000 (a year). From its end on it counts for nothing, and it is in no list.                                                           | 604,800 (7 days) |
+| `allianceInviteSeconds` | How long an invite waits, at most 31,536,000 (a year). From its end on it counts for nothing and is in no list; [pruning](pruning.md#alliance-invites) deletes it.            | 604,800 (7 days) |
 | `allianceInviteLimit`   | How many invites of one alliance may wait at once (`INVITE_LIMIT_REACHED`, 409), at most 1,000, since a disband locks the base of each. Those that a base has aren't limited. | 50               |
 
 Both are positive whole numbers; the pack is rejected at load otherwise, or above the maximum. An invite keeps the end it was sent with when a new pack changes them.

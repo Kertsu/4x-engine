@@ -872,7 +872,7 @@ export const allianceJoinRequests = pgTable(
 /**
  * Invites to join an alliance, one per alliance and base; inviting again replaces it. One that has
  * expired counts for nothing any more. Players' actions change a row only under the lock of the base
- * it invites, so none of them waits for another here.
+ * it invites, so none of them waits for another here, and maintenance passes over a row in use.
  */
 export const allianceInvites = pgTable(
     "alliance_invites",

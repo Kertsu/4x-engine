@@ -24,4 +24,9 @@ export type AllianceInviteRepository = {
     delete(allianceId: string, baseId: string): Promise<void>;
     /** Deletes every invite these bases have. */
     deleteOfBases(baseIds: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Deletes up to `limit` invites that expired before `before`; returns how many. Takes no lock
+     * on their bases, and passes over an invite that an action is changing.
+     */
+    prune(before: Date, limit: number): Promise<number>;
 };

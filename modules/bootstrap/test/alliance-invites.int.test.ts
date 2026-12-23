@@ -945,6 +945,60 @@ describe("the lists", () => {
     });
 });
 
+describe("maintenance", () => {
+    /** How long rows stay after they stop counting, unless the server says otherwise. */
+    const MARGIN_SECONDS = 24 * 60 * 60;
+
+    it("deletes an invite once it expired longer ago than the margin", async () => {
+        const [leader, first, second] = await players(3);
+        const allianceId = await allianceOf(leader);
+        await invited(leader, first);
+        now = addSeconds(now, 1);
+        await invited(leader, second);
+        now = addSeconds(now, INVITE_SECONDS + MARGIN_SECONDS - 1);
+
+        await prune();
+        expect(await rowsOf(allianceId)).toHaveLength(2);
+        now = addSeconds(now, 1);
+
+        expect((await prune()).json().allianceInvites).toBe(1);
+        expect(await rowsOf(allianceId)).toEqual([second.id]);
+    });
+
+    it("deletes more than one batch, and leaves one that is being sent again", async () => {
+        const [leader, target] = await players(2);
+        const allianceId = await allianceOf(leader);
+        await invited(leader, target);
+        now = addSeconds(now, INVITE_SECONDS + MARGIN_SECONDS + 1);
+        // Clears what earlier tests left, so that the counts are this test's.
+        await database.execute(`delete from alliance_invites where alliance_id <> '${allianceId}'`);
+        await database.transaction(async (transaction) => {
+            await transaction.execute(`
+                set local session_replication_role = replica;
+                insert into alliance_invites
+                    (alliance_id, base_id, by_base_id, invited_at, expires_at)
+                select gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), now, now
+                from generate_series(1, 1500), (select timestamptz '2020-01-01' as now);
+            `);
+        });
+
+        // A new invite in place of the expired one isn't committed yet: the pass doesn't wait.
+        await new PgUnitOfWork(database).run(async ({ allianceInvites }) => {
+            const expired = (await allianceInvites.find(allianceId, target.id))!;
+            await allianceInvites.save({
+                ...expired,
+                invitedAt: now,
+                expiresAt: addSeconds(now, INVITE_SECONDS),
+            });
+            expect((await prune()).json().allianceInvites).toBe(1500);
+        });
+
+        expect((await prune()).json().allianceInvites).toBe(0);
+        expect(await invitesOf(target)).toHaveLength(1);
+        expect(await database.$count(schema.allianceInvites)).toBe(1);
+    });
+});
+
 describe("at the same moment", () => {
     it("two invited bases want the last place: the first gets it, the other keeps its invite", async () => {
         const [leader, second, third, first, late] = await players(5);

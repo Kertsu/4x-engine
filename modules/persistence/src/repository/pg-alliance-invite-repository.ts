@@ -3,7 +3,7 @@ import type {
     AllianceInviteQuery,
     AllianceInviteRepository,
 } from "@4x-engine/core";
-import { and, count, desc, eq, gt, inArray, lt, ne, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
@@ -71,6 +71,22 @@ export class PgAllianceInviteRepository implements AllianceInviteRepository {
 
     async deleteOfBases(baseIds: ReadonlyArray<string>): Promise<void> {
         await this.db.delete(allianceInvites).where(inArray(allianceInvites.baseId, [...baseIds]));
+    }
+
+    async prune(before: Date, limit: number): Promise<number> {
+        const expired = this.db
+            .select({ ctid: sql`ctid` })
+            .from(allianceInvites)
+            .where(lt(allianceInvites.expiresAt, before))
+            .orderBy(asc(allianceInvites.expiresAt))
+            .limit(limit)
+            .for("update", { skipLocked: true });
+
+        // As an array the query runs once. After `in` it could run again, and pass the limit.
+        const { rowCount } = await this.db
+            .delete(allianceInvites)
+            .where(sql`ctid = any(array(${expired}))`);
+        return rowCount ?? 0;
     }
 
     /** One owner's pending invites, newest first; `other` tells those of one moment apart. */
