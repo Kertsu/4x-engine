@@ -121,9 +121,8 @@ export class ChatService {
 
     /**
      * Posts `text` and returns the message; a repeat returns it again, also once it is trimmed.
-     * Locks, in this order, the alliance for share (alliance chat), the base for share, the other
-     * base's account against its deletion (direct chat), then the channel. Settles the base
-     * without saving it when the kind has `requires`.
+     * Locks, in this order, the base, the other base's account against its deletion (direct chat),
+     * then the channel. Settles the base without saving it when the kind has `requires`.
      *
      * Also throws `INVALID_CHAT_TEXT` for a text that is blank once trimmed or has a NUL or half of
      * a surrogate pair, `CHAT_TEXT_TOO_LONG` above `maxLength` code points,
@@ -196,11 +195,12 @@ export class ChatService {
     }
 
     /**
-     * The channel the base posts in, with the base locked for share. For an alliance's, locks the
-     * alliance for share first, so that the base stays a member and the alliance stays until the
-     * post commits. For a direct thread, locks the other base's account after it, so that its
-     * deletion comes before the post or after it, but never the other base: Postgres lets new
-     * share locks pass a waiting save, so many senders could keep a player from saving.
+     * The channel the base posts in, with the base locked. That lock is enough for an alliance's
+     * channel: whatever takes a base out of its alliance, a disband too, locks that base first, so
+     * the base stays a member and the alliance stays until the post commits. For a direct thread,
+     * locks the other base's account after it, so that its deletion comes before the post or after
+     * it. Never locks the alliance or the other base, which many posters would share: Postgres
+     * lets new share locks pass a waiting save or kick, so posts could hold it up without end.
      */
     private async lockedChannel(
         repositories: Repositories,
@@ -209,16 +209,16 @@ export class ChatService {
     ): Promise<ChatChannel> {
         const { accounts, alliances, bases } = repositories;
         if (address.kind === "world") {
-            await bases.shareLockById(base.id);
+            await bases.lockForPost(base.id);
             return { kind: "world", worldId: base.homeWorldId };
         }
         if (address.kind === "alliance") {
-            const membership = await alliances.lockCurrentMembership(base.id);
-            if (!membership) {
+            await bases.lockForPost(base.id);
+            const allianceId = await alliances.allianceOf(base.id);
+            if (!allianceId) {
                 throw AllianceErrors.NOT_IN_ALLIANCE();
             }
-            await bases.shareLockById(base.id);
-            return { kind: "alliance", allianceId: membership.allianceId };
+            return { kind: "alliance", allianceId };
         }
 
         const other = await this.otherBase(repositories, base, address.otherBaseId);
@@ -226,7 +226,7 @@ export class ChatService {
         if (other.homeWorldId !== base.homeWorldId) {
             throw ChatErrors.WRONG_WORLD("the other base is in another world");
         }
-        await bases.shareLockById(base.id);
+        await bases.lockForPost(base.id);
         if (!(await accounts.holdOffDeletion(other.accountId, this.clock.now()))) {
             throw ChatErrors.CANNOT_MESSAGE("the other base takes no messages");
         }
