@@ -1,4 +1,5 @@
 import {
+    KEPT_REPEATED_REPORTS,
     KEPT_REPORTS,
     type FiledReport,
     type Report,
@@ -51,14 +52,22 @@ export class PgReportRepository implements ReportRepository {
         // "base_id", Postgres expects an inbox of average size and may read all of it to sort it.
         // Asked for a range it can't know the size of, it goes through the index and stops.
         const old = sql`
-            select shown.base_id, shown.id
+            select inbox.base_id, replaced.id
             from unnest(${sql.param(baseIds)}::uuid[]) as inbox (base_id)
             cross join lateral (
-                select base_id, id, type, payload from ${reports}
-                where base_id between inbox.base_id and inbox.base_id
-                order by base_id desc, at desc, id desc limit ${KEPT_REPORTS}
-            ) shown
-            where shown.type = ${report.type} and shown.payload ->> ${key} = ${report.payload[key]}
+                select id from (
+                    select id, at, payload ->> ${key} = ${report.payload[key]} as same_key,
+                        count(*) over () as shown_count
+                    from (
+                        select id, type, at, payload from ${reports}
+                        where base_id between inbox.base_id and inbox.base_id
+                        order by base_id desc, at desc, id desc limit ${KEPT_REPORTS}
+                    ) shown
+                    where type = ${report.type}
+                ) same_type
+                where same_key or shown_count >= ${KEPT_REPEATED_REPORTS}
+                order by same_key desc nulls last, at, id limit 1
+            ) replaced
         `;
         const replaced = await this.db
             .delete(reports)

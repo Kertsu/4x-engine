@@ -16,6 +16,12 @@ export type Report = {
 export const KEPT_REPORTS = 50;
 
 /**
+ * Reports of one type an inbox shows when others can cause them again and again (see
+ * ReportRepository.replace), so that they leave room for the rest.
+ */
+export const KEPT_REPEATED_REPORTS = 10;
+
+/**
  * Adds a new unread report to the ones filed since the base was loaded (see Base.reports). Filing
  * an id twice keeps the first, here and in the inbox, where the save adds only ids it doesn't
  * have. The rule that files a report makes sure its event happens once; nothing here remembers a

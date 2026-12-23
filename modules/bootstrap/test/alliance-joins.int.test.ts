@@ -1,7 +1,13 @@
 import { rm } from "node:fs/promises";
 
 import type { AllianceView, JoinRequestView } from "@4x-engine/application";
-import { addSeconds, KEPT_REPORTS, memberJoinedReport, type JoinPolicy } from "@4x-engine/core";
+import {
+    addSeconds,
+    KEPT_REPEATED_REPORTS,
+    KEPT_REPORTS,
+    memberJoinedReport,
+    type JoinPolicy,
+} from "@4x-engine/core";
 import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -437,6 +443,40 @@ describe("the report of a join", () => {
             new Set([first.id, second.id])
         );
         expect(await leader.reports("test.other")).toHaveLength(KEPT_REPORTS - 2);
+    });
+
+    it("shows the newest ten, however many bases join and leave", async () => {
+        const [leader, ...joining] = await players(KEPT_REPEATED_REPORTS + 3);
+        const allianceId = await allianceWith("open", leader);
+        await fileOthers(leader, KEPT_REPORTS - KEPT_REPEATED_REPORTS);
+        const pairs = Array.from({ length: joining.length / 2 }, (_, index) =>
+            joining.slice(2 * index, 2 * index + 2)
+        );
+        expect(pairs.flat()).toHaveLength(KEPT_REPEATED_REPORTS + 2);
+
+        // Two at once each time.
+        for (const pair of pairs) {
+            now = addSeconds(now, 1);
+            const answers = await inAllianceLockOrder(
+                database,
+                allianceId,
+                pair.map((base) => () => base.post("/join", { allianceId }))
+            );
+            expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+            await pruneReports();
+            for (const base of pair) {
+                await base.post("/leave");
+            }
+        }
+
+        const told = await leader.reports("alliance.memberJoined");
+        expect(told).toHaveLength(KEPT_REPEATED_REPORTS);
+        expect(new Set(told.map(({ payload }) => payload.baseId))).toEqual(
+            new Set(joining.slice(2).map(({ id }) => id))
+        );
+        expect(await leader.reports("test.other")).toHaveLength(
+            KEPT_REPORTS - KEPT_REPEATED_REPORTS
+        );
     });
 
     it("is one, and the newest, when a base moves to another alliance with a member", async () => {

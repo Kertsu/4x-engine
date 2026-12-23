@@ -8,7 +8,7 @@ import {
     type AllianceInviteView,
     type AllianceView,
 } from "@4x-engine/application";
-import { addSeconds, type JoinPolicy } from "@4x-engine/core";
+import { addSeconds, KEPT_REPEATED_REPORTS, type JoinPolicy } from "@4x-engine/core";
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -357,6 +357,26 @@ describe("sending an invite", () => {
 /** How many reports an inbox shows. */
 const FULL = 50;
 
+/** Files `count` other alliances' invite reports, a second apart, the last one now: their ids. */
+async function fileInvites(target: Player, count: number): Promise<Array<string>> {
+    const allianceIds = Array.from({ length: count }, () => crypto.randomUUID());
+    await new PgUnitOfWork(database).run(({ reports }) =>
+        reports.add(
+            allianceIds.map((allianceId, index) => ({
+                baseId: target.id,
+                report: {
+                    id: allianceId,
+                    type: "alliance.invited",
+                    at: addSeconds(now, index + 1 - count),
+                    payload: { allianceId },
+                    read: false,
+                },
+            }))
+        )
+    );
+    return allianceIds;
+}
+
 /** Files `count` reports about something else, a second apart, the last one now. */
 async function fileOthers(target: Player, count: number) {
     await new PgUnitOfWork(database).run(({ reports }) =>
@@ -447,6 +467,79 @@ describe("the report of an invite", () => {
         );
         expect(reports.map(({ payload }) => payload.rankId)).toEqual(["elder", "elder"]);
         expect(await target.reports("test.other")).toHaveLength(FULL - 2);
+    });
+
+    it("shows the newest ten, when one player founds, invites and disbands again and again", async () => {
+        const [founder, target] = await players(2);
+        await fileOthers(target, FULL - KEPT_REPEATED_REPORTS);
+        const alliances: Array<string> = [];
+
+        for (let round = 0; round < KEPT_REPEATED_REPORTS + 3; round += 1) {
+            now = addSeconds(now, 1);
+            alliances.unshift(await allianceOf(founder));
+            await invited(founder, target);
+            expect((await founder.post("/disband")).statusCode).toBe(200);
+            await pruneReports();
+        }
+
+        expect(
+            (await target.reports("alliance.invited")).map(({ payload }) => payload.allianceId)
+        ).toEqual(alliances.slice(0, KEPT_REPEATED_REPORTS));
+        expect(await target.reports("test.other")).toHaveLength(FULL - KEPT_REPEATED_REPORTS);
+    });
+
+    it("of two new alliances at once takes the places of the two oldest of ten", async () => {
+        const [leader, other, target] = await players(3);
+        const alliances = [await allianceOf(leader), await allianceOf(other)];
+        await fileOthers(target, FULL - KEPT_REPEATED_REPORTS);
+        const before = await fileInvites(target, KEPT_REPEATED_REPORTS);
+        now = addSeconds(now, 1);
+
+        const answers = await inBaseLockOrder(database, target.id, [
+            () => invite(leader, target),
+            () => invite(other, target),
+        ]);
+
+        expect(answers.map(({ statusCode }) => statusCode)).toEqual([201, 201]);
+        const told = await target.reports("alliance.invited");
+        expect(told).toHaveLength(KEPT_REPEATED_REPORTS);
+        expect(new Set(told.map(({ payload }) => payload.allianceId))).toEqual(
+            new Set([...alliances, ...before.slice(2)])
+        );
+        expect(await target.reports("test.other")).toHaveLength(FULL - KEPT_REPEATED_REPORTS);
+    });
+
+    it("takes the place of its alliance's own, not of the oldest, when there are ten", async () => {
+        const [leader, target] = await players(2);
+        const older = await fileInvites(target, KEPT_REPEATED_REPORTS - 1);
+        const allianceId = await allianceOf(leader);
+        now = addSeconds(now, 1);
+        await invited(leader, target);
+        now = addSeconds(now, 1);
+
+        await invited(leader, target, "elder");
+
+        const told = await target.reports("alliance.invited");
+        expect(told.map(({ payload }) => payload.allianceId)).toEqual([
+            allianceId,
+            ...older.toReversed(),
+        ]);
+        expect(told[0].payload.rankId).toBe("elder");
+    });
+
+    it("leaves an inbox with more than ten, from an older server, as long as it was", async () => {
+        const [leader, target] = await players(2);
+        const allianceId = await allianceOf(leader);
+        const older = await fileInvites(target, KEPT_REPEATED_REPORTS + 2);
+        now = addSeconds(now, 1);
+
+        await invited(leader, target);
+
+        const told = await target.reports("alliance.invited");
+        expect(told.map(({ payload }) => payload.allianceId)).toEqual([
+            allianceId,
+            ...older.slice(1).toReversed(),
+        ]);
     });
 
     it("and a report that a save of the base files at the same time are both there", async () => {
