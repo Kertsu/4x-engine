@@ -5,6 +5,7 @@ import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
+import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
 import type { AppConfig } from "./app-config.js";
 
 const SECONDS_PER_MINUTE = 60;
@@ -143,7 +144,7 @@ function numberEnv(
  * Whether NODE_ENV says production, in any case and with spaces around it, so that a slip of
  * spelling can't turn on what only development may use.
  */
-function isProduction(): boolean {
+export function isProduction(): boolean {
     return process.env.NODE_ENV?.trim().toLowerCase() === "production";
 }
 
@@ -189,17 +190,17 @@ function authSecretEnv(devAuth: boolean): string {
     return secret;
 }
 
-/** A switch that is "true" or "false"; `fallback` when unset or empty. Throws for anything else. */
-function switchEnv(name: string, fallback: boolean): boolean {
+/** A switch that is `on` or `off`; `fallback` when unset or empty. Throws for anything else. */
+function switchEnv(name: string, fallback: boolean, on = "true", off = "false"): boolean {
     const text = process.env[name];
     if (!text) {
         return fallback;
     }
-    if (text !== "true" && text !== "false") {
-        throw new Error(`${name} must be "true" or "false"; got "${text}"`);
+    if (text !== on && text !== off) {
+        throw new Error(`${name} must be "${on}" or "${off}"; got "${text}"`);
     }
 
-    return text === "true";
+    return text === on;
 }
 
 /** A comma-separated list, without spaces around entries and without empty ones. */
@@ -230,6 +231,24 @@ function clientIdsEnv(name: string, pattern: RegExp, example: string): IdTokenCo
     }
 
     return { clientIds };
+}
+
+/**
+ * The App Store's purchases, on with APP_STORE_BUNDLE_ID. APPLE_SANDBOX may be on in production
+ * too, since Apple's review of an app buys in the sandbox. Throws for a bundle id that can't be
+ * one, and for a switch that is neither on nor off, also while the App Store is off.
+ */
+function appStoreEnv(): AppStoreConfig | undefined {
+    const sandbox = switchEnv("APPLE_SANDBOX", false, "on", "off");
+    const bundleId = process.env.APP_STORE_BUNDLE_ID;
+    if (!bundleId) {
+        return undefined;
+    }
+    if (bundleId.length > MAX_CLIENT_ID_LENGTH || !APPLE_CLIENT_ID.test(bundleId)) {
+        throw new Error('APP_STORE_BUNDLE_ID must be one bundle id such as "com.example.game"');
+    }
+
+    return { bundleId, sandbox };
 }
 
 /** A time limit in seconds, as milliseconds. Never 0, which Postgres reads as no limit. */
@@ -499,6 +518,7 @@ export function appConfigFromEnvironment(): AppConfig {
             packageName && serviceAccountKeyPath
                 ? { packageName, serviceAccountKeyPath }
                 : undefined,
+        appStore: appStoreEnv(),
         pruneIntervalMs:
             pruneIntervalMinutes && pruneIntervalMinutes * SECONDS_PER_MINUTE * MS_PER_SECOND,
         pruneMarginMs: pruneMarginHours === undefined ? undefined : pruneMarginHours * MS_PER_HOUR,

@@ -42,7 +42,7 @@ A product may set `availableFrom`, an instant written as an ISO time with its zo
 
 - `GET /bases/:id/products` leaves it out. From the instant itself on it is listed, with its `availableFrom`.
 - Reserving it is refused with 409 `OFFER_UNAVAILABLE`. The time is the server's, read after the base's lock, so a reserve that waits for the lock across the instant goes by the time after it.
-- **A verified receipt for it still grants**, also before the instant: the player paid, such as when a store started selling it early or a test purchase came through. It counts toward its limit and scores in events and quests like any other grant; without a reservation it is `unreserved`, as always. The engine has no store webhooks; [refunds](#refunds) are polled, and treat it like any other grant.
+- **A verified receipt for it still grants**, also before the instant: the player paid, such as when a store started selling it early or a test purchase came through. It counts toward its limit and scores in events and quests like any other grant; without a reservation it is `unreserved`, as always. The engine has no store webhooks; [refunds](#refunds) are polled where the store can be asked, and treat it like any other grant.
 
 Clients get `products.json` with `availableFrom` as the pack writes it, unless the pack keeps the file [server-only](versioning.md#serving-the-pack-to-clients), so an app can show a countdown. A product that must stay secret until its launch stays out of the pack until then.
 
@@ -103,9 +103,41 @@ Configure the [Google Play provider](../getting-started.md#setup). Sell consumab
 
 ## App Store
 
+Configure the [App Store provider](../getting-started.md#setup) with the app's bundle id. Sell consumables only. The server checks the **signed transaction** that StoreKit 2 gives the app, without a request to Apple, and grants one reward per Apple `transactionId`.
+
+1. When buying, pass the signed-in player's exact engine `accountId` as the token: `product.purchase(options: [.appAccountToken(UUID(uuidString: accountId)!)])`. The server compares it with the caller in any letter case; an absent or different account is rejected with 401 `RECEIPT_ACCOUNT_MISMATCH`. Don't pass a `.quantity`: a purchase of several at once is rejected.
+2. When StoreKit returns a verified purchase, submit the `jwsRepresentation` of its `VerificationResult` with the player's bearer token:
+
+    ```json
+    {
+        "provider": "app-store",
+        "receipt": { "signedTransaction": "<jwsRepresentation>" }
+    }
+    ```
+
+3. Call `transaction.finish()` only after an HTTP 200 from the engine, or after 409 `RECEIPT_VOIDED`, which says that Apple refunded the purchase before it was granted. After any other answer leave it unfinished, so StoreKit keeps offering it: a finished consumable that wasn't granted is lost. Always send it again for the same base: if it was granted and only the answer got lost, the account's other bases get 401 `RECEIPT_ACCOUNT_MISMATCH` for it, however often it is sent.
+4. On launch, go through `Transaction.unfinished`, and listen to `Transaction.updates` as long as the app runs. Submit each one again before finishing it. That also covers purchases that a parent approves later.
+
+A purchase is granted when all of this holds. Otherwise it is rejected with 400 `INVALID_RECEIPT`, unless the table says something else:
+
+| Field of the transaction                 | Rule                                                                                                                                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Signature                                | [Apple's](#apples-signature).                                                                                                                                                                                    |
+| `bundleId`                               | `APP_STORE_BUNDLE_ID`, exactly.                                                                                                                                                                                  |
+| `type`                                   | `Consumable`.                                                                                                                                                                                                    |
+| `quantity`                               | 1 or absent, as with Google Play.                                                                                                                                                                                |
+| `transactionId`, `originalTransactionId` | Digits, and both the same. They differ only for a restored purchase, which nobody paid for again, or a subscription's renewal, and a consumable has neither. The `transactionId` is the ledger's key.            |
+| `environment`                            | `Production`, or `Sandbox` while `APPLE_SANDBOX=on`. Never another, such as `Xcode` or `LocalTesting`, which a developer's own machine signs.                                                                    |
+| `appAccountToken`                        | The caller's account id, or 401 `RECEIPT_ACCOUNT_MISMATCH`.                                                                                                                                                      |
+| `revocationDate`                         | Absent, or 409 `RECEIPT_VOIDED`, also for a refund of a part. If Apple reverses the refund, the transaction no longer has it and is granted. A purchase granted before keeps its grant, and a resend returns it. |
+
+**Sandbox.** Nobody pays in Apple's sandbox, and everybody who has the app from TestFlight buys there. So `APPLE_SANDBOX` is off by default: turn it on for development and staging, and on the live server only while Apple reviews the app, since the reviewers buy in the sandbox too. Such grants have `environment` `sandbox` in the ledger, and only there: the `receipt.granted` fact doesn't say it, so event points, rankings and [analytics](analytics.md) count them as paid ones. Once it is off again, a resend of a sandbox purchase is rejected, also one that was granted.
+
+**Refunds aren't read yet.** The engine doesn't ask Apple for refunds (#406) and has no webhook for them (#204), so a refunded App Store purchase keeps its goods, and a transaction that was signed before its refund and is sent only after it is granted. The first poll will start from the history Apple still has.
+
 ### Apple's signature
 
-The App Store gives an app a signed transaction for each purchase. It is a JWS that brings its certificates along (`x5c`). It counts when:
+The signed transaction is a JWS that brings its certificates along (`x5c`). It counts when:
 
 - it is signed with ES256, whatever algorithm or key it names itself, by the first certificate;
 - there are exactly three certificates, each signed by the next, which may sign others;
@@ -121,7 +153,7 @@ The root certificate is `modules/bootstrap/certificates/AppleRootCA-G3.cer`, as 
 openssl x509 -inform der -in modules/bootstrap/certificates/AppleRootCA-G3.cer -noout -fingerprint -sha256
 ```
 
-The server compares it too, and takes only this one: `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`.
+The server compares it too, and with `APP_STORE_BUNDLE_ID` set boots only with this one: `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`.
 
 ## Refunds
 

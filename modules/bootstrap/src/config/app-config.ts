@@ -5,6 +5,7 @@ import type { DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
+import type { AppStoreConfig } from "../receipt/app-store-receipt-provider.js";
 import type { GooglePlayConfig } from "../receipt/google-play-receipt-provider.js";
 
 export type AppConfig = {
@@ -96,6 +97,8 @@ export type AppConfig = {
     receiptsFake?: boolean;
     /** Enables Google Play verification and void polling for this Android package. */
     googlePlay?: GooglePlayConfig;
+    /** Enables App Store verification for this app (APP_STORE_BUNDLE_ID, APPLE_SANDBOX). */
+    appStore?: AppStoreConfig;
     /** If set, the server runs maintenance itself this often. */
     pruneIntervalMs?: number;
     /**

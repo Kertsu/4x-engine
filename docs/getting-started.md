@@ -92,6 +92,15 @@ Set both variables to enable [Google Play receipts and refunds](content-pack/rec
 
 Enable the Google Play Developer API and [grant the service account access](https://developers.google.com/android-publisher/getting_started#service-account) in Play Console. Keep the key file out of source control. If both variables are set but the key is unreadable or invalid, boot fails. If either is unset or empty, submissions for `google-play` return `UNKNOWN_RECEIPT_PROVIDER` and maintenance does not poll Play.
 
+Set the bundle id to enable [App Store receipts](content-pack/receipts.md#app-store):
+
+| Variable              | Default | Value                                                                                                                                                                                             |
+| --------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_STORE_BUNDLE_ID` | none    | The app's bundle id as in App Store Connect, such as `com.example.game`.                                                                                                                          |
+| `APPLE_SANDBOX`       | `off`   | `on` also grants purchases of Apple's sandbox, which nobody pays for: for development and staging, and on the live server only while [Apple reviews the app](content-pack/receipts.md#app-store). |
+
+A bundle id that can't be one, or `APPLE_SANDBOX` other than `on` or `off`, stops the boot, and so does a missing [root certificate](content-pack/receipts.md#apples-signature). Without a bundle id, submissions for `app-store` return `UNKNOWN_RECEIPT_PROVIDER`. The server needs no key and sends Apple nothing. It doesn't read Apple's refunds yet.
+
 ## Migrations
 
 After editing `modules/persistence/src/schema.ts`, rebase on `main`, then run `pnpm build && pnpm --filter @4x-engine/persistence db:generate <snake_case_name>` to add a migration. Files are named `<UTC yyyyMMddHHmmss>_<name>.sql`.
