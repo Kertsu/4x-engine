@@ -16,4 +16,25 @@ export const SlotSchema = z.int().nonnegative();
 /** Counts are checked by core, so a bad count gets INVALID_COUNT like any other caller. */
 export const ArmySchema = z.record(IdSchema, z.number());
 
+/** Postgres has no year 0, and doesn't read a Date's text past the year 9999. */
+function isStorable(time: Date): boolean {
+    const year = time.getUTCFullYear();
+
+    return year >= 1 && year <= 9999;
+}
+
+const UNSTORABLE_TIME = "a time lies in the years 1 to 9999, in UTC";
+
+/** The time in a page's cursor, as the page before gave it: ISO, in UTC, and one Postgres takes. */
+export const CursorTimeSchema = z.iso
+    .datetime()
+    .transform((time) => new Date(time))
+    .refine(isStorable, UNSTORABLE_TIME);
+
+/** A time an operator sends: ISO, with any offset, and one Postgres takes. */
+export const TimeSchema = z.iso
+    .datetime({ offset: true })
+    .transform((time) => new Date(time))
+    .refine(isStorable, UNSTORABLE_TIME);
+
 export const BaseParams = z.object({ baseId: z.uuid() });

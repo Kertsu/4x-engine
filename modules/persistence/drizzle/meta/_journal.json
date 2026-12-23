@@ -621,8 +621,15 @@
     {
       "idx": 88,
       "version": "7",
-      "when": 1798009668966,
-      "tag": "20261223070748_add_receipt_environment",
+      "when": 1798033255535,
+      "tag": "20261223134055_add_alliance_member_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798039455862,
+      "tag": "20261223152415_add_receipt_environment",
       "breakpoints": true
     }
   ]

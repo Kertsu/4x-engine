@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, TimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
@@ -28,10 +28,7 @@ const RankingCursor = z
     .pipe(
         z.object({
             points: z.number(),
-            reachedAt: z.iso
-                .datetime()
-                .transform((time) => new Date(time))
-                .nullable(),
+            reachedAt: CursorTimeSchema.nullable(),
             id: z.string(),
         })
     );
@@ -93,8 +90,8 @@ const WindowParams = z.object({ windowId: z.uuid() });
 
 const CreateWindowRequest = z.object({
     templateId: z.string().min(1),
-    startsAt: z.iso.datetime({ offset: true }),
-    endsAt: z.iso.datetime({ offset: true }).optional(),
+    startsAt: TimeSchema,
+    endsAt: TimeSchema.optional(),
 });
 
 const ScheduleParams = z.object({ scheduleId: z.uuid() });
@@ -106,7 +103,7 @@ const ScheduleSeconds = z.number().int().max(MAX_SCHEDULE_SECONDS);
 
 const CreateScheduleRequest = z.object({
     templateId: z.string().min(1),
-    anchorAt: z.iso.datetime({ offset: true }),
+    anchorAt: TimeSchema,
     periodSeconds: ScheduleSeconds.positive(),
     slots: z.array(
         z.object({
@@ -117,7 +114,7 @@ const CreateScheduleRequest = z.object({
             cutoffSeconds: ScheduleSeconds.nonnegative().optional(),
         })
     ),
-    untilAt: z.iso.datetime({ offset: true }).optional(),
+    untilAt: TimeSchema.optional(),
 });
 
 const SlotParams = ScheduleParams.extend({
@@ -135,11 +132,7 @@ export function registerEventAdminRoutes(
         requireAdmin(request.headers.authorization);
         const body = CreateWindowRequest.parse(request.body);
 
-        const window = await services.events.createWindow({
-            templateId: body.templateId,
-            startsAt: new Date(body.startsAt),
-            endsAt: body.endsAt === undefined ? undefined : new Date(body.endsAt),
-        });
+        const window = await services.events.createWindow(body);
 
         return reply.status(StatusCodes.CREATED).send(window);
     });
@@ -163,11 +156,7 @@ export function registerEventAdminRoutes(
         requireAdmin(request.headers.authorization);
         const body = CreateScheduleRequest.parse(request.body);
 
-        const schedule = await services.events.createSchedule({
-            ...body,
-            anchorAt: new Date(body.anchorAt),
-            untilAt: body.untilAt === undefined ? undefined : new Date(body.untilAt),
-        });
+        const schedule = await services.events.createSchedule(body);
 
         return reply.status(StatusCodes.CREATED).send(schedule);
     });

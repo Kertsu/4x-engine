@@ -21,7 +21,6 @@ import {
     type VerifiedReceipt,
 } from "@4x-engine/core";
 import { connect, PgUnitOfWork, schema } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +30,7 @@ import { createAccount } from "./accounts.js";
 import { copyFixturePack, copyPack, createPack } from "./content-packs.js";
 import { purchasesPath, startGooglePlayStub } from "./google-play-stub.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -45,7 +45,7 @@ class FakeClock {
 }
 
 // TEST_DATABASE_URL points at an existing (disposable) Postgres; otherwise a postgres:17 container is started.
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let app: FastifyInstance;
 let databaseUrl: string;
 const clock = new FakeClock();
@@ -69,8 +69,8 @@ async function largerMapPack(): Promise<string> {
 beforeAll(async () => {
     let url = process.env.TEST_DATABASE_URL;
     if (!url) {
-        container = await new PostgreSqlContainer("postgres:17-alpine").start();
-        url = container.getConnectionUri();
+        postgres = await startPostgres();
+        url = await postgres.createDatabase();
     }
     const packDir = await largerMapPack();
     app = await createApp({
@@ -93,7 +93,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await app?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function signUp(api = app) {

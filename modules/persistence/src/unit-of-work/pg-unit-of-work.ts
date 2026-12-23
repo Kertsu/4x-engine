@@ -15,6 +15,7 @@ import { PgAccountBanRepository } from "../repository/pg-account-ban-repository.
 import { PgAccountRepository } from "../repository/pg-account-repository.js";
 import { PgActionKeyRepository } from "../repository/pg-action-key-repository.js";
 import { PgAllianceAnnouncementRepository } from "../repository/pg-alliance-announcement-repository.js";
+import { PgAllianceBrowserRepository } from "../repository/pg-alliance-browser-repository.js";
 import { PgAllianceBuildHelpRepository } from "../repository/pg-alliance-build-help-repository.js";
 import { PgAllianceRepository } from "../repository/pg-alliance-repository.js";
 import {
@@ -162,6 +163,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         attacks: new PgAttackRepository(executor),
         alliances: new PgAllianceRepository(executor),
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
+        allianceBrowser: new PgAllianceBrowserRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         chat: new PgChatRepository(executor),
         events: new PgEventRepository(executor),
