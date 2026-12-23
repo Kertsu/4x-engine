@@ -106,6 +106,8 @@ export * from "./quest/quest-view.js";
 export * from "./rally/rally-service.js";
 export * from "./rally/rally-view.js";
 export * from "./receipt/product-view.js";
+export * from "./receipt/receipt-refund-service.js";
+export { RefundReadings } from "./receipt/refund-readings.js";
 export * from "./receipt/receipt-service.js";
 export * from "./reinforcement/reinforcement-service.js";
 export * from "./reinforcement/reinforcement-view.js";
@@ -182,6 +184,7 @@ export function createServices({
     eventHistoryMs = DEFAULT_EVENT_HISTORY_MS,
     freezeDelayMs = DEFAULT_FREEZE_DELAY_MS,
     receiptProviders = new Map(),
+    refundPolls,
     identityProviders = new Map(),
     liveRelay,
 }: ServiceDependencies): Services {
@@ -204,7 +207,13 @@ export function createServices({
     if (liveRelay) {
         listenForLiveAlliance(domainEvents, new LivePublisher(liveRelay), pack);
     }
-    const refunds = new ReceiptRefundService(pack, clock, unitOfWork, receiptProviders);
+    const refunds = new ReceiptRefundService(
+        pack,
+        clock,
+        unitOfWork,
+        receiptProviders,
+        refundPolls
+    );
     const freezer = new EventFreezeService(pack, clock, unitOfWork, refunds, freezeDelayMs);
 
     return {

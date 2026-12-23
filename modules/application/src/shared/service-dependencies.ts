@@ -12,6 +12,7 @@ import {
 } from "@4x-engine/core";
 
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { RefundPollOptions } from "../receipt/receipt-refund-service.js";
 import type { AuthSettings } from "../session/auth-settings.js";
 
 /** What every service is built from; bootstrap supplies the implementations. */
@@ -36,6 +37,8 @@ export type ServiceDependencies = {
      */
     freezeDelayMs?: number;
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
+    /** Who hears how the stores' refunds were read, and how long a pass waits for them. */
+    refundPolls?: RefundPollOptions;
     /** The ways players sign in, each under its name, such as "guest". None by default. */
     identityProviders?: ReadonlyMap<string, IdentityProvider>;
     /** Carries live updates to the sockets of every server; none when live updates are off. */

@@ -7,6 +7,7 @@ import {
 } from "@4x-engine/api";
 import {
     createServices,
+    RefundReadings,
     DomainEventBus,
     listenForSessionEnds,
     LivePublisher,
@@ -54,6 +55,7 @@ import { cryptoRandom } from "./random/crypto-random.js";
 import { AppStoreReceiptProvider } from "./receipt/app-store-receipt-provider.js";
 import { FakeReceiptProvider } from "./receipt/fake-receipt-provider.js";
 import { GooglePlayReceiptProvider } from "./receipt/google-play-receipt-provider.js";
+import { refundLog } from "./receipt/refund-log.js";
 import { drainConnections } from "./shutdown/connection-drain.js";
 
 export { systemClock } from "./clock/system-clock.js";
@@ -218,6 +220,9 @@ export async function createApp(
         // As long as a request may still save points somewhere for a window that has ended.
         freezeDelayMs: limits.transactionMs + MAX_CLOCK_DIFFERENCE_MS,
         receiptProviders,
+        // One of each for both sets of services: an outage is one line however it is met, and a
+        // loop and an operator's pass never ask a store twice at once.
+        refundPolls: { onPolled: refundLog(() => app?.log), readings: new RefundReadings() },
         identityProviders,
         liveRelay: relay || undefined,
     };
@@ -324,7 +329,11 @@ export async function createApp(
     }
     if (config.pruneIntervalMs) {
         startBackground("maintenance", config.pruneIntervalMs, async (signal) => {
-            const counts = await background.maintenance.run(pruneMarginMs, signal);
+            // The refund log has told of the polls that failed, once.
+            const { failedRefundPolls: _logged, ...counts } = await background.maintenance.run(
+                pruneMarginMs,
+                signal
+            );
             log.info({ counts }, "maintenance complete");
         });
     }

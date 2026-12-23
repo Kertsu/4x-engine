@@ -4315,7 +4315,14 @@ describe("receipts", () => {
                 status: "granted",
                 amounts: { gems: 2500 },
             });
-            expect((await reconcile(playApp)).statusCode).toBe(500);
+            // The pass goes on without the store that failed.
+            const failed = await reconcile(playApp);
+            expect(failed.statusCode).toBe(200);
+            expect(failed.json()).toMatchObject({
+                refundedReceipts: 0,
+                failedRefundPolls: ["google-play"],
+                skippedSteps: 0,
+            });
             const replay = await submit(playApp, base, receipt, "google-play");
             expect(replay.statusCode).toBe(200);
             expect(replay.json()).toEqual(first.json());
@@ -4323,7 +4330,7 @@ describe("receipts", () => {
             failPage = false;
             const recovered = await reconcile(playApp);
             expect(recovered.statusCode).toBe(200);
-            expect(recovered.json()).toMatchObject({ refundedReceipts: 1 });
+            expect(recovered.json()).toMatchObject({ refundedReceipts: 1, failedRefundPolls: [] });
             const voided = await submit(playApp, base, receipt, "google-play");
             expect(voided.statusCode).toBe(200);
             expect(voided.json()).toEqual({ ...first.json(), status: "voided" });
