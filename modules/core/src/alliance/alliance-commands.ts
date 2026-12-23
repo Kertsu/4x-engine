@@ -62,7 +62,11 @@ export function tagChangedReport(details: {
     };
 }
 
-/** Tells a member that `baseId` joined the alliance at `at`, and how it came in. */
+/**
+ * Tells a member that `baseId` joined the alliance at `at`, and how it came in. It takes the place
+ * of the one about that base's join before (see ReportRepository.replace), so an inbox has one per
+ * base that joined.
+ */
 export function memberJoinedReport(details: {
     reportId: string;
     allianceId: string;

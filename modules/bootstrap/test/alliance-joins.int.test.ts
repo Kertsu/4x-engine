@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 
 import type { AllianceView, JoinRequestView } from "@4x-engine/application";
-import { addSeconds, type JoinPolicy } from "@4x-engine/core";
+import { addSeconds, KEPT_REPORTS, memberJoinedReport, type JoinPolicy } from "@4x-engine/core";
 import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -322,6 +322,268 @@ describe("an open join", () => {
         expect(second.headers["idempotent-replayed"]).toBe("true");
         expect(second.json()).toEqual(first.json());
         expect(await leader.reports("alliance.memberJoined")).toHaveLength(1);
+    });
+});
+
+/** Files `count` reports about something else for the player, all of them now. */
+const fileOthers = (player: { id: string }, count: number) =>
+    new PgUnitOfWork(database).run(({ reports }) =>
+        reports.add(
+            Array.from({ length: count }, (_, index) => ({
+                baseId: player.id,
+                report: {
+                    id: `other-${index}`,
+                    type: "test.other",
+                    at: now,
+                    payload: {},
+                    read: false,
+                },
+            }))
+        )
+    );
+
+const inboxOf = ({ id }: { id: string }) =>
+    new PgUnitOfWork(database).run(({ reports }) => reports.inbox(id));
+
+const pruneReports = () => new PgUnitOfWork(database).run(({ reports }) => reports.pruneHidden());
+
+/** How many queries it takes to replace a report in this many inboxes. */
+const queriesFor = async (members: number) => {
+    const baseIds = Array.from({ length: members }, () => crypto.randomUUID());
+    const report = { id: "many", type: "test.many", at: now, payload: { key: "a" } };
+    const client = await database.$client.connect();
+    const query = vi.spyOn(client, "query");
+    client.release();
+    // The pool hands out the connection that came back last.
+    await new PgUnitOfWork(database).run(({ reports }) =>
+        reports.replace(baseIds, { ...report, read: false }, "key")
+    );
+    const count = query.mock.calls.length;
+    query.mockRestore();
+    return count;
+};
+
+const markAllRead = (player: Player) =>
+    app.inject({
+        method: "POST",
+        url: `/bases/${player.id}/reports/read`,
+        headers: player.headers,
+        payload: { all: true },
+    });
+
+describe("the report of a join", () => {
+    it.each([
+        {
+            way: "request",
+            join: async (joining: Player, leader: Player, allianceId: string) => {
+                await joining.post("/request", { allianceId });
+                return leader.post("/approve", { baseId: joining.id });
+            },
+        },
+        {
+            way: "open",
+            join: async (joining: Player, _: Player, allianceId: string) =>
+                joining.post("/join", { allianceId }),
+        },
+        {
+            way: "invite",
+            join: async (joining: Player, leader: Player, allianceId: string) => {
+                await leader.post("/sent-invites", { baseId: joining.id });
+                return joining.post("/invites/accept", { allianceId });
+            },
+        },
+    ])("made again and again by $way pushes no other out of an inbox", async ({ way, join }) => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+        await fileOthers(leader, KEPT_REPORTS - 1);
+
+        for (let round = 0; round < 3; round += 1) {
+            now = addSeconds(now, 1);
+            expect((await join(joining, leader, allianceId)).statusCode).toBe(200);
+            expect(await leader.reports("alliance.memberJoined")).toEqual([
+                joinReport(allianceId, joining.id, way),
+            ]);
+            await markAllRead(leader);
+            await joining.post("/leave");
+            await pruneReports();
+        }
+
+        expect(await leader.reports("test.other")).toHaveLength(KEPT_REPORTS - 1);
+        expect(await joining.reports("alliance.memberJoined")).toHaveLength(1);
+    });
+
+    it("is one per base that joined, also when two join at once", async () => {
+        const [leader, first, second] = await players(3);
+        const allianceId = await allianceWith("open", leader);
+        await fileOthers(leader, KEPT_REPORTS - 2);
+
+        for (let round = 0; round < 2; round += 1) {
+            now = addSeconds(now, 1);
+            const answers = await inAllianceLockOrder(
+                database,
+                allianceId,
+                [first, second].map((joining) => () => joining.post("/join", { allianceId }))
+            );
+            expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+            await pruneReports();
+            for (const joining of [first, second]) {
+                await joining.post("/leave");
+            }
+        }
+
+        const told = await leader.reports("alliance.memberJoined");
+        expect(told).toHaveLength(2);
+        expect(new Set(told.map(({ payload }) => payload.baseId))).toEqual(
+            new Set([first.id, second.id])
+        );
+        expect(await leader.reports("test.other")).toHaveLength(KEPT_REPORTS - 2);
+    });
+
+    it("is one, and the newest, when a base moves to another alliance with a member", async () => {
+        const [leader, other, moving, joining] = await players(4);
+        const alliances = [await allianceWith("open", leader), await allianceWith("open", other)];
+        for (const allianceId of alliances) {
+            now = addSeconds(now, 1);
+            await moving.post("/join", { allianceId });
+            await joining.post("/join", { allianceId });
+            await joining.post("/leave");
+            await moving.post("/leave");
+        }
+
+        const told = await moving.reports("alliance.memberJoined");
+        expect(told.filter(({ payload }) => payload.baseId === joining.id)).toEqual([
+            joinReport(alliances[1], joining.id, "open"),
+        ]);
+    });
+
+    it.each([
+        { who: "a reader marks the old one read", reader: true },
+        { who: "maintenance deletes the old one", reader: false },
+    ])("waits while $who, and is there unread", async ({ reader }) => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+        await joining.post("/join", { allianceId });
+        await joining.post("/leave");
+        now = addSeconds(now, 1);
+        // Maintenance only deletes a report that the inbox hides.
+        await fileOthers(leader, reader ? KEPT_REPORTS - 1 : KEPT_REPORTS);
+        now = addSeconds(now, 1);
+
+        const joined = Promise.withResolvers<number>();
+        await new PgUnitOfWork(database).run(async ({ reports }) => {
+            await (reader ? reports.markRead(leader.id, "all") : reports.pruneHidden());
+            void joining
+                .post("/join", { allianceId })
+                .then(({ statusCode }) => joined.resolve(statusCode), joined.reject);
+            await expectSessions(
+                database,
+                `wait_event_type = 'Lock' and query like 'delete from "reports"%'`,
+                1
+            );
+        });
+
+        expect(await joined.promise).toBe(200);
+        const inbox = await inboxOf(leader);
+        expect(inbox).toHaveLength(KEPT_REPORTS);
+        expect(inbox[0]).toMatchObject({ type: "alliance.memberJoined", at: now, read: false });
+        expect(inbox.filter(({ type }) => type === "alliance.memberJoined")).toHaveLength(1);
+    });
+
+    it("stays unread for a reader who marks all while it is being filed", async () => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+        await joining.post("/join", { allianceId });
+        await fileOthers(leader, 2);
+        const report = memberJoinedReport({
+            reportId: crypto.randomUUID(),
+            allianceId,
+            baseId: joining.id,
+            joinedBy: "open",
+            at: addSeconds(now, 1),
+        });
+
+        const marked = Promise.withResolvers<number>();
+        await new PgUnitOfWork(database).run(async ({ reports }) => {
+            await reports.replace([leader.id, joining.id], report, "baseId");
+            void markAllRead(leader).then(
+                ({ statusCode }) => marked.resolve(statusCode),
+                marked.reject
+            );
+            await expectSessions(
+                database,
+                `wait_event_type = 'Lock' and query like 'update "reports"%'`,
+                1
+            );
+        });
+
+        expect(await marked.promise).toBe(200);
+        const [newest, ...others] = await inboxOf(leader);
+        expect(newest).toEqual(report);
+        expect(others.map(({ read }) => read)).toEqual([true, true]);
+    });
+
+    it("leaves every inbox full when maintenance runs meanwhile", async () => {
+        const [shown, hidden] = [crypto.randomUUID(), crypto.randomUUID()];
+        const joinedId = crypto.randomUUID();
+        const joinAt = (at: Date) =>
+            memberJoinedReport({
+                reportId: crypto.randomUUID(),
+                allianceId: crypto.randomUUID(),
+                baseId: joinedId,
+                joinedBy: "open",
+                at,
+            });
+        // One inbox shows the join and hides another report, the other hides the join.
+        await new PgUnitOfWork(database).run(async ({ reports }) => {
+            await reports.add([
+                { baseId: shown, report: joinAt(addSeconds(now, 1)) },
+                { baseId: hidden, report: joinAt(addSeconds(now, -1)) },
+            ]);
+        });
+        await fileOthers({ id: shown }, KEPT_REPORTS);
+        await fileOthers({ id: hidden }, KEPT_REPORTS);
+        const report = joinAt(addSeconds(now, 2));
+
+        await new PgUnitOfWork(database).run(async ({ reports }) => {
+            await reports.replace([shown, hidden], report, "baseId");
+            await pruneReports();
+        });
+        await pruneReports();
+
+        for (const id of [shown, hidden]) {
+            const inbox = await inboxOf({ id });
+            expect(inbox).toHaveLength(KEPT_REPORTS);
+            expect(inbox[0]).toEqual(report);
+            expect(inbox.filter(({ type }) => type === "alliance.memberJoined")).toHaveLength(1);
+        }
+    });
+
+    it("is dated in each inbox no earlier than the one before it", async () => {
+        const [leader, joining, member] = await players(3);
+        const allianceId = await allianceWith("open", leader);
+        const first = now;
+        await joining.post("/join", { allianceId });
+        await joining.post("/leave");
+        // The next requests reach a server whose clock is behind.
+        now = addSeconds(now, -2);
+        onTestFinished(() => void (now = first));
+        await member.post("/join", { allianceId });
+
+        expect((await joining.post("/join", { allianceId })).statusCode).toBe(200);
+
+        const datesFor = async (player: Player) =>
+            (await player.reports("alliance.memberJoined"))
+                .filter(({ payload }) => payload.baseId === joining.id)
+                .map(({ at }) => at);
+        expect(await datesFor(leader)).toEqual([first.toISOString()]);
+        expect(await datesFor(member)).toEqual([now.toISOString()]);
+    });
+
+    it("takes as many queries for a hundred members as for one", async () => {
+        const alone = await queriesFor(1);
+
+        expect(alone).toBeGreaterThan(1);
+        expect(await queriesFor(100)).toBe(alone);
     });
 });
 

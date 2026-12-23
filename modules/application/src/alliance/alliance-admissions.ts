@@ -53,8 +53,9 @@ export async function admissionLockIds(
  * The one way into an alliance that exists: every base that joins one comes through here, however
  * it was let in, so whatever has to happen at a join happens here. It checks that the base may be
  * a member, starts its stint, which drops its request to join and the invites it has, publishes
- * `alliance.member-joined`, and files a report to every member, the new one included. The caller
- * holds the locks of `admissionLockIds` and has checked its own way in.
+ * `alliance.member-joined`, and files a report to every member, the new one included, in place of
+ * the one about that base's join before. The caller holds the locks of `admissionLockIds` and has
+ * checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
  * waited, since joining or founding one drops the request.
@@ -85,7 +86,12 @@ export async function admitBase(
         joinedBy,
         at: now,
     });
-    await reports.add(joined.members.map((member) => ({ baseId: member.baseId, report })));
+    // The lock on the base that joins is the one that `replace` asks for.
+    await reports.replace(
+        joined.members.map((member) => member.baseId),
+        report,
+        "baseId"
+    );
 
     return joined;
 }

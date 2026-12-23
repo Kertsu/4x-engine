@@ -45,23 +45,27 @@ export class PgReportRepository implements ReportRepository {
         }
     }
 
-    async replace({ baseId, report }: FiledReport, key: string): Promise<void> {
+    async replace(baseIds: ReadonlyArray<string>, report: Report, key: string): Promise<void> {
         const replaced = await this.db
             .delete(reports)
             .where(
                 and(
-                    eq(reports.baseId, baseId),
+                    sql`${reports.baseId} = any(${sql.param(baseIds)}::uuid[])`,
                     eq(reports.type, report.type),
                     sql`${reports.payload} ->> ${key} = ${report.payload[key]}`
                 )
             )
-            .returning({ at: reports.at });
-        // Another server's clock may have been ahead.
-        const at = new Date(
-            Math.max(report.at.getTime(), ...replaced.map((earlier) => earlier.at.getTime()))
-        );
+            .returning({ baseId: reports.baseId, at: reports.at });
+        const replacedAt = new Map(replaced.map(({ baseId, at }) => [baseId, at]));
 
-        await this.db.insert(reports).values(toReportRow(baseId, { ...report, at }));
+        await this.add(
+            baseIds.map((baseId) => {
+                // Another server's clock may have been ahead.
+                const earlier = replacedAt.get(baseId);
+                const at = earlier && earlier > report.at ? earlier : report.at;
+                return { baseId, report: { ...report, at } };
+            })
+        );
     }
 
     async markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void> {

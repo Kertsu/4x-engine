@@ -498,7 +498,7 @@ describe("the report of an invite", () => {
 
         // The pass sees the inbox as it was before, and passes over what is being replaced.
         await new PgUnitOfWork(database).run(async ({ reports }) => {
-            await reports.replace({ baseId: target.id, report }, "allianceId");
+            await reports.replace([target.id], report, "allianceId");
             await pruneReports();
         });
         await pruneReports();
