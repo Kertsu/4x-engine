@@ -11,6 +11,8 @@ export type ChatAuthor = {
     avatar: string;
     frame: string | null;
     allianceTag: string | null;
+    /** The VIP level they had; absent when the pack didn't make levels public then. */
+    vipLevel?: number;
 };
 
 /** A message a base posted. `seq` counts up from 1 in its channel, without gaps. */
@@ -76,8 +78,9 @@ export function requireChatRequirements(
 /**
  * Throws `CHAT_RATE_LIMITED`, with when it may post again, while the base's last post in the
  * channel and `now` are less than `postIntervalSeconds` apart. Each time is that of the server that
- * took it, so a server whose clock is off shortens or lengthens the wait by the difference, and a
- * last post stored by a clock far ahead holds nobody back for longer than the interval.
+ * took it, so a server whose clock is off shortens or lengthens the wait by the difference. A last
+ * post stored by a clock far ahead holds the base back only near that time: once, for up to twice
+ * the interval.
  */
 export function requirePostInterval(
     { postIntervalSeconds }: ChatSettings,

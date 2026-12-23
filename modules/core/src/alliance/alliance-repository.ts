@@ -4,10 +4,25 @@ import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
 export type CurrentMembership = { id: string; allianceId: string };
 
+/** Two counts that only rise, each in the transaction of its change, under the alliance's lock. */
+type AllianceCounts = {
+    /** The membership version: one more with each join (the founder's too), leave or kick. */
+    membershipVersion: number;
+    /** One more with each rally of the alliance, so a rally that commits later has a higher one. */
+    ralliesStarted: number;
+};
+
+/** An alliance's members now, and its counts. */
+export type AllianceRoster = AllianceCounts & { baseIds: Array<string> };
+
+/** The alliance a base is in now, with that alliance's counts. */
+export type CurrentAlliance = AllianceCounts & { baseId: string; allianceId: string };
+
 /**
  * Alliances, their membership history and the requests to join them. A base is a member of at
  * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
- * Starting a stint deletes the base's request, and disbanding deletes the alliance's.
+ * Starting a stint, also by founding, deletes the base's request and the invites it has, and
+ * disbanding deletes the alliance's requests and invites.
  */
 export type AllianceRepository = {
     /**
@@ -30,11 +45,19 @@ export type AllianceRepository = {
     tagsAt(moments: Array<ProfileMoment>): Promise<Array<ProfileMoment & { tag: string | null }>>;
     /** The tag of the base's alliance now; null in none or in one without a tag. */
     currentTag(baseId: string): Promise<string | null>;
+    /** The tags of these bases' alliances now, by base id, without the bases that have none. */
+    currentTags(baseIds: ReadonlyArray<string>): Promise<Map<string, string>>;
+    /** The alliance's roster, read in one statement; null when it doesn't exist. */
+    rosterOf(allianceId: string): Promise<AllianceRoster | null>;
+    /** The alliance of each of the bases that is in one, read in one statement. */
+    currentAlliances(baseIds: ReadonlyArray<string>): Promise<Array<CurrentAlliance>>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(baseId: string): Promise<CurrentMembership | null>;
     /**
-     * Saves the name, tag (keeping the replaced one through `at`), leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
-     * starts at its `joinedAt` for each new one. Same failures as insert.
+     * Saves the name, tag (keeping the replaced one through `at`), leader, description, join
+     * policy, members and their ranks: a stint ends at `at` for each member no longer listed, and
+     * starts at its `joinedAt` for each new one; either raises the membership version by one, as
+     * the founder's stint of insert does. Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
     /** Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance. */
@@ -46,6 +69,8 @@ export type AllianceRepository = {
     requestsTo(allianceId: string): Promise<Array<JoinRequest>>;
     /** Deletes the base's request; returns whether it had one. */
     deleteRequest(baseId: string): Promise<boolean>;
+    /** Deletes every request to join the alliance; returns the bases that had asked. */
+    deleteRequestsTo(allianceId: string): Promise<Array<string>>;
     /** The bases in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */
     membersAt(
         allianceIds: Array<string>,

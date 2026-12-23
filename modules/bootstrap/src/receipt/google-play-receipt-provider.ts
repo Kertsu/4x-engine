@@ -160,6 +160,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             transactionId: purchase.orderId,
             productId: purchase.productId ?? productId,
             accountId: purchase.obfuscatedExternalAccountId,
+            environment: "production",
         };
     }
 

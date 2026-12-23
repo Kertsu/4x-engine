@@ -5,6 +5,8 @@ export const AllianceErrors = defineErrors({
     NOT_IN_ALLIANCE: "conflict",
     ALLIANCE_FULL: "conflict",
     ALLIANCE_COOLDOWN: "conflict",
+    ALLIANCE_CLOSED: "conflict",
+    ALLIANCE_NOT_OPEN: "conflict",
     NOT_PERMITTED: "conflict",
     RANK_FULL: "conflict",
     TITLE_FULL: "conflict",

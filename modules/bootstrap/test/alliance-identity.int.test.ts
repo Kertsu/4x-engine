@@ -10,7 +10,6 @@ import {
     runMigrations,
     schema,
 } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
@@ -18,11 +17,12 @@ import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let now = new Date("2026-01-01T00:00:00Z");
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let database: ReturnType<typeof connect>;
 let app: FastifyInstance;
 /** The same game with alliance tags. */
@@ -63,8 +63,8 @@ async function appWith(overrides: Partial<Record<keyof typeof files | "quests", 
 }
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    database = connect(container.getConnectionUri());
+    postgres = await startPostgres();
+    database = connect(await postgres.createDatabase());
     await runMigrations(database.db);
     await openFirstWorld(database.db, new Date());
     app = await appWith();
@@ -100,7 +100,7 @@ afterAll(async () => {
     await app?.close();
     await tagged?.close();
     await database?.close();
-    await container?.stop();
+    await postgres?.stop();
 });
 
 async function foundPlayer(api = app) {

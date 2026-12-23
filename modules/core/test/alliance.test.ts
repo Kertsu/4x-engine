@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import {
     allianceAt,
-    approveRequest,
     changeAllianceIdentity,
+    changeJoinSettings,
     cooldownEndsAt,
     createAlliance,
     joinAlliance,
@@ -14,6 +14,9 @@ import {
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
+    requireOpen,
+    requireRequestsTaken,
+    requireRequestTo,
     requireSameWorld,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
@@ -21,6 +24,8 @@ import {
     setMemberTitle,
     transferLeadership,
     type Alliance,
+    type ContentPack,
+    type JoinRequest,
 } from "../src/index.js";
 
 const dir = new URL("../../../content/fixture/", import.meta.url);
@@ -35,6 +40,18 @@ const capped = parseContentPack({ ...files, base: { allianceSize: 2 } });
 const cooling = parseContentPack({ ...files, base: { allianceCooldownSeconds: 60 } });
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
+
+/** `byBaseId` approves `request`: it must be allowed to, and the alliance must have room. */
+function approveRequest(
+    rules: ContentPack,
+    alliance: Alliance,
+    byBaseId: string,
+    request: JoinRequest | null,
+    now: Date
+): Alliance {
+    requireRequestTo(rules, alliance, byBaseId, request);
+    return joinAlliance(rules, alliance, request!.baseId, now);
+}
 
 describe("alliances", () => {
     const founded = createAlliance(pack, { id: "x", name: "X", worldId: "world" }, "a", t0);
@@ -276,7 +293,7 @@ describe("alliance ranks", () => {
                 { id: "r1" },
                 { id: "r2", cap: 1 },
                 { id: "r3", cap: 2, permissions: ["kick", "approveRequests"] },
-                { id: "r4", cap: 1, permissions: ["editIdentity"] },
+                { id: "r4", cap: 1, permissions: ["editIdentity", "editJoinSettings"] },
             ],
             allianceTitles: [{ id: "officer", seats: 1, minRank: "r3" }],
         },
@@ -336,6 +353,32 @@ describe("alliance ranks", () => {
         const request = { baseId: "e", allianceId: "x", requestedAt: t0 };
         expect(approveRequest(ranked, officers, "b", request, t0).members).toHaveLength(5);
         expect(() => approveRequest(ranked, officers, "d", request, t0)).toThrow(denied);
+    });
+
+    it("lets the leader or an editJoinSettings rank say who may join, by request at first", () => {
+        expect(four.joinPolicy).toBe("request");
+        const promoted = promote(four, "b", "r4");
+        const open = changeJoinSettings(ranked, promoted, "b", { joinPolicy: "open" });
+        expect(open).toEqual({ ...promoted, joinPolicy: "open" });
+        expect(changeJoinSettings(ranked, open, "a", { joinPolicy: "closed" }).joinPolicy).toBe(
+            "closed"
+        );
+        expect(changeJoinSettings(ranked, open, "a", { joinPolicy: "open" })).toBe(open);
+        expect(changeJoinSettings(ranked, open, "a", {})).toBe(open);
+        expect(() => changeJoinSettings(ranked, open, "c", {})).toThrow(denied);
+    });
+
+    it("takes joins only when open, and requests unless closed", () => {
+        const closed = expect.objectContaining({ code: "ALLIANCE_CLOSED" });
+
+        expect(() => requireOpen({ ...four, joinPolicy: "open" })).not.toThrow();
+        expect(() => requireOpen(four)).toThrow(
+            expect.objectContaining({ code: "ALLIANCE_NOT_OPEN" })
+        );
+        expect(() => requireOpen({ ...four, joinPolicy: "closed" })).toThrow(closed);
+        expect(() => requireRequestsTaken({ ...four, joinPolicy: "open" })).not.toThrow();
+        expect(() => requireRequestsTaken(four)).not.toThrow();
+        expect(() => requireRequestsTaken({ ...four, joinPolicy: "closed" })).toThrow(closed);
     });
 
     it("gives titles to members of the minimum rank, up to the seats", () => {
