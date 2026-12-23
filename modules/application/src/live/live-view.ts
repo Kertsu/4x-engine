@@ -9,8 +9,8 @@ export type AllianceFeedCursor = {
     members: number;
     /** The newest announcement as `<postedAt>/<id>`, as the route's cursor; null for none. */
     announcements: string | null;
-    /** The rally the alliance started last as `<startedAt>/<id>`; null for none. */
-    rallies: string | null;
+    /** How many rallies the alliance has started: it rises by one with each. */
+    rallies: number;
 };
 
 /** The alliance a socket's base is in, and where its feed stands. */
@@ -49,9 +49,4 @@ export function toLiveHello(
         },
         alliance,
     };
-}
-
-/** A rally's place on the alliance feed, `<startedAt>/<id>`. */
-export function toRallyCursor({ startedAt, id }: { startedAt: Date; id: string }): string {
-    return `${startedAt.toISOString()}/${id}`;
 }

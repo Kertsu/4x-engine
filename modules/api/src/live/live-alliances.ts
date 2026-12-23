@@ -11,6 +11,7 @@ import { MS_PER_SECOND, type LiveEnvelope, type LiveRelay } from "@4x-engine/cor
 import { LiveCloseCodes } from "./live-close-codes.js";
 import type { LiveConnection } from "./live-connection.js";
 import { LiveReadQueue } from "./live-read-queue.js";
+import { LiveRetry } from "./live-retry.js";
 
 /**
  * What it reads from the database: never once per socket and message. Give it services whose
@@ -21,7 +22,7 @@ export type LiveAllianceReads = Pick<LiveService, "allianceFeedOf" | "alliancesO
 
 /**
  * What a connecting socket waits for. Give it the request's services: background work may take
- * minutes, and no hello should wait for that.
+ * minutes, and no hello should wait for its turn behind that.
  */
 export type LiveConnectReads = Pick<LiveService, "alliancesOf" | "hello">;
 
@@ -29,8 +30,8 @@ export type LiveConnectReads = Pick<LiveService, "alliancesOf" | "hello">;
 const SERVER_ONLY_TYPES: ReadonlySet<string> = new Set([AllianceFeedTypes.DISBANDED]);
 
 /**
- * How long a base's sockets wait before each new read of its alliance after one failed. After the
- * last they close with 1013, and their clients connect again.
+ * How long the sockets of a base whose alliance changed wait before each new read of it after one
+ * failed. After the last they close with 1013, and their clients connect again.
  */
 const RETRY_PAUSES_MS: ReadonlyArray<number> = [1, 2, 4].map((seconds) => seconds * MS_PER_SECOND);
 
@@ -109,9 +110,10 @@ type Feed = {
  *
  * Its reads go one at a time for the whole server, but for those of a connect. A message it can't
  * check is dropped: its sockets get `resync`, and because it may have told of a kick or the disband,
- * the server checks where their bases are, as it does for every base after messages were missed. A
- * base whose alliance it can't read is read again after a pause, and its sockets close with 1013
- * when that keeps failing, so none stays on the wrong feed.
+ * the server checks where their bases are, as it does for every base after messages were missed.
+ * That check is one read for all of them, tried again as one until it works: most of them are
+ * where they were, so it closes no socket. Only a base that is known to have moved is read on its
+ * own, and its sockets close with 1013 when that keeps failing, so none stays on the wrong feed.
  */
 export class LiveAlliances {
     private readonly bases = new Map<string, BaseFollowers>();
@@ -119,6 +121,9 @@ export class LiveAlliances {
     private readonly queue = new LiveReadQueue();
     /** The bases whose alliance may have changed unheard: one read will tell of all of them. */
     private readonly unsure = new Set<string>();
+    /** Whether they are being read, or wait to be read again after a read that failed. */
+    private checking = false;
+    private readonly checkRetry = new LiveRetry();
     private closed = false;
 
     constructor(
@@ -130,8 +135,8 @@ export class LiveAlliances {
 
     /**
      * Has the socket follow its base's alliance, and its base's membership topic, until it starts
-     * to close, and says hello once it does. Waits for no background work. Throws when the hello
-     * couldn't be read, or newer notices kept overtaking it.
+     * to close, and says hello once it does. Takes no turn in the queue of the other reads. Throws
+     * when the hello couldn't be read, or newer notices kept overtaking it.
      */
     async open(connection: LiveConnection, baseId: string): Promise<void> {
         const follower: Follower = {
@@ -198,6 +203,7 @@ export class LiveAlliances {
         this.bases.clear();
         this.feeds.clear();
         this.unsure.clear();
+        this.checkRetry.end();
         await this.queue.stop();
     }
 
@@ -230,10 +236,9 @@ export class LiveAlliances {
 
     /**
      * The alliances of the bases may have changed unheard: reads which they are in, in one read for
-     * all that wait for it, and reads each base again whose sockets are elsewhere.
+     * all that wait for it, also for a new try after one that failed.
      */
     private check(baseIds: Iterable<string>): void {
-        const waits = this.unsure.size > 0;
         for (const baseId of baseIds) {
             const base = this.bases.get(baseId);
             if (base) {
@@ -241,27 +246,57 @@ export class LiveAlliances {
                 this.unsure.add(baseId);
             }
         }
-        if (!waits && this.unsure.size > 0) {
-            void this.checkUnsure();
+        if (!this.checking) {
+            void this.checkUntilSure();
         }
     }
 
-    private async checkUnsure(): Promise<void> {
-        let baseIds: Array<string> = [];
-        /** Null when the read failed, so that each base is read on its own. */
-        let allianceOf: Map<string, string> | null = null;
-        try {
-            const currents = await this.queue.run(() => {
-                baseIds = [...this.unsure];
-                this.unsure.clear();
-                return this.reads.alliancesOf(baseIds);
-            });
-            allianceOf = new Map(currents.map((one) => [one.baseId, one.allianceId]));
-        } catch (error) {
-            if (!this.closed) {
-                this.onProblem("couldn't read the alliances of live sockets", error);
+    /**
+     * Checks until no base is unsure, waiting longer after each read that fails. The sockets stay
+     * open meanwhile: they get nothing they may not, since each message is checked on its own.
+     */
+    private async checkUntilSure(): Promise<void> {
+        this.checking = true;
+        while (this.unsure.size > 0) {
+            try {
+                await this.checkUnsure();
+                this.checkRetry.worked();
+            } catch (error) {
+                if (this.closed) {
+                    break;
+                }
+                const waitMs = this.checkRetry.failed();
+                this.onProblem(
+                    `couldn't read the alliances of live sockets; tries again in ${waitMs} ms`,
+                    error
+                );
+                await this.checkRetry.wait(waitMs);
             }
         }
+        this.checking = false;
+    }
+
+    /**
+     * Reads the alliances of the unsure bases, and reads each base again whose sockets are
+     * elsewhere. Throws what the read throws; the bases are unsure still then.
+     */
+    private async checkUnsure(): Promise<void> {
+        let baseIds: Array<string> = [];
+        const currents = await this.queue.run(async () => {
+            // Those that still have a socket here. One that is unsure again from now on needs
+            // another read.
+            baseIds = [...this.unsure].filter((baseId) => this.bases.has(baseId));
+            this.unsure.clear();
+            try {
+                return baseIds.length > 0 ? await this.reads.alliancesOf(baseIds) : [];
+            } catch (error) {
+                for (const baseId of baseIds) {
+                    this.unsure.add(baseId);
+                }
+                throw error;
+            }
+        });
+        const allianceOf = new Map(currents.map((one) => [one.baseId, one.allianceId]));
 
         for (const baseId of baseIds) {
             const base = this.bases.get(baseId);
@@ -269,9 +304,9 @@ export class LiveAlliances {
             if (!base || base.reading || base.retry) {
                 continue;
             }
-            const allianceId = allianceOf?.get(baseId) ?? null;
+            const allianceId = allianceOf.get(baseId) ?? null;
             const isElsewhere = (one: Follower) => !one.connecting && one.allianceId !== allianceId;
-            if (!allianceOf || [...base.followers].some(isElsewhere)) {
+            if ([...base.followers].some(isElsewhere)) {
                 void this.readAgain(base);
             }
         }
