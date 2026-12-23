@@ -69,6 +69,10 @@ export * from "./identity/identity-errors.js";
 export * from "./identity/identity-provider.js";
 export * from "./identity/identity-repository.js";
 
+export * from "./arrival/arrival.js";
+export * from "./arrival/arrival-errors.js";
+export * from "./arrival/arrival-repository.js";
+
 export * from "./live/live-errors.js";
 export * from "./live/live-ticket.js";
 export * from "./live/live-ticket-repository.js";

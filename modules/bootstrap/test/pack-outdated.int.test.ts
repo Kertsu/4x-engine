@@ -2,12 +2,14 @@ import { readFile, rm } from "node:fs/promises";
 import { connect as openSocket } from "node:net";
 import { join } from "node:path";
 
-import { schema, type Connection } from "@4x-engine/persistence";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "../src/app.js";
+import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount } from "./accounts.js";
+import { addArrival, testArrival, testKind } from "./arrival-kinds.js";
 import { copyFixturePack, fixturePack, writePackInfo } from "./content-packs.js";
 import { spawnServer } from "./server-process.js";
 import { createApp, createAppAsSent } from "./test-app.js";
@@ -367,6 +369,55 @@ it("stops its loops after the step in progress, and still shuts down cleanly", a
     server.child.kill("SIGTERM");
     expect(await server.exited).toBe(0);
 }, 120_000);
+
+it("finishes the arrival in progress and starts no other, which stays for the new pack", async () => {
+    const held = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const kind = testKind({
+        beforeApply: async () => {
+            entered.resolve();
+            await held.promise;
+        },
+    });
+    const lines: Array<{ msg: string }> = [];
+    const old = await startApp(await newPack(), {
+        arrivalKinds: [kind],
+        arrivalsPollMs: 20,
+        logger: serverLogger({ write: (line: string) => void lines.push(JSON.parse(line)) }),
+    });
+    const bases: Array<string> = [];
+    for (let count = 0; count < 2; count++) {
+        const { headers } = await createAccount(old);
+        const founded = await old.inject({ method: "POST", url: "/bases", headers });
+        bases.push(founded.json<{ id: string }>().id);
+    }
+    // Both at once, so the first is in progress while the other is due.
+    const dueAt = new Date();
+    const [first, second] = await new PgUnitOfWork(database).run(async (repositories) => {
+        await repositories.bases.lockByIds(bases);
+        const ids: Array<string> = [];
+        for (const [index, stage] of (["base", "scout"] as const).entries()) {
+            const plan = testArrival({ stage, dueAt, baseIds: [bases[index]] });
+            ids.push(await addArrival(repositories, plan));
+        }
+        return ids;
+    });
+    await entered.promise;
+
+    await startApp(await newPack());
+    await expect.poll(() => readiness(old), WAIT).toBe(503);
+    held.resolve();
+    await expect
+        .poll(() => lines.map(({ msg }) => msg), WAIT)
+        .toContain("arrivals stopped (PACK_OUTDATED)");
+
+    expect(kind.applied).toEqual([first]);
+    // No try of it counted, and no failure was noted.
+    expect(await database.select().from(schema.arrivals)).toMatchObject([
+        { id: second, tries: 0, failures: 0, failedAt: null },
+    ]);
+    expect(lines.filter(({ msg }) => msg.includes("failed"))).toEqual([]);
+});
 
 it("goes on while a new server waits for its turn, and after its pack was refused", async () => {
     const directory = await newPack();

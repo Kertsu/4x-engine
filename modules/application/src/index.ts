@@ -14,6 +14,9 @@ import { AllianceBuildHelpService } from "./alliance-build-help/alliance-build-h
 import { AllianceInviteService } from "./alliance-invite/alliance-invite-service.js";
 import { AllianceRewardService } from "./alliance/alliance-reward-service.js";
 import { AllianceService } from "./alliance/alliance-service.js";
+import { catchingUp } from "./arrival/arrival-catch-up.js";
+import { ARRIVAL_KINDS } from "./arrival/arrival-kinds.js";
+import { ArrivalService } from "./arrival/arrival-service.js";
 import { BaseCommandRunner } from "./base/base-commands.js";
 import { BaseService } from "./base/base-service.js";
 import { listenForChat } from "./chat/chat-listeners.js";
@@ -70,6 +73,12 @@ export * from "./alliance-invite/alliance-invite-view.js";
 export * from "./alliance/alliance-reward-service.js";
 export * from "./alliance/alliance-service.js";
 export * from "./alliance/alliance-view.js";
+export * from "./arrival/arrival-catch-up.js";
+export * from "./arrival/arrival-guard.js";
+export * from "./arrival/arrival-involvement.js";
+export * from "./arrival/arrival-kinds.js";
+export * from "./arrival/arrival-service.js";
+export * from "./arrival/arrival-view.js";
 export * from "./base/base-commands.js";
 export * from "./base/base-service.js";
 export * from "./base/base-view.js";
@@ -134,6 +143,8 @@ export * from "./vip/vip-view.js";
 /** Every service the API calls, one per feature. */
 export type Services = {
     actions: PlayerActions;
+    /** Catches bases up on overdue arrivals, and lets operators see and end failing ones. */
+    arrivals: ArrivalService;
     /** Tells who sent a request, from its access token. */
     authenticator: Authenticator;
     sessions: SessionService;
@@ -188,9 +199,20 @@ export function createServices({
     receiptProviders = new Map(),
     refundPolls,
     identityProviders = new Map(),
+    arrivals: { kinds = ARRIVAL_KINDS, isTemporary, ...arrivalOptions } = {},
     liveRelay,
 }: ServiceDependencies): Services {
-    const actions = new PlayerActions(pack, clock, anyWork, domainEvents);
+    // On the unit of work as it is: it checks for itself which arrivals it may process.
+    const arrivals = new ArrivalService(
+        pack,
+        clock,
+        anyWork,
+        arrivalOptions.domainEvents ?? domainEvents,
+        kinds,
+        { isTemporary }
+    );
+    const caughtUpWork = catchingUp(anyWork, { clock, kinds, arrivals });
+    const actions = new PlayerActions(pack, clock, caughtUpWork, domainEvents);
     const unitOfWork = actions.otherWork;
     const commands = new BaseCommandRunner(pack, clock, actions);
     const events = new EventService(pack, clock, unitOfWork, actions, eventHistoryMs);
@@ -220,6 +242,7 @@ export function createServices({
 
     return {
         actions,
+        arrivals,
         authenticator: new SessionAuthenticator(clock, unitOfWork, accessTokens),
         sessions,
         identities: new IdentityService(

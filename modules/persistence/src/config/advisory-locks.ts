@@ -27,10 +27,15 @@ export const EVENT_WINDOW_LOCK_CLASS = 1;
 export const BASE_NAME_LOCK_CLASS = 2;
 
 /**
+ * The class of a map point's lock, taken for its arrivals (see ArrivalRepository.lockPoint):
+ * `pg_advisory_xact_lock(ARRIVAL_POINT_LOCK_CLASS, hashtext(worldId || '/' || pointId))`.
+ */
+export const ARRIVAL_POINT_LOCK_CLASS = 3;
+
+/**
  * The class of a block's lock: `pg_advisory_xact_lock(BASE_BLOCK_LOCK_CLASS, hashtext(key))`, with
  * the map's world and the block's anchor in `key`. A founding holds it from choosing its block to
  * its commit, so others choose another. Blocks whose keys share a hash share a lock, which only
- * makes a founding pass over a free block or wait for another founding. Class 3 belongs to
- * arrival points (`ARRIVAL_POINT_LOCK_CLASS` on `feature/arrivals-1` and `feature/push`).
+ * makes a founding pass over a free block or wait for another founding.
  */
 export const BASE_BLOCK_LOCK_CLASS = 4;

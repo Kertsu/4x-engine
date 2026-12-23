@@ -44,6 +44,7 @@ it("uses the defaults for what is unset or empty", () => {
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
+        arrivalsPollMs: 1000,
         live: { connectionsPerSession: undefined },
         packActiveCheckMs: 5000,
     });
@@ -67,6 +68,7 @@ it("reads each limit in seconds", () => {
     vi.stubEnv("MAX_SESSIONS_PER_ACCOUNT", "3");
     vi.stubEnv("ACCOUNT_DELETION_GRACE_DAYS", "30");
     vi.stubEnv("EVENT_FREEZE_POLL_SECONDS", "0.5");
+    vi.stubEnv("ARRIVALS_POLL_SECONDS", "0.25");
     vi.stubEnv("PACK_ACTIVE_CHECK_SECONDS", "2.5");
 
     expect(appConfigFromEnvironment()).toMatchObject({
@@ -87,6 +89,7 @@ it("reads each limit in seconds", () => {
         maxSessionsPerAccount: 3,
         accountDeletionGraceDays: 30,
         eventFreezePollMs: 500,
+        arrivalsPollMs: 250,
         packActiveCheckMs: 2500,
     });
 });
@@ -104,9 +107,17 @@ it("turns the event freeze loop off with EVENT_FREEZE_POLL_SECONDS=0", () => {
     expect(appConfigFromEnvironment().eventFreezePollMs).toBeUndefined();
 });
 
+it("turns the arrivals worker off with ARRIVALS_POLL_SECONDS=0", () => {
+    vi.stubEnv("ARRIVALS_POLL_SECONDS", "0");
+
+    expect(appConfigFromEnvironment().arrivalsPollMs).toBeUndefined();
+});
+
 it.each([
     ["DATABASE_POOL_SIZE", "ten"],
     ["DATABASE_POOL_SIZE", "1"],
+    // Background work may hold two connections, one for arrivals and one for the other loops.
+    ["DATABASE_POOL_SIZE", "2"],
     ["DATABASE_POOL_SIZE", "2.5"],
     ["DATABASE_QUERY_TIMEOUT_SECONDS", "abc"],
     ["DATABASE_QUERY_TIMEOUT_SECONDS", "10s"],
@@ -144,6 +155,8 @@ it.each([
     ["ACCOUNT_DELETION_GRACE_DAYS", "two weeks"],
     ["EVENT_FREEZE_POLL_SECONDS", "-1"],
     ["EVENT_FREEZE_POLL_SECONDS", "often"],
+    ["ARRIVALS_POLL_SECONDS", "-1"],
+    ["ARRIVALS_POLL_SECONDS", "1s"],
     // A server that never checks would serve an outdated pack for good.
     ["PACK_ACTIVE_CHECK_SECONDS", "0"],
     ["PACK_ACTIVE_CHECK_SECONDS", "5s"],

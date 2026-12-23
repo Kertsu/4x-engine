@@ -1,35 +1,36 @@
-import type {
-    AllianceRewardClaims,
-    AnalyticsAttributes,
-    AttackResult,
-    Amounts,
-    Base,
-    BuildHelp,
-    ChatAuthor,
-    CombatModifier,
-    DropCount,
-    ProfileUnlocks,
-    Reward,
-    EventContribution,
-    EventDefinition,
-    EventClaim,
-    EventScope,
-    JoinPolicy,
-    MarchResult,
-    PackShape,
-    PackVersion,
-    PrizeDetails,
-    PrizeKind,
-    QuestContribution,
-    QuestProgress,
-    RallyDeployment,
-    RallyTarget,
-    Receipt,
-    ReinforcementDefence,
-    ScheduleSlot,
-    ScoutResult,
-    SessionRevokeReason,
-    TierScope,
+import {
+    type AllianceRewardClaims,
+    type AnalyticsAttributes,
+    type AttackResult,
+    type Amounts,
+    type Base,
+    type BuildHelp,
+    type ChatAuthor,
+    type CombatModifier,
+    type DropCount,
+    type ProfileUnlocks,
+    type Reward,
+    type EventContribution,
+    type EventDefinition,
+    type EventClaim,
+    type EventScope,
+    type FailureGroup,
+    type JoinPolicy,
+    type MarchResult,
+    type PackShape,
+    type PackVersion,
+    type PrizeDetails,
+    type PrizeKind,
+    type QuestContribution,
+    type QuestProgress,
+    type RallyDeployment,
+    type RallyTarget,
+    type Receipt,
+    type ReinforcementDefence,
+    type ScheduleSlot,
+    type ScoutResult,
+    type SessionRevokeReason,
+    type TierScope,
 } from "@4x-engine/core";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import {
@@ -38,6 +39,7 @@ import {
     boolean,
     check,
     doublePrecision,
+    foreignKey,
     index,
     integer,
     json,
@@ -46,6 +48,7 @@ import {
     jsonb,
     pgTable,
     primaryKey,
+    smallint,
     text,
     timestamp,
     uuid,
@@ -705,6 +708,160 @@ export const scouts = pgTable(
         index("scouts_sender_arrives_at_idx").on(table.senderBaseId, table.arrivesAt),
         index("scouts_target_arrives_at_idx").on(table.targetBaseId, table.arrivesAt),
         index("scouts_returns_at_idx").on(table.returnsAt),
+    ]
+);
+
+/**
+ * The scheduled list: every shared moment still to be processed on time, one row each (see
+ * docs/arrivals.md), with the bases it lists in `arrival_bases`. A row is added with what causes
+ * it and deleted in the transaction that saves its result, so it is applied once. Its order is
+ * `due_at`, `rank`, `id` (see compareScheduledArrivals); the details are in its kind's own row,
+ * `detail_id`.
+ *
+ * `due_at` keeps milliseconds, as a Date does, so that the database orders like
+ * compareScheduledArrivals whoever wrote the row.
+ */
+export const arrivals = pgTable(
+    "arrivals",
+    {
+        id: uuid("id").primaryKey(),
+        kind: text("kind").notNull(),
+        rank: smallint("rank").notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        /** The map point, if any: the world whose map it is on, and the point's id there. */
+        worldId: uuid("world_id"),
+        pointId: text("point_id"),
+        detailId: uuid("detail_id"),
+        /**
+         * Not tried before then, once it failed: its next try, or the end of its rest while its
+         * kind is paused (see ArrivalService). Null until it fails.
+         */
+        retryAt: timestamp("retry_at", { withTimezone: true, mode: "date", precision: 3 }),
+        /**
+         * How many of its failures counted as tries, on any server (see ArrivalTries); 0 while
+         * none did. The rest describe its failures, and are null until it has one.
+         */
+        tries: integer("tries").notNull().default(0),
+        /**
+         * How many times its kind failed it, on any server, counted as tries or not; time limits
+         * aren't counted. From MAX_TRIES on it rests while its kind is paused (see
+         * RESTING_RETRY_MS). Neither count grows past the largest `integer`.
+         */
+        failures: integer("failures").notNull().default(0),
+        /** Which of its kind's queues for a next try it is in (see FailureGroup in core). */
+        failureGroup: text("failure_group").$type<FailureGroup>(),
+        lastError: text("last_error"),
+        firstFailedAt: timestamp("first_failed_at", {
+            withTimezone: true,
+            mode: "date",
+            precision: 3,
+        }),
+        failedAt: timestamp("failed_at", { withTimezone: true, mode: "date", precision: 3 }),
+    },
+    (t) => [
+        // Due by now, first to last.
+        index("arrivals_due_idx").on(t.dueAt, t.rank, t.id),
+        // At a map point, first to last: what holds an arrival back.
+        index("arrivals_point_idx").on(t.worldId, t.pointId, t.dueAt, t.rank, t.id),
+        // Those that never failed, first to last: what a pass takes first.
+        index("arrivals_fresh_idx")
+            .on(t.dueAt, t.rank, t.id)
+            .where(sql`${t.failedAt} is null`),
+        // Those that failed, in each kind's each queue by their next try: what a pass takes after
+        // them, a wake-up of the kind's resting ones, and how many of the kind are failing.
+        index("arrivals_retry_idx")
+            .on(t.kind, t.failureGroup, t.retryAt, t.id)
+            .where(sql`${t.failedAt} is not null`),
+        // What arrival_bases refers to, so that it keeps the same time and rank.
+        unique("arrivals_id_due_at_rank_key").on(t.id, t.dueAt, t.rank),
+        check("arrivals_point", sql`(${t.worldId} is null) = (${t.pointId} is null)`),
+        check(
+            "arrivals_failure",
+            sql`(${t.failedAt} is null) = (${t.lastError} is null) and (${t.failedAt} is null) = (${t.firstFailedAt} is null) and (${t.failedAt} is null) = (${t.retryAt} is null) and (${t.failedAt} is null) = (${t.failureGroup} is null) and (${t.failures} = 0 or ${t.failedAt} is not null) and ${t.tries} <= ${t.failures}`
+        ),
+        check(
+            "arrivals_failure_group",
+            sql`${t.failureGroup} in ('brief', 'often', 'slowOnce', 'slow', 'slowForLong')`
+        ),
+    ]
+);
+
+/**
+ * Kinds whose arrivals failed so often at once that their code is at fault (see ArrivalService):
+ * no failure of their arrivals counts as a try before `held_until`, which each failure while
+ * PAUSE_AT_FAILING of them fail pushes on, and those that failed MAX_TRIES times rest meanwhile.
+ * `woken_at` is when its resting arrivals were last woken (see ArrivalRepository.wake). Its row's
+ * lock orders a failure noted and a wake-up of the kind.
+ */
+export const arrivalPauses = pgTable("arrival_pauses", {
+    kind: text("kind").primaryKey(),
+    heldUntil: timestamp("held_until", {
+        withTimezone: true,
+        mode: "date",
+        precision: 3,
+    }).notNull(),
+    wokenAt: timestamp("woken_at", { withTimezone: true, mode: "date", precision: 3 }),
+});
+
+/**
+ * Arrivals that were ended safely instead of applied (see ArrivalKind.end): after failing too often,
+ * or by an operator. They are out of the list, so they hold nothing back, and are kept here for
+ * operators with their last error until maintenance deletes them (ENDED_ARRIVAL_DAYS).
+ */
+export const endedArrivals = pgTable(
+    "ended_arrivals",
+    {
+        id: uuid("id").primaryKey(),
+        kind: text("kind").notNull(),
+        rank: smallint("rank").notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        baseIds: uuid("base_ids").array().notNull(),
+        worldId: uuid("world_id"),
+        pointId: text("point_id"),
+        detailId: uuid("detail_id"),
+        tries: integer("tries").notNull(),
+        lastError: text("last_error"),
+        failedAt: timestamp("failed_at", { withTimezone: true, mode: "date", precision: 3 }),
+        /** `failed` after too many tries, `cancelled` by an operator. */
+        how: text("how").notNull(),
+        endedAt: timestamp("ended_at", {
+            withTimezone: true,
+            mode: "date",
+            precision: 3,
+        }).notNull(),
+    },
+    (t) => [
+        index("ended_arrivals_order_idx").on(t.dueAt, t.rank, t.id),
+        index("ended_arrivals_ended_at_idx").on(t.endedAt),
+        check("ended_arrivals_how", sql`${t.how} in ('failed', 'cancelled')`),
+    ]
+);
+
+/**
+ * The bases each arrival lists, with its time and rank, which the foreign key keeps equal to the
+ * arrival's. Ordered by base, so the first arrival of a base, or the first before another one, is
+ * one step into `arrival_bases_order_idx`, however many the base has.
+ *
+ * `base_id` has no foreign key, for the reason `reports.base_id` has none.
+ */
+export const arrivalBases = pgTable(
+    "arrival_bases",
+    {
+        arrivalId: uuid("arrival_id").notNull(),
+        baseId: uuid("base_id").notNull(),
+        dueAt: timestamp("due_at", { withTimezone: true, mode: "date", precision: 3 }).notNull(),
+        rank: smallint("rank").notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.arrivalId, t.baseId] }),
+        index("arrival_bases_order_idx").on(t.baseId, t.dueAt, t.rank, t.arrivalId),
+        foreignKey({
+            name: "arrival_bases_arrival_fk",
+            columns: [t.arrivalId, t.dueAt, t.rank],
+            foreignColumns: [arrivals.id, arrivals.dueAt, arrivals.rank],
+        })
+            .onUpdate("cascade")
+            .onDelete("cascade"),
     ]
 );
 

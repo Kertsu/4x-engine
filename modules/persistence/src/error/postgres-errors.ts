@@ -95,3 +95,26 @@ function withCauses(error: unknown): Array<Error> {
 function codeOf(error: Error): string | null {
     return "code" in error && typeof error.code === "string" ? error.code : null;
 }
+
+/**
+ * SQLSTATE classes of failures that pass by themselves: the transaction lost a race (40: a
+ * deadlock or a serialisation failure) or the database had no room for it (53: out of memory,
+ * disk or connections).
+ */
+const TEMPORARY_CLASSES: ReadonlySet<string> = new Set(["40", "53"]);
+
+/**
+ * Whether `error` is a database problem that passes by itself, so that the same work may succeed
+ * later: a limit, a lost or refused connection, a deadlock or a serialisation failure, or a lack of
+ * room. A failed constraint, a syntax error or anything thrown by code is not.
+ */
+export function isTemporaryDatabaseError(error: unknown): boolean {
+    return (
+        limitReached(error) !== null ||
+        isConnectionTimeout(error) ||
+        isConnectionLost(error) ||
+        withCauses(error).some((current) =>
+            TEMPORARY_CLASSES.has(codeOf(current)?.slice(0, 2) ?? "")
+        )
+    );
+}

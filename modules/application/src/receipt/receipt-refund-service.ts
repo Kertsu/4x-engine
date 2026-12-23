@@ -1,5 +1,7 @@
 import {
     addAmounts,
+    addMilliseconds,
+    ArrivalPending,
     clawBackEventTiers,
     CommonErrors,
     MS_PER_SECOND,
@@ -50,8 +52,23 @@ type RefundSource = {
 /** A source that a pass couldn't read the refunds of, and why. */
 export type FailedRefundPoll = Pick<RefundSource, "name" | "isSandbox"> & { error: unknown };
 
+/** A refund left for the next pass: an arrival of `baseId` can't be processed now. */
+export type PendingRefund = Pick<RefundSource, "isSandbox"> & {
+    baseId: string;
+    /** The event windows the receipt scored in: a freeze of them waits for the refund. */
+    windowIds: Array<string>;
+    error: ArrivalPending;
+};
+
 /** What a pass of refunds did. The stores that failed are asked for the same refunds again. */
-export type RefundPass = { refundedReceipts: number; failedPolls: Array<FailedRefundPoll> };
+export type RefundPass = {
+    refundedReceipts: number;
+    failedPolls: Array<FailedRefundPoll>;
+    pending: Array<PendingRefund>;
+};
+
+/** What came of one store's answer. */
+type Applied = { refunded: number; pending: Array<PendingRefund> };
 
 /** A purchase that was paid after all. */
 export type ReversedPurchase = Pick<
@@ -99,6 +116,10 @@ export class ReceiptRefundService {
      * or is still answering when patience runs out, is in `failedPolls`, and the others' refunds
      * are applied all the same. Leaves the cursor of a provider that can't ask its store.
      *
+     * A refund whose base has an arrival that can't be processed now (`ARRIVAL_PENDING`) is left
+     * for the next pass, in `pending`, and the others go on: the cursor stops before it, so it is
+     * polled again, and those after it, already applied, are found voided then and counted once.
+     *
      * Throws the reason of `signal` once that is aborted, at once while it waits for the stores
      * and else before the next refund, and what the engine's own database throws, such as
      * `SERVER_BUSY`.
@@ -113,11 +134,12 @@ export class ReceiptRefundService {
         const patienceMs = this.options.patienceMs ?? DEFAULT_PATIENCE_MS;
         const outcomes = await settledWithin(questions, patienceMs, signal);
 
-        const pass: RefundPass = { refundedReceipts: 0, failedPolls: [] };
+        const pass: RefundPass = { refundedReceipts: 0, failedPolls: [], pending: [] };
         for (const [index, source] of this.sources.entries()) {
             const { name, isSandbox } = source;
-            const { refunded, error } = await this.use(source, outcomes[index], signal);
+            const { refunded, pending, error } = await this.use(source, outcomes[index], signal);
             pass.refundedReceipts += refunded;
+            pass.pending.push(...pending);
             if (error !== undefined) {
                 pass.failedPolls.push({ name, isSandbox, error });
             }
@@ -131,27 +153,32 @@ export class ReceiptRefundService {
         source: RefundSource,
         outcome: RefundOutcome | undefined,
         signal?: AbortSignal
-    ): Promise<{ refunded: number; error?: unknown }> {
+    ): Promise<Applied & { error?: unknown }> {
         if (outcome && "error" in outcome) {
-            return { refunded: 0, error: outcome.error };
+            return { refunded: 0, pending: [], error: outcome.error };
         }
         // One that took so long that it is old already waits for what the store told since.
         if (!outcome || isOldAnswer(outcome.answer, this.clock.now())) {
-            return { refunded: 0, error: new Error(STILL_ANSWERING) };
+            return { refunded: 0, pending: [], error: new Error(STILL_ANSWERING) };
         }
 
         const { answer } = outcome;
-        const applied = await this.apply(source, answer, signal);
+        const { refunded, pending, outdated } = await this.apply(source, answer, signal);
         this.readings.of(source.name).drop(answer);
-        if (applied.outdated) {
-            // Whoever moved the cursor has mostly read as much, just now.
+        if (outdated) {
+            // Whoever moved the cursor has mostly read as much, just now. But it may have stopped
+            // before a refund of this answer that it left for later.
             const through = await this.cursorOf(source.name);
-            if (!through || isOldAnswer({ through }, this.clock.now())) {
-                return { refunded: applied.refunded, error: new Error(READ_ELSEWHERE) };
+            if (
+                !through ||
+                isOldAnswer({ through }, this.clock.now()) ||
+                tellsOfMore(answer, through)
+            ) {
+                return { refunded, pending, error: new Error(READ_ELSEWHERE) };
             }
         }
 
-        return { refunded: applied.refunded };
+        return { refunded, pending };
     }
 
     private cursorOf(name: string): Promise<Date | null> {
@@ -160,25 +187,26 @@ export class ReceiptRefundService {
 
     /**
      * Refunds what the store voided and lets go of what it reversed, then moves the source's
-     * cursor to where the answer ends. Stops, and leaves the cursor, once somebody else has moved
-     * it: the rest is `outdated`.
+     * cursor to where the answer ends, or to just before the first refund that is left for later.
+     * Stops, and leaves the cursor, once somebody else has moved it: the rest is `outdated`.
      */
     private async apply(
         source: RefundSource,
         answer: RefundAnswer,
         signal?: AbortSignal
-    ): Promise<{ refunded: number; outdated: boolean }> {
-        let refunded = 0;
+    ): Promise<Applied & { outdated: boolean }> {
+        const applied: Applied = { refunded: 0, pending: [] };
         if (!answer.voids) {
-            return { refunded, outdated: false };
+            return { ...applied, outdated: false };
         }
 
-        const known = await this.knownAmong(source.provider, answer.voids, answer.cursor, signal);
+        const known = await this.knownAmong(source.provider, answer.voids, signal);
         const entries = answer.voids.toSorted(
             (left, right) =>
                 happenedAt(left).getTime() - happenedAt(right).getTime() ||
                 left.transactionId.localeCompare(right.transactionId)
         );
+        let { through } = answer;
         try {
             for (const entry of entries) {
                 signal?.throwIfAborted();
@@ -187,42 +215,41 @@ export class ReceiptRefundService {
                     if (isKnown) {
                         await this.reverse(source, entry.transactionId, answer.cursor);
                     }
-                } else if (
-                    !isKnown &&
-                    entry.voidedAt <= answer.through &&
-                    (await this.refund(source, entry, answer.cursor))
-                ) {
-                    refunded += 1;
+                } else if (!isKnown && entry.voidedAt <= answer.through) {
+                    const outcome = await this.refundUnlessPending(source, entry, answer.cursor);
+                    if (outcome === true) {
+                        applied.refunded += 1;
+                    } else if (outcome !== false) {
+                        applied.pending.push(outcome);
+                        const before = addMilliseconds(entry.voidedAt, -1);
+                        through = before < through ? before : through;
+                    }
                 }
             }
         } catch (error) {
             if (error instanceof OutdatedAnswer) {
-                return { refunded, outdated: true };
+                return { ...applied, outdated: true };
             }
             throw error;
         }
         await this.unitOfWork.run(({ receipts }) =>
-            receipts.advanceVoidCursor(source.name, answer.through)
+            receipts.advanceVoidCursor(source.name, through)
         );
 
-        return { refunded, outdated: false };
+        return { ...applied, outdated: false };
     }
 
     /**
-     * The voids that the engine has already, among the reversed ones and those from before the
-     * cursor. No other can be known, and a refund stops all other work for a moment, so it isn't
-     * started for nothing.
+     * The voids that the engine has already. A store may list one again, and lists those after a
+     * refund that was left for later again, since the cursor stopped before it. A refund stops all
+     * other work for a moment, so it isn't started for nothing.
      */
     private async knownAmong(
         provider: string,
         listed: Array<VoidedReceipt | ReversedVoid>,
-        cursor: Date | null,
         signal?: AbortSignal
     ): Promise<ReadonlySet<string>> {
-        const candidates = listed.filter(
-            (entry) => "reversedAt" in entry || (cursor !== null && entry.voidedAt <= cursor)
-        );
-        if (candidates.length === 0) {
+        if (listed.length === 0) {
             return new Set();
         }
 
@@ -230,7 +257,7 @@ export class ReceiptRefundService {
         return this.unitOfWork.run(({ receipts }) =>
             receipts.voidedAmong(
                 provider,
-                candidates.map(({ transactionId }) => transactionId)
+                listed.map(({ transactionId }) => transactionId)
             )
         );
     }
@@ -260,6 +287,35 @@ export class ReceiptRefundService {
             await requireCursor(receipts, name, cursor);
             await receipts.forgetUnmatchedVoid(key);
         });
+    }
+
+    /** What refund returns, or the refund itself when an arrival of a base it needs holds it up. */
+    private async refundUnlessPending(
+        source: RefundSource,
+        voided: VoidedReceipt,
+        cursor: Date | null
+    ): Promise<boolean | PendingRefund> {
+        try {
+            return await this.refund(source, voided, cursor);
+        } catch (error) {
+            if (!(error instanceof ArrivalPending)) {
+                throw error;
+            }
+            // It loads no base, so no arrival holds it up.
+            const receipt = await this.unitOfWork.run(({ receipts }) =>
+                receipts.find({
+                    provider: source.provider,
+                    transactionId: voided.transactionId,
+                })
+            );
+            const baseId = error.baseId ?? receipt?.baseId;
+            if (!receipt || !baseId) {
+                throw error;
+            }
+
+            const windowIds = receipt.eventPoints.map(({ windowId }) => windowId);
+            return { isSandbox: source.isSandbox, baseId, windowIds, error };
+        }
     }
 
     /**
@@ -363,6 +419,14 @@ async function requireCursor(
 
 function happenedAt(entry: VoidedReceipt | ReversedVoid): Date {
     return "reversedAt" in entry ? entry.reversedAt : entry.voidedAt;
+}
+
+/** Whether the answer tells of anything after `since`, up to where it ends. */
+function tellsOfMore({ voids, through }: RefundAnswer, since: Date): boolean {
+    return (voids ?? []).some((entry) => {
+        const at = happenedAt(entry);
+        return since < at && at <= through;
+    });
 }
 
 /** The store's paid purchases, and its test ones when they have to be asked for by themselves. */

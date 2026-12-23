@@ -1,5 +1,5 @@
 import type { TrustProxy } from "@4x-engine/api";
-import type { DomainEventBus } from "@4x-engine/application";
+import type { ArrivalKind, DomainEventBus } from "@4x-engine/application";
 import type { Clock, RandomSource } from "@4x-engine/core";
 import type { DatabaseLimits } from "@4x-engine/persistence";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
@@ -107,6 +107,13 @@ export type AppConfig = {
      * freeze through maintenance instead.
      */
     eventFreezePollMs?: number;
+    /**
+     * If set, the server looks this often for due arrivals and processes them (see ArrivalService).
+     * The environment's default is 1 second; unset here, so a test runs it only when it asks to.
+     */
+    arrivalsPollMs?: number;
+    /** For tests: kinds of arrivals the server applies besides ARRIVAL_KINDS. */
+    arrivalKinds?: ReadonlyArray<ArrivalKind>;
     /** Kept this long past the point they are unneeded; default 24 h. */
     pruneMarginMs?: number;
     /** How long leaderboards can be read after their window is due to freeze; default 30 days. */

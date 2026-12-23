@@ -18,6 +18,7 @@ Each file covers one topic, so read only the one you need.
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | Stack, setup, environment and HTTP API                 | [docs/getting-started.md](docs/getting-started.md)                                         |
 | Modules and their dependency graph                     | [docs/architecture.md](docs/architecture.md)                                               |
+| On-time arrivals: list, worker, catch-up, failures     | [docs/arrivals.md](docs/arrivals.md)                                                       |
 | Code layout, naming, errors, commits                   | [docs/conventions.md](docs/conventions.md)                                                 |
 | Live updates over WebSocket                            | [docs/live-updates.md](docs/live-updates.md)                                               |
 | Running a game on the engine                           | [docs/using-from-a-game.md](docs/using-from-a-game.md)                                     |

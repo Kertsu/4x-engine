@@ -666,6 +666,13 @@
       "when": 1798054387649,
       "tag": "20261223193307_alliance_rallies_started",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798055209525,
+      "tag": "20261223194649_scheduled_arrivals",
+      "breakpoints": true
     }
   ]
 }

@@ -165,6 +165,8 @@ Maintenance polls each enabled provider's `listVoided(since)` before it [freezes
 
 **A refund that the store takes back** makes the purchase paid again. If the engine had seen the refund before any grant, it forgets it, and the receipt is granted when it is sent again. If the engine had taken the goods back, they stay gone, and `refundCount` keeps the refund: giving back what a player has lived without for days isn't something the engine can work out. The log says `a store took back a refund whose goods are gone` with the account, base and product, once per server start for as long as the store lists it, so an operator can make up for it.
 
+**A refund whose base has an [arrival](../arrivals.md#catch-up) that can't be processed now** is left for a later poll, and the others go on: the cursor stops just before it, so it is polled again, and a void already applied is found voided then and counts once. Meanwhile a window that scores `receipt.granted` in which the receipt has points waits for that refund, however long that takes: a frozen window is never adjusted for a refund, and the player's goods come first (see [arrivals](../arrivals.md#catch-up)).
+
 Voids are idempotent, including when several passes run at once, and a store may list one again. There are no webhooks.
 
 ### Refunds of Google Play

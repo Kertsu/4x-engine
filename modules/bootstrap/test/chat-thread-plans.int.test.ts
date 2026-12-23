@@ -159,6 +159,7 @@ it("deletes an account's threads with as many queries for thousands as for one",
         expect(await accountDeletions.deleteDue()).toEqual({
             deletedAccounts: 1,
             failedAccountDeletions: 0,
+            pendingBases: [],
         });
         return [...plans];
     };

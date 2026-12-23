@@ -13,6 +13,12 @@ export type ProfileAtMoment = ProfileMoment & {
     previous: ProfileIdentity | null;
 };
 
+/**
+ * How long to wait for a lock, when not as long as for any other: once that has passed, the work
+ * fails with `SERVER_BUSY` and saves nothing.
+ */
+export type LockWait = { waitMs: number };
+
 export type BaseSaveOptions = {
     /** Windows read in full for retraction; only these may lose saved tier claims. */
     replaceEventClaimsIn?: Array<string>;
@@ -57,8 +63,21 @@ export type BaseRepository = {
     recordProfileReplacement(baseId: string, at: Date, previous: ProfileIdentity): Promise<void>;
     /** The base's map and tile without loading its private state. */
     findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
-    /** Locks these rows and unresolved scout dependencies in ascending id order, without loading them. */
-    lockByIds(ids: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Locks these rows and unresolved scout dependencies in ascending id order, without loading
+     * them. With `wait`, gives up on them after its time instead of the ordinary limit.
+     */
+    lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void>;
+    /**
+     * Locks the reinforcements that saving these bases will write, all in ascending id order. Work
+     * that saves several bases of one world calls it before its first save: another base may be the
+     * other end of theirs, and its save takes them in that order without locking these bases. With
+     * `wait`, gives up on them after its time instead of the ordinary limit.
+     */
+    lockReinforcementsOf(
+        bases: ReadonlyArray<Pick<Base, "id" | "reinforcements">>,
+        wait?: LockWait
+    ): Promise<void>;
     /**
      * Locks the row until the transaction ends, for a chat post of the base: it saves nothing, but
      * must not see the base change. Posts of one base and its saves take turns, so neither can
@@ -136,7 +155,8 @@ export type BaseRepository = {
     staleIds(before: Date): Promise<Array<string>>;
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, or outgoing transfers or scouts landing before then.
+     * started before then, outgoing transfers or scouts landing before then, or arrivals listing
+     * them that are due before then and still on the list.
      */
     unsettledIds(before: Date): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */

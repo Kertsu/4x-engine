@@ -24,6 +24,7 @@ import {
     PgAnalyticsRepository,
     type AnalyticsSettings,
 } from "../repository/pg-analytics-repository.js";
+import { PgArrivalRepository } from "../repository/pg-arrival-repository.js";
 import { PgAttackRepository } from "../repository/pg-attack-repository.js";
 import { PgBaseRepository } from "../repository/pg-base-repository.js";
 import { PgChatRepository } from "../repository/pg-chat-repository.js";
@@ -43,6 +44,7 @@ import { PgSessionRepository } from "../repository/pg-session-repository.js";
 import { PgSpawnRepository } from "../repository/pg-spawn-repository.js";
 import { PgTransferRepository } from "../repository/pg-transfer-repository.js";
 import { PgWorldRepository } from "../repository/pg-world-repository.js";
+import { PendingSnapshots } from "./pending-snapshots.js";
 import { inTransaction, setLockLimit } from "./pg-transaction.js";
 
 type WorkOptions = {
@@ -120,8 +122,17 @@ export class PgUnitOfWork implements UnitOfWork {
         for (;;) {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
+                    const snapshots = new PendingSnapshots(executor);
+                    const repositories = repositoriesOf(executor, this.analytics, snapshots);
+                    const runWork = async () => {
+                        const result = await work(repositories);
+                        // Last: whoever holds a snapshot waits for nothing but its commit.
+                        await snapshots.take(repositories.events);
+
+                        return result;
+                    };
                     if (lock === "none") {
-                        return work(repositoriesOf(executor, this.analytics));
+                        return runWork();
                     }
 
                     const lockWork = sql`select ${sql.raw(WORK_LOCK_FUNCTION[lock])}(${WORK_LOCK})`;
@@ -136,7 +147,7 @@ export class PgUnitOfWork implements UnitOfWork {
                         await executor.execute(setLockLimit(this.limits.lockMs));
                     }
 
-                    return work(repositoriesOf(executor, this.analytics));
+                    return runWork();
                 });
             } catch (error) {
                 if (!(error instanceof RetryWork)) {
@@ -147,7 +158,11 @@ export class PgUnitOfWork implements UnitOfWork {
     }
 }
 
-function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Repositories {
+function repositoriesOf(
+    executor: Executor,
+    settings: AnalyticsSettings,
+    snapshots: PendingSnapshots
+): Repositories & { events: PgEventRepository } {
     const analytics = new PgAnalyticsRepository(executor, settings);
 
     return {
@@ -156,7 +171,7 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         sessions: new PgSessionRepository(executor),
         identities: new PgIdentityRepository(executor),
         liveTickets: new PgLiveTicketRepository(executor),
-        bases: new PgBaseRepository(executor, analytics),
+        bases: new PgBaseRepository(executor, snapshots, analytics),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),
@@ -164,13 +179,14 @@ function repositoriesOf(executor: Executor, settings: AnalyticsSettings): Reposi
         transfers: new PgTransferRepository(executor),
         nodes: new PgNodeRepository(executor),
         attacks: new PgAttackRepository(executor),
+        arrivals: new PgArrivalRepository(executor),
         alliances: new PgAllianceRepository(executor),
         allianceAnnouncements: new PgAllianceAnnouncementRepository(executor),
         allianceBrowser: new PgAllianceBrowserRepository(executor),
         allianceBuildHelp: new PgAllianceBuildHelpRepository(executor),
         allianceInvites: new PgAllianceInviteRepository(executor),
         chat: new PgChatRepository(executor),
-        events: new PgEventRepository(executor),
+        events: new PgEventRepository(executor, snapshots),
         worlds: new PgWorldRepository(executor),
         matches: new PgMatchRepository(executor),
         seasons: new PgSeasonRepository(executor),

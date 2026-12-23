@@ -6,6 +6,9 @@ import {
     type Budget,
 } from "@4x-engine/api";
 import {
+    ARRIVAL_KINDS,
+    ARRIVAL_LOCK_WAIT_MS,
+    ArrivalService,
     createServices,
     RefundReadings,
     DomainEventBus,
@@ -31,6 +34,7 @@ import {
     DEFAULT_DATABASE_LIMITS,
     openActivePackCheck,
     openFirstWorld,
+    isTemporaryDatabaseError,
     PgLiveRelay,
     PgUnitOfWork,
     runMigrations,
@@ -38,6 +42,7 @@ import {
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 
+import { arrivalLog } from "./arrival/arrival-log.js";
 import { startLoop, type LoopPass } from "./background/background-loop.js";
 import { oneAtATime, queue } from "./background/one-at-a-time.js";
 import { refuseWork } from "./background/refuse-work.js";
@@ -109,6 +114,10 @@ function budgetOf(
  * stopped. Closing the app closes the live sockets and finishes the requests in progress, then
  * stops the background work, then lets the after-commit work of domain events finish, then closes
  * the live relay's connection and the connection pools.
+ *
+ * Background work holds at most two connections of the pool at a time: one for arrivals, which
+ * have to be on time, and one for every other loop. The rest is left for requests; the check of the
+ * active pack has one of its own.
  *
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
  * broken pack, those of `activatePack` for one that this database refuses, and an error for an
@@ -202,6 +211,7 @@ export async function createApp(
               : CommonErrors.SERVER_STARTING();
     // A request admitted before the server knew starts no work after it.
     const unitOfWork = refuseWork(new PgUnitOfWork(db, limits, analytics), refusal);
+    const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {
         pack: pack.content,
         packIdentity: { packId, version, hash },
@@ -225,12 +235,15 @@ export async function createApp(
         // loop and an operator's pass never ask a store twice at once.
         refundPolls: { ...refundLog(() => app?.log), readings: new RefundReadings() },
         identityProviders,
+        // Kinds publish on the app's bus, which has the listeners, also when a background loop
+        // catches a base up.
+        arrivals: { kinds: arrivalKinds, domainEvents, isTemporary: isTemporaryDatabaseError },
         liveRelay: relay || undefined,
     };
     const services = createServices(dependencies);
-    // The same, for the loops: together they hold one connection at a time. On the app's unit
-    // of work, so the bases they settle write analytics as a request's would.
-    // With a bus of their own: the services register their listeners on the bus they get. The
+    // The same, for the loops but arrivals: together they hold one connection at a time. On the
+    // app's unit of work, so the bases they settle write analytics as a request's would.
+    // With a bus of their own: the services register their listeners on the bus they get. These
     // loops carry out no player's action, but maintenance ends the sessions of accounts it deletes,
     // whose bases leave their alliances.
     const backgroundEvents = new DomainEventBus((error, type) =>
@@ -243,6 +256,19 @@ export async function createApp(
         domainEvents: backgroundEvents,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
+    // A lane of their own, as a maintenance step may hold the other one for minutes. On the app's
+    // bus, which has the listeners and which the shutdown waits for: kinds publish what happened.
+    const arrivals = new ArrivalService(
+        pack.content,
+        clock,
+        oneAtATime(unitOfWork),
+        domainEvents,
+        arrivalKinds,
+        {
+            lockWaitMs: Math.min(ARRIVAL_LOCK_WAIT_MS, limits.lockMs),
+            isTemporary: isTemporaryDatabaseError,
+        }
+    );
 
     if (relay) {
         // On both buses: maintenance ends the sessions of the accounts it deletes.
@@ -330,6 +356,12 @@ export async function createApp(
             logPass(await background.freezer.freezeDue({ signal }))
         );
     }
+    if (config.arrivalsPollMs) {
+        const report = arrivalLog(log);
+        startBackground("arrivals", config.arrivalsPollMs, async (signal) => {
+            await arrivals.processDue({ signal, report });
+        });
+    }
     if (config.pruneIntervalMs) {
         startBackground("maintenance", config.pruneIntervalMs, async (signal) => {
             // The refund log has told of the polls that failed, once.
@@ -338,6 +370,12 @@ export async function createApp(
                 signal
             );
             log.info({ counts }, "maintenance complete");
+            if (counts.pendingBases.length > 0) {
+                log.warn(
+                    { baseIds: counts.pendingBases },
+                    "maintenance left bases with an arrival that can't be processed now for its next pass"
+                );
+            }
         });
     }
     drainConnections(app);

@@ -633,6 +633,7 @@ const ROUTES_WITHOUT_KEY = [
     "POST /admin/accounts/:accountId/deletion",
     "POST /admin/event-windows",
     "DELETE /admin/event-windows/:windowId",
+    "POST /admin/arrivals/:arrivalId/cancel",
     "POST /admin/event-schedules",
     "DELETE /admin/event-schedules/:scheduleId",
     "POST /admin/event-schedules/:scheduleId/stop",

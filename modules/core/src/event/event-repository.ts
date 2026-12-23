@@ -1,3 +1,4 @@
+import type { LockWait } from "../base/base-repository.js";
 import type { EventDefinition } from "./event-definition.js";
 import type { EventResult, RankedStanding, RankingCursor } from "./event-ranking.js";
 import type { EventSchedule, SlotChoice } from "./event-schedule.js";
@@ -100,6 +101,13 @@ export type EventRepository = {
      * resultsWithRankings, which only cleanup reads.
      */
     takeSnapshot(windowId: string, definition: EventDefinition): Promise<EventDefinition>;
+    /**
+     * The snapshots that the bases this work saves need are taken at its end, all in one order
+     * for every work, after anything else it does. Another transaction may be taking the same one:
+     * this gives up on it after `wait`, instead of the ordinary limit of a lock. The work then
+     * fails with `SERVER_BUSY` and saves nothing.
+     */
+    limitSnapshotWait(wait: LockWait): void;
     /**
      * Takes the lock of each window until the transaction ends, in one order for all. Freezing a
      * window and refunding points in it both take it, so one waits for the other. Locks no row.

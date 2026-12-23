@@ -7,6 +7,7 @@ import type { AllianceBuildHelpRepository } from "../alliance-build-help/allianc
 import type { AllianceInviteRepository } from "../alliance-invite/alliance-invite-repository.js";
 import type { AllianceRepository } from "../alliance/alliance-repository.js";
 import type { AnalyticsRepository } from "../analytics/analytics-repository.js";
+import type { ArrivalRepository } from "../arrival/arrival-repository.js";
 import type { AttackRepository } from "../attack/attack-repository.js";
 import type { BaseRepository } from "../base/base-repository.js";
 import type { ChatRepository } from "../chat/chat-repository.js";
@@ -41,6 +42,7 @@ export type Repositories = {
     transfers: TransferRepository;
     nodes: NodeRepository;
     attacks: AttackRepository;
+    arrivals: ArrivalRepository;
     alliances: AllianceRepository;
     allianceAnnouncements: AllianceAnnouncementRepository;
     allianceBrowser: AllianceBrowserRepository;

@@ -56,7 +56,18 @@ async function idOfCreated(
 }
 
 /** Every list whose cursor holds a time: its path, and the cursor with that time. */
-const LISTS: Array<{ list: string; path: () => string; cursor: (time: string) => string }> = [
+const LISTS: Array<{
+    list: string;
+    path: () => string;
+    cursor: (time: string) => string;
+    headers?: Record<string, string>;
+}> = [
+    {
+        list: "arrivals",
+        path: () => "/admin/arrivals?",
+        cursor: (time) => `${time}/50/${ID}`,
+        headers: ADMIN,
+    },
     {
         list: "announcements",
         path: () => `/bases/${baseId}/alliance/announcements?`,
@@ -98,7 +109,7 @@ it.each(LISTS)("$list: takes a cursor's time, and refuses a malformed one", asyn
     const read = async (time: string) => {
         const response = await app.inject({
             url: `${list.path()}after=${encodeURIComponent(list.cursor(time))}`,
-            headers: player.headers,
+            headers: list.headers ?? player.headers,
         });
         const { error } = response.json<{ error?: string }>();
 

@@ -1,4 +1,11 @@
-import { DomainError, RateLimited, ServerBusy, type ErrorKind } from "@4x-engine/core";
+import { CatchUpNeeded } from "@4x-engine/application";
+import {
+    ArrivalPending,
+    DomainError,
+    RateLimited,
+    ServerBusy,
+    type ErrorKind,
+} from "@4x-engine/core";
 import type { FastifyInstance } from "fastify";
 import { getReasonPhrase, StatusCodes } from "http-status-codes";
 import { z } from "zod";
@@ -25,21 +32,38 @@ const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = { PACK_OUTDATED: 1
 
 /**
  * Answers a domain error with its code, its details and the status of its kind (a 503 also says
- * when to try again, and SERVER_BUSY logs which limit was hit; RATE_LIMITED says when the limit
- * has room again), a request that fails
- * validation with BAD_REQUEST, a request Fastify itself can't take (a body that is too large or
- * isn't JSON) with its status, and anything else with INTERNAL after logging it.
+ * when to try again, and SERVER_BUSY logs which limit was hit, ARRIVAL_PENDING what held it up;
+ * RATE_LIMITED says when the limit has room again), a request that fails validation with
+ * BAD_REQUEST, a request Fastify itself can't take (a body that is too large or isn't JSON) with
+ * its status, and anything else with INTERNAL after logging it.
+ *
+ * Work that read or saved a base past an overdue arrival without catching up (CatchUpNeeded) is a
+ * mistake in the code, logged as an error; the player gets ARRIVAL_PENDING, as the worker
+ * processes the arrival meanwhile and the next try goes through.
  */
 export function registerErrorHandler(app: FastifyInstance) {
-    app.setErrorHandler((error, request, reply) => {
+    app.setErrorHandler((thrown, request, reply) => {
+        let error = thrown;
+        if (error instanceof CatchUpNeeded) {
+            request.log.error(
+                { err: error },
+                "work read or saved a base past an overdue arrival without catching up"
+            );
+            error = new ArrivalPending(RETRY_AFTER_SECONDS);
+        }
         if (error instanceof DomainError) {
             if (error instanceof ServerBusy) {
                 request.log.warn({ reason: error.reason, err: error.cause }, "server busy");
             }
+            if (error instanceof ArrivalPending) {
+                request.log.warn({ err: error.cause }, error.reason);
+            }
             if (error.kind === "unavailable") {
                 reply.header(
                     "retry-after",
-                    RETRY_SOONER_SECONDS[error.code] ?? RETRY_AFTER_SECONDS
+                    error instanceof ArrivalPending
+                        ? error.retryAfterSeconds
+                        : (RETRY_SOONER_SECONDS[error.code] ?? RETRY_AFTER_SECONDS)
                 );
             }
             if (error instanceof RateLimited) {

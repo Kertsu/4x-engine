@@ -16,8 +16,8 @@ export function queue(): Queue {
 
 /**
  * The server's background work: `unitOfWork`, but each unit waits until the one before it has
- * ended, whichever loop started it. So all loops together hold at most one database connection,
- * and the rest of the pool is left for requests. Work that shares `inTurn` waits in the
+ * ended, whichever loop started it. So the loops that share it hold at most one database connection
+ * together, and the rest of the pool is left for requests. Work that shares `inTurn` waits in the
  * same line.
  *
  * Never start a unit inside another here: it would wait for itself.

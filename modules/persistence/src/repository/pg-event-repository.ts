@@ -8,6 +8,7 @@ import {
     type EventSchedule,
     type EventScope,
     type EventWindow,
+    type LockWait,
     type PassedWindows,
     type ProgressKey,
     type RankingPage,
@@ -20,6 +21,7 @@ import { EVENT_WINDOW_LOCK_CLASS } from "../config/advisory-locks.js";
 import type { Executor } from "../config/database.js";
 import { hashJson } from "../content/json-hash.js";
 import * as schema from "../schema.js";
+import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 
 const {
     bases,
@@ -145,7 +147,11 @@ function byText<T>(keyOf: (value: T) => string): (left: T, right: T) => number {
 
 /** Event windows and schedules; base progress is stored by PgBaseRepository. */
 export class PgEventRepository implements EventRepository {
-    constructor(private readonly db: Executor) {}
+    constructor(
+        private readonly db: Executor,
+        /** Takes the snapshots that saves of bases need, when the unit of work ends. */
+        private readonly snapshots: PendingSnapshots
+    ) {}
 
     async insertWindow(window: EventWindow): Promise<void> {
         await this.db.insert(schema.eventWindows).values(window);
@@ -281,6 +287,10 @@ export class PgEventRepository implements EventRepository {
         `);
 
         return this.withSnapshots(rows.map(toWindow));
+    }
+
+    limitSnapshotWait(wait: LockWait): void {
+        this.snapshots.limitWait(wait);
     }
 
     async takeSnapshot(windowId: string, definition: EventDefinition): Promise<EventDefinition> {

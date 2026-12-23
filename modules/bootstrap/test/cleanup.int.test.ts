@@ -241,7 +241,8 @@ it("keeps a refund that timed out for the next pass", async () => {
 it("stops between two refunds when the server stops, and the next pass does the rest", async () => {
     const { app, start } = await startShop(["order-1", "order-2"]);
     const blocker = await database.$client.connect();
-    await blocker.query("begin; lock table receipts in access exclusive mode");
+    // It holds up the first refund, not the look at which ones the engine has already.
+    await blocker.query("begin; lock table receipts in exclusive mode");
     await app.close();
 
     const stopping = await start();

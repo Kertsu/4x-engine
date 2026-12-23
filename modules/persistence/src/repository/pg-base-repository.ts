@@ -9,6 +9,7 @@ import {
     type BasePosition,
     type BaseRepository,
     type BaseSaveOptions,
+    type LockWait,
     type NodePoint,
     type ProfileIdentity,
     type ProfileMoment,
@@ -57,6 +58,8 @@ import {
 } from "../mapper/reinforcement-mapper.js";
 import { rowChanges } from "../mapper/row-changes.js";
 import * as schema from "../schema.js";
+import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
+import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { waitBriefly } from "./brief-wait.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
 import { PgEventRepository } from "./pg-event-repository.js";
@@ -102,6 +105,8 @@ function reachedAtBy(entries: Array<[string, Date | null]>): Record<string, Date
 export class PgBaseRepository implements BaseRepository {
     constructor(
         private readonly db: Executor,
+        /** Takes the event snapshots its saves need, when the unit of work ends. */
+        private readonly snapshots: PendingSnapshots,
         private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF)
     ) {}
 
@@ -248,20 +253,22 @@ export class PgBaseRepository implements BaseRepository {
             .onConflictDoNothing();
     }
 
-    async lockByIds(ids: ReadonlyArray<string>): Promise<void> {
+    async lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void> {
         if (ids.length === 0) {
             return;
         }
 
         const required = await scoutLockIds(this.db, ids);
         const { bases } = schema;
-        await this.db
-            .select({ id: bases.id })
-            .from(bases)
-            // One parameter however many there are: a statement takes 65,535 at most.
-            .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
-            .orderBy(asc(bases.id))
-            .for("update");
+        await withLockWait(this.db, wait, () =>
+            this.db
+                .select({ id: bases.id })
+                .from(bases)
+                // One parameter however many there are: a statement takes 65,535 at most.
+                .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
+                .orderBy(asc(bases.id))
+                .for("update")
+        );
 
         const locked = new Set(required);
         if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
@@ -428,7 +435,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs, scouts, transfers } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -472,6 +479,19 @@ export class PgBaseRepository implements BaseRepository {
                                         eq(scouts.senderBaseId, bases.id),
                                         scoutAfterCheckpoint(bases.resourcesAt),
                                         lt(scouts.arrivesAt, before)
+                                    )
+                                )
+                        ),
+                        // An arrival it lists that is still on the list: catching the base up
+                        // applies it.
+                        exists(
+                            this.db
+                                .select({ id: arrivalBases.arrivalId })
+                                .from(arrivalBases)
+                                .where(
+                                    and(
+                                        eq(arrivalBases.baseId, bases.id),
+                                        lt(arrivalBases.dueAt, before)
                                     )
                                 )
                         )
@@ -735,7 +755,7 @@ export class PgBaseRepository implements BaseRepository {
             return [];
         }
 
-        const snapshotted = await new PgEventRepository(this.db).withSnapshots(
+        const snapshotted = await new PgEventRepository(this.db, this.snapshots).withSnapshots(
             rows.map((row) => row.window)
         );
         const windowIds = snapshotted.map((window) => window.id);
@@ -802,7 +822,7 @@ export class PgBaseRepository implements BaseRepository {
      * a row is still marked delivered, so it is not loaded forever and cleanup can take it.
      */
     private async saveEvents(base: Base, replaceEventClaimsIn: ReadonlySet<string>) {
-        await this.takeEventSnapshots(base);
+        this.snapshots.noteSaved(base);
         for (const progress of base.events) {
             const alliancePoints = Object.entries(progress.alliancePoints);
             const worldPoints = Object.entries(progress.worldPoints);
@@ -896,23 +916,6 @@ export class PgBaseRepository implements BaseRepository {
             }
         }
         await this.saveEventClaims(base, replaceEventClaimsIn);
-    }
-
-    /**
-     * Takes the snapshot of every window the base scored or was paid in by the pack's definition
-     * (see core's EventSnapshot). Throws `RetryWork` when a window has another one: a server with
-     * another pack took it first, and the work runs again by that one.
-     */
-    private async takeEventSnapshots(base: Base) {
-        const wanted = base.events.flatMap(({ window }) =>
-            window.snapshot && !window.snapshot.saved
-                ? [{ windowId: window.id, definition: window.snapshot.definition }]
-                : []
-        );
-        const taken = await new PgEventRepository(this.db).takeSnapshots(wanted);
-        if ([...taken.values()].some((snapshot) => !snapshot.asked)) {
-            throw new RetryWork();
-        }
     }
 
     private async saveEventClaims(
@@ -1010,7 +1013,11 @@ export class PgBaseRepository implements BaseRepository {
         const returnedIds = base.reinforcements
             .filter((row) => row.senderBaseId === base.id && row.returned)
             .map((row) => row.id);
-        await this.lockReinforcements([...hosted.map((row) => row.id), ...returnedIds]);
+        // A single row needs no order, so it costs no query.
+        const writtenIds = [...hosted.map((row) => row.id), ...returnedIds];
+        if (writtenIds.length > 1) {
+            await this.lockReinforcements(writtenIds);
+        }
 
         for (const row of hosted) {
             await this.db
@@ -1045,16 +1052,29 @@ export class PgBaseRepository implements BaseRepository {
         }
     }
 
+    async lockReinforcementsOf(
+        savedBases: ReadonlyArray<Pick<Base, "id" | "reinforcements">>,
+        wait?: LockWait
+    ): Promise<void> {
+        const ids = savedBases.flatMap((base) =>
+            base.reinforcements
+                .filter(
+                    (row) =>
+                        (row.hostBaseId === base.id && row.defences.length > 0) ||
+                        (row.senderBaseId === base.id && row.returned)
+                )
+                .map((row) => row.id)
+        );
+        if (ids.length > 0) {
+            await withLockWait(this.db, wait, () => this.lockReinforcements(ids));
+        }
+    }
+
     /**
      * Locks the rows a save writes, by id, before it writes the first. A deployment's other end
-     * may save the same rows at the same time, since neither save locks the other's base. A single
-     * row needs no order, so it costs no query.
+     * may save the same rows at the same time, since neither save locks the other's base.
      */
     private async lockReinforcements(ids: ReadonlyArray<string>): Promise<void> {
-        if (ids.length < 2) {
-            return;
-        }
-
         const { reinforcements } = schema;
         await this.db
             .select({ id: reinforcements.id })
