@@ -5,6 +5,9 @@
     "exports": {
         ".": "./dist/index.js"
     },
+    "scripts": {
+        "test": "vitest run --passWithNoTests"
+    },
     "dependencies": {
         "@4x-engine/core": "workspace:*",
         "@4x-engine/persistence": "workspace:*",
