@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 
 import { buildApi } from "@4x-engine/api";
 import { createServices, DomainEventBus } from "@4x-engine/application";
-import { addSeconds } from "@4x-engine/core";
+import { addSeconds, KEPT_REPORTS } from "@4x-engine/core";
 import {
     connect,
     openFirstWorld,
@@ -11,11 +11,12 @@ import {
     schema,
 } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { createPack, unbootedPack } from "./content-packs.js";
+import { inAllianceLockOrder } from "./postgres-locks.js";
 import { TEST_AUTH, withActionKeys, TEST_API } from "./test-app.js";
 import { startPostgres } from "./test-database.js";
 
@@ -345,8 +346,71 @@ it("charges the acting base once per change, waits out the cooldown and tells ev
     const broke = await leader.editIdentity({ tag: nextTag() });
     expect(broke.json().error).toBe("INSUFFICIENT_RESOURCES");
     expect((await leader.get()).json().alliance.tag).toBe(lastTag);
-    expect(await tagReports(member)).toHaveLength(3);
+    // Each change's report took the place of the one before.
+    expect(await tagReports(member)).toMatchObject([{ read: false, payload: { newTag: lastTag } }]);
     expect(await retagScore(leader)).toBe(3);
+});
+
+it("pushes no report out of a member's inbox by changing the tag to and fro", async () => {
+    const free = await appWith({
+        base: { ...files.base, allianceTag: { minLength: 2, maxLength: 4 } },
+    });
+    onTestFinished(() => free.close());
+    const [leader, editor, member] = await Promise.all([1, 2, 3].map(() => foundPlayer(free)));
+    const { id: allianceId } = await found(leader, { tag: nextTag() });
+    for (const joining of [editor, member]) {
+        await joining.post("/request", { allianceId });
+        expect((await leader.post("/approve", { baseId: joining.id })).statusCode).toBe(200);
+    }
+    await leader.post("/rank", { baseId: editor.id, rankId: "editor" });
+    const inbox = async () =>
+        (await free.inject({ url: `/bases/${member.id}/reports`, headers: member.headers })).json<{
+            reports: Array<{ type: string; at: string; read: boolean; payload: object }>;
+        }>().reports;
+    // With the join of the member itself, the inbox has one place left.
+    await new PgUnitOfWork(database.db).run(({ reports }) =>
+        reports.add(
+            Array.from({ length: KEPT_REPORTS - 2 }, (_, index) => ({
+                baseId: member.id,
+                report: {
+                    id: `other-${index}`,
+                    type: "test.other",
+                    at: addSeconds(now, 1),
+                    payload: {},
+                    read: false,
+                },
+            }))
+        )
+    );
+    const others = (await inbox()).filter(({ type }) => type !== "alliance.tagChanged");
+    expect(others).toHaveLength(KEPT_REPORTS - 1);
+
+    const [first, second] = [nextTag(), nextTag()];
+    now = addSeconds(now, 1);
+    for (let round = 0; round < 3; round += 1) {
+        now = addSeconds(now, 1);
+        // Two at once each time.
+        const answers = await inAllianceLockOrder(database.db, allianceId, [
+            () => leader.editIdentity({ tag: first }),
+            () => editor.editIdentity({ tag: second }),
+        ]);
+        expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+        const [newest, ...rest] = await inbox();
+        expect(newest).toMatchObject({
+            type: "alliance.tagChanged",
+            at: now.toISOString(),
+            read: false,
+            payload: { allianceId, oldTag: first, newTag: second, byBaseId: editor.id },
+        });
+        expect(rest.map(({ type }) => type)).toEqual(others.map(({ type }) => type));
+        const read = await free.inject({
+            method: "POST",
+            url: `/bases/${member.id}/reports/read`,
+            headers: member.headers,
+            payload: { all: true },
+        });
+        expect(read.statusCode).toBe(200);
+    }
 });
 
 it("tells 100 members of a tag change without locking, settling or saving their bases", async () => {
