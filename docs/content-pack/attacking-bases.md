@@ -57,9 +57,9 @@ Protection is one more source of `shield`, so everything under [Shields](#shield
 
 - **Time:** `seconds` after the base was founded. At that very moment it is over.
 - **Building:** `untilBuilding` finishes its level. It is counted as [requirements](README.md#requirements) count: any [slot](building-slots.md) of the building at that level or higher is enough, and a level still being built doesn't count.
-- **Forfeit:** the base's first attack on a base, scout, or start or join of a rally on a base. Marches to spawns and nodes, spawn rallies, reinforcements, transfers and joining an alliance don't forfeit it. The server doesn't ask first, so a client should.
+- **Forfeit:** the base's first attack on a base, scout, or start or join of a rally on a base. Marches to spawns and nodes, spawn rallies, reinforcements, transfers and joining an alliance don't forfeit it. The server doesn't ask first, so a client should, while `active` is true.
 
-Once ended, it doesn't come back, unless [the pack changes](#when-the-pack-changes). Recalling the march, rally or scout doesn't undo a forfeit, and moving the base starts nothing anew. A base founded before the engine kept founding times has none.
+Once ended, it doesn't come back, unless [the pack changes](#when-the-pack-changes). Recalling the march, rally or scout doesn't undo a forfeit, and moving the base starts nothing anew. The owner sees it in the [base view](../getting-started.md#api) as `beginnerProtection`. A base founded before the engine kept founding times has none.
 
 ### Protection at a landing
 
