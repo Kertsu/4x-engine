@@ -268,6 +268,8 @@ An app sends its platform in `X-Client-Platform` (`ios`, `android`, `web` or `ot
 
 A request the server refuses before any route runs keeps its status, with the status's name as `error`: a body that isn't valid JSON gets 400 `BAD_REQUEST`, one over 1 MiB 413 `REQUEST_ENTITY_TOO_LARGE`, and one of a type it doesn't read 415 `UNSUPPORTED_MEDIA_TYPE`. Nothing ran, so nothing was saved, also not the key.
 
+A route answers 400 `BAD_REQUEST` to a malformed `after`. A time in a cursor, in an event window or schedule, or in a ban lies in the years 1 to 9999, in UTC; any other gets the same 400.
+
 ### Health checks
 
 `GET /health` and `GET /ready` are for the host that runs the server, such as a container platform or a load balancer. They need no session, never read the database and don't log each call.
