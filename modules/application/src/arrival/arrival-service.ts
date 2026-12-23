@@ -1023,6 +1023,8 @@ export class ArrivalService {
             }
             settled.set(base.id, base);
         }
+        // A save takes those of its base only, and the sender they share may be saving meanwhile.
+        await guarded.bases.lockReinforcementsOf([...settled.values()], wait);
         for (const base of settled.values()) {
             await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));
         }

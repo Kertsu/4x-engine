@@ -2261,12 +2261,15 @@ describe("for operators", () => {
             next = body.next;
         } while (next);
         expect(seen).toEqual([failing, ...later]);
-        // A cursor naming a rank no arrival can have is refused, not an error of the server.
-        const outOfRange = await app.inject({
-            url: `/admin/arrivals?after=${after(0).toISOString()}/99999/${failing}`,
-            headers: ADMIN,
-        });
-        expect(outOfRange.statusCode).toBe(400);
+        // A cursor naming a rank no arrival can have, or a time Postgres can't take, is refused, not
+        // an error of the server.
+        for (const place of [`${after(0).toISOString()}/99999`, "0000-01-01T00:00:00Z/50"]) {
+            const outOfRange = await app.inject({
+                url: `/admin/arrivals?after=${place}/${failing}`,
+                headers: ADMIN,
+            });
+            expect(outOfRange.statusCode, place).toBe(400);
+        }
     });
 
     it("shows an arrival that keeps running past a time limit, and since when, and ends it by hand", async () => {

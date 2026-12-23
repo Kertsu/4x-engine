@@ -128,10 +128,10 @@ export class ReceiptService {
      * Gates are never checked: the player has paid.
      * Throws `NOT_FOUND` for a base the caller doesn't own, `UNKNOWN_RECEIPT_PROVIDER` when
      * unavailable, `INVALID_RECEIPT` when verification fails, `RECEIPT_ACCOUNT_MISMATCH` for a
-     * foreign binding or grant, `RECEIPT_VOIDED` for a purchase voided before it was granted,
-     * `UNKNOWN_PRODUCT` for a new grant not configured in the pack, and `SESSION_REVOKED`
-     * (`deletion`) when the account was deleted while the grant waited for the base, which saves
-     * nothing.
+     * foreign binding or grant, `RECEIPT_VOIDED` for a purchase voided before it was granted, by
+     * a refund the engine has seen or one the receipt itself names, `UNKNOWN_PRODUCT` for a new
+     * grant not configured in the pack, and `SESSION_REVOKED` (`deletion`) when the account was
+     * deleted while the grant waited for the base, which saves nothing.
      */
     async grant(
         accountId: string,
@@ -167,7 +167,7 @@ export class ReceiptService {
                 }
                 return existing;
             }
-            if (await repositories.receipts.hasUnmatchedVoid(key)) {
+            if (purchase.voidedAt || (await repositories.receipts.hasUnmatchedVoid(key))) {
                 throw ReceiptErrors.RECEIPT_VOIDED();
             }
 
@@ -190,6 +190,7 @@ export class ReceiptService {
                 ...key,
                 ...result.grant,
                 status: "granted",
+                environment: purchase.environment,
                 accountId,
                 baseId,
                 productId: product.id,

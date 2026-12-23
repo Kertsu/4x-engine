@@ -21,3 +21,4 @@ export * from "./repository/pg-node-repository.js";
 export * from "./repository/pg-spawn-repository.js";
 export * from "./unit-of-work/pg-unit-of-work.js";
 export * from "./world/open-first-world.js";
+export * from "./live/pg-live-relay.js";

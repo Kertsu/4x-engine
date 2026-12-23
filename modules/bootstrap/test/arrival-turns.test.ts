@@ -152,7 +152,10 @@ function memoryList(rows: Map<string, ListedArrival>, sleep: (ms: number) => Pro
                 return await work(
                     partOf<Repositories>({
                         arrivals: arrivalsOf(held),
-                        bases: { lockByIds: async () => {} },
+                        bases: {
+                            lockByIds: async () => {},
+                            lockReinforcementsOf: async () => {},
+                        },
                         events: { limitSnapshotWait: () => {} },
                     })
                 );

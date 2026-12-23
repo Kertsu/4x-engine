@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 
 import {
     CHAT_PAGE_SIZE,
+    chatChannelKey,
     chatPageRange,
     chatText,
+    directChannel,
     requirePostInterval,
     type ChatSettings,
 } from "../src/index.js";
@@ -25,6 +27,14 @@ it.each([
     expect(chatPageRange(lastSeq, keep, after)).toEqual(range);
     const { from, to } = range;
     expect(Math.max(0, to - from + 1)).toBeLessThanOrEqual(CHAT_PAGE_SIZE);
+});
+
+it("gives two bases one direct thread, whichever of them asks", () => {
+    const [lower, higher] = ["0f000000-0000-4000-8000-000000000000", "a0000000-0000-4000-8000-0"];
+    const channel = { kind: "direct", baseIds: [lower, higher] };
+    expect(directChannel(lower, higher)).toEqual(channel);
+    expect(directChannel(higher, lower)).toEqual(channel);
+    expect(chatChannelKey(directChannel(higher, lower))).toBe(`direct:${lower}:${higher}`);
 });
 
 it("trims and counts code points", () => {
@@ -65,11 +75,19 @@ it("waits the interval from the last post, and not at all without one", () => {
     requirePostInterval({ ...settings, postIntervalSeconds: 0 }, last, new Date(0));
 });
 
-it("holds a base back no longer than the interval for a last post timed ahead", () => {
+it("holds a base back only within the interval of a last post timed ahead", () => {
     const ahead = new Date("2026-01-01T00:00:05Z");
     expect(() => requirePostInterval(settings, ahead, new Date("2026-01-01T00:00:00Z"))).toThrow(
         expect.objectContaining({ message: "until 2026-01-01T00:00:15.000Z" })
     );
-    // A day ahead: further than the interval, in either direction.
-    requirePostInterval(settings, new Date("2026-01-02T00:00:00Z"), ahead);
+    // A day ahead: free now, and held back on both sides of that time once it comes.
+    const tomorrow = new Date("2026-01-02T00:00:00Z");
+    requirePostInterval(settings, tomorrow, ahead);
+    requirePostInterval(settings, tomorrow, new Date("2026-01-01T23:59:50Z"));
+    for (const held of ["2026-01-01T23:59:51Z", "2026-01-02T00:00:09Z"]) {
+        expect(() => requirePostInterval(settings, tomorrow, new Date(held))).toThrow(
+            code("CHAT_RATE_LIMITED")
+        );
+    }
+    requirePostInterval(settings, tomorrow, new Date("2026-01-02T00:00:10Z"));
 });

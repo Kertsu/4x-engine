@@ -5,11 +5,18 @@
     "exports": {
         ".": "./dist/index.js"
     },
+    "scripts": {
+        "test": "vitest run --passWithNoTests"
+    },
     "dependencies": {
         "@4x-engine/application": "workspace:*",
         "@4x-engine/core": "workspace:*",
+        "@fastify/websocket": "^11.3.8",
         "fastify": "^5.12.8",
         "http-status-codes": "^2.3.0",
         "zod": "^4.6.7"
+    },
+    "devDependencies": {
+        "@types/ws": "^8.18.2"
     }
 }

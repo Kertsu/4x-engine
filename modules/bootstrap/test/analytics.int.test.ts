@@ -16,7 +16,6 @@ import {
     PgAnalyticsRepository,
     type Connection,
 } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance, InjectOptions } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
@@ -24,6 +23,7 @@ import { loadContentPack, type AppConfig } from "../src/app.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
+import { startPostgres } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -32,7 +32,7 @@ const MARKER = "Qz9";
 const PACK_VERSION = `analytics-${randomUUID()}`;
 
 let now = new Date("2026-03-02T00:00:00Z");
-let container: StartedPostgreSqlContainer | undefined;
+let postgres: Awaited<ReturnType<typeof startPostgres>> | undefined;
 let databaseUrl: string;
 let packDir: string;
 let app: FastifyInstance;
@@ -43,8 +43,8 @@ const apps: Array<FastifyInstance> = [];
 const countingTemplateOf = (kind: string) => `count-${kind.replaceAll(".", "-").toLowerCase()}`;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
-    databaseUrl = container.getConnectionUri();
+    postgres = await startPostgres();
+    databaseUrl = await postgres.createDatabase();
     packDir = await copyFixturePack();
     await writeFile(
         join(packDir, "pack.json"),
@@ -90,7 +90,7 @@ afterAll(async () => {
     for (const started of apps) {
         await started.close();
     }
-    await container?.stop();
+    await postgres?.stop();
     if (packDir) {
         await rm(packDir, { recursive: true, force: true });
     }

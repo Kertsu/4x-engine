@@ -1,35 +1,27 @@
 import {
-    MS_PER_SECOND,
-    type ChatKind,
+    chatChannelKey,
+    type ChatChannel,
     type ChatMessage,
     type ChatReader,
     type ChatRepository,
+    type ChatThread,
+    type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, eq, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, between, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { alias, unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
-import { allianceMemberships, chatChannels, chatMessages, chatPosters } from "../schema.js";
+import {
+    accounts,
+    allianceMemberships,
+    bases,
+    chatChannels,
+    chatMessages,
+    chatPosters,
+} from "../schema.js";
+import { waitBriefly } from "./brief-wait.js";
 
 type MessageRow = typeof chatMessages.$inferSelect;
-
-/**
- * How long a post waits for its channel's row, also behind other posts that wait: posts take turns
- * of a few milliseconds, so a longer wait means one that hangs, and the others should give up
- * rather than hold their connections.
- */
-const CHANNEL_WAIT_MS = MS_PER_SECOND;
-
-/** A limit of at most CHANNEL_WAIT_MS: never a longer one than the ordinary, nor none (0). */
-function channelWait(ordinaryMs: number): number {
-    return ordinaryMs === 0 ? CHANNEL_WAIT_MS : Math.min(ordinaryMs, CHANNEL_WAIT_MS);
-}
-
-/** Sets the limits on one lock and one query for the rest of the transaction. */
-function limitsOf(lockMs: number, queryMs: number): SQL {
-    return sql.raw(
-        `set local lock_timeout = ${Math.round(lockMs)}; set local statement_timeout = ${Math.round(queryMs)}`
-    );
-}
 
 export class PgChatRepository implements ChatRepository {
     constructor(private readonly db: Executor) {}
@@ -67,31 +59,79 @@ export class PgChatRepository implements ChatRepository {
         return rows.map(toChatMessage);
     }
 
-    async advance(key: string, kind: ChatKind, now: Date): Promise<number> {
-        const ordinary = await this.limits();
-        await this.db.execute(
-            limitsOf(channelWait(ordinary.lockMs), channelWait(ordinary.queryMs))
-        );
-        const [channel] = await this.db
-            .insert(chatChannels)
-            .values({ key, kind, lastSeq: 1, lastPostedAt: now })
-            .onConflictDoUpdate({
-                target: chatChannels.key,
-                set: { lastSeq: sql`${chatChannels.lastSeq} + 1`, lastPostedAt: now },
-            })
-            .returning({ seq: chatChannels.lastSeq });
-        await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
+    async threads(
+        baseId: string,
+        { limit, after }: { limit: number; after?: ChatThreadCursor }
+    ): Promise<Array<ChatThread>> {
+        /** The threads in which the base is `own`, along the index of that column. */
+        const threadsAs = (own: PgColumn, other: PgColumn) =>
+            this.db
+                .select({
+                    key: chatChannels.key,
+                    otherBaseId: sql<string>`${other}`.as("other_base_id"),
+                    lastSeq: chatChannels.lastSeq,
+                    lastPostedAt: chatChannels.lastPostedAt,
+                })
+                .from(chatChannels)
+                .where(
+                    and(
+                        eq(own, baseId),
+                        after &&
+                            sql`(${chatChannels.lastPostedAt}, ${other}) < (${after.lastPostedAt.toISOString()}::timestamptz, ${after.otherBaseId}::uuid)`
+                    )
+                )
+                .orderBy(desc(chatChannels.lastPostedAt), desc(other))
+                .limit(limit);
+        // Each half stops after `limit` threads, so the union sorts few, however many there are.
+        const threads = unionAll(
+            threadsAs(chatChannels.lowerBaseId, chatChannels.higherBaseId),
+            threadsAs(chatChannels.higherBaseId, chatChannels.lowerBaseId)
+        ).as("threads");
 
-        return channel.seq;
+        // The newest message is always kept, so the join loses no thread.
+        const rows = await this.db
+            .select({
+                otherBaseId: threads.otherBaseId,
+                lastSeq: threads.lastSeq,
+                lastPostedAt: threads.lastPostedAt,
+                lastMessage: {
+                    text: chatMessages.text,
+                    authorBaseId: chatMessages.authorBaseId,
+                    postedAt: chatMessages.postedAt,
+                },
+            })
+            .from(threads)
+            .innerJoin(
+                chatMessages,
+                and(eq(chatMessages.channelKey, threads.key), eq(chatMessages.seq, threads.lastSeq))
+            )
+            .orderBy(desc(threads.lastPostedAt), desc(threads.otherBaseId))
+            .limit(limit);
+
+        return rows;
     }
 
-    /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */
-    private async limits(): Promise<{ lockMs: number; queryMs: number }> {
-        const { rows } = await this.db.execute<{ lockMs: string; queryMs: string }>(sql`
-            select extract(epoch from current_setting('lock_timeout')::interval) * 1000 as "lockMs",
-                extract(epoch from current_setting('statement_timeout')::interval) * 1000 as "queryMs"
-        `);
-        return { lockMs: Number(rows[0].lockMs), queryMs: Number(rows[0].queryMs) };
+    async advance(channel: ChatChannel, now: Date): Promise<number> {
+        const [lowerBaseId, higherBaseId] = channel.kind === "direct" ? channel.baseIds : [];
+        const [advanced] = await waitBriefly(this.db, () =>
+            this.db
+                .insert(chatChannels)
+                .values({
+                    key: chatChannelKey(channel),
+                    kind: channel.kind,
+                    lowerBaseId,
+                    higherBaseId,
+                    lastSeq: 1,
+                    lastPostedAt: now,
+                })
+                .onConflictDoUpdate({
+                    target: chatChannels.key,
+                    set: { lastSeq: sql`${chatChannels.lastSeq} + 1`, lastPostedAt: now },
+                })
+                .returning({ seq: chatChannels.lastSeq })
+        );
+
+        return advanced.seq;
     }
 
     async lastPostedAt(key: string, baseId: string): Promise<Date | null> {
@@ -117,9 +157,14 @@ export class PgChatRepository implements ChatRepository {
     }
 
     async trimThrough(key: string, seq: number): Promise<number> {
+        const free = this.db
+            .select({ seq: chatMessages.seq })
+            .from(chatMessages)
+            .where(and(eq(chatMessages.channelKey, key), lte(chatMessages.seq, seq)))
+            .for("update", { skipLocked: true });
         const deleted = await this.db
             .delete(chatMessages)
-            .where(and(eq(chatMessages.channelKey, key), lte(chatMessages.seq, seq)))
+            .where(and(eq(chatMessages.channelKey, key), inArray(chatMessages.seq, free)))
             .returning({ seq: chatMessages.seq });
 
         return deleted.length;
@@ -136,6 +181,37 @@ export class PgChatRepository implements ChatRepository {
 
     async deleteChannel(key: string): Promise<void> {
         await this.db.delete(chatChannels).where(eq(chatChannels.key, key));
+    }
+
+    async deleteUnreadableThreads(baseIds: ReadonlyArray<string>): Promise<void> {
+        const ofBases = or(
+            inArray(chatChannels.lowerBaseId, [...baseIds]),
+            inArray(chatChannels.higherBaseId, [...baseIds])
+        );
+        await this.db
+            .select({ key: chatChannels.key })
+            .from(chatChannels)
+            .where(ofBases)
+            .orderBy(asc(chatChannels.key))
+            .for("update");
+
+        // A statement of its own: it sees what was committed while the locks were waited for.
+        const [lowerBase, higherBase] = [alias(bases, "lower_base"), alias(bases, "higher_base")];
+        const [lowerAccount, higherAccount] = [
+            alias(accounts, "lower_account"),
+            alias(accounts, "higher_account"),
+        ];
+        const unreadable = this.db
+            .select({ key: chatChannels.key })
+            .from(chatChannels)
+            .innerJoin(lowerBase, eq(lowerBase.id, chatChannels.lowerBaseId))
+            .innerJoin(lowerAccount, eq(lowerAccount.id, lowerBase.accountId))
+            .innerJoin(higherBase, eq(higherBase.id, chatChannels.higherBaseId))
+            .innerJoin(higherAccount, eq(higherAccount.id, higherBase.accountId))
+            .where(
+                and(ofBases, isNotNull(lowerAccount.deletedAt), isNotNull(higherAccount.deletedAt))
+            );
+        await this.db.delete(chatChannels).where(inArray(chatChannels.key, unreadable));
     }
 }
 

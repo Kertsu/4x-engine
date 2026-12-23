@@ -10,6 +10,9 @@ import type { Executor } from "../config/database.js";
 import { fromReportRow, toReportRow } from "../mapper/report-mapper.js";
 import { reports } from "../schema.js";
 
+/** One statement takes 65,535 parameters at most, and a report has six. */
+const ROWS_PER_INSERT = 5000;
+
 export class PgReportRepository implements ReportRepository {
     constructor(private readonly db: Executor) {}
 
@@ -34,7 +37,35 @@ export class PgReportRepository implements ReportRepository {
         const rows = filed
             .map(({ baseId, report }) => toReportRow(baseId, report))
             .toSorted((left, right) => compareIds(left.baseId, right.baseId));
-        await this.db.insert(reports).values(rows).onConflictDoNothing();
+        for (let start = 0; start < rows.length; start += ROWS_PER_INSERT) {
+            await this.db
+                .insert(reports)
+                .values(rows.slice(start, start + ROWS_PER_INSERT))
+                .onConflictDoNothing();
+        }
+    }
+
+    async replace(baseIds: ReadonlyArray<string>, report: Report, key: string): Promise<void> {
+        const replaced = await this.db
+            .delete(reports)
+            .where(
+                and(
+                    sql`${reports.baseId} = any(${sql.param(baseIds)}::uuid[])`,
+                    eq(reports.type, report.type),
+                    sql`${reports.payload} ->> ${key} = ${report.payload[key]}`
+                )
+            )
+            .returning({ baseId: reports.baseId, at: reports.at });
+        const replacedAt = new Map(replaced.map(({ baseId, at }) => [baseId, at]));
+
+        await this.add(
+            baseIds.map((baseId) => {
+                // Another server's clock may have been ahead.
+                const earlier = replacedAt.get(baseId);
+                const at = earlier && earlier > report.at ? earlier : report.at;
+                return { baseId, report: { ...report, at } };
+            })
+        );
     }
 
     async markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void> {

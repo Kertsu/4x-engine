@@ -3,12 +3,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { connect } from "@4x-engine/persistence";
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createApp } from "./test-app.js";
-import { WAIT } from "./test-database.js";
+import { startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -34,26 +33,19 @@ vi.mock(import("@4x-engine/persistence"), async (importOriginal) => {
     };
 });
 
-let container: StartedPostgreSqlContainer;
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
 let database: ReturnType<typeof connect>;
 
 beforeAll(async () => {
-    container = await new PostgreSqlContainer("postgres:17-alpine").start();
+    postgres = await startPostgres();
 }, 120_000);
 
-afterAll(() => container?.stop());
+afterAll(() => postgres?.stop());
 
 /** An empty database for each test. */
 beforeEach(async () => {
-    const name = `boot_${crypto.randomUUID().replaceAll("-", "")}`;
-    const admin = connect(container.getConnectionUri());
-    await admin.db.execute(`create database ${name}`);
-    await admin.close();
-
-    const url = new URL(container.getConnectionUri());
-    url.pathname = name;
-    databaseUrl = url.href;
+    databaseUrl = await postgres.createDatabase();
     database = connect(databaseUrl);
     onTestFinished(() => database.close());
     poolsClosed = 0;

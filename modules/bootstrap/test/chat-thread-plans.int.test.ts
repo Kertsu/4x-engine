@@ -1,0 +1,181 @@
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+
+import { createServices, DomainEventBus } from "@4x-engine/application";
+import { CHAT_THREADS_PAGE_SIZE } from "@4x-engine/core";
+import { openFirstWorld, PgUnitOfWork, runMigrations } from "@4x-engine/persistence";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+
+import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { createPack, unbootedPack } from "./content-packs.js";
+import { connectRecordingPlans, nodesOf, sendPlansAsNotices } from "./query-plans.js";
+import { TEST_AUTH } from "./test-app.js";
+import { connectForTest, startPostgres } from "./test-database.js";
+
+const now = new Date("2026-01-01T00:00:00Z");
+
+/** Enough that Postgres only reads a table in full when no index fits the query. */
+const BASES = 30_000;
+/** The threads of the base that lists them; every other base has one or two with others too. */
+const THREADS = 5000;
+/** That base: in the middle of all ids, so it is the lower one in half of its threads. */
+const busy = "80000000-0000-4000-8000-000000000000";
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+}, 120_000);
+
+afterAll(() => postgres?.stop());
+
+/** A database with the threads of `busy`, one of `quiet`, and one or two of every other base. */
+async function databaseWithThreads() {
+    const databaseUrl = await postgres.createDatabase();
+    const setup = connectForTest(databaseUrl);
+    await runMigrations(setup);
+    await openFirstWorld(setup, now);
+    const quiet = randomUUID();
+    await setup.execute(`
+        create table others as
+            select i, gen_random_uuid() as id, gen_random_uuid() as alliance_id
+            from generate_series(1, ${BASES}) i
+            union all values (0, '${busy}'::uuid, gen_random_uuid()),
+                (-1, '${quiet}'::uuid, gen_random_uuid());
+        insert into accounts (id, created_at) select id, now() from others;
+        insert into bases (id, account_id, home_world_id, map_world_id, name, resources,
+                resources_at, buildings, x, y, version)
+            select others.id, others.id, worlds.id, worlds.id, 'base ' || i, '{}', now(), '{}', i, i, 1
+            from others, worlds;
+        insert into alliances (id, world_id, name, tag, leader_base_id, created_at)
+            select alliance_id, worlds.id, 'alliance ' || i, 'T' || i, others.id, now()
+            from others, worlds;
+        insert into alliance_memberships (base_id, alliance_id, joined_at)
+            select id, alliance_id, now() from others;
+        create table pairs as
+            select '${busy}'::uuid as one, id as two, i from others where i between 1 and ${THREADS}
+            union all select '${quiet}'::uuid, id, i from others where i = 1
+            union all select one.id, two.id, one.i from others one
+                join others two on two.i = one.i + 1 where one.i >= 1;
+        insert into chat_channels (key, kind, lower_base_id, higher_base_id, last_seq, last_posted_at)
+            select 'direct:' || least(one, two) || ':' || greatest(one, two), 'direct',
+                least(one, two), greatest(one, two), 2, timestamptz '2025-01-01' + i * interval '1 minute'
+            from pairs;
+        insert into chat_messages (channel_key, seq, id, kind, author_base_id, author, text, posted_at)
+            select key, seq, gen_random_uuid(), 'text', lower_base_id, '{}', 'Hello', last_posted_at
+            from chat_channels, generate_series(1, 2) seq;
+        analyze;
+    `);
+    await sendPlansAsNotices(setup, { analyze: true });
+
+    return { databaseUrl, setup, quiet };
+}
+
+/** The services on the database, and the plans of the queries they run. */
+async function servicesOn(databaseUrl: string) {
+    const { database, plans } = connectRecordingPlans(databaseUrl);
+    const directory = await createPack({
+        resources: [{ id: "supply", defaultStorage: 100 }],
+        buildings: [{ id: "hall", levels: [{ buildSeconds: 1 }] }],
+        chat: { direct: {} },
+    });
+    onTestFinished(() => rm(directory, { force: true, recursive: true }));
+    const services = createServices({
+        pack: loadContentPack(directory),
+        packIdentity: unbootedPack,
+        clock: { now: () => now },
+        random: cryptoRandom,
+        unitOfWork: new PgUnitOfWork(database),
+        domainEvents: new DomainEventBus(() => {}),
+        auth: TEST_AUTH,
+    });
+
+    return { services, plans };
+}
+
+it("lists a page of threads without reading the others, or any thread on its own", async () => {
+    const { databaseUrl, quiet } = await databaseWithThreads();
+    const {
+        services: { chat },
+        plans,
+    } = await servicesOn(databaseUrl);
+
+    const list = async (baseId: string, after?: string | null) => {
+        plans.length = 0;
+        const [time, otherBaseId] = after?.split("/") ?? [];
+        const page = await chat.listThreads(
+            baseId,
+            baseId,
+            time ? { lastPostedAt: new Date(time), otherBaseId } : undefined
+        );
+        return { page, plans: [...plans] };
+    };
+    const first = await list(busy);
+    const second = await list(busy, first.page.next);
+    // In the middle of the list, a page costs as much as the first.
+    const middle = await list(busy, `2025-01-02T17:40:00.000Z/${randomUUID()}`);
+    const single = await list(quiet);
+
+    expect(single.page.threads).toHaveLength(1);
+    for (const { page, plans: used } of [first, second, middle]) {
+        expect(page.threads).toHaveLength(CHAT_THREADS_PAGE_SIZE);
+        // As many queries for a page as for one thread.
+        expect(used).toHaveLength(single.plans.length);
+        const nodes = used.flatMap(nodesOf);
+        expect(nodes.map((node) => node["Relation Name"])).toEqual(
+            expect.arrayContaining(["chat_channels", "chat_messages", "bases", "alliances"])
+        );
+        for (const node of nodes) {
+            expect(node["Node Type"], JSON.stringify(node)).not.toBe("Seq Scan");
+            const read = (node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0);
+            // The two halves of the list each stop after a page and the thread after it.
+            expect(read * (node["Actual Loops"] ?? 1), JSON.stringify(node)).toBeLessThanOrEqual(
+                2 * (CHAT_THREADS_PAGE_SIZE + 1)
+            );
+        }
+    }
+}, 120_000);
+
+it("deletes an account's threads with as many queries for thousands as for one", async () => {
+    const { databaseUrl, setup, quiet } = await databaseWithThreads();
+    const {
+        services: { accountDeletions },
+        plans,
+    } = await servicesOn(databaseUrl);
+    const ofBases = `from chat_channels
+        where lower_base_id in ('${quiet}', '${busy}') or higher_base_id in ('${quiet}', '${busy}')`;
+    // Every other account is deleted already, so all threads of the two go.
+    await setup.execute(`
+        update accounts set deletion_requested_at = created_at, deletes_at = created_at,
+            deleted_at = created_at where id not in ('${quiet}', '${busy}');
+        analyze accounts;
+    `);
+
+    const carryOut = async (accountId: string) => {
+        const date = `timestamptz '${now.toISOString()}' - interval '1 day'`;
+        await setup.execute(`update accounts set deletion_requested_at = ${date},
+            deletes_at = ${date} where id = '${accountId}'`);
+        plans.length = 0;
+        expect(await accountDeletions.deleteDue()).toEqual({
+            deletedAccounts: 1,
+            failedAccountDeletions: 0,
+            pendingBases: [],
+        });
+        return [...plans];
+    };
+    const one = await carryOut(quiet);
+    const { rows: before } = await setup.execute(`select key ${ofBases}`);
+    const thousands = await carryOut(busy);
+    const { rows: after } = await setup.execute(`select key ${ofBases}`);
+
+    expect([before.length, after.length]).toEqual([THREADS, 0]);
+    expect(thousands).toHaveLength(one.length);
+    // The deletion of an account with one thread reads no other thread.
+    const chatNodes = one
+        .flatMap(nodesOf)
+        .filter((node) => node["Relation Name"]?.startsWith("chat_"));
+    expect(chatNodes).not.toEqual([]);
+    for (const node of chatNodes) {
+        expect(node["Node Type"], JSON.stringify(node)).not.toBe("Seq Scan");
+    }
+}, 120_000);

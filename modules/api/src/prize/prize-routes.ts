@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { BaseParams } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const PrizeParams = BaseParams.extend({ prizeId: z.uuid() });
@@ -15,7 +15,7 @@ const PrizeCursor = z
     })
     .pipe(
         z.object({
-            createdAt: z.iso.datetime().transform((time) => new Date(time)),
+            createdAt: CursorTimeSchema,
             id: z.uuid(),
         })
     );
