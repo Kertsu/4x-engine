@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import {
     createServices,
@@ -11,6 +12,7 @@ import {
     type ServiceDependencies,
 } from "@4x-engine/application";
 import {
+    addMilliseconds,
     addSeconds,
     foundBase,
     MS_PER_HOUR,
@@ -25,13 +27,14 @@ import {
     schema,
     type Connection,
 } from "@4x-engine/persistence";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { serverLogger } from "../src/log/server-logger.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
 import { addArrival, testArrival } from "./arrival-kinds.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
-import { TEST_AUTH } from "./test-app.js";
+import { createApp, TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -818,3 +821,469 @@ it.each([
         });
     }
 );
+
+/** Leaves the store's answers to the test: one for each question, in order. */
+function answerByHand(store: TestStore) {
+    const answers: Array<PromiseWithResolvers<Array<VoidedReceipt>>> = [];
+    store.answer = () => {
+        const answer = Promise.withResolvers<Array<VoidedReceipt>>();
+        answers.push(answer);
+        return answer.promise;
+    };
+
+    return answers;
+}
+
+/** Adds a window that scores purchases for an hour from the start. Returns when it is due. */
+async function spendingWindow(): Promise<Date> {
+    const endsAt = addSeconds(start, 3600);
+    await database.insert(schema.eventWindows).values({
+        id: randomUUID(),
+        templateId: "spending",
+        startsAt: start,
+        endsAt,
+        createdAt: start,
+    });
+
+    return new Date(endsAt.getTime() + DEFAULT_FREEZE_DELAY_MS + 1000);
+}
+
+/** Lets promises that have settled be handled. */
+const handled = () => new Promise((resolve) => setImmediate(resolve));
+
+it.each([1, 2])(
+    "reads a store that is always slower than a pass, with %i servers and a pass an hour",
+    async (count) => {
+        const servers = Array.from({ length: count }, () => startServer());
+        const answers = servers.map(({ slow }) => answerByHand(slow));
+        const { buy } = await player(servers[0]);
+
+        for (const hour of [1, 2, 3]) {
+            now = addSeconds(start, hour * 3600);
+            const askedAt = now;
+            await buy("slow", `order ${hour}`);
+            const passes = await Promise.all(
+                servers.map(({ maintenance }) => maintenance.run(MARGIN_MS))
+            );
+            for (const pass of passes) {
+                expect(pass).toMatchObject({ refundedReceipts: 0, failedRefundPolls: ["slow"] });
+            }
+
+            now = addSeconds(now, 60);
+            for (const asked of answers) {
+                expect(asked).toHaveLength(hour);
+                asked[hour - 1].resolve([{ transactionId: `order ${hour}`, voidedAt: askedAt }]);
+            }
+            await handled();
+            const used = await Promise.all(servers.map(({ refunds }) => refunds.useLateAnswers()));
+
+            // Every server used its own, and the refund counted once.
+            expect(used.flat().reduce((sum, { refunded }) => sum + refunded, 0)).toBe(1);
+            expect(await cursorOf("slow")).toEqual(askedAt);
+            // Once only, and it asks no store.
+            expect(await servers[0].refunds.useLateAnswers()).toEqual([]);
+            expect(servers[0].slow.asked).toHaveLength(hour);
+        }
+        const bought = await database.select().from(schema.receipts);
+        expect(bought.map(({ status }) => status)).toEqual(["voided", "voided", "voided"]);
+    }
+);
+
+it("freezes a window once a store that is always slow was read after it was due", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(start, 60);
+    await server.maintenance.run(MARGIN_MS);
+    answers[0].resolve([]);
+    await handled();
+    expect(await server.refunds.useLateAnswers()).toMatchObject([{ name: "slow" }]);
+
+    // It was read, but before the window was due.
+    now = dueAt;
+    const waiting = { frozenWindows: 0, waitingWindows: 1, failedRefundPolls: ["slow"] };
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject(waiting);
+    answers[1].resolve([{ transactionId: "order", voidedAt: now }]);
+    await handled();
+    expect(await server.refunds.useLateAnswers()).toMatchObject([{ refunded: 1 }]);
+
+    now = addSeconds(now, 3600);
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 1,
+        waitingWindows: 0,
+        failedRefundPolls: ["slow"],
+    });
+});
+
+it("keeps a window waiting for a refund left for later while the store is slow", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    const { baseId, buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    // After the window was due, so the cursor stops after that too.
+    now = addSeconds(dueAt, 60);
+    await hold(baseId, now);
+    await server.maintenance.run(MARGIN_MS);
+    answers[0].resolve([{ transactionId: "order", voidedAt: now }]);
+    await handled();
+    expect(await server.refunds.useLateAnswers()).toMatchObject([
+        { refunded: 0, pending: [{ baseId }] },
+    ]);
+
+    now = addSeconds(now, 60);
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+        pendingBases: [baseId],
+    });
+});
+
+it.each([
+    ["another server", "is slow", () => new Promise<never>(() => {})],
+    ["a restarted server", "fails", () => Promise.reject(new Error("HTTP 500"))],
+])(
+    "keeps a window waiting for a refund left for later on %s whose store %s",
+    async (_server, _store, answer) => {
+        const server = startServer();
+        const { baseId, buy } = await player(server);
+        const dueAt = await spendingWindow();
+        await buy("slow", "order");
+        // After the window was due, so the cursor stops after that too.
+        now = addSeconds(dueAt, 60);
+        await hold(baseId, now);
+        server.slow.void("order", now);
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            frozenWindows: 0,
+            waitingWindows: 1,
+            pendingBases: [baseId],
+        });
+
+        now = addSeconds(now, 60);
+        const other = startServer();
+        other.slow.answer = answer;
+        expect(await other.maintenance.run(MARGIN_MS)).toMatchObject({
+            frozenWindows: 0,
+            waitingWindows: 1,
+        });
+    }
+);
+
+it("keeps no other window waiting for a refund that another server left for later", async () => {
+    const server = startServer();
+    const [held, { buy }] = [await player(server), await player(server, 2)];
+    // Granted before the window, so it has no points in it.
+    await held.buy("slow", "held");
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    // After the window's end: its own settle doesn't wait for it.
+    await hold(held.baseId, addSeconds(start, 3601));
+    server.slow.void("held", addSeconds(start, 60));
+    now = dueAt;
+    expect(await server.refunds.reconcile()).toMatchObject({
+        refundedReceipts: 0,
+        pending: [{ baseId: held.baseId }],
+    });
+
+    // The question starts before the refund, but the store was read through the due time.
+    expect(await cursorOf("slow")).toEqual(addMilliseconds(start, 60_000 - 1));
+    const other = startServer();
+    other.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    expect(await other.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 1,
+        waitingWindows: 0,
+        failedRefundPolls: ["slow"],
+        pendingBases: [held.baseId],
+    });
+});
+
+it("waits no longer for a refund left for later once it is applied", async () => {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const { baseId, buy } = await player(server);
+    now = await spendingWindow();
+    await buy("slow", "order");
+    // After the window's end: its own settle doesn't wait for it.
+    await hold(baseId, addSeconds(start, 3601));
+    server.slow.void("order", addSeconds(start, 60));
+    server.slow.void("other", addSeconds(start, 61));
+    expect(await server.refunds.reconcile()).toMatchObject({ pending: [{ baseId }] });
+
+    // Applied at last, but the pass stops before it can say so beside the cursor.
+    await database.delete(schema.arrivals);
+    await database.delete(schema.unmatchedReceiptVoids);
+    const runAlone = unitOfWork.runAlone.bind(unitOfWork);
+    vi.spyOn(unitOfWork, "runAlone")
+        .mockImplementationOnce((work) => runAlone(work))
+        .mockRejectedValueOnce(new Error("busy"));
+    await expect(server.refunds.reconcile()).rejects.toThrow("busy");
+    expect(await statuses()).toEqual({ slow: "voided" });
+
+    const other = startServer();
+    other.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    expect(await other.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 1,
+        waitingWindows: 0,
+        pendingBases: [],
+    });
+});
+
+it("freezes a window while the store fails, once an answer left nothing", async () => {
+    const server = startServer();
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = dueAt;
+    server.slow.void("order", addSeconds(dueAt, -5));
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 1, pending: [] });
+
+    now = addSeconds(now, 3600);
+    const other = startServer();
+    other.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    expect(await other.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 1,
+        waitingWindows: 0,
+        failedRefundPolls: ["slow"],
+    });
+});
+
+it("keeps a window waiting when a server of the version before read a store that fails", async () => {
+    const server = startServer();
+    const { buy } = await player(server);
+    now = await spendingWindow();
+    await buy("slow", "order");
+    await server.refunds.reconcile();
+    now = addSeconds(now, 60);
+    // It moves only this, and doesn't say whether it left a refund for later.
+    await database.update(schema.receiptVoidCursors).set({ through: now });
+    server.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+    });
+    server.slow.answer = undefined;
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ frozenWindows: 1 });
+});
+
+it("keeps a window waiting while an answer that wasn't used is here", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const askedAt = await spendingWindow();
+    await buy("slow", "order");
+    now = askedAt;
+    // Read through the due time already, by another server.
+    await moveCursor("slow", now);
+    await server.refunds.reconcile();
+    // Too old to be used alone, but it tells of a refund that no other server knows.
+    now = addSeconds(now, 601);
+    answers[0].resolve([{ transactionId: "order", voidedAt: askedAt }]);
+    await handled();
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+        failedRefundPolls: ["slow"],
+    });
+});
+
+it("freezes no window by an answer to a question from before it was due", async () => {
+    const server = startServer();
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(dueAt, -10);
+    server.slow.answer = async () => {
+        now = dueAt;
+        return [];
+    };
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+    });
+
+    // Refunded while the store answered, before the window was due.
+    server.slow.answer = undefined;
+    server.slow.void("order", addSeconds(dueAt, -5));
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        refundedReceipts: 1,
+        frozenWindows: 1,
+    });
+});
+
+it("keeps a window waiting when a late answer told of a refund the engine doesn't have", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = dueAt;
+    await server.maintenance.run(MARGIN_MS);
+    // Another server, which wasn't told of the refund yet, is faster.
+    await moveCursor("slow", now);
+    answers[0].resolve([{ transactionId: "order", voidedAt: addSeconds(start, 60) }]);
+    await handled();
+    server.polled.length = 0;
+    expect(await server.refunds.useLateAnswers()).toEqual([]);
+    expect(server.polled).toMatchObject([["slow", { message: /another pass read/ }]]);
+
+    // Also on a server that was told nothing, whose store fails.
+    const other = startServer();
+    other.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    for (const { maintenance } of [server, other]) {
+        expect(await maintenance.run(MARGIN_MS)).toMatchObject({
+            frozenWindows: 0,
+            waitingWindows: 1,
+        });
+    }
+});
+
+it("tells of a store that fails late, and leaves a very late answer to the next pass", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    await buyAtBoth(server);
+    now = addSeconds(start, 60);
+    const askedAt = now;
+    await server.maintenance.run(MARGIN_MS);
+    const outage = new Error("HTTP 500");
+    answers[0].reject(outage);
+    await handled();
+    server.polled.length = 0;
+    expect(await server.refunds.useLateAnswers()).toEqual([]);
+    expect(server.polled).toEqual([["slow", outage]]);
+
+    await server.maintenance.run(MARGIN_MS);
+    now = addSeconds(now, 601);
+    answers[1].resolve([{ transactionId: "order", voidedAt: askedAt }]);
+    await handled();
+    expect(await server.refunds.useLateAnswers()).toEqual([]);
+    expect(await cursorOf("slow")).toBeNull();
+
+    // The next pass asks what came since, and that is late as well, but not old.
+    now = addSeconds(now, 3600);
+    await server.maintenance.run(MARGIN_MS);
+    expect(server.slow.asked).toEqual([null, null, askedAt]);
+    answers[2].resolve([]);
+    await handled();
+    expect(await server.refunds.useLateAnswers()).toMatchObject([{ refunded: 1 }]);
+    expect(await cursorOf("slow")).toEqual(now);
+});
+
+it("applies an answer once for passes of one server at the same time", async () => {
+    const readings = new RefundReadings();
+    const slow = new TestStore();
+    const answers = answerByHand(slow);
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const startOne = (patienceMs: number) =>
+        startServer({
+            unitOfWork,
+            receiptProviders: new Map([["slow", slow]]),
+            refundPolls: { patienceMs, readings },
+        });
+    const [hasty, loop, route] = [startOne(50), startOne(20_000), startOne(20_000)];
+    const [{ buy }, held] = [await player(hasty), await player(hasty, 2)];
+    await buy("slow", "order");
+    await held.buy("slow", "held");
+    now = addSeconds(start, 60);
+    await hold(held.baseId, now);
+    await hasty.maintenance.run(MARGIN_MS);
+    const passes = [loop, route].map(({ maintenance }) => maintenance.run(MARGIN_MS));
+    await handled();
+    // The first refund takes long enough for another pass to overtake it, if one may.
+    const runAlone = unitOfWork.runAlone.bind(unitOfWork);
+    vi.spyOn(unitOfWork, "runAlone").mockImplementationOnce(async (work) => {
+        await Promise.race([...passes, setTimeout(1000)]);
+        return runAlone(work);
+    });
+
+    answers[0].resolve([
+        { transactionId: "held", voidedAt: now },
+        { transactionId: "order", voidedAt: now },
+    ]);
+    await handled();
+    const used = await hasty.refunds.useLateAnswers();
+
+    const results = await Promise.all(passes);
+    for (const result of results) {
+        expect(result).toMatchObject({ failedRefundPolls: [], pendingBases: [held.baseId] });
+    }
+    const refunded = [
+        ...used.map((late) => late.refunded),
+        ...results.map(({ refundedReceipts }) => refundedReceipts),
+    ];
+    expect(refunded.reduce((sum, count) => sum + count, 0)).toBe(1);
+    expect(answers).toHaveLength(1);
+});
+
+it("uses no late answer once the server stops", async () => {
+    const server = startServer();
+    const answers = answerByHand(server.slow);
+    await buyAtBoth(server);
+    now = addSeconds(start, 60);
+    await server.maintenance.run(MARGIN_MS);
+    answers[0].resolve([{ transactionId: "order", voidedAt: now }]);
+    await handled();
+    const reason = new Error("stopping");
+
+    await expect(server.refunds.useLateAnswers(AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(await cursorOf("slow")).toBeNull();
+    expect(await statuses()).toMatchObject({ slow: "granted" });
+});
+
+/** A running server whose only store is `store`, with its log lines; only an operator maintains it. */
+async function startApp(store: TestStore) {
+    const lines: Array<string> = [];
+    const app = await createApp(
+        {
+            databaseUrl,
+            authSecret: "test",
+            contentPackDir: packDir,
+            receiptsFake: true,
+            maintenanceToken: "maintenance",
+            logger: serverLogger({ write: (line: string) => void lines.push(line) }),
+        },
+        store
+    );
+    const maintain = async () => {
+        const pass = await app.inject({
+            method: "POST",
+            url: "/maintenance/prune",
+            headers: { authorization: "Bearer maintenance" },
+        });
+        return pass.json<{ failedRefundPolls: Array<string> }>();
+    };
+
+    return { app, maintain, log: () => lines.join("") };
+}
+
+it("uses a late answer to an operator's pass by itself, and stops while a store answers", async () => {
+    const store = new TestStore();
+    const answers = answerByHand(store);
+    const server = await startApp(store);
+    let isOpen = true;
+    onTestFinished(async () => {
+        if (isOpen) {
+            await server.app.close();
+        }
+    });
+    expect(await server.maintain()).toMatchObject({ failedRefundPolls: ["fake"] });
+
+    answers[0].resolve([{ transactionId: "order", voidedAt: start }]);
+    await expect.poll(() => database.$count(schema.unmatchedReceiptVoids), WAIT).toBe(1);
+    await vi.waitUntil(() => server.log().includes("used the late answer"), WAIT);
+
+    // Another question, still open when the server stops.
+    const pass = server.maintain();
+    await vi.waitUntil(() => answers.length === 2, WAIT);
+    const stoppedAt = performance.now();
+    isOpen = false;
+    await server.app.close();
+    expect(performance.now() - stoppedAt).toBeLessThan(5000);
+    await pass;
+    answers[1].resolve([{ transactionId: "too late", voidedAt: start }]);
+    await handled();
+    expect(await database.$count(schema.unmatchedReceiptVoids)).toBe(1);
+}, 120_000);

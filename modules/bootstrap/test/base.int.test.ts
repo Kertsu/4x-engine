@@ -3340,6 +3340,8 @@ describe("receipt persistence", () => {
                 expect(await receipts.voidCursor(key.provider)).toEqual({
                     through: second,
                     answers: 2,
+                    readThrough: second,
+                    leftTransactionIds: [],
                 });
                 expect(await receipts.voidCursor("different")).toBeNull();
             });

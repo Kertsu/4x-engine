@@ -22,6 +22,10 @@ function matchingReceipt(key: ReceiptKey, table: typeof receipts | typeof unmatc
     return and(eq(table.provider, key.provider), eq(table.transactionId, key.transactionId));
 }
 
+function laterOf(time: Date, other: Date | null | undefined): Date {
+    return other && other > time ? other : time;
+}
+
 export class PgReceiptRepository implements ReceiptRepository {
     constructor(private readonly db: Executor) {}
 
@@ -154,7 +158,12 @@ export class PgReceiptRepository implements ReceiptRepository {
 
     async voidCursor(poll: string): Promise<VoidCursor | null> {
         const [cursor] = await this.db
-            .select({ through: receiptVoidCursors.through, answers: receiptVoidCursors.answers })
+            .select({
+                through: receiptVoidCursors.through,
+                answers: receiptVoidCursors.answers,
+                readThrough: receiptVoidCursors.readThrough,
+                leftTransactionIds: receiptVoidCursors.leftTransactionIds,
+            })
             .from(receiptVoidCursors)
             .where(eq(receiptVoidCursors.provider, poll));
 
@@ -164,15 +173,19 @@ export class PgReceiptRepository implements ReceiptRepository {
     async advanceVoidCursor(
         poll: string,
         from: VoidCursor | null,
-        through: Date
+        readThrough: Date,
+        left?: Pick<VoidCursor, "through" | "leftTransactionIds">
     ): Promise<boolean> {
+        const cursor = {
+            through: laterOf(left?.through ?? readThrough, from?.through),
+            answers: (from?.answers ?? 0) + 1,
+            readThrough: laterOf(readThrough, from?.readThrough),
+            leftTransactionIds: [...(left?.leftTransactionIds ?? [])],
+        };
         const moved = from
             ? await this.db
                   .update(receiptVoidCursors)
-                  .set({
-                      through: through > from.through ? through : from.through,
-                      answers: from.answers + 1,
-                  })
+                  .set(cursor)
                   .where(
                       and(
                           eq(receiptVoidCursors.provider, poll),
@@ -183,11 +196,23 @@ export class PgReceiptRepository implements ReceiptRepository {
                   .returning({ provider: receiptVoidCursors.provider })
             : await this.db
                   .insert(receiptVoidCursors)
-                  .values({ provider: poll, through, answers: 1 })
+                  .values({ provider: poll, ...cursor })
                   .onConflictDoNothing()
                   .returning({ provider: receiptVoidCursors.provider });
 
         return moved.length > 0;
+    }
+
+    async addLeftRefunds(poll: string, transactionIds: ReadonlyArray<string>): Promise<void> {
+        const added = sql.param([...transactionIds]);
+        await this.db
+            .update(receiptVoidCursors)
+            .set({
+                leftTransactionIds: sql`array(
+                    select distinct unnest(${receiptVoidCursors.leftTransactionIds} || ${added}::text[])
+                )`,
+            })
+            .where(eq(receiptVoidCursors.provider, poll));
     }
 
     async reservationsOf(baseId: string): Promise<Array<ProductReservation>> {

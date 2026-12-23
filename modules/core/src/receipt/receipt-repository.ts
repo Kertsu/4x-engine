@@ -6,12 +6,20 @@ export type ReceiptRefund = { voidedAt: Date; unrecoveredItems: Amounts };
 
 /** How far a store's refunds were read. */
 export type VoidCursor = {
+    /** Where the next question starts: before the first refund that was left for later. */
     through: Date;
     /**
      * How many of the store's answers were used, so that each one changes the cursor, also one
      * that leaves `through` where it was. A server of the version before doesn't count its own.
      */
     answers: number;
+    /**
+     * The engine has every refund up to then that the store told of, but for those of
+     * `leftTransactionIds`. Null when only a server of the version before has read them.
+     */
+    readThrough: Date | null;
+    /** The purchases whose refund was left for later. One may have been applied since. */
+    leftTransactionIds: ReadonlyArray<string>;
 };
 
 export type ReceiptRepository = {
@@ -45,11 +53,19 @@ export type ReceiptRepository = {
     /** `poll` is the provider, or a name of its own for the provider's test environment. */
     voidCursor(poll: string): Promise<VoidCursor | null>;
     /**
-     * Records that an answer was used which covers all up to `through`, without moving that
-     * backwards. False, and nothing changes, when the saved cursor isn't `from` any more. Holds
-     * the cursor until the transaction ends.
+     * Records that an answer was used which covers all up to `readThrough`, but for the refunds it
+     * `left`, before the first of which the next question starts. Moves neither time backwards.
+     * False, and nothing changes, when the saved cursor isn't `from` any more. Holds the cursor
+     * until the transaction ends.
      */
-    advanceVoidCursor(poll: string, from: VoidCursor | null, through: Date): Promise<boolean>;
+    advanceVoidCursor(
+        poll: string,
+        from: VoidCursor | null,
+        readThrough: Date,
+        left?: Pick<VoidCursor, "through" | "leftTransactionIds">
+    ): Promise<boolean>;
+    /** Adds refunds to those left for later, until the next answer is used. */
+    addLeftRefunds(poll: string, transactionIds: ReadonlyArray<string>): Promise<void>;
     /**
      * The base's reservations, active or expired, that maintenance hasn't deleted yet, by when
      * they were first made.

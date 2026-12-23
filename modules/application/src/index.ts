@@ -195,6 +195,7 @@ export type Services = {
     vip: VipService;
     signIn: SignInService;
     receipts: ReceiptService;
+    refunds: ReceiptRefundService;
     maintenance: MaintenanceService;
 };
 
@@ -334,6 +335,7 @@ export function createServices({
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
+        refunds,
         maintenance: new MaintenanceService(
             refunds,
             freezer,
