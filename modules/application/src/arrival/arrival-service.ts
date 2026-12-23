@@ -1011,7 +1011,7 @@ export class ArrivalService {
             }
             settled.set(baseId, await settleBase(this.pack, guarded, base, arrival.dueAt));
         }
-        const context = { arrival, bases: settled, repositories: guarded };
+        const context = { pack: this.pack, arrival, bases: settled, repositories: guarded };
         trace.inKind = kind.kind;
         const changed = await (trace.ending ? kind.end(context) : kind.apply(context));
         trace.inKind = null;

@@ -1,8 +1,22 @@
 import type { Transfer, TransferPageQuery, TransferRepository } from "@4x-engine/core";
-import { and, desc, eq, exists, gt, gte, lt, lte, or, type SQLWrapper } from "drizzle-orm";
+import {
+    and,
+    desc,
+    eq,
+    exists,
+    getTableColumns,
+    gt,
+    gte,
+    lt,
+    lte,
+    or,
+    type SQLWrapper,
+} from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { bases, transfers } from "../schema.js";
+
+const { lazyArrivesAt: _lazyArrivesAt, ...shipment } = getTableColumns(transfers);
 
 export function transfersInvolving(baseId: string | SQLWrapper) {
     return or(eq(transfers.fromBaseId, baseId), eq(transfers.toBaseId, baseId));
@@ -25,7 +39,7 @@ export class PgTransferRepository implements TransferRepository {
 
     outgoingInFlight(baseId: string, now: Date): Promise<Array<Transfer>> {
         return this.db
-            .select()
+            .select(shipment)
             .from(transfers)
             .where(and(eq(transfers.fromBaseId, baseId), inFlightAt(now)));
     }
@@ -42,24 +56,26 @@ export class PgTransferRepository implements TransferRepository {
                 and(eq(transfers.sentAt, after.sentAt), lt(transfers.id, after.id))
             );
         return this.db
-            .select()
+            .select(shipment)
             .from(transfers)
             .where(and(transfersInvolving(baseId), inFlightAt(now), older))
             .orderBy(desc(transfers.sentAt), desc(transfers.id))
             .limit(limit);
     }
 
-    arrivals(baseId: string, after: Date, upTo: Date): Promise<Array<Transfer>> {
+    landingAt(baseId: string, at: Date): Promise<Array<Transfer>> {
         return this.db
-            .select()
+            .select(shipment)
             .from(transfers)
-            .where(
-                and(
-                    transfersInvolving(baseId),
-                    transferAfterCheckpoint(after),
-                    lte(transfers.arrivesAt, upTo)
-                )
-            );
+            .where(and(eq(transfers.toBaseId, baseId), eq(transfers.arrivesAt, at)));
+    }
+
+    async take(id: string): Promise<Transfer | null> {
+        const [taken] = await this.db
+            .delete(transfers)
+            .where(eq(transfers.id, id))
+            .returning(shipment);
+        return taken ?? null;
     }
 
     async prune(before: Date): Promise<number> {

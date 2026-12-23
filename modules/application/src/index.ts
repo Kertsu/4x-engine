@@ -135,6 +135,7 @@ export * from "./scout/scout-service.js";
 export * from "./scout/scout-view.js";
 export * from "./store/store-service.js";
 export * from "./store/store-view.js";
+export * from "./transfer/transfer-arrivals.js";
 export * from "./transfer/transfer-service.js";
 export * from "./transfer/transfer-view.js";
 export * from "./vip/vip-service.js";

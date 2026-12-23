@@ -665,7 +665,7 @@ export const reinforcements = pgTable(
     ]
 );
 
-/** Immutable shipments, replayed by each base until its checkpoint passes arrival. */
+/** Shipments under way, never changed: landing or going back deletes them (see `arrivals`). */
 export const transfers = pgTable(
     "transfers",
     {
@@ -679,12 +679,17 @@ export const transfers = pgTable(
         sent: jsonb("sent").$type<Amounts>().notNull(),
         delivered: jsonb("delivered").$type<Amounts>().notNull(),
         sentAt: timestamp("sent_at", { withTimezone: true, mode: "date" }).notNull(),
-        arrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }).notNull(),
+        arrivesAt: timestamp("lands_at", { withTimezone: true, mode: "date" }).notNull(),
+        /**
+         * Always null. During a deploy, a server from before transfers were on the list lands the
+         * shipments it finds by this column itself, so it finds none of the new ones; and it can't
+         * send any, as it leaves `lands_at` out. Nothing else reads it: it can go (#246).
+         */
+        lazyArrivesAt: timestamp("arrives_at", { withTimezone: true, mode: "date" }),
     },
     (table) => [
-        index("transfers_from_arrives_at_idx").on(table.fromBaseId, table.arrivesAt),
-        index("transfers_to_arrives_at_idx").on(table.toBaseId, table.arrivesAt),
-        index("transfers_arrives_at_idx").on(table.arrivesAt),
+        index("transfers_from_lands_at_idx").on(table.fromBaseId, table.arrivesAt),
+        index("transfers_to_lands_at_idx").on(table.toBaseId, table.arrivesAt),
     ]
 );
 

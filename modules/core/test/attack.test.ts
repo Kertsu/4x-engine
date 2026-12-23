@@ -71,7 +71,7 @@ let history: Array<Membership> = [];
 const src: SettleSources = {
     base: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
-    transferArrivals: async () => [],
+    transfersLandingAt: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     attackResult: async (id) => stored.get(id) ?? null,

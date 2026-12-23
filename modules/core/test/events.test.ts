@@ -519,7 +519,7 @@ describe("alliance scope", () => {
         const sources: SettleSources = {
             base: async () => null,
             spawnArrivals: async () => [],
-            transferArrivals: async () => [],
+            transfersLandingAt: async () => [],
             scouts: { arrivals: async () => [], result: async () => null },
             rallies: async () => [],
             nodeArrivals: async () => [],

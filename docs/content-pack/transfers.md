@@ -8,15 +8,15 @@ Transfers are shipments of regular resources between allies. Packs opt in with [
 
 In `base.json`, `transferSpeed` is a positive number in tiles per hour. A pack must set it if any authored source grants a positive `transfers`. `transferTaxPercent` ranges from 0 to 100 and defaults to 0. The sender's [effects](roles.md) can change both.
 
-Enable transfer grants only once every server supports landing. Before downgrading, disable dispatch and let maintenance save both sides of all remaining shipments.
+**Deploying and going back.** Servers from before transfers landed [on time](../arrivals.md) can run beside newer ones: they can't send a shipment (the player gets a 500 and pays nothing) and don't see those sent by newer servers, which land them. The migration that brings this in refuses to run while the `transfers` table has rows, because a shipment sent before it has no arrival. So turn dispatch off first (a pack without the grant) and let maintenance on the old servers remove the rows, which it does once both bases have saved the landing and `PRUNE_MARGIN_HOURS` have passed; a row deleted earlier can be goods lost. Before going back to such a version, turn dispatch off (a pack without the grant) and wait until `GET /admin/arrivals` lists no `transfer`: an older server never lands them. It can't send any either.
 
 ## Dispatch
 
 The receiver must be another base in the sender's current alliance, on the same [world's map](worlds.md#maps). It needs no grant or role. Each shipment carries at least one regular resource in positive whole amounts; no premium resources or items. The sender pays the full load at dispatch, including amounts protected from plunder. The shipment fixes `delivered` per resource as `sent - floor(sent × tax / 100)`; tax includes the sender's effects and is clamped to 0–100 %.
 
-Dispatch locks the sender and receiver in id order. It checks the sender's slots and publishes the shipment before either base can save a settlement past its arrival.
+Dispatch locks the sender and receiver in id order. It checks the sender's slots, and adds the shipment and its landing on the [list of arrivals](../arrivals.md) in one transaction, before either base can be saved past it.
 
-Travel uses straight-line distance between base centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`. Shipments cannot be attacked or recalled.
+Travel uses straight-line distance between base centres divided by effective speed. As with [marches](map-encounters-marches.md#marches), one leg is rounded up to whole seconds with a minimum of one second. Transfers use their own speed and slots, not units or march slots. A slot frees at `arrivesAt`, also if the landing is late. Shipments cannot be attacked or recalled.
 
 | Error                        | Status | When                                                             |
 | ---------------------------- | ------ | ---------------------------------------------------------------- |
@@ -36,6 +36,17 @@ At `arrivesAt`, the receiver gains the post-tax cargo even if either base left t
 
 The sender gets a `transfer.sent` report and the receiver a `transfer.received` report, both dated `arrivesAt` with `{ transferId, fromBaseId, toBaseId, delivered }`. `delivered` is the post-tax cargo before storage caps or debt. Each positive delivered amount records a `resource.transferred` fact for the sender, at `arrivesAt`, for [events](events.md#facts) and [quests](quests.md).
 
-Nothing ticks. Each base applies its side independently as it settles through `arrivesAt`. At the same instant, transfers land after jobs, march returns and attacks, before event deliveries. Saving a base commits its resources, reports and scores with its settlement time, so later settlements never apply those shipments again. Maintenance settles overdue sides and prunes shipments only after both sides have saved their landing and the pruning margin has passed.
+A landing is an [arrival](../arrivals.md): it is processed once, when it happens, whether anyone reads the bases or not. Both bases are settled to `arrivesAt`, and one transaction saves what each side gains, both reports and the sender's facts, takes the arrival off the list and deletes the shipment. However late that runs, everything is dated `arrivesAt`. A request that reads or changes either base lands what is overdue first.
 
-The [transfer endpoints](../getting-started.md#transfers) show shipments to either owner, even after leaving the alliance. Shipments leave the list at `arrivesAt`, whether or not either base has saved the landing.
+At the same instant, a transfer lands after jobs, march returns, attacks (an attack can't take what it brings) and [event rewards](events.md) due then, and before scouts (their intel shows it). Several transfers at one instant land in the order of their ids.
+
+The [transfer endpoints](../getting-started.md#transfers) show shipments to either owner, even after leaving the alliance. Shipments leave the list at `arrivesAt`.
+
+## Going back
+
+A shipment whose landing keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): it goes back to its sender in one step, dated `arrivesAt`.
+
+- The sender gets the full load, `sent`, so the tax too. Like other gains it pays debt first. The rest is kept in full, also above the storage cap: production of that resource then stops until there is room, and nothing is lost.
+- The receiver gets nothing and loses nothing. Its base is settled to `arrivesAt` as for a landing.
+- Both get a `transfer.returned` report with `{ transferId, fromBaseId, toBaseId, returned }`, where `returned` is the full load. No fact is recorded.
+- Bases are never deleted. The base of a [deleted account](accounts.md#when-it-is-carried-out) stays on the map, so it receives and gets shipments back like any other.
