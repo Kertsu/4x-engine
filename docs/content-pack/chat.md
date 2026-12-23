@@ -87,7 +87,7 @@ A thread never leaves the list, also when the other account is deleted. The list
 
 ## Keeping
 
-A channel keeps its newest `keep` messages: each post deletes those older, in its own transaction. When a pack update lowers `keep`, reads show only the newest `keep` at once, and the channel's next post deletes the rest, at most 5000 messages. In a direct thread with a deleted account no post comes any more, so there they stay, hidden. When a pack drops a kind, or chat.json, its routes answer `NOT_ENABLED` and its messages stay, for when the kind comes back.
+A channel keeps its newest `keep` messages: each post deletes those older, in its own transaction. It leaves one that another transaction holds to the next post, so nobody waits to post while the [deletion](accounts.md#when-it-is-carried-out) of an account gives its messages the fallback name. When a pack update lowers `keep`, reads show only the newest `keep` at once, and the channel's next post deletes the rest, at most 5000 messages. In a direct thread with a deleted account no post comes any more, so there they stay, hidden. When a pack drops a kind, or chat.json, its routes answer `NOT_ENABLED` and its messages stay, for when the kind comes back.
 
 ## Locks
 

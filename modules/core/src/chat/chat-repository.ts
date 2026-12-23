@@ -47,7 +47,11 @@ export type ChatRepository = {
     lastPostedAt(key: string, baseId: string): Promise<Date | null>;
     /** Saves the message, and its time as its author's last post in the channel. */
     insert(message: ChatMessage): Promise<void>;
-    /** Deletes the channel's messages up to and including `seq`; returns how many. */
+    /**
+     * Deletes the channel's messages up to and including `seq`; returns how many. One that another
+     * transaction holds, such as the deletion of its author's account, stays for a later call, so
+     * a post never waits for that.
+     */
     trimThrough(key: string, seq: number): Promise<number>;
     /**
      * Gives every kept message the base posted the name `name` in its author, in place of the name

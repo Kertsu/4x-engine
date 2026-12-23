@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { connect as connectSocket } from "node:net";
 import { join } from "node:path";
 
@@ -1154,6 +1154,43 @@ describe("at the same moment as the pass, on two servers", () => {
             error: "CANNOT_MESSAGE",
         });
         expect(await database.select().from(schema.chatChannels)).toEqual([]);
+    });
+
+    it("posts in world chat go on when the oldest message is the account's", async () => {
+        const keepsOne = await copyFixturePack();
+        onTestFinished(() => rm(keepsOne, { recursive: true, force: true }));
+        await cp(contentPackDir, keepsOne, { recursive: true });
+        await writeFile(join(keepsOne, "chat.json"), JSON.stringify({ world: { keep: 1 } }));
+        const recorder = recordingBus();
+        const [one, other] = [
+            await startApp({ contentPackDir: keepsOne, domainEvents: recorder.bus }),
+            await startApp({ contentPackDir: keepsOne }),
+        ];
+        const [player, poster] = [await device(one, "player"), await device(one, "poster")];
+        const [baseId, posterId] = [await found(one, player), await found(one, poster)];
+        expect((await post(one, player, baseId, "world")).statusCode).toBe(201);
+        await askToDelete(one, player.headers);
+        // A session to end, whose event holds the deletion.
+        await device(one, "player");
+        now = DUE;
+        const again = await device(other, "poster");
+
+        // The deletion has renamed the message, and commits only after the first post's answer.
+        const held = recorder.hold();
+        const deleting = deleteDue(one);
+        await held.inside;
+        const posted = await post(other, again, posterId, "world");
+        held.release();
+
+        expect(await deleting).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(posted.statusCode, posted.body).toBe(201);
+        // The post left the held message, and the next one deletes it.
+        const { seq } = schema.chatMessages;
+        const kept = () => database.select({ seq }).from(schema.chatMessages).orderBy(seq);
+        expect(await kept()).toEqual([{ seq: 1 }, { seq: 2 }]);
+        now = new Date(DUE.getTime() + 60_000);
+        expect((await post(other, again, posterId, "world")).statusCode).toBe(201);
+        expect(await kept()).toEqual([{ seq: 3 }]);
     });
 
     it("a founding that waits for the pass founds nothing", async () => {

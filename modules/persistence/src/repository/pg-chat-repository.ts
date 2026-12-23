@@ -7,7 +7,7 @@ import {
     type ChatThread,
     type ChatThreadCursor,
 } from "@4x-engine/core";
-import { and, asc, between, desc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
 import type { Executor } from "../config/database.js";
@@ -150,9 +150,14 @@ export class PgChatRepository implements ChatRepository {
     }
 
     async trimThrough(key: string, seq: number): Promise<number> {
+        const free = this.db
+            .select({ seq: chatMessages.seq })
+            .from(chatMessages)
+            .where(and(eq(chatMessages.channelKey, key), lte(chatMessages.seq, seq)))
+            .for("update", { skipLocked: true });
         const deleted = await this.db
             .delete(chatMessages)
-            .where(and(eq(chatMessages.channelKey, key), lte(chatMessages.seq, seq)))
+            .where(and(eq(chatMessages.channelKey, key), inArray(chatMessages.seq, free)))
             .returning({ seq: chatMessages.seq });
 
         return deleted.length;
