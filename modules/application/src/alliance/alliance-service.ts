@@ -112,6 +112,11 @@ export class AllianceService {
                 now
             );
             await repositories.alliances.insert(alliance);
+            repositories.domainEvents.publish("alliance.member-joined", {
+                allianceId: alliance.id,
+                baseId: ownedId,
+                at: now,
+            });
 
             return this.allianceView(repositories, alliance);
         });
@@ -486,8 +491,9 @@ export class AllianceService {
     }
 
     /**
-     * Saves the alliance that `change` leaves, or removes it for null and publishes
-     * `alliance.disbanded`, and sends the departed members' reinforcements home.
+     * Saves the alliance that `change` leaves and publishes `alliance.member-left` for each member
+     * who left, or removes it for null and publishes `alliance.disbanded`, and sends the departed
+     * members' reinforcements home.
      */
     private async removeMembers<Remaining extends Alliance | null>(
         repositories: ActionRepositories,

@@ -88,6 +88,10 @@ export class AllianceAnnouncementService {
 
             await announcements.insert(announcement);
             await announcements.keepLatest(alliance.id, KEPT_ALLIANCE_ANNOUNCEMENTS);
+            repositories.domainEvents.publish("alliance.announcement-posted", {
+                allianceId: alliance.id,
+                announcementId: announcement.id,
+            });
 
             return toAllianceAnnouncementView(announcement);
         });

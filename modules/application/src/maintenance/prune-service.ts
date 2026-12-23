@@ -41,6 +41,9 @@ const PRIZE_BATCH_SIZE = 1000;
 /** How many alliance invites one unit of work deletes, for the same reason. */
 const INVITE_BATCH_SIZE = 1000;
 
+/** How many live tickets one unit of work deletes, for the same reason. */
+const LIVE_TICKET_BATCH_SIZE = 1000;
+
 /** How many rows a prune deleted, by table. */
 export type PruneCounts = {
     /** Bases settled and saved because they still waited on something past the margin. */
@@ -70,6 +73,8 @@ export type PruneCounts = {
     prizes: number;
     /** Invites to join an alliance that expired before the margin. */
     allianceInvites: number;
+    /** Tickets into the live socket that expired unused before the margin. */
+    liveTickets: number;
     /** Steps that gave way to the requests in progress. Their rows are left for the next pass. */
     skippedSteps: number;
 };
@@ -148,6 +153,7 @@ export class PruneService {
         );
         const prizes = await this.prunePrizes(pass);
         const allianceInvites = await this.pruneAllianceInvites(pass);
+        const liveTickets = await this.pruneLiveTickets(pass);
 
         return {
             settledBases,
@@ -168,6 +174,7 @@ export class PruneService {
             spentRefreshTokens,
             prizes,
             allianceInvites,
+            liveTickets,
             skippedSteps: pass.skippedSteps,
         };
     }
@@ -420,6 +427,25 @@ export class PruneService {
             );
             removedCount += removed;
             if (removed < SESSION_BATCH_SIZE) {
+                return removedCount;
+            }
+        }
+    }
+
+    /**
+     * Deletes the live tickets that expired before the horizon. Nothing but a connect reads one, and
+     * it takes only those that still work, so this runs beside requests, a batch at a time.
+     */
+    private async pruneLiveTickets({ horizon, signal }: PrunePass): Promise<number> {
+        let removedCount = 0;
+
+        for (;;) {
+            signal?.throwIfAborted();
+            const removed = await this.unitOfWork.runLong(({ liveTickets }) =>
+                liveTickets.pruneExpired(horizon, LIVE_TICKET_BATCH_SIZE)
+            );
+            removedCount += removed;
+            if (removed < LIVE_TICKET_BATCH_SIZE) {
                 return removedCount;
             }
         }

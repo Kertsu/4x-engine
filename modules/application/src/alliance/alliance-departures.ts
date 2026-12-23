@@ -60,7 +60,8 @@ export async function planDeparture(
 
 /**
  * Carries out a planned departure once its bases are locked: sends home every reinforcement sent
- * by or to a departing base, then saves the alliance that is left, or removes it and publishes
+ * by or to a departing base, then saves the alliance that is left and publishes
+ * `alliance.member-left` for each member who left, or removes it and publishes
  * `alliance.disbanded`. Throws `RetryWork` when a send or recall changed those reinforcements
  * while the locks were taken.
  */
@@ -83,6 +84,13 @@ export async function completeDeparture(
     }
     if (remaining) {
         await alliances.update(remaining, now);
+        for (const departedId of departedIds) {
+            repositories.domainEvents.publish("alliance.member-left", {
+                allianceId: alliance.id,
+                baseId: departedId,
+                at: now,
+            });
+        }
     } else {
         await alliances.remove(alliance.id, now);
         repositories.domainEvents.publish("alliance.disbanded", {

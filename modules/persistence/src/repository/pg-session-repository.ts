@@ -37,6 +37,18 @@ export class PgSessionRepository implements SessionRepository {
         return row ?? null;
     }
 
+    async listByIds(ids: ReadonlyArray<string>): Promise<ReadonlyArray<Session>> {
+        if (ids.length === 0) {
+            return [];
+        }
+
+        // One parameter however many: a list of them has a limit.
+        return this.db
+            .select(SESSION_COLUMNS)
+            .from(sessions)
+            .where(sql`${sessions.id} = any(${sql.param([...ids])}::uuid[])`);
+    }
+
     async listByAccount(accountId: string, limit: number): Promise<ReadonlyArray<Session>> {
         return this.db
             .select(SESSION_COLUMNS)

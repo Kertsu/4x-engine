@@ -149,12 +149,22 @@ export class PgBaseRepository implements BaseRepository {
         return identity ?? null;
     }
 
+    async findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null> {
+        const { bases } = schema;
+        const [row] = await this.db
+            .select({ id: bases.id, accountId: bases.accountId, version: bases.version })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return row ?? null;
+    }
+
     async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
         const { bases, worlds } = schema;
         const rows = await this.db
             .select({
                 id: bases.id,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
                 buildings: bases.buildings,
                 world: worlds,
             })
@@ -163,19 +173,20 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, buildings, world }) => ({
-            base: { id, profile, buildings },
+        return rows.map(({ id, profile, vipPoints, buildings, world }) => ({
+            base: { id, profile, vipPoints, buildings },
             world,
         }));
     }
 
-    async findProfile(id: string): Promise<Pick<Base, "id" | "accountId" | "profile"> | null> {
+    async findProfile(id: string): ReturnType<BaseRepository["findProfile"]> {
         const { bases } = schema;
         const [found] = await this.db
             .select({
                 id: bases.id,
                 accountId: bases.accountId,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
             })
             .from(bases)
             .where(eq(bases.id, id));
@@ -185,7 +196,7 @@ export class PgBaseRepository implements BaseRepository {
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db
-            .select({ id: bases.id, profile: profileColumns })
+            .select({ id: bases.id, profile: profileColumns, vipPoints: bases.vipPoints })
             .from(bases)
             .where(inArray(bases.id, ids));
     }
@@ -526,6 +537,7 @@ export class PgBaseRepository implements BaseRepository {
                 x: bases.x,
                 y: bases.y,
                 profile: profileColumns,
+                vipPoints: bases.vipPoints,
                 allianceTag,
             })
             .from(bases)

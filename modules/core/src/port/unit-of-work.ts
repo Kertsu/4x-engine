@@ -13,6 +13,7 @@ import type { ChatRepository } from "../chat/chat-repository.js";
 import type { EventRepository } from "../event/event-repository.js";
 import type { NodeRepository } from "../gather/node-repository.js";
 import type { IdentityRepository } from "../identity/identity-repository.js";
+import type { LiveTicketRepository } from "../live/live-ticket-repository.js";
 import type { SpawnRepository } from "../map/spawn-repository.js";
 import type { PrizeRepository } from "../prize/prize-repository.js";
 import type { RallyRepository } from "../rally/rally-repository.js";
@@ -31,6 +32,7 @@ export type Repositories = {
     accountBans: AccountBanRepository;
     sessions: SessionRepository;
     identities: IdentityRepository;
+    liveTickets: LiveTicketRepository;
     bases: BaseRepository;
     spawns: SpawnRepository;
     rallies: RallyRepository;

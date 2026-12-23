@@ -261,6 +261,8 @@ Every way a session ends goes through one method, `SessionService.revokeSessions
 
 Its listeners run while the transaction holds the rows of the sessions it ended, and the account's row when it locked it. They lock no base or alliance: sessions come after both in the lock order.
 
+The [live sockets](../live-updates.md#when-its-session-ends) of the sessions it lists close on every server, with the same `reason`.
+
 ## Bans
 
 An operator can keep an account out of the game: a **ban** ends all its sessions at once, and until it ends the account can't sign in or refresh. Its bases stay as they are, on their maps, in their alliances, in every world: other players see nothing of the ban, and the bases can be attacked, scouted and helped as any base of a player who doesn't play. Nothing bans an account by itself.

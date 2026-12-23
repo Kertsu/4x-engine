@@ -82,7 +82,7 @@ Nothing ticks or credits rewards automatically. A client lists available payouts
 
 Every current member can read the alliance's feed, including posts from before joining. Leaving or being kicked removes access but does not erase posts. The leader or a member whose rank grants `postAnnouncements` can post. Text is trimmed, must be nonblank, and is limited to 500 Unicode code points. Clients render it as plain text. Each alliance can post once per 60 seconds, shared across all authors. A successful post keeps only the newest 50; nothing expires by age or needs scheduled pruning. Disbanding deletes the feed. Individual posts cannot be edited or deleted.
 
-Clients poll the first page over HTTP, and can pass the returned cursor to read older posts. There is no WebSocket push.
+Clients read the first page over HTTP, and can pass the returned cursor to read older posts. Members' live sockets get each new post, members who join or leave, and new rallies as they happen (see [the alliance feed](../live-updates.md#the-alliance-feed)); polling keeps working without them.
 
 ## Build help
 
@@ -98,7 +98,7 @@ Each alliance stores how many members it has. Every change to an alliance counts
 
 ## Browser
 
-A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, and its leader's live [public profile](profiles.md). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
+A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, and its leader's live [public profile](profiles.md), without a [VIP level](vip.md#public-level). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
 
 Alliances with room come before full ones, then those with the most members, then the newest. A search finds a part of a name or tag. It is trimmed, may have up to 50 characters (`INVALID_QUERY`, 400), and an empty one finds every alliance. The alliance whose tag is exactly the search comes first, also when it is full. Case is ignored by the rule that keeps [names](#identity) and [tags](#tags) unique, which lowers one letter to one letter in any script: `ÉLAN` finds `Élan`, but `elan` doesn't, nor does `strasse` find `Straße`. `%`, `_` and `\` stand for themselves.
 

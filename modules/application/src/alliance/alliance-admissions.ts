@@ -52,9 +52,9 @@ export async function admissionLockIds(
 /**
  * The one way into an alliance that exists: every base that joins one comes through here, however
  * it was let in, so whatever has to happen at a join happens here. It checks that the base may be
- * a member, starts its stint, which drops its request to join and the invites it has, and tells
- * every member, the new one included. The caller holds the locks of `admissionLockIds` and has
- * checked its own way in.
+ * a member, starts its stint, which drops its request to join and the invites it has, publishes
+ * `alliance.member-joined`, and files a report to every member, the new one included. The caller
+ * holds the locks of `admissionLockIds` and has checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
  * waited, since joining or founding one drops the request.
@@ -64,7 +64,7 @@ export async function admissionLockIds(
  */
 export async function admitBase(
     pack: ContentPack,
-    { alliances, bases, reports }: PublishingRepositories,
+    { alliances, bases, reports, domainEvents }: PublishingRepositories,
     { alliance, baseId, joinedBy, rankId }: Admission,
     now: Date
 ): Promise<Alliance> {
@@ -76,6 +76,7 @@ export async function admitBase(
 
     const joined = joinAlliance(pack, alliance, baseId, now, rankId);
     await alliances.update(joined, now);
+    domainEvents.publish("alliance.member-joined", { allianceId: alliance.id, baseId, at: now });
 
     const report = memberJoinedReport({
         reportId: randomUUID(),

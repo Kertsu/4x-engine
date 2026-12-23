@@ -12,8 +12,11 @@ export type DomainEvents = {
     "march.dispatched": MarchDispatched;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
+    "alliance.member-joined": AllianceMemberJoined;
+    "alliance.member-left": AllianceMemberLeft;
     "alliance.disbanded": AllianceDisbanded;
     "account.sessions-revoked": SessionsRevoked;
+    "alliance.announcement-posted": AllianceAnnouncementPosted;
 };
 
 export type DomainEventType = keyof DomainEvents;
@@ -75,6 +78,41 @@ export type AllianceInviteEnded = {
     baseId: string;
     reason: "declined" | "revoked";
     at: Date;
+};
+
+/**
+ * A base became a member of an alliance: its founder, or a base that was approved, joined an open
+ * one or accepted an invite. Published by `POST /bases/:id/alliance`, and for every other way in by
+ * `admitBase`, while the alliance's row is locked and after its membership version rose.
+ */
+export type AllianceMemberJoined = {
+    allianceId: string;
+    baseId: string;
+    /** When its stint started. */
+    at: Date;
+};
+
+/**
+ * A member left an alliance that goes on, or was kicked from it. Published by
+ * `POST /bases/:id/alliance/leave`, `POST /bases/:id/alliance/kick` and the maintenance pass that
+ * carries out an account deletion (`completeDeparture`), while the alliance's row is locked and
+ * after its membership version rose. The last member's leave publishes `alliance.disbanded`
+ * instead.
+ */
+export type AllianceMemberLeft = {
+    allianceId: string;
+    baseId: string;
+    /** When its stint ended. */
+    at: Date;
+};
+
+/**
+ * A member posted to the alliance's announcements. Published by
+ * `POST /bases/:id/alliance/announcements`, while the alliance's row is locked.
+ */
+export type AllianceAnnouncementPosted = {
+    allianceId: string;
+    announcementId: string;
 };
 
 /**

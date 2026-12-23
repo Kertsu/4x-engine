@@ -142,6 +142,7 @@ If the new server fails after its pack became active, the old ones stay outdated
 Every server checks every `PACK_ACTIVE_CHECK_SECONDS` (default 5) whether its pack is still the active one. One that finds another pack active is outdated, for good:
 
 - It answers every request with `503 PACK_OUTDATED` and `Retry-After: 1`, before it does anything. The player's app waits a second and sends the request again, with the same `Idempotency-Key`, and a server with the new pack runs it. Nothing ran twice and nothing is half done: what the old server had started, it finishes first, within the [time limits](../getting-started.md#outdated-server) of the database.
+- It closes its [live sockets](../live-updates.md#closing) with 1012, and gives no tickets for new ones. The apps connect again, and reach a server with the new pack once the host sends them there.
 - `GET /ready` fails, so the host stops sending players to it. `GET /health` still works.
 - Its maintenance, event freezing and other background work stop after the step they are in, so an old pack never works on what the new one is in charge of.
 - It stays like that until it is stopped, even if its pack becomes the active one again. Stop it then; it would only be refused if it booted again with its old pack.

@@ -1,6 +1,6 @@
 {
-  "id": "c33ed8fb-053b-46c9-9aa9-20a8c5e8fb1a",
-  "prevId": "88c86452-a187-4cb5-ae31-a518fc87a907",
+  "id": "cdea2e02-9b62-4e64-8b71-7ce2903d135d",
+  "prevId": "36e17327-c893-4aab-a527-b34e753bc5a0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1033,6 +1033,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "membership_version": {
+          "name": "membership_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "member_count": {
           "name": "member_count",
@@ -2965,6 +2972,79 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.live_tickets": {
+      "name": "live_tickets",
+      "schema": "",
+      "columns": {
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "access_expires_at": {
+          "name": "access_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "live_tickets_expires_at_idx": {
+          "name": "live_tickets_expires_at_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "live_tickets_session_id_sessions_id_fk": {
+          "name": "live_tickets_session_id_sessions_id_fk",
+          "tableFrom": "live_tickets",
+          "tableTo": "sessions",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.marches": {
       "name": "marches",
       "schema": "",
@@ -4041,6 +4121,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "environment": {
+          "name": "environment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'production'"
         },
         "product_id": {
           "name": "product_id",

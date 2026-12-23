@@ -5,6 +5,8 @@ import {
     type AllianceRepository,
     type AllianceRewardClaims,
     type AllianceRoleStint,
+    type AllianceRoster,
+    type CurrentAlliance,
     type CurrentMembership,
     type JoinRequest,
     type Membership,
@@ -144,6 +146,44 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(memberships.baseId, baseId), isNull(memberships.leftAt)));
 
         return row?.tag ?? null;
+    }
+
+    async rosterOf(allianceId: string): Promise<AllianceRoster | null> {
+        const { alliances, allianceMemberships: memberships } = schema;
+        // One statement, so the members and the version are of the same moment.
+        const rows = await this.db
+            .select({ membershipVersion: alliances.membershipVersion, baseId: memberships.baseId })
+            .from(alliances)
+            .leftJoin(
+                memberships,
+                and(eq(memberships.allianceId, alliances.id), isNull(memberships.leftAt))
+            )
+            .where(eq(alliances.id, allianceId));
+        if (rows.length === 0) {
+            return null;
+        }
+
+        return {
+            membershipVersion: rows[0].membershipVersion,
+            baseIds: rows.flatMap(({ baseId }) => (baseId ? [baseId] : [])),
+        };
+    }
+
+    async currentAlliances(baseIds: ReadonlyArray<string>): Promise<Array<CurrentAlliance>> {
+        if (baseIds.length === 0) {
+            return [];
+        }
+
+        const { alliances, allianceMemberships: memberships } = schema;
+        return this.db
+            .select({
+                baseId: memberships.baseId,
+                allianceId: memberships.allianceId,
+                membershipVersion: alliances.membershipVersion,
+            })
+            .from(memberships)
+            .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
+            .where(and(inArray(memberships.baseId, [...baseIds]), isNull(memberships.leftAt)));
     }
 
     async lockCurrentMembership(baseId: string): Promise<CurrentMembership | null> {
@@ -393,7 +433,8 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
-        const { memberCount: _stored, ...alliance } = row;
+        // The version is for live updates, which read it on its own (see rosterOf).
+        const { memberCount: _stored, membershipVersion: _version, ...alliance } = row;
         return { ...alliance, members };
     }
 

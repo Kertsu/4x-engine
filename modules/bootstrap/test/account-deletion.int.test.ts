@@ -612,7 +612,12 @@ describe("carrying a deletion out", () => {
         await deleteDue(app);
 
         expect(await database.select().from(schema.receipts)).toEqual([
-            expect.objectContaining({ accountId: player.accountId, transactionId: "t-1" }),
+            expect.objectContaining({
+                accountId: player.accountId,
+                transactionId: "t-1",
+                // A row from before the column, as this one without it, is a real purchase.
+                environment: "production",
+            }),
         ]);
         expect(await accountRow(player.accountId)).toBeDefined();
     });

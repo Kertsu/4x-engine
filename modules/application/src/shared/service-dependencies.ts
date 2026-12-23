@@ -6,6 +6,7 @@ import {
     type IdentityProvider,
     type PackIdentity,
     type RandomSource,
+    type LiveRelay,
     type ReceiptProvider,
     type UnitOfWork,
 } from "@4x-engine/core";
@@ -37,6 +38,8 @@ export type ServiceDependencies = {
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
     /** The ways players sign in, each under its name, such as "guest". None by default. */
     identityProviders?: ReadonlyMap<string, IdentityProvider>;
+    /** Carries live updates to the sockets of every server; none when live updates are off. */
+    liveRelay?: LiveRelay;
 };
 
 /** The freeze delay with the default transaction limit of 30 seconds. */

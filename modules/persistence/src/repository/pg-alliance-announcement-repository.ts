@@ -1,5 +1,6 @@
 import type {
     AllianceAnnouncement,
+    AllianceAnnouncementCursor,
     AllianceAnnouncementQuery,
     AllianceAnnouncementRepository,
 } from "@4x-engine/core";
@@ -44,14 +45,27 @@ export class PgAllianceAnnouncementRepository implements AllianceAnnouncementRep
     }
 
     async findLatestPostedAt(allianceId: string): Promise<Date | null> {
+        return (await this.findLatestCursor(allianceId))?.postedAt ?? null;
+    }
+
+    async findLatestCursor(allianceId: string): Promise<AllianceAnnouncementCursor | null> {
         const [latest] = await this.db
-            .select({ postedAt: allianceAnnouncements.postedAt })
+            .select({ postedAt: allianceAnnouncements.postedAt, id: allianceAnnouncements.id })
             .from(allianceAnnouncements)
             .where(eq(allianceAnnouncements.allianceId, allianceId))
             .orderBy(...newestFirst)
             .limit(1);
 
-        return latest?.postedAt ?? null;
+        return latest ?? null;
+    }
+
+    async findById(id: string): Promise<AllianceAnnouncement | null> {
+        const [row] = await this.db
+            .select()
+            .from(allianceAnnouncements)
+            .where(eq(allianceAnnouncements.id, id));
+
+        return row ?? null;
     }
 
     async insert(announcement: AllianceAnnouncement): Promise<void> {
