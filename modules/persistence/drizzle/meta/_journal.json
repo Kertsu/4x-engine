@@ -673,6 +673,13 @@
       "when": 1798055209525,
       "tag": "20261223194649_scheduled_arrivals",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798069183691,
+      "tag": "20261223233943_add_beginner_protection",
+      "breakpoints": true
     }
   ]
 }

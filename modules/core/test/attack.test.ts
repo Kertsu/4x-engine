@@ -631,5 +631,9 @@ describe("shields", () => {
         expect(get("a").perks).toHaveLength(1);
         await attack("a", "b", { "unit-a": 2 }, 10);
         expect(get("a").perks).toEqual([]);
+        // The first attack is the forfeit of beginner protection, and later ones don't move it.
+        expect(get("a").beginnerProtectionForfeitedAt).toEqual(at(10));
+        await attack("a", "b", { "unit-a": 1 }, 200, "again");
+        expect(get("a").beginnerProtectionForfeitedAt).toEqual(at(10));
     });
 });
