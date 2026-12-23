@@ -7,6 +7,7 @@ import { requireActionKeys } from "./action/action-keys.js";
 import { registerAllianceAnnouncementRoutes } from "./alliance-announcement/alliance-announcement-routes.js";
 import { registerAllianceBuildHelpRoutes } from "./alliance-build-help/alliance-build-help-routes.js";
 import { registerAllianceRoutes } from "./alliance/alliance-routes.js";
+import { registerArrivalAdminRoutes } from "./arrival/arrival-routes.js";
 import { registerBaseRoutes } from "./base/base-routes.js";
 import { registerChatRoutes } from "./chat/chat-routes.js";
 import { registerDropRoutes } from "./drop/drop-routes.js";
@@ -66,8 +67,8 @@ export type ApiOptions = {
     /** How long past the point they are unneeded arrival rows are kept (default 24 h). */
     pruneMarginMs?: number;
     /**
-     * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons)
-     * for callers that send it as a bearer token. Without it they don't exist.
+     * Enables the `/admin` routes (accounts, event windows and schedules, worlds, matches, seasons,
+     * arrivals) for callers that send it as a bearer token. Without it they don't exist.
      */
     adminToken?: string;
     /** Aborted when the server stops: a maintenance pass in progress then starts no other step. */
@@ -140,6 +141,7 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
         registerAccountAdminRoutes(context, requireAdmin);
         registerEventAdminRoutes(context, requireAdmin);
         registerWorldAdminRoutes(context, requireAdmin);
+        registerArrivalAdminRoutes(context, requireAdmin);
     }
 
     if (options.maintenanceToken) {

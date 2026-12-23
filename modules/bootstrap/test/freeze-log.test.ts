@@ -7,6 +7,7 @@ const empty = {
     frozenWindows: 0,
     waitingWindows: 0,
     newFailures: [],
+    refundWaits: [],
     skippedBases: [],
     failedWindows: [],
     swept: false,

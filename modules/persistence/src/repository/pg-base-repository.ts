@@ -411,7 +411,7 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     async unsettledIds(before: Date): Promise<Array<string>> {
-        const { bases, marches, queueJobs: jobs, scouts, transfers } = schema;
+        const { arrivalBases, bases, marches, queueJobs: jobs, scouts, transfers } = schema;
 
         const rows = await this.db
             .select({ id: bases.id })
@@ -455,6 +455,19 @@ export class PgBaseRepository implements BaseRepository {
                                         eq(scouts.senderBaseId, bases.id),
                                         scoutAfterCheckpoint(bases.resourcesAt),
                                         lt(scouts.arrivesAt, before)
+                                    )
+                                )
+                        ),
+                        // An arrival it lists that is still on the list: catching the base up
+                        // applies it.
+                        exists(
+                            this.db
+                                .select({ id: arrivalBases.arrivalId })
+                                .from(arrivalBases)
+                                .where(
+                                    and(
+                                        eq(arrivalBases.baseId, bases.id),
+                                        lt(arrivalBases.dueAt, before)
                                     )
                                 )
                         )

@@ -10,12 +10,15 @@ import {
     schema,
     type Connection,
 } from "@4x-engine/persistence";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { unbootedPack } from "./content-packs.js";
 import { TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres } from "./test-database.js";
+
+// Stopping a container that holds this much data can take longer than the default.
+vi.setConfig({ hookTimeout: 60_000 });
 
 const contentPackDir = fileURLToPath(new URL("../../../content/fixture", import.meta.url));
 
@@ -79,6 +82,10 @@ const FILLER_ROWS = {
         select other_id, 'alliance', 1, alliance_id, 1, at`,
     prizes: `(id, base_id, kind, source_id, details, reward, created_at, expires_at)
         select other_id, id, 'event.ranked', other_id, '{}', '{}', at, at`,
+    // Other bases' arrivals, which the check for an overdue arrival of this base steps over.
+    arrivals: `(id, kind, rank, due_at, world_id, point_id)
+        select other_id, 'transfer', 60, at, world_id, 'spawn:filler-' || i`,
+    arrival_bases: `(arrival_id, base_id, due_at, rank) select other_id, id, at, 60`,
 };
 
 /** The tables a base load reads in full, with or without an index. */
@@ -251,6 +258,15 @@ async function insertBusyBase(database: Connection["db"]) {
 
     await insertTravel(database, { base, ally, enemy, allianceId });
     await insertEvents(database, { base, ally, allianceId });
+    // On its way, due after the load: the base has nothing overdue.
+    const arrivalId = randomUUID();
+    const dueAt = addSeconds(now, 60);
+    await database
+        .insert(schema.arrivals)
+        .values({ id: arrivalId, kind: "transfer", rank: 60, dueAt });
+    await database
+        .insert(schema.arrivalBases)
+        .values({ arrivalId, baseId: base.id, dueAt, rank: 60 });
 
     return base;
 }

@@ -134,7 +134,8 @@ export type BaseRepository = {
     staleIds(before: Date): Promise<Array<string>>;
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
-     * started before then, or outgoing transfers or scouts landing before then.
+     * started before then, outgoing transfers or scouts landing before then, or arrivals listing
+     * them that are due before then and still on the list.
      */
     unsettledIds(before: Date): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */
