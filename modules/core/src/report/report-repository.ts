@@ -14,16 +14,24 @@ export type ReportRepository = {
      */
     add(filed: ReadonlyArray<FiledReport>): Promise<void>;
     /**
-     * Adds a report to each base's inbox in place of the one of its type whose payload has the
-     * same value under `key`, for a report that others can cause again and again: a base keeps one
-     * of it, the newest, and it is unread again, whatever `id` a reader marks from before. In each
-     * inbox it is dated no earlier than the one it replaces, so no report that the inbox had
-     * hidden shows again.
+     * Adds a report that others can cause again and again to each base's inbox, where it takes the
+     * place of one before it: the one of its type whose payload has the same value under `key`,
+     * or else, in an inbox that shows KEPT_REPEATED_REPORTS of its type, the oldest of those. So
+     * neither one player nor many together can push the other reports out. It is unread, whatever
+     * `id` a reader marks from before.
      *
-     * The caller holds a lock that everyone who replaces the same report takes, or two at once
-     * could both stay: that of the base it goes to, or of the base that `key` names. It needs no
-     * lock on the others. The step waits for a reader who is marking the old report read, and for
-     * maintenance deleting it; neither takes another lock after that. The `id` has to be new.
+     * One goes for one that comes, so an inbox never gets shorter; one that has more of the type,
+     * from a server of an older version, keeps as many. In each inbox the new one is dated no
+     * earlier than the one it replaces, so no report that the inbox had hidden shows again. An old
+     * one that is hidden stays for maintenance, so this reads no more than the inboxes show,
+     * however many reports they hide.
+     *
+     * The caller holds a lock that everyone who replaces a report of this type in one of these
+     * inboxes takes, or two at once could both stay: that of the base it goes to, or of the
+     * alliance whose members it goes to, since a base is in one alliance at a time. It needs no
+     * lock on the members. The step waits for a reader who is marking the old report read, and for
+     * maintenance deleting it when it was hidden a moment ago; neither takes another lock after
+     * that. The `id` has to be new.
      */
     replace(baseIds: ReadonlyArray<string>, report: Report, key: string): Promise<void>;
     /** Marks the base's reports with these ids read, or every one with "all". Ignores unknown ids. */

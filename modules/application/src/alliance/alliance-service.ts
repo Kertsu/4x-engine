@@ -423,8 +423,8 @@ export class AllianceService {
      * The leader, or a rank with `editIdentity`, renames the alliance or changes its tag. Unchanged
      * values are a no-op. A change starts the pack's cooldown and the base pays its cost, once
      * for both fields; a tag change also scores `alliance.tagChanged` for the base and files a
-     * report to every member. Locks the alliance, then the base; the other members' bases are
-     * neither locked, settled nor saved.
+     * report to every member, in place of the one about the change before. Locks the alliance,
+     * then the base; the other members' bases are neither locked, settled nor saved.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED`, `IDENTITY_COOLDOWN`, `INVALID_NAME`,
      * `NAME_NOT_ALLOWED`, `INVALID_TAG`, `TAG_NOT_ALLOWED`, `NAME_TAKEN`, `TAG_TAKEN`,
@@ -464,8 +464,11 @@ export class AllianceService {
                     byBaseId: ownedId,
                     at: now,
                 });
-                await reports.add(
-                    alliance.members.map(({ baseId: id }) => ({ baseId: id, report }))
+                // The alliance's lock is the one that `replace` asks for.
+                await reports.replace(
+                    alliance.members.map((member) => member.baseId),
+                    report,
+                    "allianceId"
                 );
             }
 

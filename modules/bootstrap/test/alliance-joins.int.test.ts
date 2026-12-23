@@ -1,8 +1,14 @@
 import { rm } from "node:fs/promises";
 
 import type { AllianceView, JoinRequestView } from "@4x-engine/application";
-import { addSeconds, KEPT_REPORTS, memberJoinedReport, type JoinPolicy } from "@4x-engine/core";
-import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
+import {
+    addSeconds,
+    KEPT_REPEATED_REPORTS,
+    KEPT_REPORTS,
+    memberJoinedReport,
+    type JoinPolicy,
+} from "@4x-engine/core";
+import { PgUnitOfWork, runMigrations, schema, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -439,6 +445,40 @@ describe("the report of a join", () => {
         expect(await leader.reports("test.other")).toHaveLength(KEPT_REPORTS - 2);
     });
 
+    it("shows the newest ten, however many bases join and leave", async () => {
+        const [leader, ...joining] = await players(KEPT_REPEATED_REPORTS + 3);
+        const allianceId = await allianceWith("open", leader);
+        await fileOthers(leader, KEPT_REPORTS - KEPT_REPEATED_REPORTS);
+        const pairs = Array.from({ length: joining.length / 2 }, (_, index) =>
+            joining.slice(2 * index, 2 * index + 2)
+        );
+        expect(pairs.flat()).toHaveLength(KEPT_REPEATED_REPORTS + 2);
+
+        // Two at once each time.
+        for (const pair of pairs) {
+            now = addSeconds(now, 1);
+            const answers = await inAllianceLockOrder(
+                database,
+                allianceId,
+                pair.map((base) => () => base.post("/join", { allianceId }))
+            );
+            expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+            await pruneReports();
+            for (const base of pair) {
+                await base.post("/leave");
+            }
+        }
+
+        const told = await leader.reports("alliance.memberJoined");
+        expect(told).toHaveLength(KEPT_REPEATED_REPORTS);
+        expect(new Set(told.map(({ payload }) => payload.baseId))).toEqual(
+            new Set(joining.slice(2).map(({ id }) => id))
+        );
+        expect(await leader.reports("test.other")).toHaveLength(
+            KEPT_REPORTS - KEPT_REPEATED_REPORTS
+        );
+    });
+
     it("is one, and the newest, when a base moves to another alliance with a member", async () => {
         const [leader, other, moving, joining] = await players(4);
         const alliances = [await allianceWith("open", leader), await allianceWith("open", other)];
@@ -457,9 +497,9 @@ describe("the report of a join", () => {
     });
 
     it.each([
-        { who: "a reader marks the old one read", reader: true },
-        { who: "maintenance deletes the old one", reader: false },
-    ])("waits while $who, and is there unread", async ({ reader }) => {
+        { does: "waits while a reader marks the old one read", reader: true },
+        { does: "doesn't wait while maintenance deletes the old one", reader: false },
+    ])("$does, and is there unread", async ({ reader }) => {
         const [leader, joining] = await players(2);
         const allianceId = await allianceWith("open", leader);
         await joining.post("/join", { allianceId });
@@ -475,11 +515,15 @@ describe("the report of a join", () => {
             void joining
                 .post("/join", { allianceId })
                 .then(({ statusCode }) => joined.resolve(statusCode), joined.reject);
-            await expectSessions(
-                database,
-                `wait_event_type = 'Lock' and query like 'delete from "reports"%'`,
-                1
-            );
+            if (reader) {
+                await expectSessions(
+                    database,
+                    `wait_event_type = 'Lock' and query like 'delete from "reports"%'`,
+                    1
+                );
+            } else {
+                await joined.promise;
+            }
         });
 
         expect(await joined.promise).toBe(200);
@@ -584,6 +628,75 @@ describe("the report of a join", () => {
 
         expect(alone).toBeGreaterThan(1);
         expect(await queriesFor(100)).toBe(alone);
+    });
+
+    it("reads only what the inboxes show, however many reports they hide", async () => {
+        const baseIds = Array.from({ length: 100 }, () => crypto.randomUUID());
+        await database.execute(`
+            insert into reports (base_id, id, type, at, payload, read)
+            select base_id, 'old-' || number, 'test.old',
+                timestamptz '${now.toISOString()}' - number * interval '1 minute',
+                '{"key": "a"}', false
+            from generate_series(1, 1000) number,
+                unnest('{${baseIds.join()}}'::uuid[]) base_id
+        `);
+        // Most inboxes hold little, so Postgres expects little in these too.
+        await database.execute(`
+            insert into reports (base_id, id, type, at, payload, read)
+            select gen_random_uuid(), 'few', 'test.few', now(), '{}', false
+            from generate_series(1, 100000)
+        `);
+        await database.execute("vacuum analyze reports");
+        const rowsRead = async () => {
+            // The pool hands out the connection that came back last, so this one's reads count.
+            await database.execute("select pg_stat_force_next_flush()");
+            const { rows } = await database.execute<{ count: number }>(`
+                select (seq_tup_read + idx_tup_fetch)::int as count
+                from pg_stat_user_tables where relname = 'reports'
+            `);
+            return rows[0].count;
+        };
+        const report = { id: "new", type: "test.new", at: now, payload: { key: "a" }, read: false };
+        const before = await rowsRead();
+
+        await new PgUnitOfWork(database).run(({ reports }) =>
+            reports.replace(baseIds, report, "key")
+        );
+
+        const read = (await rowsRead()) - before;
+        expect(read).toBeGreaterThan(0);
+        expect(read).toBeLessThanOrEqual(KEPT_REPORTS * baseIds.length);
+    });
+
+    it("looks into each inbox once, also when Postgres takes the table for empty", async () => {
+        const url = await postgres.createDatabase();
+        const db = connectForTest(url);
+        await runMigrations(db);
+        const baseIds = Array.from({ length: 20 }, () => crypto.randomUUID());
+        // An analyze during a bulk load, such as a restore, sees its pages but none of its rows.
+        await db.transaction(async (load) => {
+            await load.execute(`
+                insert into reports (base_id, id, type, at, payload, read)
+                select base_id, 'old-' || number, 'test.old', now(), '{"key": "a"}', false
+                from generate_series(1, 150) number, unnest('{${baseIds.join()}}'::uuid[]) base_id
+            `);
+            await db.execute("analyze reports");
+        });
+        const rowsRead = async () => {
+            await db.execute("select pg_stat_force_next_flush()");
+            const { rows } = await db.execute<{ count: number }>(`
+                select (seq_tup_read + idx_tup_fetch)::int as count
+                from pg_stat_user_tables where relname = 'reports'
+            `);
+            return rows[0].count;
+        };
+        const report = { id: "new", type: "test.new", at: now, payload: { key: "a" }, read: false };
+        const before = await rowsRead();
+
+        await new PgUnitOfWork(db).run(({ reports }) => reports.replace(baseIds, report, "key"));
+
+        // The whole table once at most, and what the inboxes show.
+        expect((await rowsRead()) - before).toBeLessThanOrEqual((150 + KEPT_REPORTS) * 20);
     });
 });
 

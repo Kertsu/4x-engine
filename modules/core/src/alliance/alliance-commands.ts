@@ -43,7 +43,11 @@ export function chargeIdentityChange(
     });
 }
 
-/** Tells a member that `byBaseId` changed the alliance's tag from `oldTag` at `at`. */
+/**
+ * Tells a member that `byBaseId` changed the alliance's tag from `oldTag` at `at`. It takes the
+ * place of the one about the alliance's change before (see ReportRepository.replace), so an inbox
+ * has one per alliance.
+ */
 export function tagChangedReport(details: {
     reportId: string;
     alliance: Alliance;
