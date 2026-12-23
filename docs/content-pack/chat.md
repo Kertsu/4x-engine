@@ -83,7 +83,29 @@ The server keeps how far each base has read its world's and its alliance's chann
 - **Without a mark everything counts.** That is so for a base that was there before the channel's first message, and for one from before the server kept marks, until its first mark.
 - Reading messages doesn't mark them, since a client may load what it doesn't show.
 
-The route answers `NOT_ENABLED` and `NOT_IN_ALLIANCE` as reading does. A base that is kicked before the answer marks nothing. A mark goes with its channel, and with the [deletion](accounts.md#when-it-is-carried-out) of its base's account; one of an alliance that the base left stays until then, and moves up when the base comes back.
+### The summary
+
+`GET /bases/:id/chat` answers where the base stands in all of them at once, for a badge:
+
+```json
+{
+    "world": { "channel": { "kind": "world", "worldId": "…" }, "lastSeq": 1204, "unread": 100 },
+    "alliance": {
+        "channel": { "kind": "alliance", "allianceId": "…" },
+        "lastSeq": 87,
+        "unread": 3
+    },
+    "mutedUntil": null
+}
+```
+
+A kind is null when the pack doesn't open it, and `alliance` also while the base is in none; without `chat.json` all are. `mutedUntil` is always null until operators can mute a base (#158), and direct threads join with #453. When a `channel` is another than before, such as after a change of alliance, the client drops what it had of the old one.
+
+A client may ask for it often: it locks and writes nothing. It reads at most the 100 newest unread messages, and none when all are read. Only messages that don't count, such as the base's own, make it read on, up to `keep`. So a client that has shown everything before its own post marks that post as read too.
+
+### Marks
+
+The route that marks answers `NOT_ENABLED` and `NOT_IN_ALLIANCE` as reading does. A base that is kicked before the answer marks nothing. A mark goes with its channel, and with the [deletion](accounts.md#when-it-is-carried-out) of its base's account; one of an alliance that the base left stays until then, and moves up when the base comes back.
 
 ## The list of direct threads
 

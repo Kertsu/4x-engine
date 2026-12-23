@@ -42,8 +42,10 @@ import {
     type ChatChannelSummary,
     type ChatMessageView,
     type ChatPage,
+    type ChatSummary,
     type ChatThreadsPage,
 } from "./chat-view.js";
+import { readChatSummary } from "./read-chat-summary.js";
 
 type Identity = Pick<Base, "id" | "accountId" | "homeWorldId">;
 
@@ -52,10 +54,10 @@ type Identity = Pick<Base, "id" | "accountId" | "homeWorldId">;
  * wherever its map is, in the one of its alliance while it is a member, and in its direct threads
  * with other bases.
  *
- * All throw `NOT_FOUND` for a base the account doesn't own, `NOT_ENABLED` for a kind the pack
- * doesn't open, `NOT_IN_ALLIANCE` for the alliance's chat of a base in none, and, for a direct
- * thread, `UNKNOWN_BASE` when there is no such other base and `INVALID_RECIPIENT` when it is the
- * base itself.
+ * All throw `NOT_FOUND` for a base the account doesn't own, and all but the summary `NOT_ENABLED`
+ * for a kind the pack doesn't open, `NOT_IN_ALLIANCE` for the alliance's chat of a base in none,
+ * and, for a direct thread, `UNKNOWN_BASE` when there is no such other base and `INVALID_RECIPIENT`
+ * when it is the base itself.
  */
 export class ChatService {
     constructor(
@@ -64,6 +66,14 @@ export class ChatService {
         private readonly unitOfWork: UnitOfWork,
         private readonly actions: PlayerActions
     ) {}
+
+    /** How many messages wait for the base in each channel (see ChatSummary), also without chat. */
+    summary(accountId: string, baseId: string): Promise<ChatSummary> {
+        return this.unitOfWork.run(async (repositories) => {
+            const base = requireOwnedBase(await repositories.bases.findIdentity(baseId), accountId);
+            return readChatSummary(this.pack, repositories, base);
+        });
+    }
 
     /** A page of the channel's kept messages (see chatPageRange). */
     listMessages(

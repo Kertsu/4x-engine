@@ -67,6 +67,15 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
         return { baseId, address: { kind: "direct", otherBaseId } };
     });
 
+    app.get("/bases/:baseId/chat", async (request, reply) => {
+        const { baseId } = BaseParams.parse(request.params);
+        const accountId = await callers.accountIdOf(request);
+
+        return reply
+            .header("Cache-Control", "no-store")
+            .send(await services.chat.summary(accountId, baseId));
+    });
+
     app.post("/bases/:baseId/chat/:kind/read", async (request, reply) => {
         const { baseId, kind } = ChatParams.parse(request.params);
         const { seq } = ReadChatRequest.parse(request.body);

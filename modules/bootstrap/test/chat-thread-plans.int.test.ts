@@ -86,7 +86,7 @@ async function servicesOn(databaseUrl: string) {
     const directory = await createPack({
         resources: [{ id: "supply", defaultStorage: 100 }],
         buildings: [{ id: "hall", levels: [{ buildSeconds: 1 }] }],
-        chat: { direct: {} },
+        chat: { world: { keep: 5000 }, alliance: {}, direct: {} },
     });
     onTestFinished(() => rm(directory, { force: true, recursive: true }));
     const services = createServices({
@@ -186,5 +186,43 @@ it("deletes an account's threads with as many queries for thousands as for one",
     expect(chatNodes).not.toEqual([]);
     for (const node of chatNodes) {
         expect(node["Node Type"], JSON.stringify(node)).not.toBe("Seq Scan");
+    }
+}, 120_000);
+
+it("sums up a full channel in few statements, along indexes, whatever is unread", async () => {
+    const { databaseUrl, setup, quiet } = await databaseWithThreads();
+    const { services, plans } = await servicesOn(databaseUrl);
+    const KEPT = 5000;
+    // Every message of the world is of `quiet`, and all but the first are unread for every base.
+    await setup.execute(`
+        insert into chat_messages (channel_key, seq, id, kind, author_base_id, author, text, posted_at)
+            select key, seq, gen_random_uuid(), 'text', '${quiet}', '{}', 'Hello', now()
+            from chat_channels, generate_series(1, ${KEPT}) seq where kind = 'world';
+        update chat_channels set last_seq = ${KEPT} where kind = 'world';
+        analyze chat_messages;
+        analyze chat_channels;
+    `);
+
+    const summaryOf = async (baseId: string) => {
+        plans.length = 0;
+        const { world } = await services.chat.summary(baseId, baseId);
+        const nodes = plans.flatMap(nodesOf);
+        for (const node of nodes.filter((step) => step["Relation Name"])) {
+            expect(node["Node Type"], JSON.stringify(node)).toMatch(/^(Bitmap )?Index|^Bitmap/);
+        }
+        const read = nodes
+            .filter((node) => node["Relation Name"] === "chat_messages")
+            .map((node) => (node["Actual Rows"] ?? 0) + (node["Rows Removed by Filter"] ?? 0));
+        return { unread: world?.unread, statements: plans.length, read: Math.max(...read) };
+    };
+
+    // The work lock, the base, the world's channel, the alliance, its channel.
+    const statements = 5;
+    expect(await summaryOf(busy)).toEqual({ unread: 100, statements, read: 100 });
+    // The most there is to read: all of the messages are the base's own.
+    expect(await summaryOf(quiet)).toEqual({ unread: 0, statements, read: KEPT - 1 });
+    for (const baseId of [busy, quiet]) {
+        await services.chat.markRead(baseId, baseId, "world", KEPT);
+        expect(await summaryOf(baseId)).toEqual({ unread: 0, statements, read: 0 });
     }
 }, 120_000);

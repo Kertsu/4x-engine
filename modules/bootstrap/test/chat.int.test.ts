@@ -6,6 +6,7 @@ import {
     DomainEventBus,
     type ChatChannelSummary,
     type ChatMessageView,
+    type ChatSummary,
     type ChatThreadsPage,
 } from "@4x-engine/application";
 import { addSeconds, CHAT_THREADS_PAGE_SIZE, SECONDS_PER_DAY } from "@4x-engine/core";
@@ -160,6 +161,7 @@ async function foundPlayer(server: FastifyInstance) {
                 headers: { ...headers, ...(key ? { "idempotency-key": key } : {}) },
                 payload: { text },
             }),
+        summary: (on = server) => on.inject({ method: "GET", url: `/bases/${id}/chat`, headers }),
         /** Marks what the base has read; with 0 it only asks how many are unread. */
         mark: (kind: "world" | "alliance", seq: unknown = 0, on = server) =>
             on.inject({
@@ -2202,5 +2204,70 @@ describe("what a base has read", () => {
         expect((await disband).statusCode).toBe(200);
         await refused(tooLate, 409, "NOT_IN_ALLIANCE");
         expect(await channelRows(key)).toBe(0);
+    });
+});
+
+describe("the summary", () => {
+    const settings = { world: { postIntervalSeconds: 0 }, alliance: { postIntervalSeconds: 0 } };
+
+    it("says where the base stands in each channel, as its marks do", async () => {
+        const server = await serverWith(settings);
+        const { players, key } = await threeMembers(server);
+        const [leader, member] = players;
+        const world = { kind: "world", worldId: (await worldKey(leader)).slice("world:".length) };
+        const alliance = channelOf(key.slice("alliance:".length));
+
+        const empty = await member.summary();
+        expect(empty.headers["cache-control"]).toBe("no-store");
+        expect(empty.json()).toEqual({
+            world: { channel: world, lastSeq: 0, unread: 0 },
+            alliance: { channel: alliance, lastSeq: 0, unread: 0 },
+            mutedUntil: null,
+        });
+
+        for (const text of ["1", "2", "3"]) {
+            await posted(leader.post("world", text));
+            await posted(leader.post("alliance", text));
+        }
+        await posted(member.post("alliance", "4, own"));
+        const worldMark = await member.mark("world", 1);
+        const allianceMark = await member.mark("alliance", 2);
+        const summary = (await member.summary()).json<ChatSummary>();
+        expect(summary).toEqual({
+            world: { channel: world, lastSeq: 3, unread: 2 },
+            alliance: { channel: alliance, lastSeq: 4, unread: 1 },
+            mutedUntil: null,
+        });
+        expect([worldMark.json(), allianceMark.json()]).toEqual([summary.world, summary.alliance]);
+    });
+
+    it("has null for a kind that is off, and for the alliance outside one", async () => {
+        const server = await serverWith(settings);
+        const { players } = await threeMembers(server);
+        const [leader, member, other] = players;
+        await posted(leader.post("alliance", "Hello"));
+        const state = expect.objectContaining({ lastSeq: expect.any(Number) });
+        const of = async (on?: FastifyInstance) => (await member.summary(on)).json<ChatSummary>();
+
+        expect(await of()).toEqual({ world: state, alliance: state, mutedUntil: null });
+        expect(await of(await serverWith({ alliance: {} }))).toMatchObject({ world: null });
+        expect(await of(await serverWith({ world: {} }))).toMatchObject({ alliance: null });
+        expect(await of(await serverWith(null))).toEqual({
+            world: null,
+            alliance: null,
+            mutedUntil: null,
+        });
+
+        expect((await leader.alliance("/kick", { baseId: member.id })).statusCode).toBe(200);
+        expect(await of()).toEqual({ world: state, alliance: null, mutedUntil: null });
+        await refused(
+            server.inject({
+                method: "GET",
+                url: `/bases/${member.id}/chat`,
+                headers: other.headers,
+            }),
+            404,
+            "NOT_FOUND"
+        );
     });
 });
