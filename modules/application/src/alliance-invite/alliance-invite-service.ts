@@ -130,10 +130,7 @@ export class AllianceInviteService {
 
             const renewed = isPending(await allianceInvites.find(alliance.id, invited.id), now);
             await allianceInvites.save(invite);
-            await reports.replace(
-                { baseId: invited.id, report: invitedReport(randomUUID(), invite) },
-                "allianceId"
-            );
+            await reports.replace([invited.id], invitedReport(randomUUID(), invite), "allianceId");
             domainEvents.publish("alliance.invite-sent", {
                 allianceId: alliance.id,
                 baseId: invited.id,

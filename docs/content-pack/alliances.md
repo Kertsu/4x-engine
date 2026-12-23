@@ -22,7 +22,7 @@ Under any policy, a base that has an [invite](#invites) can accept it.
 
 Joining at once an alliance that isn't open is `ALLIANCE_NOT_OPEN` (409). The leader, or a member whose rank has `editJoinSettings`, changes the policy (`NOT_PERMITTED`, 409, for anyone else); setting the one it has changes nothing. Closing an alliance drops every request to join it, and each base that had asked gets an unread `alliance.requestDropped` report, `{ allianceId }`. Opening one lets nobody in by itself: the requests stay, to be approved or rejected, and a base that waits can join.
 
-However a base comes in, the same holds: it starts at the lowest rank, or at the one its invite names, needs a free place there and in the alliance (`RANK_FULL` and `ALLIANCE_FULL`, 409), and loses its request and all invites it has. Every member, the new one included, gets an unread `alliance.memberJoined` report, `{ allianceId, baseId, joinedBy }`, where `joinedBy` is `request`, `open` or `invite`. The bases that only get a report are not settled or saved.
+However a base comes in, the same holds: it starts at the lowest rank, or at the one its invite names, needs a free place there and in the alliance (`RANK_FULL` and `ALLIANCE_FULL`, 409), and loses its request and all invites it has. Every member, the new one included, gets an unread `alliance.memberJoined` report, `{ allianceId, baseId, joinedBy }`, where `joinedBy` is `request`, `open` or `invite`. An inbox has one per base that joined: the next join of that base, into any alliance and by any way in, takes the place of the one before, as the newest and unread. So joining and leaving again and again pushes no other report out. The bases that only get a report are not settled or saved.
 
 ## Invites
 
