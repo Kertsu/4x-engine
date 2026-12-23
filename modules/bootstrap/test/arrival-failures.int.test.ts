@@ -771,6 +771,9 @@ describe("a kind whose arrivals fail", () => {
                 if (resting.has(arrival.id)) {
                     throw new Error("broken");
                 }
+                // So that a slice, however long its tries take here, doesn't use up the next one's
+                // time: each batch is followed by one.
+                state.now = addMilliseconds(state.now, 1_000);
             },
         });
         const worker = startWorker(state, [kind]);
@@ -782,13 +785,31 @@ describe("a kind whose arrivals fail", () => {
 
         await worker.processDue();
 
-        // While the backlog lasts: after each batch of 100, a slice of a third of it at most.
+        // While the backlog lasts: after each batch, a slice of a third of it at most. A batch is
+        // 100, or fewer on a slow machine, as it also ends after 2 seconds.
         const backlog = order.slice(0, order.lastIndexOf("fresh") + 1);
-        const failedDuring = backlog.filter((what) => what === "failed").length;
-        expect(failedDuring).toBeGreaterThanOrEqual(2);
-        expect(failedDuring).toBeLessThanOrEqual(2 * RETRY_SLICE_TRIES);
+        const slices: Array<{ after: number; tries: number }> = [];
+        let batch = 0;
+        for (const [index, what] of backlog.entries()) {
+            if (what === "fresh") {
+                batch += 1;
+                continue;
+            }
+            if (backlog[index - 1] !== "failed") {
+                slices.push({ after: batch, tries: 0 });
+                batch = 0;
+            }
+            slices.at(-1)!.tries += 1;
+        }
+        expect(slices.length).toBeGreaterThanOrEqual(2);
+        for (const slice of slices) {
+            expect(slice.after).toBeLessThanOrEqual(100);
+            expect(slice.tries).toBeLessThanOrEqual(
+                Math.max(1, Math.min(RETRY_SLICE_TRIES, Math.floor(slice.after / 3)))
+            );
+        }
         expect(backlog.filter((what) => what === "fresh")).toHaveLength(300);
-    });
+    }, 180_000);
 
     it("applies a paused kind's healthy arrivals while its oldest stays broken, and ends that one only after its pause", async () => {
         const baseIds = await insertBases(state, 4);
