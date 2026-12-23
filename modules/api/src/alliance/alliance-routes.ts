@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Long enough for any pack's tag limit; the pack's rules decide the rest. */
@@ -32,7 +32,7 @@ const ListRewardsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([z.iso.datetime(), z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
         .optional(),
 });
 
@@ -159,7 +159,7 @@ export function registerAllianceRoutes({ app, services, callers }: RouteContext)
     app.get("/bases/:baseId/alliance/rewards", async (request) => {
         const { baseId } = BaseParams.parse(request.params);
         const { after } = ListRewardsRequest.parse(request.query);
-        const cursor = after && { earnedAt: new Date(after[0]), stintId: after[1] };
+        const cursor = after && { earnedAt: after[0], stintId: after[1] };
 
         return services.allianceRewards.getRewards(
             await callers.accountIdOf(request),
