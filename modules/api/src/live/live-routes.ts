@@ -71,8 +71,8 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
     app.register(websocket, {
         options: { maxPayload: MAX_CLIENT_MESSAGE_BYTES },
         // Instead of the plugin's own, which closes without a code and waits for no client.
-        // The server still accepts connections meanwhile, and Fastify gives a hook 10 seconds here,
-        // so a check of the sessions that is in progress is only told to stop.
+        // Fastify gives a hook 10 seconds here, so a check of the sessions that is in progress is
+        // only told to stop.
         preClose: async () => {
             stopListening();
             void sessionEnds.stop();

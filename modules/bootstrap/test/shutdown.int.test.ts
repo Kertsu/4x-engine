@@ -27,6 +27,9 @@ const PATIENT = {
 /** How long Fastify waits for each `preClose` hook. */
 const FASTIFY_HOOK_LIMIT_MS = 10_000;
 
+/** What SHUTDOWN_TIMEOUT_SECONDS is when it isn't set. */
+const DEFAULT_SHUTDOWN_LIMIT_MS = 20_000;
+
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let databaseUrl: string;
 let database: Connection["db"];
@@ -81,6 +84,25 @@ async function isRefused(url: string): Promise<boolean> {
         socket.once("connect", () => resolve(false)).once("error", () => resolve(true));
         socket.once("connect", () => socket.destroy());
     });
+}
+
+/** A connection of its own, which sends only what the test writes. An error only closes it. */
+function openConnection(url: string) {
+    const socket = openSocket({ host: "127.0.0.1", port: Number(new URL(url).port) });
+    onTestFinished(() => void socket.destroy());
+    let received = "";
+    socket.on("data", (chunk: Buffer) => (received += chunk.toString()));
+    socket.on("error", () => {});
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+
+    return {
+        /** Resolves once it is open. */
+        connected: new Promise<void>((resolve) => socket.once("connect", resolve)),
+        closed,
+        received: () => received,
+        /** Asks for a route that doesn't exist: the answer is a 404 that keeps it open. */
+        request: () => socket.write("GET /unknown HTTP/1.1\r\nhost: localhost\r\n\r\n"),
+    };
 }
 
 /** Locks `table` until the returned function is called. */
@@ -174,6 +196,8 @@ async function connectLive(url: string) {
     return {
         /** The close code. */
         closed,
+        /** From now on it reads nothing, so it never answers the server's close. */
+        stopReading: () => socket.pause(),
         /**
          * Tells the server that its relay missed messages. Resolves once it has asked for the
          * check of its sockets' sessions, which it does together with the resync.
@@ -184,6 +208,54 @@ async function connectLive(url: string) {
         },
     };
 }
+
+it("exits with 0 when a connection is made while a live socket doesn't close", async () => {
+    const server = spawnServer(databaseUrl);
+    const url = await server.listening();
+    const live = await connectLive(url);
+    live.stopReading();
+
+    const start = performance.now();
+    server.child.kill("SIGTERM");
+    await vi.waitUntil(() => server.output().includes("shutting down"), WAIT);
+    const idle = openConnection(url);
+
+    expect(await server.exited).toBe(0);
+    expect(performance.now() - start).toBeLessThan(DEFAULT_SHUTDOWN_LIMIT_MS / 2);
+    expect(server.output()).toContain("shutdown complete");
+    await idle.closed;
+}, 120_000);
+
+it("answers what is in progress while a live socket doesn't close", async () => {
+    const server = spawnServer(databaseUrl, PATIENT);
+    const url = await server.listening();
+    const live = await connectLive(url);
+    live.stopReading();
+    const keptAlive = openConnection(url);
+    keptAlive.request();
+    await vi.waitUntil(() => keptAlive.received().includes("404 Not Found"), WAIT);
+    const unused = openConnection(url);
+    await unused.connected;
+    const unlock = await lockTable("accounts");
+    const inProgress = send(keepAliveAgent(), url, "/accounts");
+    await expectSessions(database, "wait_event_type = 'Lock'", 1);
+
+    server.child.kill("SIGTERM");
+    await vi.waitUntil(() => server.output().includes("shutting down"), WAIT);
+    const late = openConnection(url);
+    keptAlive.request();
+    unused.request();
+    // Neither waits for the request in progress.
+    await Promise.all([keptAlive.closed, unused.closed]);
+    expect(unused.received()).toMatch(/^HTTP\/1.1 503 [^]*connection: close/i);
+    expect(server.isRunning()).toBe(true);
+    await unlock();
+
+    expect(await inProgress).toMatchObject({ status: 201, connection: "close" });
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+    await late.closed;
+}, 120_000);
 
 it("refuses new connections while a check of the live sessions is in progress", async () => {
     const server = spawnServer(databaseUrl, PATIENT);

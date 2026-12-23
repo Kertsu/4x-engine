@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http";
+import { Server } from "node:net";
 
 import type { FastifyInstance } from "fastify";
 
@@ -9,6 +10,9 @@ import type { FastifyInstance } from "fastify";
  * Two kinds would hold it up: a keep-alive connection whose request was still running, and one
  * that never sent a request. So the requests in progress are told to close theirs, and whatever is
  * left after the last of them is closed here.
+ *
+ * It stops listening first. Fastify itself does so only after every `preClose` hook, and one of
+ * them may take long, so a connection made meanwhile would come too late to be closed here.
  */
 export function drainConnections(app: FastifyInstance) {
     const inProgress = new Set<ServerResponse>();
@@ -30,12 +34,14 @@ export function drainConnections(app: FastifyInstance) {
 
     app.addHook("preClose", async () => {
         closing = true;
+        // Only that: an HTTP server's own `close` also cuts off answers that are still being sent.
+        // Fastify calls it later, and still waits there for the last connection.
+        Server.prototype.close.call(app.server);
         for (const response of inProgress) {
             if (!response.headersSent) {
                 response.setHeader("connection", "close");
             }
         }
-        // Once the server has stopped listening, so no new connection slips in behind this.
-        setImmediate(closeWhenFinished);
+        closeWhenFinished();
     });
 }
