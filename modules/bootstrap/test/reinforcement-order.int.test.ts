@@ -76,6 +76,22 @@ async function player() {
                 url: `/bases/${id}/reinforcements/${reinforcementId}/recall`,
                 headers,
             }),
+        /** Sends all its troops to the other base. */
+        attack: async (other: { id: string }) => {
+            const sent = await app.inject({
+                method: "POST",
+                url: `/bases/${id}/marches`,
+                headers,
+                payload: { baseId: other.id, army: { "unit-a": 1 } },
+            });
+            expect(sent.statusCode, sent.body).toBe(201);
+            const [march] = sent.json<{ marches: Array<{ id: string; arrivesAt: string }> }>()
+                .marches;
+            return { id: march.id, arrivesAt: new Date(march.arrivesAt) };
+        },
+        recallMarch: (marchId: string, on = app) =>
+            on.inject({ method: "POST", url: `/bases/${id}/marches/${marchId}/recall`, headers }),
+        stored: async () => (await unitOfWork.run(({ bases }) => bases.findById(id)))!,
         askToDelete: () =>
             app.inject({ method: "POST", url: "/accounts/me/deletion", headers, payload: {} }),
     };
@@ -332,6 +348,64 @@ it.each([
     expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
     expect(kind.applied).toEqual([arrival]);
     expect(await returnedCount()).toBe(2);
+});
+
+/** The lock at which the test holds a recall in the middle, and then lets it go on. */
+const GATE = 7_000_003;
+
+it("applies an arrival of a host and a defender while the attacker recalls its march", async () => {
+    const [host, defender, attacker] = [await player(), await player(), await player()];
+    now = addSeconds(start, HOME);
+    await database.execute(`update bases set units = '{"unit-a": 1}' where id = '${attacker.id}'`);
+    const { id: marchId, arrivesAt } = await attacker.attack(defender);
+    // At the host is a deployment of the attacker, home by now: both their saves write it.
+    await insert(fought(HIGHER_ID, attacker, host));
+    now = arrivesAt;
+    await arrive(host, defender);
+    const before = (await defender.stored()).resources;
+    // On a server whose clock is behind, it isn't too late to recall the march.
+    const behind = await createApp({
+        databaseUrl,
+        contentPackDir,
+        authSecret: "test",
+        arrivalKinds: [kind],
+        clock: { now: () => addSeconds(now, -1) },
+    });
+    onTestFinished(() => behind.close());
+    await database.execute(`
+        create function wait_at_gate() returns trigger language plpgsql as $$ begin
+            perform pg_advisory_xact_lock_shared(${GATE});
+            return null;
+        end $$;
+        create trigger wait_at_gate after delete on base_attacks
+            for each row execute function wait_at_gate();
+    `);
+
+    const started: Array<ReturnType<Player["save"]>> = [];
+    try {
+        await database.transaction(async (holder) => {
+            await holder.execute(`select pg_advisory_xact_lock(${GATE})`);
+            // It has removed the attack, and not yet written its own reinforcement.
+            started.push(attacker.recallMarch(marchId, behind));
+            await expectSessions(database, "wait_event = 'advisory'", 1);
+            started.push(host.save());
+            await expectSessions(
+                database,
+                `wait_event_type = 'Lock' and wait_event <> 'advisory'
+                    and query like '%"base_attacks"%'`,
+                1
+            );
+        });
+    } finally {
+        await Promise.allSettled(started);
+    }
+
+    const answers = await Promise.all(started);
+    expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+    expect(await returnedCount()).toBe(1);
+    expect(await database.select().from(schema.arrivals)).toEqual([]);
+    // The march turned around, so it took nothing.
+    expect((await defender.stored()).resources.beta).toBe(before.beta);
 });
 
 it("leaves an arrival whose bases' reinforcement is held for later, and applies the others", async () => {

@@ -85,6 +85,11 @@ const profileColumns = {
     renamedAt: schema.bases.renamedAt,
 };
 
+/** The attacks that a save of the base stores the result of. */
+function landedAttacks({ incoming }: Pick<Base, "incoming">): Base["incoming"] {
+    return incoming.filter((attack) => attack.result);
+}
+
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
     return sql`hashtext(${mapWorldId}::text || ' ' || ${x}::int || ' ' || ${y}::int)`;
@@ -987,7 +992,7 @@ export class PgBaseRepository implements BaseRepository {
 
     /** Stores the result of each attack this base's settle has landed; set once, never changed. */
     private async saveLandedAttacks(base: Base) {
-        for (const attack of base.incoming.filter((incoming) => incoming.result)) {
+        for (const attack of landedAttacks(base)) {
             await this.db
                 .update(schema.baseAttacks)
                 .set({ result: attack.result })
@@ -1049,6 +1054,29 @@ export class PgBaseRepository implements BaseRepository {
                         inArray(reinforcements.id, returnedIds)
                     )
                 );
+        }
+    }
+
+    async lockAttacksOn(
+        savedBases: ReadonlyArray<Pick<Base, "incoming">>,
+        wait?: LockWait
+    ): Promise<void> {
+        const ids = savedBases.flatMap((base) => landedAttacks(base).map(({ marchId }) => marchId));
+        if (ids.length === 0) {
+            return;
+        }
+
+        const { baseAttacks } = schema;
+        const locked = await withLockWait(this.db, wait, () =>
+            this.db
+                .select({ id: baseAttacks.marchId })
+                .from(baseAttacks)
+                .where(inArray(baseAttacks.marchId, ids))
+                .orderBy(asc(baseAttacks.marchId))
+                .for("update")
+        );
+        if (locked.length < ids.length) {
+            throw new RetryWork();
         }
     }
 
