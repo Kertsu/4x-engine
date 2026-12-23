@@ -4,14 +4,19 @@ import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 
 export type CurrentMembership = { id: string; allianceId: string };
 
-/**
- * An alliance's members now, and its membership version: a count that rises by one with each join
- * (the founder's too), leave or kick, in the transaction that makes it.
- */
-export type AllianceRoster = { membershipVersion: number; baseIds: Array<string> };
+/** Two counts that only rise, each in the transaction of its change, under the alliance's lock. */
+type AllianceCounts = {
+    /** The membership version: one more with each join (the founder's too), leave or kick. */
+    membershipVersion: number;
+    /** One more with each rally of the alliance, so a rally that commits later has a higher one. */
+    ralliesStarted: number;
+};
 
-/** The alliance a base is in now, with that alliance's membership version. */
-export type CurrentAlliance = { baseId: string; allianceId: string; membershipVersion: number };
+/** An alliance's members now, and its counts. */
+export type AllianceRoster = AllianceCounts & { baseIds: Array<string> };
+
+/** The alliance a base is in now, with that alliance's counts. */
+export type CurrentAlliance = AllianceCounts & { baseId: string; allianceId: string };
 
 /**
  * Alliances, their membership history and the requests to join them. A base is a member of at

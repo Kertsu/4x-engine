@@ -154,9 +154,13 @@ export class PgAllianceRepository implements AllianceRepository {
 
     async rosterOf(allianceId: string): Promise<AllianceRoster | null> {
         const { alliances, allianceMemberships: memberships } = schema;
-        // One statement, so the members and the version are of the same moment.
+        // One statement, so the members and the counts are of the same moment.
         const rows = await this.db
-            .select({ membershipVersion: alliances.membershipVersion, baseId: memberships.baseId })
+            .select({
+                membershipVersion: alliances.membershipVersion,
+                ralliesStarted: alliances.ralliesStarted,
+                baseId: memberships.baseId,
+            })
             .from(alliances)
             .leftJoin(
                 memberships,
@@ -169,6 +173,7 @@ export class PgAllianceRepository implements AllianceRepository {
 
         return {
             membershipVersion: rows[0].membershipVersion,
+            ralliesStarted: rows[0].ralliesStarted,
             baseIds: rows.flatMap(({ baseId }) => (baseId ? [baseId] : [])),
         };
     }
@@ -184,6 +189,7 @@ export class PgAllianceRepository implements AllianceRepository {
                 baseId: memberships.baseId,
                 allianceId: memberships.allianceId,
                 membershipVersion: alliances.membershipVersion,
+                ralliesStarted: alliances.ralliesStarted,
             })
             .from(memberships)
             .innerJoin(alliances, eq(alliances.id, memberships.allianceId))
@@ -443,8 +449,13 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(memberships.allianceId, row.id), isNull(memberships.leftAt)))
             .orderBy(asc(memberships.joinedAt), asc(memberships.id));
 
-        // The version is for live updates, which read it on its own (see rosterOf).
-        const { memberCount: _stored, membershipVersion: _version, ...alliance } = row;
+        // The two counts are for live updates, which read them on their own (see rosterOf).
+        const {
+            memberCount: _stored,
+            membershipVersion: _version,
+            ralliesStarted: _started,
+            ...alliance
+        } = row;
         return { ...alliance, members };
     }
 

@@ -325,7 +325,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: {
                 id: allianceId,
-                feedCursor: { members: 1, announcements: null, rallies: null },
+                feedCursor: { members: 1, announcements: null, rallies: 0 },
             },
         });
         await admit(one, leader, joiner, allianceId);
@@ -333,7 +333,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: {
                 id: allianceId,
-                feedCursor: { members: 2, announcements: null, rallies: null },
+                feedCursor: { members: 2, announcements: null, rallies: 0 },
             },
         });
         await admit(one, leader, kicked, allianceId);
@@ -419,7 +419,7 @@ describe("following an alliance", () => {
             type: "alliance",
             alliance: {
                 id: allianceId,
-                feedCursor: { members: 2, announcements: null, rallies: null },
+                feedCursor: { members: 2, announcements: null, rallies: 0 },
             },
         });
         expect(await leaderSocket.next(ofType("member.joined"))).toMatchObject({
@@ -436,15 +436,7 @@ describe("following an alliance", () => {
         const target = await player(server.app);
         const allianceId = await alliance(server, leader, member);
         const posted = await act(server, leader, "POST", "/alliance/announcements", { text: "hi" });
-        const rally = await act(server, leader, "POST", "/rallies", {
-            baseId: target.baseId,
-            army: { "unit-a": 2 },
-            waitSeconds: WAIT_SECONDS,
-        });
-        expect(rally.statusCode).toBe(201);
-        const [listed] = (await act(server, leader, "GET", "/rallies")).json<{
-            rallies: Array<{ rallyId: string }>;
-        }>().rallies;
+        await startRally(server, leader, target);
         const { postedAt, id } = posted.json<{ postedAt: string; id: string }>();
 
         const { hello } = await connectLive(server, member);
@@ -454,7 +446,7 @@ describe("following an alliance", () => {
             feedCursor: {
                 members: 2,
                 announcements: `${postedAt}/${id}`,
-                rallies: expect.stringMatching(new RegExp(`^[-T:.Z0-9]+/${listed.rallyId}$`)),
+                rallies: 1,
             },
         });
     });
@@ -513,19 +505,12 @@ describe("the feed", () => {
         expect(await leaderSocket.next(ofType("announcement.posted"))).toEqual(announced);
         expect(await memberSocket.next(ofType("announcement.posted"))).toEqual(announced);
 
-        const started = await act(one, leader, "POST", "/rallies", {
-            baseId: target.baseId,
-            army: { "unit-a": 2 },
-            waitSeconds: WAIT_SECONDS,
-        });
-        expect(started.statusCode).toBe(201);
+        await startRally(one, leader, target);
         const [rally] = (await act(other, member, "GET", "/rallies")).json<{
             rallies: Array<{ rallyId: string }>;
         }>().rallies;
         const created = await memberSocket.next(ofType("rally.created"));
-        expect(created).toEqual(
-            courier(allianceId, "rally.created", expect.stringMatching(`/${rally.rallyId}$`), rally)
-        );
+        expect(created).toEqual(courier(allianceId, "rally.created", 1, rally));
         expect(await leaderSocket.next(ofType("rally.created"))).toEqual(created);
 
         // Nothing of it reached the outsider, and nothing on its way does either.
@@ -537,6 +522,46 @@ describe("the feed", () => {
         expect(outsiderSocket.messages).not.toContainEqual(
             expect.objectContaining({ topic: allianceTopic(allianceId) })
         );
+    });
+
+    it("raises the cursor with each rally, though the later one's server has an earlier clock", async () => {
+        const ahead = await startServer({ clock: { now: () => new Date(Date.now() + 30_000) } });
+        const behind = await startServer();
+        const leader = await player(behind.app);
+        const second = await player(behind.app);
+        const reader = await player(behind.app);
+        const target = await player(behind.app);
+        const allianceId = await alliance(behind, leader, second, reader);
+        const sockets = [await connectLive(ahead, leader), await connectLive(behind, second)];
+        const helloCursors = async () => {
+            const hellos = [await connectLive(ahead, reader), await connectLive(behind, reader)];
+            return hellos.map(({ hello }) => hello.alliance?.feedCursor.rallies);
+        };
+        expect(await helloCursors()).toEqual([0, 0]);
+
+        await startRally(ahead, leader, target);
+        expect(await helloCursors()).toEqual([1, 1]);
+        await startRally(behind, second, target);
+        expect(await helloCursors()).toEqual([2, 2]);
+
+        // The later rally did start at an earlier time.
+        const { rows } = await database.$client.query<{ leader_base_id: string }>(
+            "select leader_base_id from rallies where alliance_id = $1 order by started_at",
+            [allianceId]
+        );
+        expect(rows.map((row) => row.leader_base_id)).toEqual([second.baseId, leader.baseId]);
+        for (const socket of sockets) {
+            for (const [index, { baseId }] of [leader, second].entries()) {
+                expect(await socket.next(ofType("rally.created"))).toMatchObject({
+                    cursor: index + 1,
+                    data: { leaderBaseId: baseId },
+                });
+            }
+        }
+        // It doesn't fall either when rallies that are over are deleted.
+        await database.$client.query("delete from base_attacks");
+        await database.$client.query("delete from rallies");
+        expect(await helloCursors()).toEqual([2, 2]);
     });
 
     it("tells the members when the account of one is deleted, and its base leaves", async () => {
@@ -679,6 +704,16 @@ const deleteAlliance = (allianceId: string): [string, Array<unknown>] => [
     [allianceId],
 ];
 
+/** Starts a rally at the target's base. */
+async function startRally(server: Server, leader: Player, target: Player): Promise<void> {
+    const started = await act(server, leader, "POST", "/rallies", {
+        baseId: target.baseId,
+        army: { "unit-a": 2 },
+        waitSeconds: WAIT_SECONDS,
+    });
+    expect(started.statusCode, started.body).toBe(201);
+}
+
 async function announce(server: Server, who: Player, text: string): Promise<void> {
     aheadMs += PAST_ANNOUNCEMENT_WAIT_MS;
     const posted = await act(server, who, "POST", "/alliance/announcements", { text });
@@ -733,6 +768,32 @@ describe("beside a server of the version before", () => {
             "hello",
             "announcement.posted",
         ]);
+    });
+
+    it("counts a rally it started in the cursor of the rallies", async () => {
+        const server = await startServer();
+        const leader = await player(server.app);
+        const target = await player(server.app);
+        const allianceId = await alliance(server, leader);
+        await startRally(server, leader, target);
+        const socket = await connectLive(server, leader);
+        expect(socket.hello.alliance).toMatchObject({ feedCursor: { rallies: 1 } });
+
+        // Such a server knows nothing of `rallies_started`.
+        await theOldWay(allianceId, [
+            `insert into rallies (id, world_id, alliance_id, target, leader_base_id, leader,
+                    started_at, launch_at, arrives_at)
+                select $2, world_id, alliance_id, target, leader_base_id, leader,
+                    started_at, launch_at, arrives_at
+                from rallies where alliance_id = $1`,
+            [allianceId, crypto.randomUUID()],
+        ]);
+
+        const { hello } = await connectLive(server, leader);
+        expect(hello.alliance).toMatchObject({ feedCursor: { rallies: 2 } });
+        // The next one skips a number, so a client that heard nothing of that one sees a gap.
+        await startRally(server, leader, target);
+        expect(await socket.next(ofType("rally.created"))).toMatchObject({ cursor: 3 });
     });
 
     it("gives the members of an alliance it disbanded nothing more", async () => {

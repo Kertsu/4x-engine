@@ -497,6 +497,11 @@ type DeploymentSnapshot = Pick<RallyDeployment, "origin" | "army" | "modifiers">
     loadPercent?: number;
 };
 
+/**
+ * A trigger, written by hand in the migration `alliance_rallies_started`, raises the alliance's
+ * `rallies_started` with each new row. Drizzle doesn't know of it: whoever renames a column it
+ * uses, or makes this table anew, must carry it over.
+ */
 export const rallies = pgTable(
     "rallies",
     {
@@ -793,6 +798,12 @@ export const alliances = pgTable(
          * message.
          */
         membershipVersion: integer("membership_version").notNull().default(0),
+        /**
+         * How many rallies it has started, also those pruned since; those from before this column
+         * don't count. A trigger on `rallies` raises it, whichever server version starts one. Live
+         * updates read it as the cursor of its rallies.
+         */
+        ralliesStarted: integer("rallies_started").notNull().default(0),
         /**
          * How many open rows it has in `alliance_memberships`, counted again at every save. The
          * default fits a founding by a server that doesn't know the column yet.

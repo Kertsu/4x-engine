@@ -15,7 +15,7 @@ import { toAllianceAnnouncementCursor } from "../alliance-announcement/alliance-
 import { requireOwnedBase } from "../base/base-settlement.js";
 import type { EndedSession } from "./live-session-ends.js";
 import { hashOfLiveTicket, newLiveTicket } from "./live-ticket-secret.js";
-import { toLiveHello, toRallyCursor, type LiveAllianceView, type LiveHello } from "./live-view.js";
+import { toLiveHello, type LiveAllianceView, type LiveHello } from "./live-view.js";
 
 /** What a client opens the live socket with when it can't send a bearer header. */
 export type LiveTicketView = { ticket: string; expiresAt: Date };
@@ -156,7 +156,7 @@ export class LiveService {
 
 /** Where the feed of the base's alliance stands; null when it is in none. */
 async function allianceFeedOf(
-    { alliances, allianceAnnouncements, rallies }: Repositories,
+    { alliances, allianceAnnouncements }: Repositories,
     baseId: string
 ): Promise<LiveAllianceView | null> {
     const [current] = await alliances.currentAlliances([baseId]);
@@ -166,13 +166,12 @@ async function allianceFeedOf(
 
     const { allianceId } = current;
     const announcement = await allianceAnnouncements.findLatestCursor(allianceId);
-    const rally = await rallies.latestStarted(allianceId);
     return {
         id: allianceId,
         feedCursor: {
             members: current.membershipVersion,
             announcements: announcement && toAllianceAnnouncementCursor(announcement),
-            rallies: rally && toRallyCursor(rally),
+            rallies: current.ralliesStarted,
         },
     };
 }

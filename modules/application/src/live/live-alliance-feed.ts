@@ -10,7 +10,6 @@ import { toProfileView } from "../profile/profile-view.js";
 import { toRallyViews } from "../rally/rally-view.js";
 import type { LivePublisher } from "./live-publisher.js";
 import { allianceTopic, membershipTopic } from "./live-topics.js";
-import { toRallyCursor } from "./live-view.js";
 
 /**
  * The audience of a disband: later than every version, so that every server reads the roster
@@ -123,17 +122,17 @@ export function listenForLiveAlliance(
         if (!rally) {
             return;
         }
-        const startedAt = rally.leader.startedAt;
-        const [view] = await toRallyViews(context.repositories, [rally], startedAt);
-        const version = await membershipVersionOf(context.repositories, rally.allianceId);
-        if (!view || version === null) {
+        const [view] = await toRallyViews(context.repositories, [rally], rally.leader.startedAt);
+        const roster = await context.repositories.alliances.rosterOf(rally.allianceId);
+        if (!view || !roster) {
             return;
         }
 
         publishToAlliance(publisher, context, rally.allianceId, {
             type: AllianceFeedTypes.RALLY_CREATED,
-            cursor: toRallyCursor({ startedAt, id: rally.id }),
-            audience: version,
+            // This rally's own count: no other can start before this transaction ends.
+            cursor: roster.ralliesStarted,
+            audience: roster.membershipVersion,
             data: view,
         });
     });
