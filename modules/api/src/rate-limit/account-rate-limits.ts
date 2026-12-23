@@ -3,7 +3,6 @@ import type { FastifyInstance, FastifyRequest, onRequestHookHandler } from "fast
 
 import { CONTENT_ROUTES } from "../content/content-routes.js";
 import { HEALTH_ROUTES } from "../health/health-routes.js";
-import type { CallerResolver } from "../security/caller-resolver.js";
 import { isAuthRoute } from "./auth-rate-limits.js";
 import { addressKeyOf } from "./client-address.js";
 import { TokenBuckets, type Budget } from "./token-buckets.js";
@@ -50,9 +49,10 @@ type Budgets = { writes: TokenBuckets | null; reads: TokenBuckets | null };
 
 /**
  * Limits how fast each account may call the game's routes, with one budget for writes and one for
- * reads (see TokenBuckets), across all of them. A request is counted against the account its
- * bearer token names, read from its signature alone (`CallerResolver.signedAccountOf`); one
- * without such a token against its address (see addressKeyOf), as the limits on signing in count.
+ * reads (see TokenBuckets), across all of them. A request is counted against the account that
+ * `signedAccountOf` gives for it: the one its bearer token, or on the live socket its ticket,
+ * names, read from the signature alone. One without such a token counts against its address (see
+ * addressKeyOf), as the limits on signing in count.
  * A token whose time is up counts against its account too, but in buckets of their own beside
  * the account's, of the same sizes: neither a neighbour at the same address nor whoever holds an
  * old token can then use up what the account's valid tokens have, or keep a player from the
@@ -74,7 +74,7 @@ type Budgets = { writes: TokenBuckets | null; reads: TokenBuckets | null };
  */
 export function registerAccountRateLimits(
     app: FastifyInstance,
-    callers: CallerResolver,
+    signedAccountOf: (request: FastifyRequest) => SignedAccount | null,
     {
         writes = DEFAULT_WRITES_BUDGET,
         reads = DEFAULT_READS_BUDGET,
@@ -104,7 +104,7 @@ export function registerAccountRateLimits(
         }
 
         const now = clock.now().getTime();
-        const signed = callers.signedAccountOf(request);
+        const signed = signedAccountOf(request);
         const key = signed ? keyOf(signed) : `address:${addressKeyOf(request.ip)}`;
         if (buckets.take(key, now)) {
             done();

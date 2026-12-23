@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { connect as openSocket } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -179,7 +180,13 @@ function connectLive(
     } else {
         headers.authorization = `Bearer ${access.accessToken}`;
     }
-    const socket = new WebSocket(`${server.url}/live?${query}`, { headers, ...options });
+
+    return connectTo(`${server.url}/live?${query}`, { headers, ...options });
+}
+
+/** Opens a socket at `url`, as `connectLive` does. */
+function connectTo(url: string, options: ClientOptions = {}): Promise<Client> {
+    const socket = new WebSocket(url, options);
     onTestFinished(() => socket.terminate());
     const messages: Client["messages"] = [];
     let pings = 0;
@@ -243,7 +250,7 @@ function openConnection(server: Pick<Server, "url">) {
     socket.on("end", () => (ended = true));
 
     return {
-        write: (text: string) => void socket.write(text),
+        write: (text: string) => void socket.write(text, "latin1"),
         received: () => received,
         /** The status of each answer so far. */
         statuses: () =>
@@ -377,6 +384,72 @@ describe("connecting", () => {
 
         await vi.waitUntil(() => connection.received().includes('"type":"hello"'), WAIT);
         expect(connection.statuses()).toEqual([200, 101]);
+    });
+
+    it.each([
+        ["an absolute URL", "http://localhost/live"],
+        ["an absolute URL in capitals", "HTTPS://LOCALHOST:443/live"],
+        ["escapes", "/l%69v%65"],
+    ])("works with %s", async (_name, target) => {
+        const server = await startServer();
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const connection = openConnection(server);
+
+        connection.write(textOf(`GET ${target}?baseId=${baseId}&ticket=${ticket}`, ...WEBSOCKET));
+
+        await vi.waitUntil(() => connection.received().includes('"type":"hello"'), WAIT);
+        expect(connection.statuses()).toEqual([101]);
+    });
+
+    const without = (name: string) => WEBSOCKET.filter((header) => !header.startsWith(name));
+    it.each([
+        ["for no WebSocket", []],
+        ["for another protocol besides", [...without("upgrade"), "upgrade: websocket, h2c"]],
+        ["without a key", without("sec-websocket-key")],
+        [
+            "for an unknown version",
+            [...without("sec-websocket-version"), "sec-websocket-version: 9"],
+        ],
+        ["for a broken subprotocol", [...WEBSOCKET, "sec-websocket-protocol: a, a"]],
+        // No space of HTTP, though `trim` drops it.
+        ["for an odd subprotocol", [...WEBSOCKET, "sec-websocket-protocol: a,\u00a0b"]],
+    ])(
+        "answers 426 to a connect that asks %s, whose ticket still works",
+        async (_name, headers) => {
+            const server = await startServer();
+            const me = await player(server.app);
+            const { ticket } = await issueTicket(server.app, me.headers);
+            const connection = openConnection(server);
+
+            connection.write(textOf(`GET /live?baseId=${me.baseId}&ticket=${ticket}`, ...headers));
+
+            await vi.waitUntil(connection.ended, WAIT);
+            expect(connection.received()).toMatch(/^HTTP\/1.1 426 [^]*upgrade: websocket\r\n/i);
+            expect(connection.received()).toContain('"error":"WEBSOCKET_REQUIRED"');
+            await (await connectLive(server, me.baseId, { ticket })).received(1);
+        }
+    );
+
+    it("answers 426 to a connect behind a request that waits, whose ticket still works", async () => {
+        const server = await startServer();
+        const me = await player(server.app);
+        const { ticket } = await issueTicket(server.app, me.headers);
+        const holder = await database.$client.connect();
+        await holder.query("begin; lock table sessions in access exclusive mode");
+        const connection = openConnection(server);
+        connection.write(
+            textOf("GET /accounts/me", `authorization: ${me.headers.authorization}`) +
+                textOf(`GET /live?baseId=${me.baseId}&ticket=${ticket}`, ...WEBSOCKET)
+        );
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        await holder.query("rollback");
+        holder.release();
+
+        await vi.waitUntil(connection.ended, WAIT);
+        expect(connection.statuses()).toEqual([200, 426]);
+        expect(connection.received()).toContain('"error":"WEBSOCKET_REQUIRED"');
+        await (await connectLive(server, me.baseId, { ticket })).received(1);
     });
 
     it.each([
@@ -552,18 +625,21 @@ describe("a ticket", () => {
         const [used, encoded, upper, first, second, withHeader, astray, one, two] = tickets;
         const status = async (path: string, sent: object = {}) =>
             (await fetch(`${url}${path}`, { headers: { ...sent } })).status;
+        const refused = (path: string) => refusalOf(connectTo(`${toWebSocket(url)}${path}`));
 
         const client = await connectLive({ url: toWebSocket(url) }, baseId, { ticket: used });
         await client.received(1);
         // Refused, and each ticket is spent all the same, in whatever spelling it came.
-        expect(await status(`/live?baseId=nope&%74icket=${encoded}`)).toBe(400);
-        expect(await status(`/live?baseId=nope&TiCkEt=${upper}`)).toBe(400);
-        expect(await status(`/live?baseId=nope&ticket=${first}&ticket=${second}`)).toBe(400);
-        const twice = await fetch(`${url}/live?baseId=${baseId}&ticket=${one}&TICKET=${two}`);
-        expect([twice.status, await twice.json()]).toEqual([
-            400,
-            { error: "TOO_MANY_TICKETS", message: "send one ticket" },
-        ]);
+        const badRequest = { status: 400, body: { error: "BAD_REQUEST" } };
+        expect(await refused(`/live?baseId=nope&%74icket=${encoded}`)).toMatchObject(badRequest);
+        expect(await refused(`/live?baseId=nope&TiCkEt=${upper}`)).toMatchObject(badRequest);
+        expect(await refused(`/live?baseId=nope&ticket=${first}&ticket=${second}`)).toMatchObject(
+            badRequest
+        );
+        expect(await refused(`/live?baseId=${baseId}&ticket=${one}&TICKET=${two}`)).toEqual({
+            status: 400,
+            body: { error: "TOO_MANY_TICKETS", message: "send one ticket" },
+        });
         await connectLive({ url: toWebSocket(url) }, baseId, {
             accessToken,
             query: { ticket: withHeader },
@@ -585,9 +661,10 @@ describe("a ticket", () => {
 });
 
 /** Small budgets on a clock that stands still, so that only the test gives room again. */
-async function startLimited() {
+async function startLimited(authSecret = "test") {
     let now = new Date();
     const server = await startServer({
+        authSecret,
         clock: { now: () => now },
         rateLimitWritesPerSecond: 1,
         rateLimitWritesBurst: 3,
@@ -596,6 +673,14 @@ async function startLimited() {
     });
 
     return { server, later: () => (now = new Date(now.getTime() + 1000)) };
+}
+
+/** Uses up the reads of the address with connects whose ticket nobody issued. */
+async function emptyAddress(server: Server, baseId: string) {
+    for (const status of [401, 401, 429]) {
+        const refusal = await refusalOf(connectLive(server, baseId, { ticket: "made-up" }));
+        expect(refusal.status).toBe(status);
+    }
 }
 
 describe("the budgets of an account", () => {
@@ -623,22 +708,78 @@ describe("the budgets of an account", () => {
         await client.received(6);
     });
 
-    it("count a connect with a ticket for its address, and one over it doesn't spend the ticket", async () => {
+    it("count a connect with a ticket for its account, whatever others at its address send", async () => {
+        const { server } = await startLimited();
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const { ticket: other } = await issueTicket(server.app, headers);
+        await emptyAddress(server, baseId);
+
+        // Changed anywhere, or cut short, it's a stranger's.
+        const [payload, signature] = ticket.split(".");
+        const swapped = `${other.split(".")[0]}.${signature}`;
+        for (const changed of [swapped, payload, `${payload}.`, `${ticket}A`, `x${ticket}`]) {
+            const refusal = await refusalOf(connectLive(server, baseId, { ticket: changed }));
+            expect(refusal).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
+        }
+        // So are two genuine ones in one connect, which open nothing.
+        const both = await refusalOf(
+            connectLive(server, baseId, { ticket, query: { TICKET: other } })
+        );
+        expect(both).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
+        await (await connectLive(server, baseId, { ticket })).received(1);
+    });
+
+    it("refuse a ticket over its account's own, and don't spend it", async () => {
         const { server, later } = await startLimited();
         const { accessToken, headers, baseId } = await player(server.app);
         const { ticket } = await issueTicket(server.app, headers);
-        for (const unknown of ["one", "two"]) {
-            const refusal = await refusalOf(connectLive(server, baseId, { ticket: unknown }));
-            expect(refusal.status).toBe(401);
-        }
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
 
         const over = await refusalOf(connectLive(server, baseId, { ticket }));
         expect(over).toMatchObject({ status: 429, body: { error: "RATE_LIMITED" } });
-        // The account's own budget is untouched.
-        await (await connectLive(server, baseId, { accessToken })).received(1);
 
         later();
         await (await connectLive(server, baseId, { ticket })).received(1);
+    });
+
+    it("count an expired ticket apart, and one on another route not for its account", async () => {
+        const { server, later } = await startLimited();
+        const { accessToken, headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        const time = async () =>
+            (await server.app.inject({ url: `/time?ticket=${ticket}` })).statusCode;
+        expect([await time(), await time(), await time()]).toEqual([401, 401, 429]);
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
+        for (let second = 0; second < 30; second += 1) {
+            later();
+        }
+
+        for (const status of [401, 401, 429]) {
+            const refusal = await refusalOf(connectLive(server, baseId, { ticket }));
+            expect(refusal.status).toBe(status);
+        }
+        await connectLive(server, baseId, { accessToken });
+        await connectLive(server, baseId, { accessToken });
+    });
+
+    it("count a ticket this server didn't sign for its address, and it still opens a socket", async () => {
+        const { server } = await startLimited();
+        const { server: rotated } = await startLimited("rotated");
+        const { headers, baseId } = await player(server.app);
+        const { ticket } = await issueTicket(server.app, headers);
+        // As a server of the version before made them: random bytes, without a signature.
+        const old = randomBytes(32).toString("base64url");
+        const hash = createHash("sha256").update(old).digest("hex");
+        const [saved] = await database.select().from(schema.liveTickets);
+        await database.insert(schema.liveTickets).values({ ...saved, hash });
+
+        await (await connectLive(rotated, baseId, { ticket })).received(1);
+        await (await connectLive(rotated, baseId, { ticket: old })).received(1);
+        const third = await refusalOf(connectLive(rotated, baseId, { ticket: "made-up" }));
+        expect(third.status).toBe(429);
     });
 });
 

@@ -139,8 +139,8 @@ it("writes a placeholder, and throws nothing, when reading the error throws", ()
     }
 });
 
-/** A live ticket as a client sends it: 32 bytes in base64url. */
-const TICKET = "Zm9vYmFyLXRpY2tldC1zZWNyZXQtMDEyMzQ1Njc4OWFi";
+/** A live ticket as a client sends it: a payload and its signature in base64url. */
+const TICKET = "Zm9vYmFyLXRpY2tldC1zZWNyZXQ.tMDEyMzQ1Njc4OWFi";
 
 it("hides every live ticket, together with the values of a query", () => {
     const { log, lines } = recordingLogger();
@@ -156,8 +156,9 @@ it("hides every live ticket, together with the values of a query", () => {
     // Every spelling Fastify reads as the same key, and repeated.
     log.info(`Route GET:/live?%74icket=${TICKET}&TICKET=${TICKET}&Ti%63KeT=${TICKET} not found`);
     log.info({ url: `/live?ticket=${TICKET}&ticket=${TICKET}#ticket` }, "twice");
+    log.info({ url: `/live#ticket=${TICKET}` }, "behind a hash");
 
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(8);
     for (const line of lines) {
         expect(line).not.toContain(TICKET);
         expect(line).not.toContain(MARKER);

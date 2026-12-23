@@ -29,6 +29,7 @@ import { IdentityService } from "./identity/identity-service.js";
 import { listenForLiveAlliance } from "./live/live-alliance-feed.js";
 import { LivePublisher } from "./live/live-publisher.js";
 import { LiveService } from "./live/live-service.js";
+import { LiveTickets } from "./live/live-tickets.js";
 import { MaintenanceService } from "./maintenance/maintenance-service.js";
 import { PruneService } from "./maintenance/prune-service.js";
 import { MapService } from "./map/map-service.js";
@@ -99,6 +100,7 @@ export * from "./live/live-alliance-feed.js";
 export * from "./live/live-publisher.js";
 export * from "./live/live-service.js";
 export * from "./live/live-session-ends.js";
+export { LiveTickets } from "./live/live-tickets.js";
 export * from "./live/live-topics.js";
 export * from "./live/live-view.js";
 export * from "./maintenance/maintenance-service.js";
@@ -267,7 +269,7 @@ export function createServices({
             sessions,
             accountDeletions
         ),
-        live: new LiveService(clock, unitOfWork),
+        live: new LiveService(clock, unitOfWork, new LiveTickets(auth.secret, clock)),
         bases: new BaseService(pack, clock, random, unitOfWork, actions, commands),
         profiles: new ProfileService(pack, clock, random, unitOfWork, commands),
         marches: new MarchService(pack, commands),

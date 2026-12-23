@@ -430,7 +430,7 @@ A session is one row, and each refresh, retries too, adds a row with the hash of
 
 ## Changing the settings
 
-- A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once.
+- A new `AUTH_SECRET` ends every access token at once (401 `UNAUTHORIZED`), but no session: the refresh tokens don't depend on it, so a client refreshes and goes on. All servers need the same secret: one with another refuses the tokens the others sign, so give it to all of them at once. [Live tickets](../live-updates.md#connecting) go on working.
 - A shorter `ACCESS_TOKEN_TTL_SECONDS` applies to the access tokens issued from then on.
 - A lower `MAX_SESSIONS_PER_ACCOUNT` leaves the sessions of each account as they are until the account starts a new one, which revokes all past the new limit.
 - `REFRESH_TOKEN_TTL_DAYS` counts from each session's last refresh whenever it is read, so a lower one expires at once every session that wasn't refreshed for that long, and a higher one gives every session more time.
