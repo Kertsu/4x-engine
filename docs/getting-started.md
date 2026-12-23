@@ -105,7 +105,19 @@ Set the bundle id to enable [App Store receipts](content-pack/receipts.md#app-st
 | `APP_STORE_BUNDLE_ID` | none    | The app's bundle id as in App Store Connect, such as `com.example.game`.                                                                                                                          |
 | `APPLE_SANDBOX`       | `off`   | `on` also grants purchases of Apple's sandbox, which nobody pays for: for development and staging, and on the live server only while [Apple reviews the app](content-pack/receipts.md#app-store). |
 
-A bundle id that can't be one, or `APPLE_SANDBOX` other than `on` or `off`, stops the boot, and so does a missing [root certificate](content-pack/receipts.md#apples-signature). Without a bundle id, submissions for `app-store` return `UNKNOWN_RECEIPT_PROVIDER`. The server needs no key and sends Apple nothing. It doesn't read Apple's refunds yet.
+A bundle id that can't be one, or `APPLE_SANDBOX` other than `on` or `off`, stops the boot, and so does a missing [root certificate](content-pack/receipts.md#apples-signature). Without a bundle id, submissions for `app-store` return `UNKNOWN_RECEIPT_PROVIDER`. Purchases need no key, and the server sends Apple nothing for them.
+
+Set these three as well to ask Apple for [refunds](content-pack/receipts.md#refunds-of-the-app-store):
+
+| Variable                | Value                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| `APP_STORE_ISSUER_ID`   | The issuer id, a UUID.                                                               |
+| `APP_STORE_KEY_ID`      | The id of the key, 10 letters and digits such as `2X9R4HXF34`.                       |
+| `APP_STORE_PRIVATE_KEY` | Path to the key's `.p8` file, not its contents. Keep the file out of source control. |
+
+[Generate an In-App Purchase key](https://developer.apple.com/documentation/appstoreserverapi/creating-api-keys-to-authorize-api-requests) in App Store Connect, under Users and Access, Integrations, In-App Purchase; the page shows all three, and lets you download the file once. Keys for other Apple services don't work. Set all three or none: one or two, an id of the wrong form, a file that can't be read or isn't such a key, or a missing `APP_STORE_BUNDLE_ID` stops the boot with a message that names the variable, never its value. Whether the three belong together only Apple knows: if they don't, the log says `App Store notification history failed (HTTP 401)`.
+
+App Store Connect also needs an [address for server notifications](content-pack/receipts.md#refunds-of-the-app-store), or Apple keeps no history to read. Maintenance asks for refunds, so set `PRUNE_INTERVAL_MINUTES` or call `POST /maintenance/prune` regularly.
 
 ## Migrations
 

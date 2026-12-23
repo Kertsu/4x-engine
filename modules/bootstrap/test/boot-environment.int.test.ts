@@ -45,3 +45,18 @@ it("boots with DEV_AUTH without AUTH_SECRET, as far as the database", async () =
     expect(await server.exited).toBe(1);
     expect(server.output()).toContain("ECONNREFUSED");
 });
+
+it("refuses to boot with an App Store key it can't read, before it touches the database", async () => {
+    const server = spawnServer(NO_DATABASE, {
+        DEV_AUTH: "true",
+        APP_STORE_BUNDLE_ID: "com.example.game",
+        APP_STORE_ISSUER_ID: "57246542-96fe-1a63-e053-0824d011072a",
+        APP_STORE_KEY_ID: "2X9R4HXF34",
+        APP_STORE_PRIVATE_KEY: "/Qzvxmarker/AuthKey.p8",
+    });
+
+    expect(await server.exited).toBe(1);
+    expect(server.output()).toContain("APP_STORE_PRIVATE_KEY must be the path of a private key");
+    expect(server.output()).not.toContain("Qzvxmarker");
+    expect(server.output()).not.toContain("ECONNREFUSED");
+});

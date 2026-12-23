@@ -131,7 +131,7 @@ export async function createApp(
         );
     }
     if (config.appStore) {
-        receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore));
+        receiptProviders.set("app-store", new AppStoreReceiptProvider(config.appStore, clock));
     }
     const identityProviders = new Map<string, IdentityProvider>([
         ["guest", new GuestIdentityProvider()],

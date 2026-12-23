@@ -1,9 +1,23 @@
 import type { X509Certificate } from "node:crypto";
 
-import { ReceiptErrors, type ReceiptProvider, type VerifiedReceipt } from "@4x-engine/core";
+import {
+    ReceiptErrors,
+    type Clock,
+    type ReceiptProvider,
+    type ReversedVoid,
+    type VerifiedReceipt,
+    type VoidedReceipt,
+} from "@4x-engine/core";
 import { z } from "zod";
 
 import { isProduction } from "../config/environment.js";
+import { AppStoreRefundHistory, type AppStoreApiConfig } from "./app-store-refund-history.js";
+import {
+    APPLE_PRODUCTION,
+    APPLE_SANDBOX,
+    AppleTime,
+    TransactionId,
+} from "./app-store-transaction.js";
 import { loadAppleRootCertificate } from "./apple-root-certificate.js";
 import { verifyAppleSignedData } from "./apple-signed-data.js";
 
@@ -12,6 +26,8 @@ export type AppStoreConfig = {
     bundleId: string;
     /** Whether purchases of Apple's sandbox, which nobody pays for, are granted too. */
     sandbox: boolean;
+    /** Turns asking Apple for refunds on. */
+    api?: AppStoreApiConfig;
     /**
      * For tests: trusts purchases signed under this root instead of Apple's. No environment
      * variable sets it, and the provider refuses it with NODE_ENV=production.
@@ -20,9 +36,6 @@ export type AppStoreConfig = {
 };
 
 const AppStoreReceiptSchema = z.strictObject({ signedTransaction: z.string().min(1) });
-
-/** StoreKit's `Transaction.id` is a UInt64, which has at most 20 digits. */
-const TransactionId = z.string().regex(/^\d{1,20}$/u);
 
 /** What decides about a purchase, of Apple's JWSTransactionDecodedPayload. */
 const TransactionSchema = z
@@ -35,31 +48,54 @@ const TransactionSchema = z
         quantity: z.literal(1).optional(),
         appAccountToken: z.string().optional(),
         environment: z.string(),
-        revocationDate: z
-            .int()
-            .transform((millis) => new Date(millis))
-            .pipe(z.date())
-            .optional(),
+        revocationDate: AppleTime.optional(),
     })
     // Apple gives both the same value but for a restored purchase, which nobody paid for again, or
     // a subscription's renewal. A consumable has neither.
     .refine(({ transactionId, originalTransactionId }) => transactionId === originalTransactionId);
 
-/** Purchases of consumables in the App Store, from StoreKit 2's signed transactions, offline. */
+/**
+ * Purchases of consumables in the App Store: from StoreKit 2's signed transactions, offline, and
+ * their refunds from Apple's servers when `api` is set.
+ */
 export class AppStoreReceiptProvider implements ReceiptProvider {
     private readonly root: X509Certificate;
+    private readonly refunds?: AppStoreRefundHistory;
+    /** Only with the sandbox on: while it is off, its refunds aren't even asked for. */
+    readonly listSandboxVoided?: ReceiptProvider["listVoided"];
 
-    /** Throws when Apple's root certificate is missing, and for a test's root in production. */
-    constructor(private readonly config: AppStoreConfig) {
+    /**
+     * Throws when Apple's root certificate is missing or the API's private key can't be read, and
+     * for a test's root in production.
+     */
+    constructor(
+        private readonly config: AppStoreConfig,
+        clock: Clock
+    ) {
         if (config.testRoot && isProduction()) {
             throw new Error("a test's root certificate must not be trusted in production");
         }
         this.root = config.testRoot ?? loadAppleRootCertificate();
+        if (config.api) {
+            const refunds = new AppStoreRefundHistory(
+                config.bundleId,
+                config.api,
+                this.root,
+                clock
+            );
+            this.refunds = refunds;
+            if (config.sandbox) {
+                this.listSandboxVoided = (since) => refunds.list(APPLE_SANDBOX, since);
+            }
+        }
     }
 
-    /** Null: it can't ask Apple for refunds, so none are covered. */
-    async listVoided(): Promise<null> {
-        return null;
+    /**
+     * What Apple refunded of paid purchases, all of it or an error (see AppStoreRefundHistory).
+     * Null without `api`: it can't ask Apple then, so none are covered.
+     */
+    async listVoided(since: Date | null): Promise<Array<VoidedReceipt | ReversedVoid> | null> {
+        return this.refunds?.list(APPLE_PRODUCTION, since) ?? null;
     }
 
     /**
@@ -107,10 +143,10 @@ export class AppStoreReceiptProvider implements ReceiptProvider {
      * a developer's own machine makes up.
      */
     private environmentOf(name: string): VerifiedReceipt["environment"] {
-        if (name === "Production") {
+        if (name === APPLE_PRODUCTION) {
             return "production";
         }
-        if (name === "Sandbox" && this.config.sandbox) {
+        if (name === APPLE_SANDBOX && this.config.sandbox) {
             return "sandbox";
         }
         throw ReceiptErrors.INVALID_RECEIPT("purchases of this App Store environment are off");

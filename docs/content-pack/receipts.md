@@ -133,7 +133,7 @@ A purchase is granted when all of this holds. Otherwise it is rejected with 400 
 
 **Sandbox.** Nobody pays in Apple's sandbox, and everybody who has the app from TestFlight buys there. So `APPLE_SANDBOX` is off by default: turn it on for development and staging, and on the live server only while Apple reviews the app, since the reviewers buy in the sandbox too. Such grants have `environment` `sandbox` in the ledger, and only there: the `receipt.granted` fact doesn't say it, so event points, rankings and [analytics](analytics.md) count them as paid ones. Once it is off again, a resend of a sandbox purchase is rejected, also one that was granted.
 
-**Refunds aren't read yet.** The engine doesn't ask Apple for refunds (#406) and has no webhook for them (#204), so a refunded App Store purchase keeps its goods, and a transaction that was signed before its refund and is sent only after it is granted. The first poll will start from the history Apple still has.
+**Without a key for Apple's API** the server can't ask for [refunds](#refunds-of-the-app-store), so a refunded App Store purchase keeps its goods, and a transaction that was signed before its refund and is sent only after it is granted. The first poll after the key is set starts from the history Apple still has.
 
 ### Apple's signature
 
@@ -167,7 +167,40 @@ Maintenance polls each enabled provider's `listVoided(since)` before it [freezes
 
 Voids are idempotent, including when several passes run at once, and a store may list one again. There are no webhooks.
 
+### Refunds of Google Play
+
 Play exposes 30 days of void history. Poll regularly; an older cursor can only recover voids Play still returns. Play applies the cursor to when it detected the void, so a returned void's actual timestamp can be earlier than the cursor.
+
+### Refunds of the App Store
+
+With the [three variables of its key](../getting-started.md#setup), the server asks Apple's App Store Server API for the notifications it sent about the app ([Get Notification History](https://developer.apple.com/documentation/appstoreserverapi/get-notification-history)), page by page. Each notification, and the transaction in it, must be [signed by Apple](#apples-signature), as a purchase is. These notifications count, for a consumable of the app:
+
+| Notification          | What the engine does                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REFUND`              | Voids the purchase, as of its `revocationDate`. A refund of a part (`REFUND_PRORATED`) counts as a whole one, as it does [in a receipt](#app-store).                   |
+| `REFUND_REVERSED`     | The purchase is paid after all, once a dispute was settled: [the store takes the refund back](#refunds). Of a refund and a reversal, the one Apple signed last counts. |
+| `REVOKE`              | Nothing. It ends access through Family Sharing or an organization, which consumables don't have.                                                                       |
+| `CONSUMPTION_REQUEST` | Nothing. The player has only asked for a refund, and Apple asks for data to decide (#206). A `REFUND` follows if it agrees.                                            |
+| `REFUND_DECLINED`     | Nothing. The purchase stays paid. All other notifications say nothing about refunds either.                                                                            |
+
+A purchase that was refunded before its grant and is then paid after all is granted only when the app sends it again. An app that finished the transaction after `RECEIPT_VOIDED`, as [step 3](#app-store) says, doesn't, and the log doesn't tell of it: make up for it when the player asks.
+
+**App Store Connect needs a notification address.** The history holds what Apple "attempted to send" to the app's address for App Store Server Notifications **Version 2**. Apple's pages don't say that anything is kept for an app without one, so [enter an HTTPS address](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/enter-server-urls-for-app-store-server-notifications) of your own for production, and one for the sandbox if you use it, before the app sells anything. The engine has no route for them yet (#204). The address needn't answer well: a notification that wasn't delivered is in the history too, and Apple stops sending it after 5 more tries. Without an address, or with one of Version 1, expect empty answers: no refund is found, and nothing looks wrong. To check, refund a sandbox purchase and look for its `voided` receipt.
+
+**A refund counts once and isn't lost:**
+
+- The cursor moves only after Apple's last page was read and every refund in it saved. When the answer breaks off, or holds anything that isn't signed by Apple or can't be read, nothing of it counts, the log says why, and the next pass asks for all of it again.
+- Each poll starts a week before the cursor, since Apple doesn't say how soon a notification is in its history, only that it tries to send one for up to 157 hours. The days that are read twice change nothing: the ledger knows which refunds it has. So every question covers at least a week, with 20 notifications a page. If that takes your server over 15 seconds, run maintenance [more often than every ten minutes](#refunds), or the refunds are never read.
+- Apple goes by when it told of a refund, so a refund of an old purchase is found too.
+- A refund of a purchase the engine never saw is remembered, and refuses the receipt if it still comes.
+
+**When Apple keeps refusing,** such as for a revoked key, or a notification can't be read, which stays in the history for up to 180 days, App Store purchases keep their goods, and windows that score `receipt.granted` wait, with every [season](worlds.md#leagues-and-seasons) that counts one. The log says so once per server and reason: `couldn't read a store's refunds` with why, and `rankings that score receipts wait`. To let them freeze, take the three variables out and restart the servers: they freeze without Apple's missing refunds, and a frozen ranking isn't changed later. The cursor stays, so once the key is set again the refunds are read from there.
+
+**Apple keeps 180 days of history, and 30 of the sandbox.** If the server didn't ask for longer than that, the next poll starts from the oldest day Apple still has, and refunds told of before it aren't found: those purchases keep their goods. The engine can't void one by hand. For a player you suspect, ask Apple's [Get Refund History](https://developer.apple.com/documentation/appstoreserverapi/get-refund-history) with the `transactionId` of any of their receipts in the `receipts` table; it lists all refunds of that customer. Then [ban](accounts.md#bans) the player if it's called for. The same holds for refunds from before the address was entered.
+
+**Sandbox.** Its refunds are asked for by themselves, only while `APPLE_SANDBOX=on`, with a cursor of their own (`app-store:sandbox`, also in `failedRefundPolls`). While it is off they change nothing. Once it is on again, they are read from where that cursor stopped, at most 30 days back. They never count in `refundCount`, and no ranking waits for them.
+
+### What a refund takes back
 
 Reconciliation counts the refund on the account (`refundCount`), so operators can [find serial refunders](accounts.md#finding-an-account), marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of items it could not recover. Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant whose `environment` is `production`: not for a test purchase, which nobody paid for, nor for unmatched voids or payouts recovered from other alliance members.
 

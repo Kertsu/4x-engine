@@ -21,6 +21,9 @@ beforeEach(() => {
     vi.stubEnv("RECEIPTS_FAKE", undefined);
     vi.stubEnv("APP_STORE_BUNDLE_ID", undefined);
     vi.stubEnv("APPLE_SANDBOX", undefined);
+    vi.stubEnv("APP_STORE_ISSUER_ID", undefined);
+    vi.stubEnv("APP_STORE_KEY_ID", undefined);
+    vi.stubEnv("APP_STORE_PRIVATE_KEY", undefined);
     vi.stubEnv("NODE_ENV", undefined);
 });
 
@@ -624,5 +627,72 @@ describe("APP_STORE_BUNDLE_ID and APPLE_SANDBOX", () => {
         expect(appConfigFromEnvironment).toThrow(
             `APPLE_SANDBOX must be "on" or "off"; got "${value}"`
         );
+    });
+});
+
+const issuerId = "57246542-96fe-1a63-e053-0824d011072a";
+const appleKey = {
+    APP_STORE_ISSUER_ID: issuerId,
+    APP_STORE_KEY_ID: "2X9R4HXF34",
+    APP_STORE_PRIVATE_KEY: "/keys/AuthKey.p8",
+};
+const stubKey = (values: Record<string, string | undefined>) => {
+    vi.stubEnv("APP_STORE_BUNDLE_ID", "com.example.game");
+    for (const [name, value] of Object.entries(values)) {
+        vi.stubEnv(name, value);
+    }
+};
+const appleKeyNames = Object.keys(appleKey);
+
+describe("the key that asks Apple for refunds", () => {
+    it("is read when all three are set", () => {
+        stubKey(appleKey);
+
+        expect(appConfigFromEnvironment().appStore).toStrictEqual({
+            bundleId: "com.example.game",
+            sandbox: false,
+            api: { issuerId, keyId: "2X9R4HXF34", privateKeyPath: "/keys/AuthKey.p8" },
+        });
+    });
+
+    it.each([undefined, ""])("is off when all three are %j", (value) => {
+        stubKey(Object.fromEntries(appleKeyNames.map((name) => [name, value])));
+
+        expect(appConfigFromEnvironment().appStore).not.toHaveProperty("api");
+    });
+
+    it.each(
+        appleKeyNames.flatMap((name) => [undefined, ""].map((value) => [name, value] as const))
+    )("stops the boot without %s (%j)", (name, value) => {
+        stubKey({ ...appleKey, [name]: value });
+
+        expect(appConfigFromEnvironment).toThrow(`go together: ${name} missing`);
+    });
+
+    it("stops the boot with only one, and names the others", () => {
+        stubKey({ APP_STORE_KEY_ID: appleKey.APP_STORE_KEY_ID });
+
+        expect(appConfigFromEnvironment).toThrow(
+            "APP_STORE_ISSUER_ID and APP_STORE_PRIVATE_KEY missing"
+        );
+    });
+
+    it("stops the boot without the app's bundle id", () => {
+        stubKey(appleKey);
+        vi.stubEnv("APP_STORE_BUNDLE_ID", "");
+
+        expect(appConfigFromEnvironment).toThrow("needs APP_STORE_BUNDLE_ID");
+    });
+
+    it.each([
+        ["APP_STORE_ISSUER_ID", "2X9R4HXF34"],
+        ["APP_STORE_ISSUER_ID", ` ${issuerId}`],
+        ["APP_STORE_KEY_ID", issuerId],
+        ["APP_STORE_KEY_ID", "-----BEGIN PRIVATE KEY-----"],
+    ])("stops the boot for a wrong %s, and doesn't repeat it", (name, value) => {
+        stubKey({ ...appleKey, [name]: value });
+
+        expect(appConfigFromEnvironment).toThrow(`${name} must be`);
+        expect(appConfigFromEnvironment).not.toThrow(value.trim());
     });
 });
