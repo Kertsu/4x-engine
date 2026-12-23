@@ -5,6 +5,15 @@ import type { Alliance, JoinRequest, Membership } from "./alliance.js";
 export type CurrentMembership = { id: string; allianceId: string };
 
 /**
+ * An alliance's members now, and its membership version: a count that rises by one with each join
+ * (the founder's too), leave or kick, in the transaction that makes it.
+ */
+export type AllianceRoster = { membershipVersion: number; baseIds: Array<string> };
+
+/** The alliance a base is in now, with that alliance's membership version. */
+export type CurrentAlliance = { baseId: string; allianceId: string; membershipVersion: number };
+
+/**
  * Alliances, their membership history and the requests to join them. A base is a member of at
  * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
  * Starting a stint deletes the base's request, and disbanding deletes the alliance's.
@@ -30,11 +39,16 @@ export type AllianceRepository = {
     tagsAt(moments: Array<ProfileMoment>): Promise<Array<ProfileMoment & { tag: string | null }>>;
     /** The tag of the base's alliance now; null in none or in one without a tag. */
     currentTag(baseId: string): Promise<string | null>;
+    /** The alliance's roster, read in one statement; null when it doesn't exist. */
+    rosterOf(allianceId: string): Promise<AllianceRoster | null>;
+    /** The alliance of each of the bases that is in one, read in one statement. */
+    currentAlliances(baseIds: ReadonlyArray<string>): Promise<Array<CurrentAlliance>>;
     /** Reads the current stint under a shared alliance lock, blocking membership changes. */
     lockCurrentMembership(baseId: string): Promise<CurrentMembership | null>;
     /**
      * Saves the name, tag (keeping the replaced one through `at`), leader, description, members and their ranks: a stint ends at `at` for each member no longer listed, and
-     * starts at its `joinedAt` for each new one. Same failures as insert.
+     * starts at its `joinedAt` for each new one; either raises the membership version by one, as the founder's stint of insert does.
+     * Same failures as insert.
      */
     update(alliance: Alliance, at: Date): Promise<void>;
     /** Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance. */

@@ -41,6 +41,7 @@ it("uses the defaults for what is unset or empty", () => {
         refreshTokenTtlDays: undefined,
         maxSessionsPerAccount: undefined,
         eventFreezePollMs: 5000,
+        live: { connectionsPerSession: undefined },
         packActiveCheckMs: 5000,
     });
     expect(portFromEnvironment()).toBe(3000);
@@ -377,6 +378,24 @@ it.each(["1", "no", "TRUE"])("refuses ANALYTICS_ENABLED=%s by name", (value) => 
     vi.stubEnv("ANALYTICS_ENABLED", value);
 
     expect(() => appConfigFromEnvironment()).toThrow(`ANALYTICS_ENABLED must be "true" or "false"`);
+});
+
+it("turns live updates off with LIVE_ENABLED=false, and reads their limit", () => {
+    vi.stubEnv("LIVE_CONNECTIONS_PER_SESSION", "3");
+    expect(appConfigFromEnvironment().live).toEqual({ connectionsPerSession: 3 });
+
+    vi.stubEnv("LIVE_ENABLED", "false");
+    expect(appConfigFromEnvironment().live).toBeUndefined();
+
+    vi.stubEnv("LIVE_ENABLED", "no");
+    expect(() => appConfigFromEnvironment()).toThrow('LIVE_ENABLED must be "true" or "false"');
+    vi.stubEnv("LIVE_ENABLED", "");
+    for (const wrong of ["0", "101", "1.5"]) {
+        vi.stubEnv("LIVE_CONNECTIONS_PER_SESSION", wrong);
+        expect(() => appConfigFromEnvironment()).toThrow(
+            "LIVE_CONNECTIONS_PER_SESSION must be a whole number of connections, from 1 to 100"
+        );
+    }
 });
 
 describe("the limits on signing in", () => {

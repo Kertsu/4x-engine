@@ -66,6 +66,10 @@ The pass deletes the [keys of actions](../getting-started.md#sending-a-request-t
 
 The pass deletes a [prize](prizes.md) once it was claimed, or expired, more than the margin ago. `prizes` in the result counts them. A prize without an expiry that nobody claimed stays for good. A claim only reads prizes it can still credit, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own.
 
+## Live tickets
+
+The pass deletes a [ticket for the live socket](../live-updates.md#connecting) once it expired, unused, more than the margin ago; a used one is gone already. `liveTickets` in the result counts them. A ticket works for 30 seconds at most, and a connect takes only one that still works, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own. Without maintenance, every unused ticket stays in the database, and still works for nobody.
+
 ## Product reservations
 
 The pass deletes a [product reservation](receipts.md#reservations) once it has expired and was last reserved more than 7 days and the margin ago. A base can hold several of one product, one per period of a [limit that resets](receipts.md#limits-that-reset); each goes on its own times. A receipt uses a reservation up to 7 days old by the server's clock, so no receipt can use it then; the margin covers servers whose clocks differ. `productReservations` in the result counts them. A reservation decides nothing a replay reads, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own, and leaves one that a reserve or a receipt holds for the next pass. Without maintenance, old reservations stay in the database, and a receipt still won't use one older than 7 days.

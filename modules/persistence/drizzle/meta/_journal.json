@@ -631,6 +631,20 @@
       "when": 1798039455862,
       "tag": "20261223152415_add_receipt_environment",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798040988239,
+      "tag": "20261223154948_live_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1798040989908,
+      "tag": "20261223154949_alliance_membership_version",
+      "breakpoints": true
     }
   ]
 }

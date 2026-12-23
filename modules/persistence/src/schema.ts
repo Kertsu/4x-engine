@@ -205,6 +205,29 @@ export const spentRefreshTokens = pgTable(
 );
 
 /**
+ * Single-use tickets into the live socket, for browsers (see docs/live-updates.md). Only a hash of
+ * each is kept. Redeeming one deletes it, and maintenance deletes those that expired unused.
+ */
+export const liveTickets = pgTable(
+    "live_tickets",
+    {
+        /** SHA-256 of the ticket, in hex. */
+        hash: text("hash").primaryKey(),
+        accountId: uuid("account_id").notNull(),
+        sessionId: uuid("session_id")
+            .notNull()
+            .references(() => sessions.id, { onDelete: "cascade" }),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+        /** When the access token it was issued for expires. */
+        accessExpiresAt: timestamp("access_expires_at", {
+            withTimezone: true,
+            mode: "date",
+        }).notNull(),
+    },
+    (table) => [index("live_tickets_expires_at_idx").on(table.expiresAt)]
+);
+
+/**
  * The actions players asked for in the last day, so that one sent twice runs once. Each row is
  * saved in the transaction that makes the change. `result` is what a repeat answers: `json`, not
  * `jsonb`, because it is only ever given back, as it was. It is null when there is nothing to keep,
@@ -762,6 +785,13 @@ export const alliances = pgTable(
         leaderBaseId: uuid("leader_base_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         /**
+         * Rises by one with each statement that begins or ends stints of members, in its
+         * transaction. Triggers on `alliance_memberships` raise it, whichever server version
+         * writes there, so no code does. Live updates read it to know whose sockets may get a
+         * message.
+         */
+        membershipVersion: integer("membership_version").notNull().default(0),
+        /**
          * How many open rows it has in `alliance_memberships`, counted again at every save. The
          * default fits a founding by a server that doesn't know the column yet.
          */
@@ -916,6 +946,10 @@ export const allianceRoleStints = pgTable(
  * Every stint of a base in an alliance, kept after it ends: node replays ask who was allied at
  * each arrival. `left_at` is null while the base is still a member, and at most one such row
  * per base keeps it in one alliance. Rows that ended before every kept node arrival are pruned.
+ *
+ * Triggers, written by hand in the migration `alliance_membership_version`, raise the alliance's
+ * `membership_version` when an open stint begins or ends. Drizzle doesn't know of them: whoever
+ * renames a column they use, or makes this table anew, must carry them over.
  */
 export const allianceMemberships = pgTable(
     "alliance_memberships",

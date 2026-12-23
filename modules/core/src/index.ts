@@ -46,6 +46,7 @@ export * from "./client/client-version.js";
 
 export * from "./port/authenticator.js";
 export * from "./port/clock.js";
+export * from "./port/live-relay.js";
 export * from "./port/random-source.js";
 export * from "./port/unit-of-work.js";
 
@@ -67,6 +68,10 @@ export * from "./identity/identity.js";
 export * from "./identity/identity-errors.js";
 export * from "./identity/identity-provider.js";
 export * from "./identity/identity-repository.js";
+
+export * from "./live/live-errors.js";
+export * from "./live/live-ticket.js";
+export * from "./live/live-ticket-repository.js";
 
 export * from "./base/base.js";
 export * from "./base/base-errors.js";

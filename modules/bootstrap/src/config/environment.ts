@@ -56,6 +56,9 @@ const MAX_REFRESH_TOKEN_TTL_DAYS = 3650;
 /** Far more devices than a player has; every new session reads them all. */
 const MAX_SESSIONS_PER_ACCOUNT = 100;
 
+/** Far more devices than one session has; each socket holds memory on the server. */
+const MAX_LIVE_CONNECTIONS_PER_SESSION = 100;
+
 /** A year: longer than any store asks a deletion to take. */
 const MAX_ACCOUNT_DELETION_GRACE_DAYS = 365;
 
@@ -527,6 +530,16 @@ export function appConfigFromEnvironment(): AppConfig {
             enabled: switchEnv("ANALYTICS_ENABLED", true),
             disabledKinds: listEnv("ANALYTICS_DISABLED_KINDS"),
         },
+        live: switchEnv("LIVE_ENABLED", true)
+            ? {
+                  connectionsPerSession: numberEnv("LIVE_CONNECTIONS_PER_SESSION", {
+                      min: 1,
+                      max: MAX_LIVE_CONNECTIONS_PER_SESSION,
+                      unit: "connections",
+                      integer: true,
+                  }),
+              }
+            : undefined,
         // 0 turns the loop off, for a server that must not freeze.
         eventFreezePollMs: eventFreezePollSeconds * MS_PER_SECOND || undefined,
     };

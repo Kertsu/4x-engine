@@ -149,6 +149,15 @@ export class PgBaseRepository implements BaseRepository {
         return identity ?? null;
     }
 
+    async findVersion(id: string): Promise<Pick<Base, "id" | "accountId" | "version"> | null> {
+        const { bases } = schema;
+        const [row] = await this.db
+            .select({ id: bases.id, accountId: bases.accountId, version: bases.version })
+            .from(bases)
+            .where(eq(bases.id, id));
+        return row ?? null;
+    }
+
     async listByAccount(accountId: string): ReturnType<BaseRepository["listByAccount"]> {
         const { bases, worlds } = schema;
         const rows = await this.db
