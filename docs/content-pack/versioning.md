@@ -171,7 +171,7 @@ Don't use `GET /ready` to decide when to restart a server: an outdated one would
 
 A new pack takes effect when the servers restart with it.
 
-- **What was started or paid keeps its terms.** A running build, training or research job keeps its end time, and a march that has left keeps its arrival time. Nothing is refunded or charged again.
+- **What was started or paid keeps its terms.** A running build, training or research job keeps its end time, a march that has left keeps its arrival time, and an [invite to an alliance](alliances.md#invites) keeps its end and its rank. Nothing is refunded or charged again.
 - **A running event window keeps its rules.** It goes on scoring, paying tiers and freezing its rankings by the template's rules as they were when it first scored; the next window gets the new ones. Its times follow the new pack. See [rules frozen per window](events.md#rules-frozen-per-window).
 - **What runs on by itself uses the new numbers at once**: production, storage caps, the effects of levels, and unit stats in fights that aren't worked out yet. That includes the time before the patch: production is only worked out when a base is next read, so everything since then is counted at the new rates. A base last settled 8 hours before a patch that doubles a mine gets those 8 hours doubled too.
 

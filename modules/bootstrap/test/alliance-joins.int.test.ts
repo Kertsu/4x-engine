@@ -1,0 +1,463 @@
+import { rm } from "node:fs/promises";
+
+import type { AllianceView, JoinRequestView } from "@4x-engine/application";
+import { addSeconds, type JoinPolicy } from "@4x-engine/core";
+import { PgUnitOfWork, schema, type Connection } from "@4x-engine/persistence";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { allianceOf, foundPlayer, memberIds, type Player } from "./alliance-players.js";
+import { createPack } from "./content-packs.js";
+import { behindBaseLock, inAllianceLockOrder } from "./postgres-locks.js";
+import { createApp } from "./test-app.js";
+import { connectForTest, expectSessions, startPostgres } from "./test-database.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const SIZE = 3;
+
+let now = new Date("2026-01-01T00:00:00Z");
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+/** Where `app` runs. */
+let appUrl: string;
+let database: Connection["db"];
+/** Alliances of up to SIZE, with a rank that may change who joins. */
+let app: FastifyInstance;
+
+/** A server for a pack with these settings in base.json. */
+async function startApp(databaseUrl: string, base: object): Promise<FastifyInstance> {
+    const directory = await createPack({
+        resources: [{ id: "supply", starting: 20, defaultStorage: 100 }],
+        buildings: [],
+        base,
+    });
+    try {
+        return await createApp({
+            databaseUrl,
+            contentPackDir: directory,
+            authSecret: "test",
+            clock: { now: () => now },
+        });
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
+}
+
+beforeAll(async () => {
+    postgres = await startPostgres();
+    appUrl = await postgres.createDatabase();
+    app = await startApp(appUrl, {
+        allianceSize: SIZE,
+        allianceRanks: [
+            { id: "member" },
+            { id: "gatekeeper", permissions: ["editJoinSettings", "approveRequests"] },
+        ],
+    });
+}, 120_000);
+
+afterAll(async () => {
+    await app?.close();
+    await postgres?.stop();
+});
+
+beforeEach(() => {
+    database = connectForTest(appUrl);
+});
+
+const players = (count: number, on = app) =>
+    Promise.all(Array.from({ length: count }, () => foundPlayer(on)));
+
+const setPolicy = (player: Player, joinPolicy: JoinPolicy) =>
+    player.send("PATCH", "/join-settings", { joinPolicy });
+
+/** An alliance with `policy`, led by `leader`, with the `others` in it. */
+async function allianceWith(
+    policy: JoinPolicy,
+    leader: Player,
+    ...others: Array<Player>
+): Promise<string> {
+    const allianceId = await allianceOf(leader, ...others);
+    expect((await setPolicy(leader, policy)).statusCode).toBe(200);
+
+    return allianceId;
+}
+
+const requesterIds = async (member: Player) =>
+    (await member.get("/requests"))
+        .json<{ requests: Array<JoinRequestView> }>()
+        .requests.map(({ baseId }) => baseId);
+
+/** What a player's own alliance route shows: its alliance's id, and the one it asked to join. */
+async function standing(player: Player) {
+    const { alliance, request } = (await player.get()).json<{
+        alliance: AllianceView | null;
+        request: JoinRequestView | null;
+    }>();
+    return { allianceId: alliance?.id ?? null, askedId: request?.allianceId ?? null };
+}
+
+const joinReport = (allianceId: string, baseId: string, joinedBy: string) => ({
+    id: expect.any(String),
+    type: "alliance.memberJoined",
+    at: now.toISOString(),
+    payload: { allianceId, baseId, joinedBy },
+    read: false,
+});
+
+describe("an approval", () => {
+    it("tells every member, the new one included, and drops the request", async () => {
+        const [leader, member, joining, outsider] = await players(4);
+        const allianceId = await allianceOf(leader, member);
+        await joining.post("/request", { allianceId });
+
+        const approved = await leader.post("/approve", { baseId: joining.id });
+
+        expect(approved.statusCode).toBe(200);
+        for (const told of [leader, member, joining]) {
+            expect(await told.reports("alliance.memberJoined")).toContainEqual(
+                joinReport(allianceId, joining.id, "request")
+            );
+        }
+        // The first to join was told of both joins; the one who came last only of its own.
+        expect(await member.reports("alliance.memberJoined")).toHaveLength(2);
+        expect(await joining.reports("alliance.memberJoined")).toHaveLength(1);
+        expect(await outsider.reports("alliance.memberJoined")).toEqual([]);
+        expect(await standing(joining)).toEqual({ allianceId, askedId: null });
+    });
+
+    it("into a full alliance tells nobody, and keeps the request", async () => {
+        const [leader, second, third, late] = await players(4);
+        const allianceId = await allianceOf(leader, second, third);
+        await late.post("/request", { allianceId });
+
+        const refused = await leader.post("/approve", { baseId: late.id });
+
+        expect(refused.json().error).toBe("ALLIANCE_FULL");
+        expect(await leader.reports("alliance.memberJoined")).toHaveLength(2);
+        expect(await memberIds(app, allianceId, leader)).toEqual(
+            [leader.id, second.id, third.id].toSorted()
+        );
+        expect(await standing(late)).toEqual({ allianceId: null, askedId: allianceId });
+    });
+});
+
+describe("the join policy", () => {
+    it("is request at first, and the leader or an editJoinSettings rank changes it", async () => {
+        const [leader, gatekeeper, member] = await players(3);
+        const allianceId = await allianceOf(leader, gatekeeper, member);
+        await leader.post("/rank", { baseId: gatekeeper.id, rankId: "gatekeeper" });
+        const shown = async () =>
+            (await app.inject({ url: `/alliances/${allianceId}`, headers: member.headers })).json()
+                .joinPolicy;
+        expect(await shown()).toBe("request");
+
+        expect((await setPolicy(member, "open")).json().error).toBe("NOT_PERMITTED");
+        expect((await setPolicy(gatekeeper, "open")).json()).toMatchObject({
+            id: allianceId,
+            joinPolicy: "open",
+        });
+        expect(await shown()).toBe("open");
+        expect((await setPolicy(leader, "closed")).json().joinPolicy).toBe("closed");
+
+        const [outsider] = await players(1);
+        expect((await setPolicy(outsider, "open")).json().error).toBe("NOT_IN_ALLIANCE");
+        const unknown = await leader.send("PATCH", "/join-settings", { joinPolicy: "secret" });
+        expect(unknown.statusCode).toBe(400);
+        // Nothing asked for, nothing changed.
+        expect((await leader.send("PATCH", "/join-settings", {})).json().joinPolicy).toBe("closed");
+    });
+
+    it("open lets a base in at once, also one that had asked, and tells every member", async () => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceOf(leader);
+        await joining.post("/request", { allianceId });
+        await setPolicy(leader, "open");
+        // Opening the alliance let nobody in by itself.
+        expect(await requesterIds(leader)).toEqual([joining.id]);
+        expect(await memberIds(app, allianceId, leader)).toEqual([leader.id]);
+
+        const joined = await joining.post("/join", { allianceId });
+
+        expect(joined.statusCode, joined.body).toBe(200);
+        expect(joined.json<AllianceView>().members).toContainEqual(
+            expect.objectContaining({ baseId: joining.id, rankId: "member", titleId: null })
+        );
+        expect(await requesterIds(leader)).toEqual([]);
+        for (const told of [leader, joining]) {
+            expect(await told.reports("alliance.memberJoined")).toEqual([
+                joinReport(allianceId, joining.id, "open"),
+            ]);
+        }
+    });
+
+    it("open still takes requests, and approves them as before", async () => {
+        const [leader, asking] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+
+        expect((await asking.post("/request", { allianceId })).statusCode).toBe(200);
+        expect((await leader.post("/approve", { baseId: asking.id })).statusCode).toBe(200);
+
+        expect(await standing(asking)).toEqual({ allianceId, askedId: null });
+    });
+
+    it("request refuses a join without an approval", async () => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceOf(leader);
+
+        const refused = await joining.post("/join", { allianceId });
+
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().error).toBe("ALLIANCE_NOT_OPEN");
+        expect(await standing(joining)).toEqual({ allianceId: null, askedId: null });
+    });
+
+    it("closed refuses joins and requests, and drops the requests there are", async () => {
+        const [leader, first, second, elsewhere, other] = await players(5);
+        const allianceId = await allianceOf(leader);
+        const otherAlliance = await allianceOf(other);
+        for (const asking of [first, second]) {
+            await asking.post("/request", { allianceId });
+        }
+        await elsewhere.post("/request", { allianceId: otherAlliance });
+
+        expect((await setPolicy(leader, "closed")).statusCode).toBe(200);
+
+        for (const dropped of [first, second]) {
+            expect(await standing(dropped)).toEqual({ allianceId: null, askedId: null });
+            expect(await dropped.reports("alliance.requestDropped")).toEqual([
+                {
+                    id: expect.any(String),
+                    type: "alliance.requestDropped",
+                    at: now.toISOString(),
+                    payload: { allianceId },
+                    read: false,
+                },
+            ]);
+        }
+        expect(await standing(elsewhere)).toEqual({ allianceId: null, askedId: otherAlliance });
+        expect(await elsewhere.reports("alliance.requestDropped")).toEqual([]);
+        for (const path of ["/join", "/request"]) {
+            const refused = await first.post(path, { allianceId });
+            expect(refused.statusCode).toBe(409);
+            expect(refused.json().error).toBe("ALLIANCE_CLOSED");
+        }
+        // Closed again: there is nothing to drop, so nobody hears of it twice.
+        expect((await setPolicy(leader, "closed")).statusCode).toBe(200);
+        expect(await first.reports("alliance.requestDropped")).toHaveLength(1);
+    });
+
+    it("tells more bases than one statement takes that their requests are gone", async () => {
+        const report = { id: "many", type: "alliance.requestDropped", at: now, payload: {} };
+        const baseIds = Array.from({ length: 11_000 }, () => crypto.randomUUID());
+
+        await new PgUnitOfWork(database).run(({ reports }) =>
+            reports.add(baseIds.map((baseId) => ({ baseId, report: { ...report, read: false } })))
+        );
+
+        const { rows } = await database.execute("select base_id from reports where id = 'many'");
+        expect(rows).toHaveLength(baseIds.length);
+    });
+});
+
+describe("an open join", () => {
+    it("is refused for a member, another world's base, a full alliance and an unknown one", async () => {
+        const [leader, second, third, late] = await players(4);
+        const allianceId = await allianceWith("open", leader);
+        const join = async (player: Player, id = allianceId) =>
+            (await player.post("/join", { allianceId: id })).json().error;
+        expect(await join(second, crypto.randomUUID())).toBe("UNKNOWN_ALLIANCE");
+        expect(await join(leader)).toBe("ALREADY_IN_ALLIANCE");
+
+        // A base as it would be in another world.
+        const [world] = await database.select().from(schema.worlds);
+        const elsewhere = { ...world, id: crypto.randomUUID(), number: 1_000_000, name: "Far" };
+        await database.insert(schema.worlds).values(elsewhere);
+        const homeOf = (worldId: string) =>
+            database.execute(
+                `update bases set home_world_id = '${worldId}' where id = '${late.id}'`
+            );
+        await homeOf(elsewhere.id);
+        expect(await join(late)).toBe("WRONG_WORLD");
+        await homeOf(world.id);
+
+        expect(await join(second)).toBeUndefined();
+        expect(await join(third)).toBeUndefined();
+        expect(await join(late)).toBe("ALLIANCE_FULL");
+        expect(await memberIds(app, allianceId, leader)).toHaveLength(SIZE);
+    });
+
+    it("waits out the cooldown, and finds the lowest rank full", async () => {
+        const strict = await startApp(await postgres.createDatabase(), {
+            allianceCooldownSeconds: 60,
+            allianceRanks: [{ id: "member", cap: 1 }, { id: "senior" }],
+        });
+        onTestFinished(() => strict.close());
+        const [leader, first, second] = await players(3, strict);
+        const allianceId = await allianceWith("open", leader);
+        expect((await first.post("/join", { allianceId })).statusCode).toBe(200);
+        expect((await second.post("/join", { allianceId })).json().error).toBe("RANK_FULL");
+
+        await first.post("/leave");
+        now = addSeconds(now, 59);
+        expect((await first.post("/join", { allianceId })).json().error).toBe("ALLIANCE_COOLDOWN");
+        now = addSeconds(now, 1);
+        expect((await first.post("/join", { allianceId })).statusCode).toBe(200);
+    });
+
+    it("sent twice with one key joins once and gets the same answer", async () => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+        const send = () =>
+            app.inject({
+                method: "POST",
+                url: `/bases/${joining.id}/alliance/join`,
+                headers: { ...joining.headers, "idempotency-key": key },
+                payload: { allianceId },
+            });
+        const key = crypto.randomUUID();
+
+        const [first, second] = [await send(), await send()];
+
+        expect(second.statusCode).toBe(200);
+        expect(second.headers["idempotent-replayed"]).toBe("true");
+        expect(second.json()).toEqual(first.json());
+        expect(await leader.reports("alliance.memberJoined")).toHaveLength(1);
+    });
+});
+
+describe("at the same moment", () => {
+    it("two bases want the last place: the first gets it", async () => {
+        const [leader, member, first, second] = await players(4);
+        const allianceId = await allianceWith("open", leader, member);
+
+        const [joined, refused] = await inAllianceLockOrder(database, allianceId, [
+            () => first.post("/join", { allianceId }),
+            () => second.post("/join", { allianceId }),
+        ]);
+
+        expect(joined.statusCode).toBe(200);
+        expect(refused.json().error).toBe("ALLIANCE_FULL");
+        expect(await memberIds(app, allianceId, leader)).toEqual(
+            [leader.id, member.id, first.id].toSorted()
+        );
+    });
+
+    it("an approval and an open join want the last place: the first gets it", async () => {
+        const [leader, member, asking, joining] = await players(4);
+        const allianceId = await allianceWith("open", leader, member);
+        await asking.post("/request", { allianceId });
+
+        const [joined, refused] = await inAllianceLockOrder(database, allianceId, [
+            () => joining.post("/join", { allianceId }),
+            () => leader.post("/approve", { baseId: asking.id }),
+        ]);
+
+        expect(joined.statusCode).toBe(200);
+        expect(refused.json().error).toBe("ALLIANCE_FULL");
+        expect(await standing(asking)).toEqual({ allianceId: null, askedId: allianceId });
+    });
+
+    it("one base joins two alliances: it ends up in one", async () => {
+        const [leader, other, joining] = await players(3);
+        const alliances = [await allianceWith("open", leader), await allianceWith("open", other)];
+
+        // Each holds its own alliance and waits for the base.
+        const answers = await behindBaseLock(database, joining.id, () =>
+            alliances.map(async (allianceId) => joining.post("/join", { allianceId }))
+        );
+
+        const won = answers.findIndex(({ statusCode }) => statusCode === 200);
+        expect(won).not.toBe(-1);
+        expect(answers[1 - won].json().error).toBe("ALREADY_IN_ALLIANCE");
+        expect(await standing(joining)).toEqual({ allianceId: alliances[won], askedId: null });
+    });
+
+    it.each(["request", "join"])("a %s waits for the closing, and is refused", async (path) => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+
+        const [closed, refused] = await inAllianceLockOrder(database, allianceId, [
+            () => setPolicy(leader, "closed"),
+            () => joining.post(`/${path}`, { allianceId }),
+        ]);
+
+        expect(closed.statusCode).toBe(200);
+        expect(refused.json().error).toBe("ALLIANCE_CLOSED");
+        expect(await standing(joining)).toEqual({ allianceId: null, askedId: null });
+    });
+
+    it("the closing waits for a request, and drops it", async () => {
+        const [leader, asking] = await players(2);
+        const allianceId = await allianceOf(leader);
+
+        const answers = await inAllianceLockOrder(database, allianceId, [
+            () => asking.post("/request", { allianceId }),
+            () => setPolicy(leader, "closed"),
+        ]);
+
+        expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+        expect(await standing(asking)).toEqual({ allianceId: null, askedId: null });
+        expect(await asking.reports("alliance.requestDropped")).toHaveLength(1);
+    });
+
+    it("an approval after the closing finds no request, and one before it lets the base in", async () => {
+        const [leader, gatekeeper, asking] = await players(3);
+        const allianceId = await allianceOf(leader, gatekeeper);
+        await leader.post("/rank", { baseId: gatekeeper.id, rankId: "gatekeeper" });
+        const close = () => setPolicy(leader, "closed");
+        const approve = () => gatekeeper.post("/approve", { baseId: asking.id });
+        await asking.post("/request", { allianceId });
+
+        const [, refused] = await inAllianceLockOrder(database, allianceId, [close, approve]);
+
+        expect(refused.json().error).toBe("UNKNOWN_REQUEST");
+        expect(await asking.reports("alliance.requestDropped")).toHaveLength(1);
+
+        await setPolicy(leader, "request");
+        await asking.post("/request", { allianceId });
+        const [approved] = await inAllianceLockOrder(database, allianceId, [approve, close]);
+
+        expect(approved.statusCode).toBe(200);
+        expect(await standing(asking)).toEqual({ allianceId, askedId: null });
+        expect(await asking.reports("alliance.requestDropped")).toHaveLength(1);
+    });
+
+    it("the closing leaves a request that is moving to another alliance alone", async () => {
+        const [leader, other, asking] = await players(3);
+        const [allianceId, otherAlliance] = [await allianceOf(leader), await allianceOf(other)];
+        await asking.post("/request", { allianceId });
+
+        const closing = Promise.withResolvers<number>();
+        await new PgUnitOfWork(database).run(async ({ alliances }) => {
+            const request = { baseId: asking.id, allianceId: otherAlliance, requestedAt: now };
+            await alliances.saveRequest(request);
+            void setPolicy(leader, "closed").then(
+                ({ statusCode }) => closing.resolve(statusCode),
+                closing.reject
+            );
+            await expectSessions(
+                database,
+                `wait_event_type = 'Lock' and query like 'delete from "alliance_join_requests"%'`,
+                1
+            );
+        });
+
+        expect(await closing.promise).toBe(200);
+        expect(await standing(asking)).toEqual({ allianceId: null, askedId: otherAlliance });
+        expect(await asking.reports("alliance.requestDropped")).toEqual([]);
+    });
+
+    it("an open join waits for a disband, and finds no alliance", async () => {
+        const [leader, joining] = await players(2);
+        const allianceId = await allianceWith("open", leader);
+
+        const [disbanded, refused] = await inAllianceLockOrder(database, allianceId, [
+            () => leader.post("/disband"),
+            () => joining.post("/join", { allianceId }),
+        ]);
+
+        expect(disbanded.statusCode).toBe(200);
+        expect(refused.json().error).toBe("UNKNOWN_ALLIANCE");
+        expect(await standing(joining)).toEqual({ allianceId: null, askedId: null });
+    });
+});

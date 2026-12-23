@@ -13,6 +13,14 @@ export type ReportRepository = {
      * filed by a rule on a base go through `BaseRepository.update` instead.
      */
     add(filed: ReadonlyArray<FiledReport>): Promise<void>;
+    /**
+     * Adds a report in place of the one of its type whose payload has the same value under `key`,
+     * for a report that tells how something is now: the base keeps one of it, the newest, and it
+     * is unread again, whatever `id` a reader marks from before. It is dated no earlier than the
+     * one it replaces, so no report that an inbox had hidden shows again. The caller holds the
+     * base's lock, or two at once could both stay.
+     */
+    replace(filed: FiledReport, key: string): Promise<void>;
     /** Marks the base's reports with these ids read, or every one with "all". Ignores unknown ids. */
     markRead(baseId: string, ids: ReadonlyArray<string> | "all"): Promise<void>;
     /**

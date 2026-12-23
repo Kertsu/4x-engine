@@ -388,6 +388,7 @@ it("only spends one slot and one load for concurrent dispatches and reuses the s
     });
     expect((await read(sender, "/reports")).json().reports).toMatchObject([
         { id: sent.json().id, type: "transfer.sent" },
+        { type: "alliance.memberJoined" },
     ]);
 });
 

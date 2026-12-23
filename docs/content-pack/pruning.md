@@ -56,7 +56,7 @@ Who is owed what after a window ends, and what it is paid from:
 
 ## Reports
 
-The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter, so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
+The pass deletes the [reports](map-encounters-marches.md#report-inbox) an inbox no longer shows: those past its newest 50 (`KEPT_REPORTS`), whatever their age, so the margin doesn't apply. No replay reads a report, so this step doesn't take the lock exclusively and never gives up. An inbox never gets shorter (a report that is [replaced](alliances.md#invites) goes in the transaction that adds the next one, dated no earlier), so a deleted report that was filed again would stay hidden, and the next pass would delete it. Without maintenance, hidden reports stay in the database.
 
 ## Action keys
 
@@ -65,6 +65,10 @@ The pass deletes the [keys of actions](../getting-started.md#sending-a-request-t
 ## Prizes
 
 The pass deletes a [prize](prizes.md) once it was claimed, or expired, more than the margin ago. `prizes` in the result counts them. A prize without an expiry that nobody claimed stays for good. A claim only reads prizes it can still credit, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own.
+
+## Alliance invites
+
+The pass deletes an [invite to join an alliance](alliances.md#invites) once it expired more than the margin ago. `allianceInvites` in the result counts them. An expired invite counts for nothing and is in no list, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own, and leaves one that an action is changing, such as a new invite in its place, for the next pass. Without maintenance, expired invites stay in the database until the base joins an alliance or is invited again, or the alliance disbands.
 
 ## Product reservations
 

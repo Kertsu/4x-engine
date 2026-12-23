@@ -9,6 +9,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
 import { createAccount } from "./accounts.js";
+import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
 import { behindBaseLock, expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
@@ -369,9 +370,15 @@ it("defends with allies, reports per ally, and walks a wiped-out deployment home
         return { name, avatar, allianceTag };
     };
     const reports = async (owner: Player) =>
-        (
-            await app.inject({ method: "GET", url: `${owner.url}/reports`, headers: owner.headers })
-        ).json<{ reports: Array<{ type: string; payload: Record<string, unknown> }> }>().reports;
+        withoutJoins(
+            (
+                await app.inject({
+                    method: "GET",
+                    url: `${owner.url}/reports`,
+                    headers: owner.headers,
+                })
+            ).json<{ reports: Array<{ type: string; payload: Record<string, unknown> }> }>().reports
+        );
     expect(await reports(sender)).toMatchObject([
         {
             type: "garrison.fought",

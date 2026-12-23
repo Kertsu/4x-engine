@@ -34,13 +34,9 @@ export async function scoutLockIds(
     db: Executor,
     ids: ReadonlyArray<string>
 ): Promise<Array<string>> {
-    const seeds = sql.join(
-        ids.map((id) => sql`(${id}::uuid)`),
-        sql`, `
-    );
     const { rows } = await db.execute<{ id: string }>(sql`
         with recursive scout_locks(id) as (
-            values ${seeds}
+            select unnest(${sql.param(ids)}::uuid[])
             union
             select case when scout_locks.id = ${scouts.senderBaseId}
                 then ${scouts.targetBaseId} else ${scouts.senderBaseId} end

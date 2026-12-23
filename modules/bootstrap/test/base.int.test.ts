@@ -1118,7 +1118,9 @@ describe("alliances against Postgres", () => {
                 headers: who.headers,
             });
 
-        expect((await b.post("/join", { allianceId })).statusCode).toBe(404);
+        const uninvited = await b.post("/join", { allianceId });
+        expect(uninvited.statusCode).toBe(409);
+        expect(uninvited.json().error).toBe("ALLIANCE_NOT_OPEN");
         expect((await b.post("/approve", { baseId: c.id })).json().error).toBe("NOT_IN_ALLIANCE");
         expect((await a.post("/request", { allianceId })).json().error).toBe("ALREADY_IN_ALLIANCE");
         const asked = await b.post("/request", { allianceId });

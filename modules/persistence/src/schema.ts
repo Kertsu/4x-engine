@@ -14,6 +14,7 @@ import type {
     EventDefinition,
     EventClaim,
     EventScope,
+    JoinPolicy,
     MarchResult,
     PackShape,
     PackVersion,
@@ -755,6 +756,7 @@ export const alliances = pgTable(
         identityChangedAt: timestamp("identity_changed_at", { withTimezone: true, mode: "date" }),
         description: text("description").notNull().default(""),
         leaderBaseId: uuid("leader_base_id").notNull(),
+        joinPolicy: text("join_policy").$type<JoinPolicy>().notNull().default("request"),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (t) => [
@@ -865,6 +867,39 @@ export const allianceJoinRequests = pgTable(
         requestedAt: timestamp("requested_at", { withTimezone: true, mode: "date" }).notNull(),
     },
     (t) => [index("alliance_join_requests_alliance_id_idx").on(t.allianceId)]
+);
+
+/**
+ * Invites to join an alliance, one per alliance and base; inviting again replaces it. One that has
+ * expired counts for nothing any more. Players' actions change a row only under the lock of the base
+ * it invites, so none of them waits for another here, and maintenance passes over a row in use.
+ */
+export const allianceInvites = pgTable(
+    "alliance_invites",
+    {
+        allianceId: uuid("alliance_id")
+            .notNull()
+            .references(() => alliances.id, { onDelete: "cascade" }),
+        /** The base that is invited. */
+        baseId: uuid("base_id")
+            .notNull()
+            .references(() => bases.id),
+        /** The member that invited it, which may have left since. */
+        byBaseId: uuid("by_base_id")
+            .notNull()
+            .references(() => bases.id),
+        /** The rank it joins at; null when the pack had no ranks. */
+        rankId: text("rank_id"),
+        invitedAt: timestamp("invited_at", { withTimezone: true, mode: "date" }).notNull(),
+        expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.allianceId, t.baseId] }),
+        // The two lists, an alliance's invites and a base's, each newest first.
+        index("alliance_invites_alliance_idx").on(t.allianceId, t.invitedAt, t.baseId),
+        index("alliance_invites_base_idx").on(t.baseId, t.invitedAt, t.allianceId),
+        index("alliance_invites_expires_at_idx").on(t.expiresAt),
+    ]
 );
 
 /**
