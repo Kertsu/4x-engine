@@ -6,6 +6,7 @@ import {
     type DomainEvent,
     type ListenerContext,
     type MarchDispatched,
+    type MarchRecalled,
 } from "@4x-engine/application";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -30,6 +31,8 @@ let listener: Listener;
 let afterCommitFailures: Array<unknown>;
 const bus = new DomainEventBus((error) => afterCommitFailures.push(error));
 bus.listen("march.dispatched", (event, context) => listener(event, context));
+let recallListener: (event: DomainEvent<"march.recalled">) => void;
+bus.listen("march.recalled", (event) => recallListener(event));
 
 beforeAll(async () => {
     postgres = await startPostgres();
@@ -66,6 +69,7 @@ afterAll(async () => {
 
 beforeEach(() => {
     listener = () => {};
+    recallListener = () => {};
     afterCommitFailures = [];
 });
 
@@ -158,6 +162,29 @@ it("publishes march.dispatched once for every march that leaves", async () => {
         expected(joiner, sentMarch(joined.json()), { baseId: defender.id }, rallyOf(false)),
     ]);
     expect(marchesSeen).toEqual([true, true, true, true, true]);
+});
+
+it("publishes march.recalled once for every march called back", async () => {
+    const [sender, defender] = [await player(), await player()];
+    const events: Array<MarchRecalled> = [];
+    recallListener = ({ payload }) => void events.push(payload);
+    const army = { "unit-a": 1 };
+    const targets = [{ spawnId: "spawn-1" }, { nodeId: "node-1" }, { baseId: defender.id }];
+    const expectedEvents: Array<MarchRecalled> = [];
+
+    for (const target of targets) {
+        const { id } = sentMarch((await post(sender, "/marches", { ...target, army })).json());
+        const key = crypto.randomUUID();
+        for (const status of [200, 200]) {
+            const recalled = await post(sender, `/marches/${id}/recall`, {}, key);
+            expect(recalled.statusCode, recalled.body).toBe(status);
+        }
+        const again = await post(sender, `/marches/${id}/recall`, {});
+        expect(again.json().error).toBe("MARCH_NOT_RECALLABLE");
+        expectedEvents.push({ marchId: id, baseId: sender.id, target });
+    }
+
+    expect(events).toEqual(expectedEvents);
 });
 
 it("publishes nothing for a march that isn't sent, or for a repeat", async () => {

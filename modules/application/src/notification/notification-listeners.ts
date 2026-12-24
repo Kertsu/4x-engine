@@ -7,6 +7,7 @@ import type {
 
 import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
+import { attackIncomingSources } from "./attack-incoming-sources.js";
 import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
 
@@ -44,6 +45,7 @@ export type NotificationSourceFailure = (error: unknown, type: DomainEventType) 
 
 /** The engine's triggers. The others come one by one (#132). */
 export const NOTIFICATION_SOURCES: NotificationSources = {
+    "attack.incoming": attackIncomingSources,
     "job.done": { "job.scheduled": jobDoneSource },
 };
 
@@ -129,6 +131,7 @@ export function listenForNotifications(
         const everyEvent: { [Type in DomainEventType]: () => void } = {
             "base.founded": () => listen("base.founded", ofTrigger["base.founded"]),
             "march.dispatched": () => listen("march.dispatched", ofTrigger["march.dispatched"]),
+            "march.recalled": () => listen("march.recalled", ofTrigger["march.recalled"]),
             "job.scheduled": () => listen("job.scheduled", ofTrigger["job.scheduled"]),
             "alliance.invite-sent": () =>
                 listen("alliance.invite-sent", ofTrigger["alliance.invite-sent"]),

@@ -12,6 +12,7 @@ import type { SessionRevokeReason } from "@4x-engine/core";
 export type DomainEvents = {
     "base.founded": BaseFounded;
     "march.dispatched": MarchDispatched;
+    "march.recalled": MarchRecalled;
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
@@ -60,6 +61,19 @@ export type MarchDispatched = {
     arrivesAt: Date;
     /** When it is home again, unless it is recalled. For a march to a node, an estimate. */
     returnsAt: Date;
+};
+
+/**
+ * A march was called back: on its way, so that it never arrives, or from the node it gathered at.
+ * Published by `POST /bases/:id/marches/:marchId/recall`. No event for the marches of a rally that
+ * is recalled, nor for one that turns around because its landing ended safely (docs/arrivals.md).
+ * The marches of a deleted account go on.
+ */
+export type MarchRecalled = {
+    marchId: string;
+    /** The base that sent it. */
+    baseId: string;
+    target: MarchDispatched["target"];
 };
 
 /**

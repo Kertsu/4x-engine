@@ -74,6 +74,7 @@ export class NotificationOutbox {
             return;
         }
 
+        const now = this.clock.now();
         await notifications.schedule({
             id: randomUUID(),
             sourceKey,
@@ -82,8 +83,8 @@ export class NotificationOutbox {
             baseId,
             worldId: base.homeWorldId,
             data,
-            dueAt: deliverAt,
-            createdAt: this.clock.now(),
+            dueAt: deliverAt === "now" ? now : deliverAt,
+            createdAt: now,
         });
     }
 }
