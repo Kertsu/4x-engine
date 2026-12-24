@@ -1142,6 +1142,12 @@ export const chatChannels = pgTable(
 /**
  * The messages a channel keeps, by seq. `author` is the author as they were when they posted.
  * `removed_at` is for messages an operator removes.
+ *
+ * A direct message is in the index of its recipient's unread ones until they mark it as read, so
+ * that nothing else has to be kept to find them. Postgres works out the recipient from the thread's
+ * key, also for a message that a server of a version without the column posts. What counts as read
+ * is the mark in `chat_reads`: a message through it may still be in the index (see
+ * PgChatRepository.markThreadRead), one after it always is.
  */
 export const chatMessages = pgTable(
     "chat_messages",
@@ -1159,9 +1165,22 @@ export const chatMessages = pgTable(
         text: text("text").notNull(),
         postedAt: timestamp("posted_at", { withTimezone: true, mode: "date" }).notNull(),
         removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
+        /** The other base of a direct thread; null in the other channels. */
+        recipientBaseId: uuid("recipient_base_id").generatedAlwaysAs(
+            sql`case when starts_with(channel_key, 'direct:') then
+                case split_part(channel_key, ':', 2) when author_base_id::text
+                    then split_part(channel_key, ':', 3) else split_part(channel_key, ':', 2)
+                end::uuid end`
+        ),
+        readByRecipient: boolean("read_by_recipient").notNull().default(false),
     },
     (table) => [
         primaryKey({ columns: [table.channelKey, table.seq] }),
+        index("chat_messages_unread_direct_idx")
+            .on(table.recipientBaseId, table.authorBaseId, table.seq)
+            .where(
+                sql`${table.recipientBaseId} is not null and not ${table.readByRecipient} and ${table.removedAt} is null`
+            ),
         // A deleted account's bases get their fallback name in the messages they posted.
         index("chat_messages_author_base_id_idx").on(table.authorBaseId),
     ]

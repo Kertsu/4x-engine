@@ -30,8 +30,9 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 /**
- * A database with the threads of `busy`, one of `quiet`, and one or two of every other base. Each
- * base has also read its world's channel and its alliance's.
+ * A database with the threads of `busy`, one of `quiet`, and one or two of every other base, none
+ * of them read, with two messages each. Each base has also read its world's channel and its
+ * alliance's.
  */
 async function databaseWithThreads() {
     const databaseUrl = await postgres.createDatabase();
@@ -128,6 +129,10 @@ it("lists a page of threads without reading the others, or any thread on its own
     expect(single.page.threads).toHaveLength(1);
     for (const { page, plans: used } of [first, second, middle]) {
         expect(page.threads).toHaveLength(CHAT_THREADS_PAGE_SIZE);
+        // Both messages of a thread are of its lower base.
+        for (const { otherBaseId, unread } of page.threads) {
+            expect(unread).toBe(otherBaseId < busy ? 2 : 0);
+        }
         // As many queries for a page as for one thread.
         expect(used).toHaveLength(single.plans.length);
         const nodes = used.flatMap(nodesOf);

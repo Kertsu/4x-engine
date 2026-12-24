@@ -760,6 +760,7 @@ describe("the direct threads of a deleted account's base", () => {
                 profile: expect.objectContaining({ baseId, name: fallbackName(baseId) }),
                 lastSeq: 2,
                 lastMessage: expect.objectContaining({ authorBaseId: otherId }),
+                unread: 1,
             },
         ]);
     });

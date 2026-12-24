@@ -101,8 +101,9 @@ export class ChatService {
 
     /**
      * A page of the base's direct threads, newest activity first, each with the other base's
-     * profile as it is now. A thread that gets a message while the caller pages moves to the top:
-     * it may be missing from the pages after, and is on the first page read again.
+     * profile as it is now, and how many messages the base hasn't read there. A thread that gets a
+     * message while the caller pages moves to the top: it may be missing from the pages after, and
+     * is on the first page read again.
      */
     listThreads(
         accountId: string,
@@ -111,9 +112,10 @@ export class ChatService {
     ): Promise<ChatThreadsPage> {
         return this.unitOfWork.run(async ({ alliances, bases, chat }) => {
             const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
-            getChatSettings(this.pack, "direct");
+            const { keep } = getChatSettings(this.pack, "direct");
 
-            const found = await chat.threads(base.id, { after, limit: CHAT_THREADS_PAGE_SIZE + 1 });
+            const limit = CHAT_THREADS_PAGE_SIZE + 1;
+            const found = await chat.threads(base.id, { after, limit, keep });
             const page = found.slice(0, CHAT_THREADS_PAGE_SIZE);
             const otherIds = page.map(({ otherBaseId }) => otherBaseId);
             const others = new Map(
@@ -207,7 +209,9 @@ export class ChatService {
             const readable = await this.readableChannel(repositories, base, address);
 
             if (await accounts.holdOffDeletion(accountId, this.clock.now())) {
-                await chat.markRead(chatChannelKey(readable.channel), base.id, seq);
+                await (readable.channel.kind === "direct"
+                    ? chat.markThreadRead(readable.channel, base.id, seq)
+                    : chat.markRead(chatChannelKey(readable.channel), base.id, seq));
             } else if (await accounts.isDeleted(accountId)) {
                 throw new SessionRevoked("deletion");
             }

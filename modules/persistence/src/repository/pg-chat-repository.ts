@@ -8,6 +8,7 @@ import {
     type ChatRepository,
     type ChatThread,
     type ChatThreadCursor,
+    type DirectChannel,
 } from "@4x-engine/core";
 import {
     and,
@@ -22,8 +23,10 @@ import {
     lt,
     lte,
     notExists,
+    not,
     or,
     sql,
+    type SQL,
 } from "drizzle-orm";
 import { alias, unionAll, type PgColumn } from "drizzle-orm/pg-core";
 
@@ -67,7 +70,7 @@ export class PgChatRepository implements ChatRepository {
 
     async threads(
         baseId: string,
-        { limit, after }: { limit: number; after?: ChatThreadCursor }
+        { limit, keep, after }: { limit: number; keep: number; after?: ChatThreadCursor }
     ): Promise<Array<ChatThread>> {
         /** The threads in which the base is `own`, along the index of that column. */
         const threadsAs = (own: PgColumn, other: PgColumn) =>
@@ -94,6 +97,12 @@ export class PgChatRepository implements ChatRepository {
             threadsAs(chatChannels.higherBaseId, chatChannels.lowerBaseId)
         ).as("threads");
 
+        const unread = this.unreadFrom(
+            baseId,
+            sql`${threads.otherBaseId}`,
+            sql`greatest(${chatReads.readSeq}, ${threads.lastSeq} - ${keep}::int)`
+        ).limit(MAX_UNREAD_COUNT);
+
         // The newest message is always kept, so the join loses no thread.
         const rows = await this.db
             .select({
@@ -105,11 +114,16 @@ export class PgChatRepository implements ChatRepository {
                     authorBaseId: chatMessages.authorBaseId,
                     postedAt: chatMessages.postedAt,
                 },
+                unread: sql<number>`(select count(*) from (${unread}) as unread)`.mapWith(Number),
             })
             .from(threads)
             .innerJoin(
                 chatMessages,
                 and(eq(chatMessages.channelKey, threads.key), eq(chatMessages.seq, threads.lastSeq))
+            )
+            .leftJoin(
+                chatReads,
+                and(eq(chatReads.channelKey, threads.key), eq(chatReads.baseId, baseId))
             )
             .orderBy(desc(threads.lastPostedAt), desc(threads.otherBaseId))
             .limit(limit);
@@ -272,6 +286,26 @@ export class PgChatRepository implements ChatRepository {
             });
     }
 
+    async markThreadRead(channel: DirectChannel, baseId: string, seq: number): Promise<void> {
+        const key = chatChannelKey(channel);
+        await this.markRead(key, baseId, seq);
+
+        const otherBaseId = channel.baseIds.find((id) => id !== baseId)!;
+        const readSeq = this.db
+            .select({ readSeq: chatReads.readSeq })
+            .from(chatReads)
+            .where(and(eq(chatReads.channelKey, key), eq(chatReads.baseId, baseId)));
+        const free = this.db
+            .select({ seq: chatMessages.seq })
+            .from(chatMessages)
+            .where(and(isUnread(baseId, otherBaseId), lte(chatMessages.seq, readSeq)))
+            .for("no key update", { skipLocked: true });
+        await this.db
+            .update(chatMessages)
+            .set({ readByRecipient: true })
+            .where(and(eq(chatMessages.channelKey, key), inArray(chatMessages.seq, free)));
+    }
+
     async deleteMarks({
         baseIds,
         channelKeys,
@@ -334,6 +368,15 @@ export class PgChatRepository implements ChatRepository {
         await this.db.delete(chatChannels).where(inArray(chatChannels.key, unreadable));
     }
 
+    /** The direct messages of `authorBaseId` to the base that are unread and after `seq`. */
+    private unreadFrom(baseId: string, authorBaseId: SQL, seq: SQL) {
+        return this.db
+            .select({ seq: chatMessages.seq })
+            .from(chatMessages)
+            .where(and(isUnread(baseId, authorBaseId), gt(chatMessages.seq, seq)))
+            .orderBy(desc(chatMessages.seq));
+    }
+
     /**
      * Whether `reader` is a member of its alliance now; true without one. Part of the statement
      * that reads the channel, so a kick that commits meanwhile can't let it see later posts.
@@ -352,6 +395,19 @@ export class PgChatRepository implements ChatRepository {
                   )})`
             : sql<boolean>`true`;
     }
+}
+
+/**
+ * The direct messages in the index of the base's unread ones, of `authorBaseId`. A message through
+ * the base's mark may still be there.
+ */
+function isUnread(baseId: string, authorBaseId: string | SQL) {
+    return and(
+        eq(chatMessages.recipientBaseId, baseId),
+        eq(chatMessages.authorBaseId, authorBaseId),
+        not(chatMessages.readByRecipient),
+        isNull(chatMessages.removedAt)
+    );
 }
 
 function toChatMessage(row: MessageRow): ChatMessage {

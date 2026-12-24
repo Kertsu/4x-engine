@@ -1,4 +1,4 @@
-import type { ChatChannel } from "./chat-channel.js";
+import type { ChatChannel, DirectChannel } from "./chat-channel.js";
 import type { ChatMessage } from "./chat-message.js";
 import type { ChatReadState } from "./chat-read.js";
 
@@ -12,6 +12,8 @@ export type ChatThread = {
     /** The time of the newest message, which the list is ordered by. */
     lastPostedAt: Date;
     lastMessage: Pick<ChatMessage, "text" | "authorBaseId" | "postedAt">;
+    /** How many of the kept messages the base hasn't read, as in ChatReadState. */
+    unread: number;
 };
 
 /** A place in a base's list of threads: that of the last thread on the page before. */
@@ -31,11 +33,12 @@ export type ChatRepository = {
     messages(key: string, from: number, to: number): Promise<Array<ChatMessage>>;
     /**
      * The base's direct threads after `after`, newest activity first and, at the same time, the
-     * higher other base id first. Reads no more threads than twice `limit`, however many there are.
+     * higher other base id first, with what the base hasn't read of the newest `keep` messages.
+     * Reads no more threads than twice `limit`, however many there are.
      */
     threads(
         baseId: string,
-        page: { limit: number; after?: ChatThreadCursor }
+        page: { limit: number; keep: number; after?: ChatThreadCursor }
     ): Promise<Array<ChatThread>>;
     /**
      * Locks the channel's row until the transaction ends, making it if this is the first post, and
@@ -77,6 +80,14 @@ export type ChatRepository = {
      * channel's row, for key share, which nothing waits for but the deletion of the channel.
      */
     markRead(key: string, baseId: string, seq?: number): Promise<void>;
+    /**
+     * Marks the thread's messages through `seq` as read by one of its two bases, as `markRead`
+     * does, and takes them out of the index of the base's unread messages, which `threads` counts
+     * along. That comes last, and leaves out a message that another transaction holds, such as the
+     * deletion of its author's account. So it waits for nothing, and only that index has a message
+     * too many until the base's next mark there: the mark is what counts.
+     */
+    markThreadRead(channel: DirectChannel, baseId: string, seq: number): Promise<void>;
     /**
      * Deletes the marks of the bases in every channel, and every mark in the channels
      * `channelKeys`, which the same unit of work is about to delete. For the deletion of the bases'
