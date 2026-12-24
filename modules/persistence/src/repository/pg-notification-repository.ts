@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 
 import {
     MS_PER_SECOND,
+    nextVersionDueAt,
     type ClaimedNotification,
     type DeviceRegistrationVersion,
+    type NotEnabledPushes,
     type NotificationClaim,
     type NotificationData,
     type NotificationDevice,
@@ -23,6 +25,7 @@ import {
     notificationDevices,
     notificationIntents,
     notificationSettings,
+    packVersions,
     sessions,
 } from "../schema.js";
 
@@ -68,6 +71,30 @@ function limitsOf(lockMs: number, queryMs: number): SQL {
 function lastSentAt(at: Date): SQL {
     return sql`case when ${notificationIntents.status} = 'sending' and ${notificationIntents.dueAt} > ${at}
         then ${at}::timestamptz else ${notificationIntents.lastSentAt} end`;
+}
+
+/** The claim that `lastSentAt` counts as sent, or the one it counted before. */
+function overtakenClaimId(at: Date): SQL {
+    return sql`case when ${notificationIntents.status} = 'sending' and ${notificationIntents.dueAt} > ${at}
+        then ${notificationIntents.claimId} else ${notificationIntents.overtakenClaimId} end`;
+}
+
+/**
+ * The outcomes as rows that a query joins, so that it saves any number of them at once. `at` is
+ * when a push ended, `next_due_at` see nextVersionDueAt.
+ */
+function rowsOf(outcomes: ReadonlyArray<NotificationOutcome>): SQL {
+    const rows = outcomes.map((outcome) => {
+        const { sourceKey, claimId, kind } = outcome;
+        const at = "at" in outcome ? outcome.at : null;
+        const dueAt = "dueAt" in outcome ? outcome.dueAt : null;
+        return sql`(${sourceKey}::text, ${claimId}::uuid, ${outcome.lastSentAt}::timestamptz, ${kind}::text,
+            ${at}::timestamptz, ${dueAt}::timestamptz,
+            ${nextVersionDueAt(outcome)}::timestamptz)`;
+    });
+
+    return sql`(values ${sql.join(rows, sql`, `)}) as outcome(source_key, claim_id, last_sent_at,
+        kind, at, due_at, next_due_at)`;
 }
 
 /** A time of a raw query: pg gives a Date, but nothing in the type says so. */
@@ -116,6 +143,7 @@ export class PgNotificationRepository implements NotificationRepository {
                     createdAt,
                     ...waiting,
                     lastSentAt: lastSentAt(createdAt),
+                    overtakenClaimId: overtakenClaimId(createdAt),
                 },
             });
     }
@@ -131,6 +159,7 @@ export class PgNotificationRepository implements NotificationRepository {
                 claimId: null,
                 finishedAt: at,
                 lastSentAt: lastSentAt(at),
+                overtakenClaimId: overtakenClaimId(at),
             })
             .where(and(ofKey, inArray(notificationIntents.status, ["pending", "sending"])))
             .returning({ lastSentAt: notificationIntents.lastSentAt });
@@ -140,8 +169,34 @@ export class PgNotificationRepository implements NotificationRepository {
         }
     }
 
+    async skipNotEnabled({ now, triggers, packHash, limit }: NotEnabledPushes): Promise<number> {
+        const packIsActive = sql`exists (
+            select 1 from ${packVersions} where hash = ${packHash} and active
+        )`;
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            select id from ${notificationIntents}
+            where status in ('pending', 'sending') and due_at <= ${now}
+                and trigger <> all(${sql.param([...triggers])}::text[]) and ${packIsActive}
+            limit ${limit}
+            for update skip locked
+        `);
+        if (rows.length === 0) {
+            return 0;
+        }
+
+        // Asked again now that the rows are locked: a server writes pushes only once its pack is
+        // active, so when this one still is, no newer pack asked for any of them.
+        const { rowCount } = await this.db.execute(sql`
+            update ${notificationIntents}
+            set status = 'skipped', claim_id = null, finished_at = ${now}
+            where id = any(${sql.param(rows.map(({ id }) => id))}::uuid[]) and ${packIsActive}
+        `);
+        return rowCount ?? 0;
+    }
+
     async claimDue({
         now,
+        triggers,
         claimId,
         leaseUntil,
         limit,
@@ -150,6 +205,7 @@ export class PgNotificationRepository implements NotificationRepository {
             with due as (
                 select id from ${notificationIntents}
                 where status in ('pending', 'sending') and due_at <= ${now}
+                    and trigger = any(${sql.param([...triggers])}::text[])
                 order by due_at, id
                 limit ${limit}
                 for update skip locked
@@ -222,7 +278,8 @@ export class PgNotificationRepository implements NotificationRepository {
             return [];
         }
 
-        const ids = outcomes.map(({ id }) => id);
+        // By key: a key that changed meanwhile has another id.
+        const keys = outcomes.map(({ sourceKey }) => sourceKey);
         let locked: Set<string>;
         if (waitForHeld) {
             // Waits a moment for the rows that an action holds, all in one query and in the order
@@ -232,40 +289,81 @@ export class PgNotificationRepository implements NotificationRepository {
                 limitsOf(shortWait(ordinary.lockMs), shortWait(ordinary.queryMs))
             );
             await this.db.execute(sql`
-                select id from ${notificationIntents}
-                where id in ${ids}
+                select source_key from ${notificationIntents}
+                where source_key in ${keys}
                 order by source_key collate "C"
                 for update
             `);
             await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
-            locked = new Set(ids);
+            locked = new Set(keys);
         } else {
-            const { rows } = await this.db.execute<{ id: string }>(sql`
-                select id from ${notificationIntents}
-                where id in ${ids}
+            const { rows } = await this.db.execute<{ source_key: string }>(sql`
+                select source_key from ${notificationIntents}
+                where source_key in ${keys}
                 for update skip locked
             `);
-            locked = new Set(rows.map(({ id }) => id));
+            locked = new Set(rows.map(({ source_key }) => source_key));
         }
 
-        for (const outcome of outcomes.filter(({ id }) => locked.has(id))) {
-            const change =
-                outcome.kind === "retry"
-                    ? sql`status = 'pending', due_at = ${outcome.dueAt}, claim_id = null,
-                        attempts = attempts - ${outcome.released ? 1 : 0}`
-                    : sql`status = ${outcome.kind}, claim_id = null,
-                        finished_at = ${outcome.at}${
-                            outcome.kind === "sent" ? sql`, last_sent_at = ${outcome.at}` : sql``
-                        }`;
-            // A claim that another replaced, or a key changed or taken back meanwhile, matches no
-            // row.
-            await this.db.execute(sql`
-                update ${notificationIntents} set ${change}
-                where id = ${outcome.id} and claim_id = ${outcome.claimId}
-            `);
+        const free = outcomes.filter(({ sourceKey }) => locked.has(sourceKey));
+        if (free.length > 0) {
+            const saved = await this.saveOutcomes(free);
+            const overtaken = free.filter(
+                (outcome) => !saved.has(outcome.sourceKey) && nextVersionDueAt(outcome)
+            );
+            if (overtaken.length > 0) {
+                await this.correctNextVersions(overtaken);
+            }
         }
 
-        return outcomes.filter(({ id }) => !locked.has(id));
+        return outcomes.filter(({ sourceKey }) => !locked.has(sourceKey));
+    }
+
+    /**
+     * Saves the outcomes on the rows of their own pushes, in one query. Returns the keys it saved:
+     * a claim that another replaced, or a key changed or taken back meanwhile, matches no row.
+     *
+     * A postponed push keeps its claim, which tells that `due_at` is a window's end and not the
+     * push's own.
+     */
+    private async saveOutcomes(outcomes: ReadonlyArray<NotificationOutcome>): Promise<Set<string>> {
+        const { rows } = await this.db.execute<{ source_key: string }>(sql`
+            update ${notificationIntents} as intent
+            set status = case when outcome.at is null then 'pending' else outcome.kind end,
+                claim_id = case when outcome.kind = 'postponed' then intent.claim_id end,
+                finished_at = outcome.at,
+                last_sent_at =
+                    case when outcome.kind = 'sent' then outcome.at else intent.last_sent_at end,
+                overtaken_claim_id =
+                    case when outcome.kind = 'sent' then null else intent.overtaken_claim_id end,
+                due_at = coalesce(outcome.due_at, intent.due_at),
+                attempts = intent.attempts
+                    - case when outcome.kind in ('released', 'postponed') then 1 else 0 end
+            from ${rowsOf(outcomes)}
+            where intent.source_key = outcome.source_key and intent.claim_id = outcome.claim_id
+                and intent.status = 'sending'
+            returning intent.source_key
+        `);
+
+        return new Set(rows.map(({ source_key }) => source_key));
+    }
+
+    /**
+     * Corrects, in one query, the newer versions of keys that changed during a send that wasn't
+     * made or failed: it no longer counts as sent. The new version keeps its own time when that is
+     * later than the retry, but not the end of the window it was postponed to.
+     */
+    private async correctNextVersions(outcomes: ReadonlyArray<NotificationOutcome>): Promise<void> {
+        await this.db.execute(sql`
+            update ${notificationIntents} as intent
+            set last_sent_at = outcome.last_sent_at, overtaken_claim_id = null,
+                due_at = case when intent.status <> 'pending' then intent.due_at
+                    when intent.claim_id is null then greatest(intent.due_at, outcome.next_due_at)
+                    else outcome.next_due_at end
+            from ${rowsOf(outcomes)}
+            where intent.source_key = outcome.source_key
+                and intent.overtaken_claim_id = outcome.claim_id
+        `);
     }
 
     /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */

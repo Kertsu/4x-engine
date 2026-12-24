@@ -386,6 +386,7 @@ export async function createApp(
     const dispatcher = config.notificationAdapter
         ? new NotificationDispatcher(
               pack.content,
+              hash,
               clock,
               refuseWork(prompt, refusal),
               config.notificationAdapter,
