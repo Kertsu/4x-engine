@@ -27,13 +27,15 @@ import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "../march/base-attack-target.js";
 import { publishMarchDispatched } from "../march/march-dispatched.js";
 import { rallyReplayBaseIds } from "./rally-locks.js";
+import { publishRallyRecalled } from "./rally-recalled.js";
 import { toRallyViews, type RallyView } from "./rally-view.js";
 
 /**
  * Rally writes lock the alliance and the bases that replay its roster or landing.
  * Two joiners cannot both reserve the last space.
  * Every operation throws `NOT_FOUND` for an unowned base or unknown rally.
- * Starting and joining publish `march.dispatched` for the march they send.
+ * Starting and joining publish `march.dispatched` for the march they send, and a leader's recall
+ * `rally.recalled`.
  */
 export class RallyService {
     constructor(
@@ -147,6 +149,9 @@ export class RallyService {
                 recallRally(rally, baseId, memberships, at);
 
                 await repositories.rallies.recall(rally.id, baseId, now);
+                if (rally.leader.baseId === baseId) {
+                    publishRallyRecalled(repositories.domainEvents, rally);
+                }
                 return settleBase(this.pack, repositories, base, now);
             }
         );
