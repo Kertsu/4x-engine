@@ -187,6 +187,21 @@ values ('<sha256 of the file>', <"when" of its entry in drizzle/meta/_journal.js
 commit;
 ```
 
+## After a restore
+
+A dump holds the rows and no statistics about them, and neither has a database right after a large load. Until Postgres has some, it guesses what its tables hold, and some requests are slow: with 60,000 bases, a page of the alliance browser took 0.6 seconds instead of 0.02, and 5 seconds with 30 players reading at once. Autovacuum works through the tables by itself, but don't wait for it. Before players come back, run this as the role the server connects with:
+
+```sql
+analyze;
+```
+
+It holds up neither reads nor writes. It warns that it skips some of Postgres's own tables (`pg_...`), which is fine; when it skips any other, run it as the role that owns that table. It is done when each of these times is later than the restore, those that lack it first:
+
+```sql
+select relname, greatest(last_analyze, last_autoanalyze) as analyzed
+from pg_stat_user_tables order by analyzed nulls first;
+```
+
 ## API
 
 | Method   | Path                                                     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
