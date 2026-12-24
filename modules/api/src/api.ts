@@ -97,10 +97,10 @@ export type ApiOptions = {
      */
     pack?: ClientPack;
     /**
-     * Aborted when the server stops, or must start no more work: a maintenance pass in progress then
-     * starts no other step.
+     * The signal of now, aborted while the server must start no more work, for good or for a while:
+     * a maintenance pass keeps the one of its start, and starts no other step once it is aborted.
      */
-    stopping?: AbortSignal;
+    stopping?: () => AbortSignal;
     /**
      * Why the server takes no request now, such as `PACK_OUTDATED`; undefined while it does. Every
      * new request but `GET /health` then gets that error.

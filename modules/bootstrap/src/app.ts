@@ -49,6 +49,7 @@ import { arrivalLog } from "./arrival/arrival-log.js";
 import { startLoop, type LoopPass } from "./background/background-loop.js";
 import { oneAtATime, queue } from "./background/one-at-a-time.js";
 import { refuseWork } from "./background/refuse-work.js";
+import { WorkPause } from "./background/work-pause.js";
 import { systemClock } from "./clock/system-clock.js";
 import type { AnalyticsConfig, AppConfig } from "./config/app-config.js";
 import { loadPack } from "./content/content-pack-loader.js";
@@ -299,9 +300,10 @@ export async function createApp(
     }
 
     const stopping = new AbortController();
-    // Every loop and maintenance pass stops with the others: when the server stops, and for good
-    // once its pack is outdated.
+    // For good: when the server stops, and once its pack is outdated.
     const halted = AbortSignal.any([stopping.signal, outdated.signal]);
+    // Every loop and maintenance pass, and the live sockets, stop with the others.
+    const work = new WorkPause(halted);
     // Background work in the same queue: the reads of the alliance feed and the check of the live
     // sockets' sessions. One that waits for its turn when the server stops does nothing: its
     // sockets are gone.
@@ -340,7 +342,7 @@ export async function createApp(
         adminToken: config.adminToken,
         pack: pack.client,
         clientFloor: clientFloorOf(pack.info),
-        stopping: halted,
+        stopping: work.signal,
         refusal,
         live: relay
             ? {
@@ -351,7 +353,7 @@ export async function createApp(
                   pingIntervalMs: config.live?.pingIntervalMs ?? DEFAULT_LIVE_PING_INTERVAL_MS,
                   endedSessions: (sessionIds) => liveReads.endedSessions(sessionIds),
                   sessionCheckRetryMs: config.live?.sessionCheckRetryMs,
-                  outdated: outdated.signal,
+                  stopping: work.signal,
               }
             : undefined,
     });
@@ -362,7 +364,7 @@ export async function createApp(
     const starts = new Map<string, () => void>();
     const startBackground = (name: string, intervalMs: number, pass: LoopPass) =>
         starts.set(name, () =>
-            loops.push(startLoop(log, { name, intervalMs, stopping: halted }, pass))
+            loops.push(startLoop(log, { name, intervalMs, stopping: work.signal }, pass))
         );
     const activePack = openActivePackCheck(db, hash, limits);
     if (config.packActiveCheckMs) {

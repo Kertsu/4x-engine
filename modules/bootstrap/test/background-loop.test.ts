@@ -1,9 +1,11 @@
-import { defineErrors } from "@4x-engine/core";
+import { defineErrors, type Repositories, type UnitOfWork, type Work } from "@4x-engine/core";
 import Fastify from "fastify";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { startLoop } from "../src/background/background-loop.js";
-import { queue } from "../src/background/one-at-a-time.js";
+import { oneAtATime, queue } from "../src/background/one-at-a-time.js";
+import { refuseWork } from "../src/background/refuse-work.js";
+import { WorkPause } from "../src/background/work-pause.js";
 
 beforeEach(() => vi.useFakeTimers());
 
@@ -31,8 +33,12 @@ function heldPasses() {
 it("doesn't start a pass while the last one still runs, and goes on after one fails", async () => {
     const { log, error } = recordingLog();
     const { pass, ends } = heldPasses();
-    const stopping = new AbortController().signal;
-    const stop = startLoop(log, { name: "freezing", intervalMs: 1000, stopping }, pass);
+    const { signal } = new AbortController();
+    const stop = startLoop(
+        log,
+        { name: "freezing", intervalMs: 1000, stopping: () => signal },
+        pass
+    );
 
     await vi.advanceTimersByTimeAsync(5000);
     expect(pass).toHaveBeenCalledTimes(1);
@@ -59,7 +65,7 @@ it("waits for the pass in progress when it stops, and says so when that pass gav
     const stopping = new AbortController();
     const stop = startLoop(
         log,
-        { name: "freezing", intervalMs: 1000, stopping: stopping.signal },
+        { name: "freezing", intervalMs: 1000, stopping: () => stopping.signal },
         pass
     );
     await vi.advanceTimersByTimeAsync(1000);
@@ -84,7 +90,7 @@ it("starts no pass once its signal is aborted, and names the reason when it isn'
     const stopping = new AbortController();
     const stop = startLoop(
         log,
-        { name: "freezing", intervalMs: 1000, stopping: stopping.signal },
+        { name: "freezing", intervalMs: 1000, stopping: () => stopping.signal },
         pass
     );
     await vi.advanceTimersByTimeAsync(1000);
@@ -97,6 +103,98 @@ it("starts no pass once its signal is aborted, and names the reason when it isn'
     expect(error).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledWith({ loop: "freezing" }, "freezing stopped (SOMETHING_ELSE)");
     await stop();
+});
+
+it("skips its passes without a word during a pause, and goes on after it", async () => {
+    const { log, error, info } = recordingLog();
+    const { pass, ends } = heldPasses();
+    const pause = new WorkPause(new AbortController().signal);
+    const reason = defineErrors({ SOMETHING_ELSE: "unavailable" }).SOMETHING_ELSE();
+    const options = { name: "freezing", intervalMs: 1000, stopping: pause.signal };
+    const stop = startLoop(log, options, pass);
+    await vi.advanceTimersByTimeAsync(1000);
+    const cutShort = pause.signal();
+
+    pause.pause(reason);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(cutShort.reason).toBe(reason);
+
+    // The pass that the pause cut short still runs: no other beside it, and it stays cut short.
+    pause.resume();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(pass).toHaveBeenCalledTimes(1);
+    expect(cutShort.aborted).toBe(true);
+    ends[0].reject(reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(info.mock.calls).toEqual([[{ loop: "freezing" }, "freezing stopped (SOMETHING_ELSE)"]]);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pass).toHaveBeenCalledTimes(2);
+    ends[1].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+
+    pause.pause(reason);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(pass).toHaveBeenCalledTimes(2);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    await stop();
+});
+
+it("stays stopped for good after a pause, and says what stopped it by then", async () => {
+    const { log, error, info } = recordingLog();
+    const { pass, ends } = heldPasses();
+    const errors = defineErrors({ FOR_A_WHILE: "unavailable", FOR_GOOD: "unavailable" });
+    const halted = new AbortController();
+    const pause = new WorkPause(halted.signal);
+    const options = { name: "freezing", intervalMs: 1000, stopping: pause.signal };
+    const stop = startLoop(log, options, pass);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    pause.pause(errors.FOR_A_WHILE());
+    halted.abort(errors.FOR_GOOD());
+    pause.resume();
+    ends[0].reject(halted.signal.reason);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(pause.signal().reason).toBe(halted.signal.reason);
+    expect(pass).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledWith({ loop: "freezing" }, "freezing stopped (FOR_GOOD)");
+    await stop();
+});
+
+it("refuses after a pause what was asked for before its end, however long it waited", async () => {
+    const pause = new WorkPause(new AbortController().signal);
+    const reason = new Error("paused");
+    // No unit here uses them.
+    const repositories: Repositories = Object.create(null);
+    const run = async <T>(work: Work<T>) => work(repositories);
+    const database: UnitOfWork = {
+        run,
+        runWithoutWorkLock: run,
+        runLong: run,
+        runAlone: run,
+        tryAlone: run,
+    };
+    const lane = refuseWork(oneAtATime(database), () => pause.reason, pause.pauseSignal);
+    const held = Promise.withResolvers<string>();
+
+    const running = lane.run(() => held.promise);
+    const before = lane.runLong(async () => "before");
+    await vi.advanceTimersByTimeAsync(0);
+    pause.pause(reason);
+    const during = lane.runAlone(async () => "during");
+    pause.resume();
+    const after = lane.run(async () => "after");
+    held.resolve("running");
+
+    expect(await Promise.allSettled([running, before, during, after])).toEqual([
+        { status: "fulfilled", value: "running" },
+        { status: "rejected", reason },
+        { status: "rejected", reason },
+        { status: "fulfilled", value: "after" },
+    ]);
 });
 
 it("runs the background units of work one after another", async () => {

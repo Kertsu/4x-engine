@@ -6,11 +6,12 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import type { RouteContext } from "../shared/route-context.js";
-import { LiveAlliances, type LiveAllianceReads } from "./live-alliances.js";
+import type { LiveAllianceReads } from "./live-alliances.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
 import { LiveConnection } from "./live-connection.js";
-import { LiveConnections, type LiveConnectionLimits } from "./live-connections.js";
-import { LiveSessionEnds, type ReadEndedSessions } from "./live-session-ends.js";
+import type { LiveConnectionLimits } from "./live-connections.js";
+import type { ReadEndedSessions } from "./live-session-ends.js";
+import { LiveSockets } from "./live-sockets.js";
 import { ticketsIn, usesTicket } from "./live-tickets.js";
 import { ASK_FOR_WEBSOCKET, LIVE_PATH } from "./live-upgrades.js";
 
@@ -30,10 +31,11 @@ export type LiveOptions = LiveConnectionLimits & {
     /** How long the first new read of `endedSessions` waits after one failed; default 1 s. */
     sessionCheckRetryMs?: number;
     /**
-     * Aborted when the server takes no more requests, for good, though it goes on running: its pack
-     * is outdated. Every socket then closes as when the server stops.
+     * The signal of now, aborted while the server takes no requests: for good, as it stops or its
+     * pack is outdated, or for a while. Every socket then closes. A new signal, not aborted, lets
+     * sockets open again.
      */
-    outdated?: AbortSignal;
+    stopping?: () => AbortSignal;
     /**
      * Where the alliance feed reads rosters and the alliances of bases: services on the server's
      * background unit of work, which holds one connection at a time (see LiveAlliances).
@@ -51,33 +53,33 @@ type Admission = { caller: VerifiedAccess; baseId: string };
  * the topics get.
  */
 export function registerLiveRoutes({ app, services, callers }: RouteContext, options: LiveOptions) {
-    const connections = new LiveConnections(options);
     const onProblem = (problem: string, error?: unknown) => app.log.warn({ err: error }, problem);
-    const sessionEnds = new LiveSessionEnds(
-        options.relay,
-        connections,
-        (sessionIds) => services.live.endedSessions(sessionIds),
-        options.endedSessions,
-        onProblem,
-        options.sessionCheckRetryMs
-    );
-    const alliances = new LiveAlliances(options.relay, services.live, options.reads, onProblem);
     const admissions = new WeakMap<FastifyRequest, Admission>();
-    const stopListening = options.relay.onMissed(() => {
-        connections.resyncAll();
-        // Both read as background work. The sessions come first, so that an ended one's sockets
-        // leave their alliance's feed before it is read again.
-        sessionEnds.missed();
-        alliances.missed();
-    });
-    /** For good: a socket that opens later is closed too. May be called again, to wait. */
-    const closeSockets = async () => {
-        stopListening();
-        void sessionEnds.stop();
-        void alliances.stop();
-        await connections.closeAll();
+    /** Every one whose sockets or reads haven't ended: more than one only right after a pause. */
+    const open = new Set<LiveSockets>();
+    const openSockets = () => {
+        const signal = options.stopping?.();
+        const sockets = new LiveSockets(services.live, options, onProblem);
+        open.add(sockets);
+        const end = async () => {
+            await sockets.close();
+            await sockets.readsEnded();
+            open.delete(sockets);
+        };
+        signal?.addEventListener("abort", () => void end(), { once: true });
+
+        return { sockets, signal };
     };
-    options.outdated?.addEventListener("abort", () => void closeSockets(), { once: true });
+    let latest = openSockets();
+    /** Those that a new socket joins. While the server takes none, they are closed and end it. */
+    const socketsNow = (): LiveSockets => {
+        const signal = options.stopping?.();
+        if (signal !== latest.signal && !signal?.aborted) {
+            latest = openSockets();
+        }
+
+        return latest.sockets;
+    };
 
     // Node has left the connection of an upgrade to the plugin (see mayUpgrade), which ends the one
     // of a refused upgrade only when its own onRequest hook has run. The hooks that refuse for the
@@ -94,14 +96,16 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
         // Instead of the plugin's own, which closes without a code and waits for no client.
         // Fastify gives a hook 10 seconds here, so the reads in progress, of sessions and of
         // alliances, are only told to stop.
-        preClose: closeSockets,
+        preClose: async () => {
+            await Promise.all([...open].map((sockets) => sockets.close()));
+        },
     });
 
     app.register(async (live) => {
         // Once nothing connects anymore, and before the app's own hook closes the database pool:
         // the hooks of a plugin run before those of the app around it.
         live.addHook("onClose", async () => {
-            await Promise.all([sessionEnds.stop(), alliances.stop()]);
+            await Promise.all([...open].map((sockets) => sockets.readsEnded()));
         });
 
         // Takes no Idempotency-Key: a second ticket changes nothing (see action-keys.ts).
@@ -150,6 +154,7 @@ export function registerLiveRoutes({ app, services, callers }: RouteContext, opt
                     return;
                 }
                 const { caller, baseId } = admission;
+                const { connections, sessionEnds, alliances } = socketsNow();
                 const connection = new LiveConnection(socket, caller.sessionId);
                 connections.add(connection);
                 if (connection.isEnding) {
