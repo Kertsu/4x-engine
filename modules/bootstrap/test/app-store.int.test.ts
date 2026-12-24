@@ -323,6 +323,8 @@ const refundCountOf = async ({ accountId }: Player) =>
     (await new PgUnitOfWork(database).run(({ accounts }) => accounts.findById(accountId)))
         ?.refundCount;
 
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
 describe("refunds", () => {
     let apple: Awaited<ReturnType<typeof startAppStoreApiStub>>;
 
@@ -393,6 +395,31 @@ describe("refunds", () => {
         await maintain(app);
         expect((await buy(app, buyer, "1")).statusCode).toBe(409);
         expect((await buy(app, buyer, "2")).statusCode).toBe(200);
+    });
+
+    it("gives the goods back when Apple reverses a refund, until it refunds once more", async () => {
+        const app = await startAsking();
+        const buyer = await player(app);
+        await buy(app, buyer, "1");
+        const steps = [
+            { notice: refund("1", { signedAt: minutesAgo(30) }), status: "voided", gems: 0 },
+            {
+                notice: refund("1", { type: "REFUND_REVERSED", signedAt: minutesAgo(20) }),
+                status: "granted",
+                gems: 500,
+            },
+            { notice: refund("1", { signedAt: minutesAgo(10) }), status: "voided", gems: 0 },
+        ];
+        for (const { notice, status, gems } of steps) {
+            // Apple lists the newest first or last; what it signed last counts.
+            apple.notices = [notice, ...apple.notices];
+            for (let pass = 0; pass < 2; pass++) {
+                await maintain(app);
+                expect(await statuses()).toEqual({ 1: status });
+                expect(await gemsOf(app, buyer)).toBe(gems);
+                expect(await refundCountOf(buyer)).toBe(status === "voided" ? 1 : 0);
+            }
+        }
     });
 
     it("changes nothing for a sandbox refund while the sandbox is off, and never counts one", async () => {

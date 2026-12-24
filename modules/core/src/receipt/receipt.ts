@@ -47,6 +47,13 @@ export type Receipt = ReceiptKey &
          * it took back, though a server of an earlier version counted those too.
          */
         unrecoveredItems: Amounts;
+        /**
+         * When the store told of the refund that was applied last, also once it was reversed. Null
+         * without one, or when only a server of the version before has applied one.
+         */
+        refundToldAt: Date | null;
+        /** When the store told of the last reversal the ledger knows, whether goods came back or not. */
+        reversedAt: Date | null;
     };
 
 export type ProductEntry = Product & {

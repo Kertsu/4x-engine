@@ -165,9 +165,13 @@ Maintenance polls each enabled provider's `listVoided(since)` before it [freezes
 
 During a deploy, a server of the version before neither counts its answers nor looks at the count: until it stops, an answer that is overtaken while a refund waits can still be used, and take back a purchase whose refund the store has reversed. It doesn't say either which refunds it left for later, so once it has moved the cursor past what a new server read, a window waits until a new server has used an answer. A refund that it leaves without moving the cursor, because the store listed it late, isn't noticed before that.
 
-**A refund that the store takes back** makes the purchase paid again. If the engine had seen the refund before any grant, it forgets it, and the receipt is granted when it is sent again. If the engine had taken the goods back, they stay gone, and `refundCount` keeps the refund: giving back what a player has lived without for days isn't something the engine can work out. The log says `a store took back a refund whose goods are gone` with the account, base and product, once per server start for as long as the store lists it, so an operator can make up for it.
+**A refund that the store takes back** makes the purchase paid again, and the player [gets back what the refund took](#what-a-reversal-gives-back). If the engine had seen the refund before any grant, it forgets it, and the receipt is granted when it is sent again. Without the receipt nobody knows for which base it was, so the log says `a store took back a refund of a purchase that was never granted, but is paid`, with the `provider`, the `transactionId` and the `environment`, once per server start for as long as the store lists it and no receipt has come. An operator can then help a player who asks.
 
-**A refund whose base has an [arrival](../arrivals.md#catch-up) that can't be processed now** is left for a later poll, and the others go on: the cursor stops just before it, so it is polled again, and a void already applied is found voided then and counts once. Meanwhile a window that scores `receipt.granted` in which the receipt has points [waits for that refund](#when-a-ranking-may-freeze), however long that takes.
+**Of a refund and a reversal, the one the store told last counts.** The ledger row keeps when the store told of the refund that was applied last (`refund_told_at`) and of the last reversal (`reversed_at`), and a pass changes a purchase only for something told later. Of two told at the same moment, the reversal counts. So it doesn't matter how often the store lists them, in what order, or to which server.
+
+During a deploy, a server of the version before leaves a reversal alone and only logs it. A new server gives the goods back at its next poll, as long as the store still lists it: the App Store does for a week after the cursor. If the older server takes them again by an answer from before the reversal, they come back in the same way. A reversal that only older servers saw, more than a week before the first poll of a new one, isn't found: make up for it by their log lines. If you did so by hand for one of the last week, the goods come twice.
+
+**A refund whose base has an [arrival](../arrivals.md#catch-up) that can't be processed now** is left for a later poll, and the others go on: the cursor stops just before it, so it is polled again, and a void already applied is found voided then and counts once. Meanwhile a window that scores `receipt.granted` in which the receipt has points [waits for that refund](#when-a-ranking-may-freeze), however long that takes. A reversal whose base has one is left in the same way, but no window waits for it, since it changes no points.
 
 Voids are idempotent, including when several passes run at once, and a store may list one again. There are no webhooks.
 
@@ -191,15 +195,15 @@ Each poll starts an hour before the cursor, but not before the oldest void Play 
 
 With the [three variables of its key](../getting-started.md#setup), the server asks Apple's App Store Server API for the notifications it sent about the app ([Get Notification History](https://developer.apple.com/documentation/appstoreserverapi/get-notification-history)), page by page. Each notification, and the transaction in it, must be [signed by Apple](#apples-signature), as a purchase is. These notifications count, for a consumable of the app:
 
-| Notification          | What the engine does                                                                                                                                                   |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REFUND`              | Voids the purchase, as of its `revocationDate`. A refund of a part (`REFUND_PRORATED`) counts as a whole one, as it does [in a receipt](#app-store).                   |
-| `REFUND_REVERSED`     | The purchase is paid after all, once a dispute was settled: [the store takes the refund back](#refunds). Of a refund and a reversal, the one Apple signed last counts. |
-| `REVOKE`              | Nothing. It ends access through Family Sharing or an organization, which consumables don't have.                                                                       |
-| `CONSUMPTION_REQUEST` | Nothing. The player has only asked for a refund, and Apple asks for data to decide (#206). A `REFUND` follows if it agrees.                                            |
-| `REFUND_DECLINED`     | Nothing. The purchase stays paid. All other notifications say nothing about refunds either.                                                                            |
+| Notification          | What the engine does                                                                                                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REFUND`              | Voids the purchase, as of its `revocationDate`. A refund of a part (`REFUND_PRORATED`) counts as a whole one, as it does [in a receipt](#app-store).                                     |
+| `REFUND_REVERSED`     | The purchase is paid after all, once a dispute was settled: [the player gets the goods back](#what-a-reversal-gives-back). Of a refund and a reversal, the one Apple signed last counts. |
+| `REVOKE`              | Nothing. It ends access through Family Sharing or an organization, which consumables don't have.                                                                                         |
+| `CONSUMPTION_REQUEST` | Nothing. The player has only asked for a refund, and Apple asks for data to decide (#206). A `REFUND` follows if it agrees.                                                              |
+| `REFUND_DECLINED`     | Nothing. The purchase stays paid. All other notifications say nothing about refunds either.                                                                                              |
 
-A purchase that was refunded before its grant and is then paid after all is granted only when the app sends it again. An app that finished the transaction after `RECEIPT_VOIDED`, as [step 3](#app-store) says, doesn't, and the log doesn't tell of it: make up for it when the player asks.
+A purchase that was refunded before its grant and is then paid after all is granted only when the app sends it again. An app that finished the transaction after `RECEIPT_VOIDED`, as [step 3](#app-store) says, doesn't: the log [tells of it](#refunds), so make up for it when the player asks.
 
 **App Store Connect needs a notification address.** The history holds what Apple "attempted to send" to the app's address for App Store Server Notifications **Version 2**. Apple's pages don't say that anything is kept for an app without one, so [enter an HTTPS address](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/enter-server-urls-for-app-store-server-notifications) of your own for production, and one for the sandbox if you use it, before the app sells anything. The engine has no route for them yet (#204). The address needn't answer well: a notification that wasn't delivered is in the history too, and Apple stops sending it after 5 more tries. Without an address, or with one of Version 1, expect empty answers: no refund is found, and nothing looks wrong. To check, refund a sandbox purchase and look for its `voided` receipt.
 
@@ -221,6 +225,25 @@ A purchase that was refunded before its grant and is then paid after all is gran
 Reconciliation counts the refund on the account (`refundCount`), so operators can [find serial refunders](accounts.md#finding-an-account), marks the receipt `voided` and recovers its saved credits, not the product's current reward. The grant no longer counts toward the product's limit, which frees a slot in the period it counted for. It takes what is held, adds any resource shortfall to `debt`, and retains a count of the purchase's items it could not recover (`unrecoveredItems`; items missing of the event and quest rewards below aren't in it). Items are fungible; used items and their effects are not undone. A resource credit that repaid existing debt is recoverable too. The payer's account refund count increments once per voided grant whose `environment` is `production`: not for a test purchase, which nobody paid for, nor for unmatched voids or payouts recovered from other alliance members.
 
 The same transaction takes the lock of each window the receipt scored in, which a freeze takes too, so a refund lands wholly before a window's rankings freeze or after. It subtracts the receipt's saved event and quest contributions from [windows not frozen yet](events.md#leaderboards-and-freezing) and [current quest periods](quests.md#progress-and-claims). It recovers rewards that no longer qualify when their original credits were saved. Frozen rankings and their [prizes](prizes.md) are unchanged. The `receipt.voided { productId }` fact lands when the engine reconciles the void, after recovery.
+
+### What a reversal gives back
+
+The base gets what the void took of the purchase, by its ledger row: the resources and the debt they had paid, and the `items` less the `unrecoveredItems`. They come as a grant does: debt first, then storage up to its cap, items in full, also when the product has changed or left the pack since. For example, a pack gave 500 gems and 3 speedups, and the player had spent all the gems and used 2 speedups before the refund. The void left 500 gems of debt, took 1 speedup and saved 2 as unrecovered.
+
+- The reversal pays the 500 of debt and gives 1 speedup, so the player is where they were before the refund.
+- If the player has paid the debt since, with gems earned or bought, all 500 go to storage: they paid for the purchase and for the debt.
+- If they have paid 200 of it, 300 pay the rest and 200 go to storage.
+- What a storage cap leaves no room for is lost, as with a grant. Premium resources have no cap.
+
+The receipt is `granted` again. Its `amounts` and `debtPaid` are now what was credited this time, and its `items` stay those of the purchase, so another refund takes back what the player has of it. A receipt sent again returns these. `refundCount` goes down by one, unless it was a test purchase, which never counted.
+
+**It holds its slot of the product's limit again,** in the period it counted for. If another purchase has taken that slot since, both stay, since both are paid. The product is then over its limit: it is sold out, and [reserving](#reservations) it is refused, until refunds or a new period bring the count below the limit.
+
+**Points don't come back.** Event points, quest progress, and the tiers, steps and [prizes](prizes.md) that went with them stay as the refund left them, in every window and period, frozen or not, and the purchase doesn't score again. A second refund takes no points either.
+
+The player finds a `receipt.restored` report in the inbox, dated when the goods came. Its payload is `{ provider, transactionId, productId, reward: { resources, items }, debtPaid }`: `reward` is what reached storage and the inventory, `debtPaid` the resources that paid debt. No push is sent and no [fact](events.md#facts) recorded, so [analytics](analytics.md) show only the refund.
+
+A refund applied by a server of an earlier version may have counted items in `unrecoveredItems` that were missing of event or quest rewards. Such a purchase gets back that much less of the same item.
 
 ## Fake provider
 

@@ -166,6 +166,13 @@ export class PgAccountRepository implements AccountRepository {
             .set({ refundCount: sql`${schema.accounts.refundCount} + 1` })
             .where(eq(schema.accounts.id, id));
     }
+
+    async withdrawRefund(id: string): Promise<void> {
+        await this.db
+            .update(schema.accounts)
+            .set({ refundCount: sql`greatest(${schema.accounts.refundCount} - 1, 0)` })
+            .where(eq(schema.accounts.id, id));
+    }
 }
 
 function toAccount({

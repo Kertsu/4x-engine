@@ -204,6 +204,7 @@ export * from "./receipt/receipt.js";
 export * from "./receipt/receipt-commands.js";
 export * from "./receipt/receipt-errors.js";
 export * from "./receipt/receipt-provider.js";
+export * from "./receipt/receipt-refund.js";
 export * from "./receipt/receipt-repository.js";
 
 export * from "./combat/army.js";

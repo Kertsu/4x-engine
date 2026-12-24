@@ -4,8 +4,8 @@ import type { FastifyBaseLogger } from "fastify";
 /**
  * Logs when a store's refunds can't be read, and when they can again, instead of at every pass.
  * Until the store answers, each reason is logged once, also when it alternates with others. A
- * refund that a store took back too late is logged once as well. `findLog` gives none before the
- * server has its log.
+ * purchase that is paid after all and was never granted is logged once as well. `findLog` gives none
+ * before the server has its log.
  */
 export function refundLog(
     findLog: () => FastifyBaseLogger | undefined
@@ -36,15 +36,15 @@ export function refundLog(
                 "couldn't read a store's refunds; every pass asks again, and the rest goes on"
             );
         },
-        onReversed({ provider, transactionId, accountId, baseId, productId }) {
+        onReversed({ provider, transactionId, environment }) {
             const purchase = `${provider} ${transactionId}`;
             if (reversed.has(purchase)) {
                 return;
             }
             reversed.add(purchase);
             findLog()?.warn(
-                { provider, transactionId, accountId, baseId, productId },
-                "a store took back a refund whose goods are gone; the player has paid for them"
+                { provider, transactionId, environment },
+                "a store took back a refund of a purchase that was never granted, but is paid"
             );
         },
     };

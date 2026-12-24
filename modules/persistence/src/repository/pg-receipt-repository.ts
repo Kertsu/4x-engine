@@ -1,16 +1,21 @@
-import type {
-    ProductReservation,
-    Receipt,
-    ReceiptKey,
-    ReceiptRefund,
-    ReceiptRepository,
-    ReservationChange,
-    VoidCursor,
+import {
+    isReversal,
+    toldAt,
+    type ProductReservation,
+    type Receipt,
+    type ReceiptGrant,
+    type ReceiptKey,
+    type ReceiptRefund,
+    type ReceiptRepository,
+    type ReservationChange,
+    type SavedRefund,
+    type StoreNotice,
+    type VoidCursor,
 } from "@4x-engine/core";
-import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { fromReceiptRow, toReceiptRow } from "../mapper/receipt-mapper.js";
+import { fromReceiptRow, toGrantColumns, toReceiptRow } from "../mapper/receipt-mapper.js";
 import {
     productReservations,
     receipts,
@@ -109,29 +114,92 @@ export class PgReceiptRepository implements ReceiptRepository {
         return changed.length > 0;
     }
 
-    async voidedAmong(
+    async markRestored(key: ReceiptKey, reversedAt: Date, grant: ReceiptGrant): Promise<boolean> {
+        const changed = await this.db
+            .update(receipts)
+            .set({
+                ...toGrantColumns(grant),
+                status: "granted",
+                voidedAt: null,
+                unrecoveredItems: {},
+                reversedAt,
+            })
+            .where(and(matchingReceipt(key, receipts), eq(receipts.status, "voided")))
+            .returning({ transactionId: receipts.transactionId });
+
+        return changed.length > 0;
+    }
+
+    async noteToldAt(key: ReceiptKey, notice: StoreNotice): Promise<void> {
+        const at = toldAt(notice);
+        const { column, status, change } = isReversal(notice)
+            ? {
+                  column: receipts.reversedAt,
+                  status: "granted" as const,
+                  change: { reversedAt: at },
+              }
+            : {
+                  column: receipts.refundToldAt,
+                  status: "voided" as const,
+                  change: { refundToldAt: at },
+              };
+        await this.db
+            .update(receipts)
+            .set(change)
+            .where(
+                and(
+                    matchingReceipt(key, receipts),
+                    eq(receipts.status, status),
+                    or(isNull(column), lt(column, at))
+                )
+            );
+    }
+
+    async savedRefunds(
         provider: string,
         transactionIds: ReadonlyArray<string>
-    ): Promise<ReadonlySet<string>> {
+    ): Promise<ReadonlyMap<string, SavedRefund>> {
         if (transactionIds.length === 0) {
-            return new Set();
+            return new Map();
         }
 
-        const { rows } = await this.db.execute<{ transaction_id: string }>(sql`
-            select wanted.transaction_id
-            from unnest(${sql.param([...transactionIds])}::text[]) as wanted(transaction_id)
-            where exists (
-                select from ${receipts}
-                where ${receipts.provider} = ${provider}
-                    and ${receipts.transactionId} = wanted.transaction_id
-                    and ${receipts.status} = 'voided'
-            ) or exists (
-                select from ${unmatchedReceiptVoids}
-                where ${unmatchedReceiptVoids.provider} = ${provider}
-                    and ${unmatchedReceiptVoids.transactionId} = wanted.transaction_id
-            )
-        `);
-        return new Set(rows.map((row) => row.transaction_id));
+        const wanted = (table: typeof receipts | typeof unmatchedReceiptVoids) =>
+            and(
+                eq(table.provider, provider),
+                sql`${table.transactionId} = any(${sql.param([...transactionIds])}::text[])`
+            );
+        const rows = await this.db
+            .select({
+                transactionId: receipts.transactionId,
+                status: sql<SavedRefund["status"]>`${receipts.status}`,
+                voidedAt: receipts.voidedAt,
+                refundToldAt: receipts.refundToldAt,
+                reversedAt: receipts.reversedAt,
+            })
+            .from(receipts)
+            .where(wanted(receipts))
+            .unionAll(
+                this.db
+                    .select({
+                        transactionId: unmatchedReceiptVoids.transactionId,
+                        status: sql<SavedRefund["status"]>`'ungranted'`,
+                        voidedAt: unmatchedReceiptVoids.voidedAt,
+                        refundToldAt: sql<Date | null>`null::timestamptz`,
+                        reversedAt: sql<Date | null>`null::timestamptz`,
+                    })
+                    .from(unmatchedReceiptVoids)
+                    .where(wanted(unmatchedReceiptVoids))
+            );
+
+        // A purchase is in one of the two: a refund that is remembered refuses its receipt.
+        return new Map(
+            rows.map(({ transactionId, status, voidedAt, ...told }): [string, SavedRefund] => [
+                transactionId,
+                status === "ungranted"
+                    ? { status, voidedAt: voidedAt! }
+                    : { status, voidedAt, ...told },
+            ])
+        );
     }
 
     async hasUnmatchedVoid(key: ReceiptKey): Promise<boolean> {
@@ -147,7 +215,11 @@ export class PgReceiptRepository implements ReceiptRepository {
         await this.db
             .insert(unmatchedReceiptVoids)
             .values({ ...key, voidedAt })
-            .onConflictDoNothing();
+            .onConflictDoUpdate({
+                target: [unmatchedReceiptVoids.provider, unmatchedReceiptVoids.transactionId],
+                set: { voidedAt },
+                setWhere: lt(unmatchedReceiptVoids.voidedAt, voidedAt),
+            });
     }
 
     async forgetUnmatchedVoid(key: ReceiptKey): Promise<void> {

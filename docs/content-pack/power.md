@@ -26,7 +26,7 @@ The sum is rounded to three decimals, after adding everything up, so 0.1 + 0.2 i
 
 ## When it is worked out
 
-Every save of a base works its power out anew and stores it on the base's row (`bases.power`) with the moment the base is settled to (`power_as_of`). So it follows the player's own actions, and what others and the engine do that saves the base: an ally's build help, an operator's reset, a refund, maintenance. Between two saves nothing changes it. A base nobody touches lags: units that finished training, or fell at an ally or on a march meanwhile, count from its next save on.
+Every save of a base works its power out anew and stores it on the base's row (`bases.power`) with the moment the base is settled to (`power_as_of`). So it follows the player's own actions, and what others and the engine do that saves the base: an ally's build help, an operator's reset, a refund or its reversal, maintenance. Between two saves nothing changes it. A base nobody touches lags: units that finished training, or fell at an ally or on a march meanwhile, count from its next save on.
 
 - **A new pack** counts at each base's next save, so for a while bases are measured by both. Nothing is filled in after a deploy, and a base from before power existed has 0 until its next save (`power_as_of` is null).
 - **A server of the version before**, running beside a new one during a deploy, doesn't know the columns. What it saves keeps the power and the time of the last save by a new server, or 0, until a new server saves the base. If its clock was ahead and it saved past a fight on a node, what the holder lost there counts until the clock of a new server that saves the base has reached that fight.

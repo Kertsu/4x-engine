@@ -488,29 +488,15 @@ it("grants a purchase whose refund the store took back before it was granted", a
 
     server.good.answer = async () => [{ transactionId: "order", reversedAt: now }];
     await server.maintenance.run(MARGIN_MS);
+    // Until then nobody knows whom to give it to.
+    const told = [{ provider: "good", transactionId: "order", environment: "production" }];
+    expect(server.reversed).toEqual(told);
 
     expect(await buy("good", "order")).toMatchObject({ status: "granted" });
     // The store goes on listing it for a while.
     expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ refundedReceipts: 0 });
     expect(await statuses()).toEqual({ good: "granted" });
-    expect(server.reversed).toEqual([]);
-});
-
-it("tells of a purchase that is paid after all once its goods are gone", async () => {
-    const server = startServer();
-    const { buy, accountId } = await player(server);
-    await buy("good", "order");
-    now = addSeconds(start, 60);
-    server.good.void("order", now);
-    await server.maintenance.run(MARGIN_MS);
-
-    server.good.answer = async () => [{ transactionId: "order", reversedAt: now }];
-    await server.maintenance.run(MARGIN_MS);
-
-    expect(server.reversed).toMatchObject([
-        { provider: "good", transactionId: "order", accountId },
-    ]);
-    expect(await statuses()).toEqual({ good: "voided" });
+    expect(server.reversed).toEqual(told);
 });
 
 it("lists known voids again without stopping other work", async () => {

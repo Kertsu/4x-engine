@@ -1,19 +1,27 @@
 import {
-    addMilliseconds,
     ArrivalPending,
     clawBackEventTiers,
     CommonErrors,
+    giveBackReceipt,
+    isReversal,
+    latestNotices,
     MS_PER_SECOND,
+    noticeEffect,
     recordReceiptVoid,
     retractReceipt,
+    toldAt,
     type Clock,
     type Base,
     type ContentPack,
     type EventContribution,
     type EventTierScore,
     type Receipt,
+    type ReceiptKey,
     type ReceiptProvider,
     type Repositories,
+    type ReversedVoid,
+    type SavedRefund,
+    type StoreNotice,
     type UnitOfWork,
     type VoidCursor,
     type VoidedReceipt,
@@ -44,6 +52,9 @@ const READ_ELSEWHERE = "another pass read the store's refunds meanwhile; a later
 
 /** The saved cursor changed since the store was asked, so somebody has used another answer. */
 class OutdatedAnswer extends Error {}
+
+/** Another server changed a purchase after its notice was looked at, which changes it again now. */
+class MissedNotice extends Error {}
 
 /** What one question to a store covers, with a cursor under `name`. */
 type RefundSource = {
@@ -81,11 +92,8 @@ export type RefundPass = {
 /** An answer that came after every pass had stopped waiting for it, once it was applied. */
 export type LateRefunds = Pick<RefundSource, "name"> & Pick<AppliedAnswer, "refunded" | "pending">;
 
-/** A purchase that was paid after all. */
-export type ReversedPurchase = Pick<
-    Receipt,
-    "provider" | "transactionId" | "accountId" | "baseId" | "productId"
->;
+/** A purchase that is paid after all, and was never granted. */
+export type ReversedPurchase = ReceiptKey & Pick<Receipt, "environment">;
 
 export type RefundPollOptions = {
     /**
@@ -94,8 +102,8 @@ export type RefundPollOptions = {
      */
     onPolled?: (name: string, error?: unknown) => void;
     /**
-     * Told of a purchase that the store charged after all, once the engine has taken its goods
-     * back. Every pass that the store lists it to tells it again.
+     * Told of a purchase that the store charged after all and that was never granted: nobody knows
+     * for which base it was. Every pass that the store lists it to tells it again.
      */
     onReversed?: (receipt: ReversedPurchase) => void;
     /** How long a pass waits for the stores together; 15 seconds by default. */
@@ -131,6 +139,7 @@ export class ReceiptRefundService {
      * A refund whose base has an arrival that can't be processed now (`ARRIVAL_PENDING`) is left
      * for the next pass, in `pending`, and the others go on: the cursor stops before it, so it is
      * polled again, and those after it, already applied, are found voided then and counted once.
+     * So is the reversal of a refund, but no ranking waits for that: it changes no points.
      *
      * Throws the reason of `signal` once that is aborted, at once while it waits for the stores
      * and else before the next refund, and what the engine's own database throws, such as
@@ -273,10 +282,10 @@ export class ReceiptRefundService {
     }
 
     /**
-     * Refunds what the store voided, then lets go of what it reversed and moves the source's
-     * cursor to where the answer ends, or to just before the first refund that is left for later.
-     * Once somebody else has used another answer, it does no more of this one: that may be older
-     * than what the engine knows by now.
+     * Takes back what the store refunded and gives back what it reversed, in the order of their
+     * times, then moves the source's cursor to where the answer ends, or to just before the first
+     * notice that is left for later. Once somebody else has used another answer, it does no more of
+     * this one: that may be older than what the engine knows by now.
      */
     private async apply(
         source: RefundSource,
@@ -293,55 +302,75 @@ export class ReceiptRefundService {
             return applied;
         }
 
-        const refunds = (
-            await this.unknownAmong(source.provider, refundsIn(answer), signal)
-        ).toSorted(
-            (left, right) =>
-                left.voidedAt.getTime() - right.voidedAt.getTime() ||
-                left.transactionId.localeCompare(right.transactionId)
-        );
-        const left: Array<VoidedReceipt> = [];
-        for (const [index, entry] of refunds.entries()) {
+        const listed = latestNotices([
+            ...refundsIn(answer),
+            ...answer.voids.filter((notice) => isReversal(notice)),
+        ]);
+        const left: Array<StoreNotice> = [];
+        for (;;) {
+            const news = (await this.noteAndFindNews(source.provider, listed, signal))
+                .filter((notice) => !left.includes(notice))
+                .toSorted(
+                    (first, second) =>
+                        noticeTime(first).getTime() - noticeTime(second).getTime() ||
+                        first.transactionId.localeCompare(second.transactionId)
+                );
+            for (const [index, notice] of news.entries()) {
+                signal?.throwIfAborted();
+                try {
+                    const outcome = await this.useUnlessPending(source, notice, answer.cursor);
+                    if (typeof outcome === "object") {
+                        applied.pending.push(outcome);
+                        left.push(notice);
+                    } else if (outcome && !isReversal(notice)) {
+                        applied.refunded += 1;
+                    }
+                } catch (error) {
+                    if (!(error instanceof OutdatedAnswer)) {
+                        throw error;
+                    }
+                    // Whoever was faster has mostly applied the rest too. The cursor can't say so: it
+                    // may have passed a refund that was left for later, or that the store listed late.
+                    await this.noteMissing(source, left, signal);
+                    const isComplete = await this.noteMissing(source, news.slice(index), signal);
+                    return { ...applied, isUsed: false, isComplete };
+                }
+            }
+
             signal?.throwIfAborted();
             try {
-                const outcome = await this.refundUnlessPending(source, entry, answer.cursor);
-                if (outcome === true) {
-                    applied.refunded += 1;
-                } else if (outcome !== false) {
-                    applied.pending.push(outcome);
-                    left.push(entry);
+                const isUsed = await this.finish(source, answer, listed, left);
+                if (!isUsed) {
+                    await this.noteMissing(source, left, signal);
                 }
+                return { ...applied, isUsed };
             } catch (error) {
-                if (!(error instanceof OutdatedAnswer)) {
+                if (!(error instanceof MissedNotice)) {
                     throw error;
                 }
-                // Whoever was faster has mostly applied the rest too. The cursor can't say so: it
-                // may have passed a refund that was left for later, or that the store listed late.
-                const rest = refunds.slice(index);
-                await this.noteMissing(source, left, signal);
-                const isComplete = await this.noteMissing(source, rest, signal);
-                return { ...applied, isUsed: false, isComplete };
             }
         }
-
-        signal?.throwIfAborted();
-        const isUsed = await this.finish(source, answer, left);
-        if (!isUsed) {
-            await this.noteMissing(source, left, signal);
-        }
-        return { ...applied, isUsed };
     }
 
     /**
-     * Notes which refunds of an answer that wasn't used the engine doesn't have, so that no server
-     * freezes a ranking with their points by what was read before. True when it has them all.
+     * Notes which refunds among the notices of an answer that wasn't used the engine doesn't have,
+     * so that no server freezes a ranking with their points by what was read before. True when it
+     * has them all. A reversal isn't noted: no ranking waits for one, and the store lists it again.
      */
     private async noteMissing(
         { name, provider }: RefundSource,
-        refunds: Array<VoidedReceipt>,
+        notices: Array<StoreNotice>,
         signal?: AbortSignal
     ): Promise<boolean> {
-        const missing = await this.unknownAmong(provider, refunds, signal);
+        const refunds = notices.filter((notice) => !isReversal(notice));
+        const saved = await this.savedRefunds(provider, refunds, signal);
+        const missing = refunds.filter((refund) => {
+            const record = saved.get(refund.transactionId);
+            return (
+                !record ||
+                (record.status !== "ungranted" && noticeEffect(record, refund) === "takeBack")
+            );
+        });
         if (missing.length === 0) {
             return true;
         }
@@ -357,88 +386,139 @@ export class ReceiptRefundService {
     }
 
     /**
-     * The refunds that the engine doesn't have yet. A store may list one again, and lists those
-     * after a refund that was left for later again, since the cursor stopped before it. A refund
-     * stops all other work for a moment, so it isn't started for nothing.
+     * The notices that take goods back or give them back. A store may list one again, and lists
+     * those after one that was left for later again, since the cursor stopped before it. Such a step
+     * stops all other work for a moment, so it isn't started for nothing: what only has to be noted
+     * is noted here.
      */
-    private async unknownAmong(
+    private async noteAndFindNews(
         provider: string,
-        refunds: Array<VoidedReceipt>,
+        notices: Array<StoreNotice>,
         signal?: AbortSignal
-    ): Promise<Array<VoidedReceipt>> {
-        if (refunds.length === 0) {
-            return [];
+    ): Promise<Array<StoreNotice>> {
+        const saved = await this.savedRefunds(provider, notices, signal);
+        const news: Array<StoreNotice> = [];
+        for (const notice of notices) {
+            const record = saved.get(notice.transactionId);
+            if (!record || record.status === "ungranted") {
+                // The reversal of one that was never granted is for `finish`.
+                if (!isReversal(notice) && !(record && notice.voidedAt <= record.voidedAt)) {
+                    news.push(notice);
+                }
+                continue;
+            }
+
+            const effect = noticeEffect(record, notice);
+            if (effect === "note") {
+                signal?.throwIfAborted();
+                await this.unitOfWork.run(({ receipts }) =>
+                    receipts.noteToldAt({ provider, transactionId: notice.transactionId }, notice)
+                );
+            } else if (effect) {
+                news.push(notice);
+            }
+        }
+        return news;
+    }
+
+    private async savedRefunds(
+        provider: string,
+        notices: Array<StoreNotice>,
+        signal?: AbortSignal
+    ): Promise<ReadonlyMap<string, SavedRefund>> {
+        if (notices.length === 0) {
+            return new Map();
         }
 
         signal?.throwIfAborted();
-        const known = await this.unitOfWork.run(({ receipts }) =>
-            receipts.voidedAmong(
+        return this.unitOfWork.run(({ receipts }) =>
+            receipts.savedRefunds(
                 provider,
-                refunds.map(({ transactionId }) => transactionId)
+                notices.map(({ transactionId }) => transactionId)
             )
         );
-        return refunds.filter(({ transactionId }) => !known.has(transactionId));
     }
 
     /**
-     * Moves the source's cursor to where the answer ends, or to just before the first refund that
+     * Moves the source's cursor to where the answer ends, or to just before the first notice that
      * it `left` for later, and lets purchases that were refunded before they were granted be granted
-     * after all, if the store reversed the refund. One whose goods the engine has taken back stays
-     * voided, and somebody else has to make up for it.
+     * after all, if the store reversed the refund. `onReversed` is told of those never granted.
      *
      * Both in one transaction, so no older answer refunds such a purchase again once it is granted.
      * Does neither when somebody else has used another answer since the store was asked: the store
      * may have refunded the purchase again, and is asked for the rest from where that one ended.
      * Returns whether it did.
+     *
+     * Throws MissedNotice, and changes nothing, when another server changed a purchase since its
+     * notice was looked at, so that the notice counts now. Once the cursor has moved, no server can
+     * do that any more: its answer is outdated.
      */
     private async finish(
-        { name, provider }: RefundSource,
-        { cursor, through, voids }: RefundAnswer,
-        left: Array<VoidedReceipt>
+        { name, provider, isSandbox }: RefundSource,
+        { cursor, through }: RefundAnswer,
+        listed: Array<StoreNotice>,
+        left: Array<StoreNotice>
     ): Promise<boolean> {
-        // They are in the order of their times.
+        const leftTimes = left.map((notice) => noticeTime(notice).getTime());
         const leftForLater =
             left.length === 0
                 ? undefined
                 : {
-                      through: addMilliseconds(left[0].voidedAt, -1),
-                      leftTransactionIds: left.map(({ transactionId }) => transactionId),
+                      through: new Date(Math.min(through.getTime(), ...leftTimes) - 1),
+                      leftTransactionIds: left
+                          .filter((notice) => !isReversal(notice))
+                          .map(({ transactionId }) => transactionId),
                   };
-        const goodsGone = await this.unitOfWork.run(async ({ receipts }) => {
+        const ungranted = await this.unitOfWork.run(async ({ receipts }) => {
             if (!(await receipts.advanceVoidCursor(name, cursor, through, leftForLater))) {
                 return null;
             }
-            const voided: Array<Receipt> = [];
-            for (const entry of voids ?? []) {
-                if (!("reversedAt" in entry)) {
-                    continue;
-                }
-                const key = { provider, transactionId: entry.transactionId };
-                const receipt = await receipts.find(key);
-                if (!receipt) {
-                    await receipts.forgetUnmatchedVoid(key);
-                } else if (receipt.status === "voided") {
-                    voided.push(receipt);
+
+            const saved = await receipts.savedRefunds(
+                provider,
+                listed.map(({ transactionId }) => transactionId)
+            );
+            const neverGranted: Array<ReceiptKey> = [];
+            for (const notice of listed.filter((listedNotice) => !left.includes(listedNotice))) {
+                const key = { provider, transactionId: notice.transactionId };
+                const record = saved.get(notice.transactionId);
+                if (record && record.status !== "ungranted") {
+                    if (noticeEffect(record, notice)) {
+                        throw new MissedNotice();
+                    }
+                } else if (isReversal(notice)) {
+                    if (!record) {
+                        neverGranted.push(key);
+                    } else if (record.voidedAt <= notice.reversedAt) {
+                        // Else the store refunded it once more since.
+                        await receipts.forgetUnmatchedVoid(key);
+                        neverGranted.push(key);
+                    }
                 }
             }
 
-            return voided;
+            return neverGranted;
         });
 
-        for (const receipt of goodsGone ?? []) {
-            this.options.onReversed?.(receipt);
+        for (const key of ungranted ?? []) {
+            this.options.onReversed?.({
+                ...key,
+                environment: isSandbox ? "sandbox" : "production",
+            });
         }
-        return goodsGone !== null;
+        return ungranted !== null;
     }
 
-    /** What refund returns, or the refund itself when an arrival of a base it needs holds it up. */
-    private async refundUnlessPending(
+    /** What use returns, or what is left for later when an arrival of a base it needs holds it up. */
+    private async useUnlessPending(
         source: RefundSource,
-        voided: VoidedReceipt,
+        notice: StoreNotice,
         cursor: VoidCursor | null
     ): Promise<boolean | PendingRefund> {
         try {
-            return await this.refund(source, voided, cursor);
+            return isReversal(notice)
+                ? await this.reverse(source, notice, cursor)
+                : await this.refund(source, notice, cursor);
         } catch (error) {
             if (!(error instanceof ArrivalPending)) {
                 throw error;
@@ -447,14 +527,16 @@ export class ReceiptRefundService {
             const receipt = await this.unitOfWork.run(({ receipts }) =>
                 receipts.find({
                     provider: source.provider,
-                    transactionId: voided.transactionId,
+                    transactionId: notice.transactionId,
                 })
             );
             if (!receipt) {
                 throw error;
             }
 
-            return toPending(receipt, source.isSandbox, error);
+            const pending = toPending(receipt, source.isSandbox, error);
+            // A reversal gives no points back, so no ranking waits for it.
+            return isReversal(notice) ? { ...pending, windowIds: [] } : pending;
         }
     }
 
@@ -471,9 +553,10 @@ export class ReceiptRefundService {
      */
     private refund(
         { name, provider }: RefundSource,
-        { transactionId, voidedAt }: VoidedReceipt,
+        notice: VoidedReceipt,
         cursor: VoidCursor | null
     ): Promise<boolean> {
+        const { transactionId, voidedAt } = notice;
         const key = { provider, transactionId };
         return this.unitOfWork.runAlone(async (repositories) => {
             const { receipts, bases, events, accounts } = repositories;
@@ -485,7 +568,7 @@ export class ReceiptRefundService {
                 await receipts.recordUnmatchedVoid(key, voidedAt);
                 return false;
             }
-            if (receipt.status === "voided") {
+            if (noticeEffect(receipt, notice) !== "takeBack") {
                 return false;
             }
 
@@ -528,8 +611,12 @@ export class ReceiptRefundService {
                 }
             }
 
-            const { unrecoveredItems } = retracted;
-            if (!(await receipts.markVoided(key, { voidedAt, unrecoveredItems }))) {
+            const refund = {
+                voidedAt,
+                refundToldAt: toldAt(notice),
+                unrecoveredItems: retracted.unrecoveredItems,
+            };
+            if (!(await receipts.markVoided(key, refund))) {
                 throw CommonErrors.CONFLICT("receipt changed during refund reconciliation");
             }
             await bases.update(recordReceiptVoid(this.pack, payer.base, receipt.productId, at), {
@@ -542,6 +629,56 @@ export class ReceiptRefundService {
             return true;
         });
     }
+
+    /**
+     * Gives back what the void of a purchase took, once the store reversed the refund, under the
+     * locks of a void: alone, with the receipt's windows and its base. Points, progress and prizes
+     * stay as they are. Returns false when nothing is to give back.
+     *
+     * Throws what refund throws.
+     */
+    private reverse(
+        { name, provider }: RefundSource,
+        reversal: ReversedVoid,
+        cursor: VoidCursor | null
+    ): Promise<boolean> {
+        const key = { provider, transactionId: reversal.transactionId };
+        return this.unitOfWork.runAlone(async (repositories) => {
+            const { receipts, bases, events, accounts } = repositories;
+            if (!isSameCursor(await receipts.voidCursor(name), cursor)) {
+                throw new OutdatedAnswer();
+            }
+            const receipt = await receipts.find(key);
+            if (!receipt || noticeEffect(receipt, reversal) !== "giveBack") {
+                return false;
+            }
+
+            await events.lockWindows(receipt.eventPoints.map(({ windowId }) => windowId));
+            const base = await bases.findByIdForUpdate(receipt.baseId);
+            if (!base) {
+                throw CommonErrors.NOT_FOUND("receipt base not found");
+            }
+
+            const at = this.clock.now();
+            const settled = await settleBase(this.pack, repositories, base, at);
+            const restored = giveBackReceipt(this.pack, settled, receipt, at);
+
+            if (!(await receipts.markRestored(key, reversal.reversedAt, restored.grant))) {
+                throw CommonErrors.CONFLICT("receipt changed during refund reconciliation");
+            }
+            await bases.update(restored.base);
+            // The refund counted only then.
+            if (receipt.environment === "production") {
+                await accounts.withdrawRefund(receipt.accountId);
+            }
+            return true;
+        });
+    }
+}
+
+/** Where a notice is in the store's history: the cursor stops before it when it is left for later. */
+function noticeTime(notice: StoreNotice): Date {
+    return isReversal(notice) ? notice.reversedAt : notice.voidedAt;
 }
 
 function toPending(receipt: Receipt, isSandbox: boolean, error: ArrivalPending): PendingRefund {
@@ -556,8 +693,8 @@ function toPending(receipt: Receipt, isSandbox: boolean, error: ArrivalPending):
 /** The refunds the answer tells of, up to when the store was asked, or all if nobody knows that. */
 function refundsIn({ voids, through }: RefundAnswer): Array<VoidedReceipt> {
     return (voids ?? []).filter(
-        (entry): entry is VoidedReceipt =>
-            "voidedAt" in entry && (through === UNKNOWN_TIME || entry.voidedAt <= through)
+        (notice): notice is VoidedReceipt =>
+            !isReversal(notice) && (through === UNKNOWN_TIME || notice.voidedAt <= through)
     );
 }
 
