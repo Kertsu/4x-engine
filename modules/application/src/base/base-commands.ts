@@ -11,6 +11,7 @@ import type { ActionRepositories, PlayerActions, Savable } from "../action/playe
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 import { requireOwnedBase, settleBase } from "./base-settlement.js";
 import { toBaseView, type BaseView } from "./base-view.js";
+import { publishJobsScheduled } from "./job-scheduled.js";
 import { readBase } from "./read-base.js";
 
 /**
@@ -48,7 +49,8 @@ type LockedBase = { base: Base | null; savedTo: Iterable<Date> };
 
 /**
  * Runs player commands on a base: each one locks the base, settles it, applies the change
- * and saves it in the one unit of work of a player's action.
+ * and saves it in the one unit of work of a player's action. It publishes `job.scheduled` for every
+ * job whose end the change set.
  */
 export class BaseCommandRunner {
     constructor(
@@ -213,6 +215,7 @@ export class BaseCommandRunner {
         await repositories.bases.update(
             await snapshotReportProfiles(this.pack, repositories, changed)
         );
+        publishJobsScheduled(repositories.domainEvents, settled, changed, now);
 
         return result;
     }

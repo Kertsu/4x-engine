@@ -6,11 +6,13 @@ import type { SessionRevokeReason } from "@4x-engine/core";
  *
  * A payload holds ids, times and what a listener needs to find the rest in the database, which it
  * reads in the same transaction. Nothing a player couldn't see in game about another base: no army
- * sizes. A new event gets its type here, with who publishes it.
+ * sizes. An event about a base's own affairs may hold what its player sees there, and says so: it
+ * is for that player alone. A new event gets its type here, with who publishes it.
  */
 export type DomainEvents = {
     "base.founded": BaseFounded;
     "march.dispatched": MarchDispatched;
+    "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
     "alliance.member-joined": AllianceMemberJoined;
@@ -58,6 +60,30 @@ export type MarchDispatched = {
     arrivesAt: Date;
     /** When it is home again, unless it is recalled. For a march to a node, an estimate. */
     returnsAt: Date;
+};
+
+/**
+ * A job of a base has an end, which it hadn't or which was another one: the job was started, sped
+ * up, or ended at once. The last event of a job says when it ends, and nothing tells of the end
+ * itself: jobs are lazy, so nobody writes anything then. Published by whatever changes a job
+ * (`publishJobsScheduled`): every command of `BaseCommandRunner`, such as `POST /bases/:id/builds`,
+ * `/training`, `/heal`, `/research` and `/items/:itemId/use`, and by
+ * `POST /bases/:id/alliance/build-help/:requestId/help`, while the base is locked.
+ *
+ * For the base's own player alone: nobody else may see all of it, such as how many units it trains.
+ */
+export type JobScheduled = {
+    /** The job's own for good, also when it moves. */
+    jobId: string;
+    /** The base whose job it is, also when another one's help moved it. */
+    baseId: string;
+    /** Its queue, and what is there when it ends: the level reached, or the units that come. */
+    makes:
+        | { kind: "build"; buildingId: string; slot: number; level: number }
+        | { kind: "training" | "heal"; unitId: string; count: number }
+        | { kind: "research"; researchId: string; level: number };
+    /** When it ends; the moment of the change for one that ended at once. */
+    endsAt: Date;
 };
 
 /**
