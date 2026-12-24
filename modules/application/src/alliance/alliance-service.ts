@@ -47,9 +47,9 @@ import { readAlliance } from "./read-alliance.js";
 
 /**
  * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
- * Membership changes are dated `now`, or later when a server whose clock is ahead has saved a base
- * they matter to (see membershipChangeTime), so replays of earlier arrivals keep the alliances
- * they saw.
+ * Membership changes are dated `now`, or later when a server whose clock is ahead has made the
+ * base's last one or saved a base they matter to (see membershipChangeTime), so a base's stints
+ * don't overlap and replays of earlier arrivals keep the alliances they saw.
  *
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */
@@ -103,22 +103,27 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const owned = await this.ownedBase(repositories, accountId, baseId);
             const ownedId = owned.id;
-            const now = await lockForAdmission(repositories, this.clock, null, ownedId);
+            const { joinedAt, history } = await lockForAdmission(
+                repositories,
+                this.clock,
+                null,
+                ownedId
+            );
             await requireNoAlliance(repositories.alliances, ownedId);
-            await this.requireCooldownOver(repositories, ownedId, now);
+            requireCooldownOver(this.pack, history, ownedId, joinedAt);
 
             const alliance = createAlliance(
                 this.pack,
                 { id: randomUUID(), ...identity, worldId: owned.homeWorldId },
                 ownedId,
-                now
+                joinedAt
             );
             const dropped = await repositories.alliances.insert(alliance);
             repositories.domainEvents.publish("alliance.member-joined", {
                 allianceId: alliance.id,
                 baseId: ownedId,
                 joinedBy: "founding",
-                at: now,
+                at: joinedAt,
                 ...dropped,
             });
 
@@ -141,7 +146,7 @@ export class AllianceService {
             if (!alliance) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
-            const joinedAt = await lockForAdmission(repositories, this.clock, alliance, ownedId);
+            const admission = await lockForAdmission(repositories, this.clock, alliance, ownedId);
             await requireNoAlliance(alliances, ownedId);
             requireOpen(alliance);
 
@@ -149,7 +154,7 @@ export class AllianceService {
                 this.pack,
                 repositories,
                 { alliance, baseId: ownedId, joinedBy: "open" },
-                joinedAt
+                admission
             );
 
             return this.allianceView(repositories, joined);
@@ -180,7 +185,8 @@ export class AllianceService {
             requireSameWorld(alliance, owned.homeWorldId);
             requireRequestsTaken(alliance);
             const now = this.clock.now();
-            await this.requireCooldownOver(repositories, ownedId, now);
+            const history = await repositories.alliances.memberships([ownedId]);
+            requireCooldownOver(this.pack, history, ownedId, now);
 
             const request = { baseId: ownedId, allianceId, requestedAt: now };
             const replacedId = await repositories.alliances.saveRequest(request);
@@ -257,7 +263,7 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await lockAllianceOf(repositories, ownedId);
-            const joinedAt = await lockForAdmission(
+            const admission = await lockForAdmission(
                 repositories,
                 this.clock,
                 alliance,
@@ -271,7 +277,7 @@ export class AllianceService {
                 this.pack,
                 repositories,
                 { alliance, baseId: requesterBaseId, joinedBy: "request" },
-                joinedAt
+                admission
             );
 
             return this.allianceView(repositories, joined);
@@ -583,11 +589,6 @@ export class AllianceService {
 
     private allianceView(repositories: Repositories, alliance: Alliance): Promise<AllianceView> {
         return readAlliance(this.pack, repositories, alliance);
-    }
-
-    private async requireCooldownOver(repositories: Repositories, baseId: string, now: Date) {
-        const history = await repositories.alliances.memberships([baseId]);
-        requireCooldownOver(this.pack, history, baseId, now);
     }
 
     private async requestViews(

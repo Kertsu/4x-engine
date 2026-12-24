@@ -84,8 +84,8 @@ export async function planDeparture(
  * rally with a departing base was sent, while the locks were taken.
  *
  * `settledTo` is what `lockByIds` returned for its bases: the change is dated after what has been
- * saved for those that replay it, and for both ends of the reinforcements (see
- * membershipChangeTime).
+ * saved for those that replay it, and for both ends of the reinforcements, and not before a
+ * departing base joined (see membershipChangeTime).
  */
 export async function completeDeparture(
     pack: ContentPack,
@@ -104,7 +104,10 @@ export async function completeDeparture(
         throw new RetryWork();
     }
 
-    const at = membershipChangeTime(now, settledTo, [
+    const joinedAt = alliance.members
+        .filter(({ baseId }) => departedIds.includes(baseId))
+        .map((member) => member.joinedAt);
+    const at = membershipChangeTime(now, joinedAt, settledTo, [
         ...replayingIds,
         ...active.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
     ]);

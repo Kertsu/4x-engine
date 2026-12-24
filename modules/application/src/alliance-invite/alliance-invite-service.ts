@@ -188,7 +188,7 @@ export class AllianceInviteService {
             if (!alliance) {
                 throw AllianceInviteErrors.UNKNOWN_INVITE("no such alliance");
             }
-            const joinedAt = await lockForAdmission(repositories, this.clock, alliance, ownedId);
+            const admission = await lockForAdmission(repositories, this.clock, alliance, ownedId);
 
             await requireNoAlliance(alliances, ownedId);
             const invite = await allianceInvites.find(alliance.id, ownedId);
@@ -198,7 +198,7 @@ export class AllianceInviteService {
                 this.pack,
                 repositories,
                 { alliance, baseId: ownedId, joinedBy: "invite", rankId: invite.rankId },
-                joinedAt
+                admission
             );
 
             return readAlliance(this.pack, repositories, joined);
