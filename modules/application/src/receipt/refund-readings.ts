@@ -10,6 +10,9 @@ import {
 /** Ten minutes: how old an answer may be to count without what the store told since. */
 const MAX_ANSWER_AGE_MS = 600 * MS_PER_SECOND;
 
+/** The date of an answer that a wrong clock gave one: so old that it never counts alone. */
+export const UNKNOWN_TIME = new Date(0);
+
 type ListVoids = ReceiptProvider["listVoided"];
 type Listed = Awaited<ReturnType<ListVoids>>;
 
@@ -67,6 +70,22 @@ export class RefundReading {
     private answer?: RefundAnswer;
     private late?: RefundOutcome;
     private turn: Promise<unknown> = Promise.resolve();
+
+    /**
+     * The server's clock was wrong: an answer it has, and that of the question in progress, count
+     * only together with what the store tells since the saved cursor.
+     */
+    distrustDates(): void {
+        if (this.answer) {
+            this.answer.through = UNKNOWN_TIME;
+        }
+        // Before any pass that waits for it from now on sees it.
+        void this.question?.then((outcome) => {
+            if ("answer" in outcome) {
+                outcome.answer.through = UNKNOWN_TIME;
+            }
+        });
+    }
 
     /** Whether it has an answer that wasn't used, which may tell of refunds nobody else knows. */
     get hasUnusedAnswer(): boolean {
@@ -157,7 +176,8 @@ export class RefundReading {
         earlier?: RefundAnswer
     ): Promise<RefundOutcome> {
         try {
-            const voids = await list((earlier ?? cursor)?.through ?? null);
+            const isDated = earlier && earlier.through !== UNKNOWN_TIME;
+            const voids = await list((isDated ? earlier : cursor)?.through ?? null);
             const answer = { cursor, through: now, voids: withLater(earlier?.voids, voids) };
             this.answer = answer;
 
@@ -177,6 +197,13 @@ export class RefundReadings {
         this.byStore.set(store, reading);
 
         return reading;
+    }
+
+    /** See RefundReading.distrustDates, for every store. */
+    distrustDates(): void {
+        for (const reading of this.byStore.values()) {
+            reading.distrustDates();
+        }
     }
 }
 

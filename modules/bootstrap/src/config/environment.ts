@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 
 import { MAX_BURST, MAX_REQUESTS_PER_SECOND, type TrustProxy } from "@4x-engine/api";
-import { MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
+import { MAX_CLOCK_DIFFERENCE_MS, MS_PER_DAY, MS_PER_HOUR, MS_PER_SECOND } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS, type DatabaseLimits } from "@4x-engine/persistence";
 
 import type { IdTokenConfig } from "../identity/id-token-providers.js";
@@ -37,6 +37,12 @@ const MAX_HISTORY_DAYS = 36_500;
 
 /** How often a server checks that its pack is still the active one, unless configured. */
 const DEFAULT_PACK_ACTIVE_CHECK_SECONDS = 5;
+
+/**
+ * How far a server's clock may be from the database's, unless configured. Half of what the rules
+ * allow between two servers, since one may be ahead of the database's clock and the other behind.
+ */
+const DEFAULT_MAX_CLOCK_DIFFERENCE_SECONDS = MAX_CLOCK_DIFFERENCE_MS / 2 / MS_PER_SECOND;
 
 /** How often a server looks for event rankings to freeze, unless configured. */
 const DEFAULT_EVENT_FREEZE_POLL_SECONDS = 5;
@@ -487,6 +493,9 @@ export function appConfigFromEnvironment(): AppConfig {
             max: MAX_LIMIT_SECONDS,
             unit: "seconds",
         }) ?? DEFAULT_PACK_ACTIVE_CHECK_SECONDS;
+    const maxClockDifferenceSeconds =
+        numberEnv("MAX_CLOCK_DIFFERENCE_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
+        DEFAULT_MAX_CLOCK_DIFFERENCE_SECONDS;
     const notificationsPollSeconds =
         numberEnv("NOTIFICATIONS_POLL_SECONDS", { max: MAX_LIMIT_SECONDS, unit: "seconds" }) ??
         DEFAULT_NOTIFICATIONS_POLL_SECONDS;
@@ -510,6 +519,8 @@ export function appConfigFromEnvironment(): AppConfig {
         allowPackIdRemoval: developmentSwitchEnv("PACK_ALLOW_ID_REMOVAL"),
         allowPackTimeChange: developmentSwitchEnv("PACK_ALLOW_TIME_CHANGE"),
         packActiveCheckMs: packActiveCheckSeconds * MS_PER_SECOND,
+        // 0 turns the comparison off, for a server that must run with a clock of its own.
+        maxClockDifferenceMs: maxClockDifferenceSeconds * MS_PER_SECOND || undefined,
         devAuth,
         identityFake: developmentSwitchEnv("IDENTITY_FAKE"),
         googleSignIn: clientIdsEnv(

@@ -1,6 +1,7 @@
 import * as schema from "./schema.js";
 
 export { schema };
+export { requireRightClock, type ClockLimit } from "./clock/clock-check.js";
 export * from "./config/database-limits.js";
 export * from "./config/database.js";
 export * from "./content/json-hash.js";

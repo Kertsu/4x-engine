@@ -50,4 +50,6 @@ export const CommonErrors = defineErrors({
     SERVER_STOPPING: "unavailable",
     /** The server listens, but doesn't take requests yet: its pack isn't the active one yet. */
     SERVER_STARTING: "unavailable",
+    /** The server's clock is too far from the database's: what it saved would have a wrong time. */
+    CLOCK_WRONG: "unavailable",
 });

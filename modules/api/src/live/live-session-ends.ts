@@ -10,8 +10,12 @@ import { LiveRetry } from "./live-retry.js";
 /** The longest close reason a socket allows is 123 bytes; a session's reason is far shorter. */
 const MAX_REASON_LENGTH = 64;
 
-/** What a check throws whose turn comes only after the server stopped, or its pack was outdated. */
-const NEVER_STARTED: ReadonlySet<string> = new Set(["SERVER_STOPPING", "PACK_OUTDATED"]);
+/** What a check throws whose turn comes only after the server stopped taking players. */
+const NEVER_STARTED: ReadonlySet<string> = new Set([
+    "SERVER_STOPPING",
+    "PACK_OUTDATED",
+    "CLOCK_WRONG",
+]);
 
 const SessionsEnded = z.object({
     sessionIds: z.array(z.string()),
@@ -44,8 +48,9 @@ export class LiveSessionEnds {
         private readonly readNow: ReadEndedSessions,
         /**
          * For the check after missed messages: background work, one at a time. Throws
-         * `SERVER_STOPPING` when its turn comes only after the server began to stop, and
-         * `PACK_OUTDATED` when it comes after the server's pack was outdated.
+         * `SERVER_STOPPING` when its turn comes only after the server began to stop,
+         * `PACK_OUTDATED` when it comes after the server's pack was outdated, and `CLOCK_WRONG`
+         * while its clock is wrong.
          */
         private readonly readInBackground: ReadEndedSessions,
         private readonly onProblem: (problem: string, error: unknown) => void,

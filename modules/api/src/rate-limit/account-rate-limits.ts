@@ -65,10 +65,10 @@ type Budgets = { writes: TokenBuckets | null; reads: TokenBuckets | null };
  * route and whether the token had expired; an address's refusals log nothing.
  *
  * The routes of `registerAuthRateLimits`, the operators' and the stores' routes, the health
- * checks and the pack's files aren't counted. A request that a server starting or outdated
- * refuses, or that the floor of the app versions refuses, takes nothing either: those refusals
- * are hooks of the whole server, which run before this one of the route. Counted in this
- * server's memory: each server has its own buckets.
+ * checks and the pack's files aren't counted. A request to a server that takes none, or that the
+ * floor of the app versions refuses, takes nothing either: those refusals are hooks of
+ * the whole server, which run before this one of the route. Counted in this server's memory: each
+ * server has its own buckets.
  *
  * Must be called before any route is registered.
  */

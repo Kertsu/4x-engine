@@ -16,7 +16,7 @@ export type LiveConnectionLimits = {
 
 /**
  * The live sockets of this server. It keeps each session to its limit, pings every socket and
- * drops those that stop answering, and closes them all when the server stops or is outdated.
+ * drops those that stop answering, and closes them all when the server stops taking players.
  */
 export class LiveConnections {
     private readonly bySession = new Map<string, Array<LiveConnection>>();

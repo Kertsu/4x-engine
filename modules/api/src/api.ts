@@ -97,10 +97,10 @@ export type ApiOptions = {
      */
     pack?: ClientPack;
     /**
-     * Aborted when the server stops, or must start no more work: a maintenance pass in progress then
-     * starts no other step.
+     * The signal of now, aborted while the server must start no more work, for good or for a while:
+     * a maintenance pass keeps the one of its start, and starts no other step once it is aborted.
      */
-    stopping?: AbortSignal;
+    stopping?: () => AbortSignal;
     /**
      * Why the server takes no request now, such as `PACK_OUTDATED`; undefined while it does. Every
      * new request but `GET /health` then gets that error.
@@ -144,9 +144,8 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     const callers = new CallerResolver(services.authenticator);
     const clock = options.clock ?? SYSTEM_CLOCK;
     const rateLimits = registerAuthRateLimits(app, { clock, ...options.authRateLimits });
-    // On each route's own onRequest, which Fastify runs after the server's: so a server that is
-    // starting or outdated, and the floor of app versions, refuse a request before it takes from
-    // a budget.
+    // On each route's own onRequest, which Fastify runs after the server's: so a server that takes
+    // no requests, and the floor of app versions, refuse a request before it takes from a budget.
     registerAccountRateLimits(
         app,
         (request) => callers.signedAccountOf(request) ?? ticketAccountOf(request, services.live),

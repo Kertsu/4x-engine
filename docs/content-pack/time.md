@@ -28,8 +28,14 @@ Each server tells the day, week and month by its own clock. So around the start 
 - Once a server has settled a base past the start of a [quest](quests.md) period, which delivers what the period that ended left unclaimed, every server counts, shows and claims that base's daily and weekly quests in the new period.
 - A [store limit](store.md#limits-that-reset) counts in the new period the same way.
 
-The other way round nothing changes: what the server behind did in the period that ends doesn't stop the server ahead from paying the new one. A claim never moves a stored date back. The price is that a server whose clock is far ahead, a day or more, makes the others refuse what it already did until their own clock reaches that period, as store limits do. Keep the servers' clocks in step.
+The other way round nothing changes: what the server behind did in the period that ends doesn't stop the server ahead from paying the new one. A claim never moves a stored date back. The price is that a server whose clock is far ahead, a day or more, makes the others refuse what it already did until their own clock reaches that period, as store limits do. Keep the servers' clocks in step: a server whose clock is more than a few seconds from the database's [is left out](#a-clock-that-is-far-off).
 
 An attack, a rally, a reinforcement, a transfer or a scout to another base starts at the server's time, or at the last save of either base, or of one connected to them by scouts on their way, when a server ahead made that later. So it always arrives after what is saved, and every server lists it from the moment it is sent. Recalled before a slower clock reaches its start, it is home at once.
 
 The base that sends or recalls it is then saved up to that moment too, with all it produces and finishes until then and without the shields that end by then, and passes the moment on when others send to it. So a single save by a clock that is an hour or a day ahead can move many bases ahead, one after another, though none further than that clock, until the other servers' clocks have caught up.
+
+### A clock that is far off
+
+So a server compares its clock with the database's when it boots, and then every `PACK_ACTIVE_CHECK_SECONDS` (default 5). While they are more than `MAX_CLOCK_DIFFERENCE_SECONDS` apart (default 2.5, so that two servers are at most 5 seconds apart), it takes no requests (`503 CLOCK_WRONG`, and `GET /ready` fails) and does no background work, and it goes on by itself once its clock is right. One that boots with such a clock exits, and leaves the active pack as it was.
+
+A clock that jumps while the server runs is noticed at the next check, so for up to that long the server still saves by it. When every server stops at once, it is the database's clock that is wrong. What to do then, and more, is in [getting started](../getting-started.md#wrong-clock).

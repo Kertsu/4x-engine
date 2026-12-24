@@ -6,20 +6,22 @@ export type LoopOptions = {
     name: string;
     intervalMs: number;
     /**
-     * Aborted when the loop must stop, such as when the server stops. A pass gets it, and starts no
-     * other unit of work once it is aborted; and no pass starts after it.
+     * The signal of now, aborted while the loop must not work: for good, such as when the server
+     * stops, or for a while (see WorkPause). A pass gets the one of its start, and starts no other
+     * unit of work once it is aborted.
      */
-    stopping: AbortSignal;
+    stopping: () => AbortSignal;
 };
 
 /** One round of a loop's work. It logs what it did itself; the loop logs only a failure. */
 export type LoopPass = (stopping: AbortSignal) => Promise<void>;
 
 /**
- * Runs `pass` every `intervalMs` until `stopping` is aborted or the returned function is called,
- * which waits for a pass in progress to end. Passes never overlap: one still running when the next
- * is due takes its place. A pass that fails is logged as one line, and the next one runs as usual;
- * one that ends because the loop stops is logged as that, with the reason when it isn't the
+ * Runs `pass` every `intervalMs` until the returned function is called, which waits for a pass in
+ * progress to end. While `stopping` gives an aborted signal, passes are skipped without a word.
+ * Passes never overlap: one still running when the next is due takes its place, also one that a
+ * pause has cut short. A pass that fails is logged as one line, and the next one runs as usual; one
+ * that ends because the loop must stop is logged as that, with the reason when it isn't the
  * server's shutdown. The timer is unref'd, so it never holds the process open.
  *
  * Give its pass the `background` services, which share one database connection (see oneAtATime). A
@@ -33,11 +35,13 @@ export function startLoop(
 ): () => Promise<void> {
     let running: Promise<void> | undefined;
 
-    const runPass = async () => {
+    const runPass = async (signal: AbortSignal) => {
         try {
-            await pass(stopping);
+            await pass(signal);
         } catch (error) {
-            if (stopping.aborted && error === stopping.reason) {
+            // Its next unit of work may be refused for what stops the server by now.
+            const reasons: Array<unknown> = [signal.reason, stopping().reason];
+            if (signal.aborted && reasons.includes(error)) {
                 log.info({ loop: name }, `${name} stopped ${stopReason(error)}`);
             } else {
                 log.error({ err: error, loop: name }, `${name} failed`);
@@ -45,10 +49,12 @@ export function startLoop(
         }
     };
     const timer = setInterval(() => {
-        running ??= runPass().finally(() => (running = undefined));
+        const signal = stopping();
+        if (!signal.aborted) {
+            running ??= runPass(signal).finally(() => (running = undefined));
+        }
     }, intervalMs);
     timer.unref();
-    stopping.addEventListener("abort", () => clearInterval(timer), { once: true });
 
     return async () => {
         clearInterval(timer);

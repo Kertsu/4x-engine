@@ -591,10 +591,16 @@ describe("a relay that missed messages", () => {
         expect(checkWarnings()).toEqual(["couldn't check the sessions of the live sockets"]);
     });
 
-    it("says nothing of a check that still waited when its pack became outdated", async () => {
+    it.each([
+        ["its pack became outdated", "PACK_OUTDATED"],
+        ["its clock went wrong", "CLOCK_WRONG"],
+    ])("says nothing of a check that still waited when %s", async (_, error) => {
+        let aheadMs = 0;
         const { one, clients, checkWarnings } = await serversWithSockets(1, {
             pruneIntervalMs: 20,
             packActiveCheckMs: 20,
+            maxClockDifferenceMs: 2500,
+            clock: { now: () => new Date(Date.now() + aheadMs) },
             databaseLimits: { lockMs: 30_000 },
         });
         const newPack = await copyFixturePack();
@@ -609,8 +615,14 @@ describe("a relay that missed messages", () => {
                 () => clients[0].messages.some(({ type }) => type === "resync"),
                 WAIT
             );
-            await startServer({ contentPackDir: newPack });
+            if (error === "PACK_OUTDATED") {
+                await startServer({ contentPackDir: newPack });
+            } else {
+                aheadMs = 86_400_000;
+            }
             expect(await closeOf(clients[0])).toMatchObject({ code: 1012 });
+            const ready = await one.app.inject({ method: "GET", url: "/ready" });
+            expect(ready.json()).toMatchObject({ error });
         });
         await one.app.close();
 

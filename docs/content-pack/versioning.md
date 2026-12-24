@@ -135,7 +135,7 @@ The report ends with what it couldn't check, then with the verdict. A changed fi
 
 ## Deploying a new pack
 
-A new pack goes live when a server boots with it: once it has passed every check and listens for players, it becomes the active pack, in one step. Until then the new server takes no player (`503 SERVER_STARTING`, and `GET /ready` fails), and the servers with the old pack go on as before. If the new one is refused, or can't listen, such as when its port is taken, it exits and they never notice.
+A new pack goes live when a server boots with it: once it has passed every check and listens for players, it becomes the active pack, in one step. Until then the new server takes no player (`503 SERVER_STARTING`, and `GET /ready` fails), and the servers with the old pack go on as before. If the new one is refused, or can't listen, such as when its port is taken, or its [clock is wrong](../getting-started.md#wrong-clock), it exits and they never notice.
 
 If the new server fails after its pack became active, the old ones stay outdated, and players get no answer. Start a server with the new pack again. To go back to the old content instead, deploy the old files with a new `version` (see [roll forward](#history-and-new-versions)).
 
@@ -161,12 +161,12 @@ What players see is the same with both: a short wait, then the new pack, downloa
 
 Most hosts, such as a container platform or a load balancer, ask two questions. Set them up like this:
 
-| The host asks                               | Route         | Answer                                                                                                                                     |
-| ------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Should this server get players? (readiness) | `GET /ready`  | 200 yes. 503 no: it is still starting, its pack is outdated, or it is stopping. Check every 2 to 5 seconds, and take it out after one 503. |
-| Is this process still alive? (liveness)     | `GET /health` | 200 as long as the process runs. Restart the server only after several failed checks in a row.                                             |
+| The host asks                               | Route         | Answer                                                                                                                                                                                              |
+| ------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Should this server get players? (readiness) | `GET /ready`  | 200 yes. 503 no: it is still starting, its pack is outdated, its [clock is wrong](../getting-started.md#wrong-clock), or it is stopping. Check every 2 to 5 seconds, and take it out after one 503. |
+| Is this process still alive? (liveness)     | `GET /health` | 200 as long as the process runs. Restart the server only after several failed checks in a row.                                                                                                      |
 
-Don't use `GET /ready` to decide when to restart a server: an outdated one would boot with its old pack again and be refused. Both routes need no session, answer without the database, and say nothing else about the server. More is in [getting started](../getting-started.md#health-checks).
+Don't use `GET /ready` to decide when to restart a server: an outdated one would boot with its old pack again and be refused, and one whose clock is wrong wouldn't boot at all. Both routes need no session, answer without the database, and say nothing else about the server. More is in [getting started](../getting-started.md#health-checks).
 
 ## Changed numbers in a live game
 
@@ -285,9 +285,9 @@ These routes take any app, however old:
 
 Every other route checks the floor, a route added later too, and so does a URL that is no route at all. The server goes by the route it matched, not by the text of the URL: `/auth/refresh/` and `/AUTH/refresh` match no route, so they are checked. `POST /accounts`, `POST /auth/sign-in`, `POST /auth/link` and `DELETE /auth/identities/:provider` are checked as well: a player starts and signs in on an app that is new enough.
 
-The check comes before anything else but the refusals of a server that is starting or [outdated](#deploying-a-new-pack), so the answers come in this order:
+The check comes before anything else but the refusals of a server that is starting or [outdated](#deploying-a-new-pack), or whose [clock is wrong](../getting-started.md#wrong-clock), so the answers come in this order:
 
-1. `503 SERVER_STARTING` or `503 PACK_OUTDATED`: the server isn't taking requests yet, or its pack is outdated. The app tries again, and a server that takes requests decides by its pack's floor, which may be another one.
+1. `503 SERVER_STARTING`, `503 PACK_OUTDATED` or `503 CLOCK_WRONG`: the server isn't taking requests yet, its pack is outdated, or its clock is wrong. An outdated server says so also when its clock is wrong. The app tries again, and a server that takes requests decides by its pack's floor, which may be another one.
 2. `426 CLIENT_UPDATE_REQUIRED`, also without a session and for a URL that is no route.
 3. `429 RATE_LIMITED`, when the account or the address is over its [budget](rate-limits.md) on a route that counts. The refusals above take nothing from the budget.
 4. Everything else: `401` without a session, `404` for a URL that is no route, `400` for a body the server can't read, and the answers of the route.

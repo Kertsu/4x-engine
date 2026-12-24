@@ -1,28 +1,44 @@
-import { and, eq } from "drizzle-orm";
+import { compareClocks, type ClockComparison } from "@4x-engine/core";
+import { sql } from "drizzle-orm";
 import { Pool, type PoolClient } from "pg";
 
+import { DATABASE_TIME_MS, readClocks, type ClockLimit } from "../clock/clock-check.js";
 import type { DatabaseLimits } from "../config/database-limits.js";
 import type { Db } from "../config/database.js";
 import { packVersions } from "../schema.js";
 import { destroyConnection, inTransaction } from "../unit-of-work/pg-transaction.js";
 
+/** What a check found. */
+export type ActivePackAnswer = {
+    /** Whether the server's pack is the database's active one. */
+    isActive: boolean;
+    /** How the server's clock compares with the database's; null without a limit for it. */
+    clock: ClockComparison | null;
+};
+
 export type ActivePackCheck = {
     /**
-     * Whether `hash` is the database's active pack: one small query, under the ordinary limits.
-     * Throws `SERVER_BUSY` when the database can't be reached or doesn't answer in time.
+     * Asks the database both in one small query, under the ordinary limits. Throws `SERVER_BUSY`
+     * when it can't be reached or doesn't answer in time.
      */
-    isActive: () => Promise<boolean>;
+    ask: () => Promise<ActivePackAnswer>;
     /** Ends a check in progress at once, which then throws, and closes the connection. */
     close: () => Promise<void>;
 };
 
 /**
- * Checks whether the pack with this full `hash` is still the database's active one. On a pool of
+ * Checks whether the pack with this full `hash` is still the database's active one and, with
+ * `clockLimit`, whether the server's clock is still near enough to the database's. On a pool of
  * one connection of its own, opened like `db`'s, because the answer must come while requests hold
  * every connection of `db`, and while the server's background work holds its one for a long step.
  * The pool opens a new connection when the last one was lost.
  */
-export function openActivePackCheck(db: Db, hash: string, limits: DatabaseLimits): ActivePackCheck {
+export function openActivePackCheck(
+    db: Db,
+    hash: string,
+    limits: DatabaseLimits,
+    clockLimit?: ClockLimit
+): ActivePackCheck {
     const pool = new Pool({ ...db.$client.options, max: 1 });
     // Without a listener a lost idle connection ends the process. The next check reports it.
     pool.on("error", () => {});
@@ -31,14 +47,30 @@ export function openActivePackCheck(db: Db, hash: string, limits: DatabaseLimits
     pool.on("remove", (client) => void connections.delete(client));
 
     return {
-        isActive: () =>
+        ask: () =>
             inTransaction(pool, limits, async (executor) => {
-                const rows = await executor
-                    .select({ hash: packVersions.hash })
-                    .from(packVersions)
-                    .where(and(eq(packVersions.hash, hash), eq(packVersions.active, true)));
+                const askNow = async () => {
+                    const { rows } = await executor.execute<{
+                        isActive: boolean;
+                        databaseMs: number;
+                    }>(sql`
+                        select ${DATABASE_TIME_MS} as "databaseMs", exists (
+                            select from ${packVersions}
+                            where ${packVersions.hash} = ${hash} and ${packVersions.active}
+                        ) as "isActive"
+                    `);
+                    return rows[0];
+                };
+                if (!clockLimit) {
+                    return { isActive: (await askNow()).isActive, clock: null };
+                }
 
-                return rows.length > 0;
+                // Around the question alone: the wait for a connection says nothing about a clock.
+                const { answer, reading } = await readClocks(clockLimit.clock, askNow);
+                return {
+                    isActive: answer.isActive,
+                    clock: compareClocks(reading, clockLimit.maxDifferenceMs),
+                };
             }),
         close: () => {
             // A check that waits for a database that doesn't answer would hold this up.

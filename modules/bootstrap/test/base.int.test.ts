@@ -3696,6 +3696,8 @@ describe("receipts", () => {
                 adminToken: "receipts-admin",
                 maintenanceToken: "receipt-maintenance",
                 clock: receiptClock,
+                // That clock is months from the database's.
+                maxClockDifferenceMs: undefined,
                 // Some tests make another pack active, and the first server has to go on.
                 packActiveCheckMs: undefined,
                 // The tests freeze rankings through maintenance, not behind their back.

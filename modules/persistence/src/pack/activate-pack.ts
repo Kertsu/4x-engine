@@ -9,6 +9,7 @@ import {
 } from "@4x-engine/core";
 import { eq, sql } from "drizzle-orm";
 
+import { requireRightClock, type ClockLimit } from "../clock/clock-check.js";
 import { PACK_LOCK } from "../config/advisory-locks.js";
 import { takeBootTurn } from "../config/boot-turn.js";
 import type { Db } from "../config/database.js";
@@ -33,19 +34,28 @@ const AFTER_EVERY_OTHER = sql`greatest(
  * others get the moment this pack becomes active, by the database's clock. They are saved with the
  * pack, so a server that boots it later, already active, gets the same ones.
  *
- * Throws the code of a rule the pack breaks on this database (see `findBootProblems`).
+ * With `clockLimit`, only a server whose clock is right by it gets to do this. It is asked in this
+ * server's turn, however long that took to come: the other servers stop for the new pack, so one
+ * that then takes no requests itself would leave nobody who does.
+ *
+ * Throws the code of a rule the pack breaks on this database (see `findBootProblems`), and
+ * `CLOCK_WRONG` for a clock that isn't right.
  */
 export async function activatePack(
     db: Db,
     pack: PackVersion,
     options: BootOptions = {},
-    retired: ReadonlyArray<string> = []
+    retired: ReadonlyArray<string> = [],
+    clockLimit?: ClockLimit
 ): Promise<RetiredTimes> {
     return takeBootTurn(db.$client, PACK_LOCK, (connection) =>
         connection.transaction(async (transaction) => {
             const history = await transaction.select().from(packVersions);
 
             requireBootable(pack, history, options);
+            if (clockLimit) {
+                await requireRightClock(transaction, clockLimit);
+            }
 
             const known = history.find(({ hash }) => hash === pack.hash);
             const active = history.find((booted) => booted.active);

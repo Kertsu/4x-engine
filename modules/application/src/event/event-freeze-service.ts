@@ -428,6 +428,10 @@ export class EventFreezeService {
         }
 
         signal?.throwIfAborted();
+        // Whoever found it due may have done so by a clock that was ahead and is right by now.
+        if (!isFreezeDue(this.pack, window, this.clock.now(), this.delayMs)) {
+            return { frozen: false };
+        }
         const here = await this.unitOfWork.runLong((repositories) =>
             this.freeze(repositories, window, template)
         );

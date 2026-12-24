@@ -1,6 +1,7 @@
 // The public surface of core, by feature. Files only used inside core are left out.
 
 export * from "./shared/amounts.js";
+export * from "./shared/clock-difference.js";
 export * from "./shared/domain-error.js";
 export * from "./shared/server-busy.js";
 export * from "./shared/rate-limited.js";
