@@ -69,10 +69,6 @@ const FILLER_ROWS = {
     reinforcements: `(id, sender_base_id, host_base_id, army, modifiers, started_at, arrives_at,
             arrived)
         select other_id, id, id, '{}', '[]', at, at, true`,
-    transfers: `(id, from_base_id, to_base_id, sent, delivered, sent_at, lands_at)
-        select other_id, id, id, '{}', '{}', at, at`,
-    scouts: `(id, sender_base_id, target_base_id, started_at, arrives_at, returns_at)
-        select other_id, id, id, at, at, at`,
     alliances: `(id, world_id, name, leader_base_id, created_at)
         select alliance_id, world_id, 'filler ' || i, id, at`,
     alliance_tag_history: `(alliance_id, replaced_at, tag) select alliance_id, at, 'OLD'`,
@@ -243,10 +239,8 @@ async function insertFillerRows(database: Connection["db"]) {
 
 /**
  * A base whose load runs every query there is: it rallies on a base and is rallied on, joins a
- * rally on a spawn, has a march's attack on its way to it, gathers,
- * scouts and is scouted, by one that has just landed too, which looks for transfers of the same
- * instant, reinforces and is reinforced, gets a transfer, and is in an alliance that
- * has points in a running and in a finished event.
+ * rally on a spawn, has a march's attack on its way to it, gathers, reinforces and is reinforced,
+ * and is in an alliance that has points in a running and in a finished event.
  */
 async function insertBusyBase(database: Connection["db"]) {
     const [world] = await database.select().from(schema.worlds);
@@ -432,27 +426,6 @@ async function insertTravel(
         { ...stay, id: randomUUID(), senderBaseId: base.id, hostBaseId: ally.id },
         { ...stay, id: randomUUID(), senderBaseId: ally.id, hostBaseId: base.id },
     ]);
-    await database.insert(schema.scouts).values([
-        { ...trip, returnsAt, id: randomUUID(), senderBaseId: base.id, targetBaseId: enemy.id },
-        { ...trip, returnsAt, id: randomUUID(), senderBaseId: enemy.id, targetBaseId: base.id },
-        {
-            ...trip,
-            arrivesAt: now,
-            returnsAt,
-            id: randomUUID(),
-            senderBaseId: enemy.id,
-            targetBaseId: base.id,
-        },
-    ]);
-    await database.insert(schema.transfers).values({
-        id: randomUUID(),
-        fromBaseId: ally.id,
-        toBaseId: base.id,
-        sent: { alpha: 1 },
-        delivered: { alpha: 1 },
-        sentAt: trip.startedAt,
-        arrivesAt: trip.arrivesAt,
-    });
 }
 
 async function insertEvents(

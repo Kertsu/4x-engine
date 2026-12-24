@@ -30,7 +30,7 @@ Nothing to prune: a [transfer](transfers.md#landing) that lands, or goes back to
 
 ## Scouting
 
-The pass settles any unsaved [scout](scouting.md) arrivals older than the margin. These arrivals also limit the alliance history cut. A scout goes once its return is older than the margin and both bases have saved through the landing. A recalled scout has no landing to save and goes after the return margin alone.
+A [scout](scouting.md) goes once its return is older than the margin and its landing isn't on the [list of arrivals](../arrivals.md) any more: one that is processed late still needs the row. It leaves the list when it lands, when it is called back and when its landing is ended.
 
 ## Events
 

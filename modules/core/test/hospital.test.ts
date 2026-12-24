@@ -159,8 +159,6 @@ describe("hospitals", () => {
         const src = {
             base: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
-            transfersLandingAt: async () => [],
-            scouts: { arrivals: async () => [], result: async () => null },
             rallies: async () => [],
             attackResult: async () => null,
             memberships: async () => [],

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
     CommonErrors,
     recallScout,
+    scoutArrival,
     startScout,
     type Clock,
     type ContentPack,
@@ -32,7 +33,11 @@ export class ScoutService {
         });
     }
 
-    /** Publishes a scout with its sender's debit. Throws `NOT_FOUND` or what `startScout` throws. */
+    /**
+     * Sends a scout with its sender's debit, and puts its landing on the list of arrivals in the
+     * same transaction. Both bases are locked, so neither can be saved past an arrival that isn't
+     * published yet. Throws `NOT_FOUND` or what `startScout` throws.
+     */
     send(accountId: string, baseId: string, targetId: string): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
@@ -55,20 +60,27 @@ export class ScoutService {
                     now
                 );
                 await repositories.scouts.insert(sent.scout);
+                await repositories.arrivals.add(scoutArrival(sent.scout));
                 return sent.base;
             },
             { lockAlso: [targetId] }
         );
     }
 
-    /** Throws `NOT_FOUND` for a foreign base or scout and `SCOUT_NOT_RECALLABLE` after turnaround. */
+    /**
+     * Turns a scout around on its way and takes its landing off the list. Throws `NOT_FOUND` for a
+     * foreign base or scout, and `SCOUT_NOT_RECALLABLE` once it has turned around or its landing
+     * was processed, also when this server's clock is behind that.
+     */
     recall(accountId: string, baseId: string, scoutId: string): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
             baseId,
-            async (sender, now, { scouts }) => {
+            async (sender, now, { arrivals, scouts }) => {
                 const scout = await getSentScout(scouts, scoutId, sender.id);
+                // A landing saved both bases up to it, so `now` is no earlier, whatever the clock says.
                 await scouts.recall(recallScout(scout, now));
+                await arrivals.remove(scout.id);
                 return sender;
             },
             {

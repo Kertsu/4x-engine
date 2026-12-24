@@ -56,8 +56,6 @@ let stints: Array<Membership>;
 const sources: SettleSources = {
     base: async (id) => get(id),
     spawnArrivals: async () => [],
-    transfersLandingAt: async () => [],
-    scouts: { arrivals: async () => [], result: async () => null },
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     nodeArrivals: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,

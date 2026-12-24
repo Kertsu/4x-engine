@@ -9,6 +9,7 @@ import type {
 import type { ActionRepositories } from "../action/player-actions.js";
 import { attackArrivals } from "../march/attack-arrivals.js";
 import { reinforcementArrivals } from "../reinforcement/reinforcement-arrivals.js";
+import { scoutArrivals } from "../scout/scout-arrivals.js";
 import { transferArrivals } from "../transfer/transfer-arrivals.js";
 
 /** What a kind's handler gets to apply or end one arrival. */
@@ -68,11 +69,12 @@ export type ArrivalKind = {
 
 /**
  * Every kind a server applies, the one place they are registered. A kind that isn't here is left
- * alone for a server that knows it (see ArrivalService). Rallies, scouts and marches to spawns and
- * nodes are still settled lazily, until their slices of #239 bring them here.
+ * alone for a server that knows it (see ArrivalService). Rallies and marches to spawns and nodes are
+ * still settled lazily, until their slices of #239 bring them here.
  */
 export const ARRIVAL_KINDS: ReadonlyArray<ArrivalKind> = [
     reinforcementArrivals,
     attackArrivals,
     transferArrivals,
+    scoutArrivals,
 ];

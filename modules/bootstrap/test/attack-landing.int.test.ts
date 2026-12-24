@@ -390,7 +390,7 @@ it.each(["host", "raider", "spy", "worker"] as const)(
         state.now = arrivesAt;
 
         if (first === "worker") {
-            expect(await worker().processDue()).toMatchObject({ applied: 1, failures: [] });
+            expect(await worker().processDue()).toMatchObject({ applied: 2, failures: [] });
         } else {
             await { host, raider, spy }[first].view();
         }
@@ -640,6 +640,26 @@ describe("an attack that can't be processed", () => {
                 { type: "march.recalled", at: addSeconds(arrivesAt, 60).toISOString() },
                 returned,
             ]);
+        }
+    );
+
+    it.each(["somebody else's", "the attacker's own"])(
+        "leaves no trace of its fight in what %s scout of that instant sees",
+        async (whose) => {
+            const [host, raider, other] = await players(
+                { at: [6, 0], units: 6, defends: true },
+                { at: [0, 0] },
+                { at: [12, 0] }
+            );
+            const spy = whose === "somebody else's" ? other : raider;
+            const { id, arrivesAt } = await raider.attack(host);
+            expect(await spy.scout(host)).toEqual(arrivesAt);
+            state.now = arrivesAt;
+
+            expect((await cancel(id)).statusCode).toBeLessThan(300);
+
+            const seen = (await spy.inbox()).find(({ type }) => type === "scout.report");
+            expect(seen?.payload).toMatchObject({ resources: { beta: 1_000 }, hasGarrison: true });
         }
     );
 

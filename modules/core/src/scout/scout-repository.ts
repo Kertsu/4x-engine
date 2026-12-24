@@ -1,8 +1,4 @@
-import type { ScoutResult } from "./scout-landing.js";
 import type { Scout } from "./scout.js";
-
-export type ScoutArrival = { scout: Scout; result: ScoutResult | null };
-export type ScoutLanding = { scout: Scout; result: ScoutResult };
 
 export type ScoutRepository = {
     insert(scout: Scout): Promise<void>;
@@ -10,9 +6,6 @@ export type ScoutRepository = {
     recall(scout: Scout): Promise<void>;
     /** Sent scouts still away, ordered by dispatch time then id. */
     outgoing(baseId: string, now: Date): Promise<Array<Scout>>;
-    /** Unrecalled arrivals in (after, upTo], ordered by arrival time then id. */
-    arrivals(baseId: string, after: Date, upTo: Date): Promise<Array<ScoutArrival>>;
-    result(id: string): Promise<ScoutResult | null>;
-    earliestUnsettled(): Promise<Date | null>;
+    /** Deletes those home before `before` whose landing isn't on the list any more. */
     prune(before: Date): Promise<number>;
 };

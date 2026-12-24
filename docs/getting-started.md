@@ -422,7 +422,7 @@ Both routes are owner-only (404 `NOT_FOUND` otherwise). Listing does not require
 | `GET`  | `/bases/:id/scouts`                 | `{ scouts }`: sent scouts still away, oldest first (ties by id). No incoming scouts or intel. |
 | `POST` | `/bases/:id/scouts/:scoutId/recall` | Turns an outbound scout home without a refund and returns the sender's base (200).            |
 
-List entries are `{ id, targetBaseId, startedAt, arrivesAt, returnsAt, recalledAt }` with ISO 8601 timestamps (`recalledAt` is null until recalled). Listing does not require a current scout grant. Intel arrives in the existing inbox as `scout.report` (filtered snapshot with `level`) or `scout.blocked`; the target sees only `base.scouted`.
+List entries are `{ id, targetBaseId, startedAt, arrivesAt, returnsAt, recalledAt }` with ISO 8601 timestamps (`recalledAt` is null until recalled). Listing does not require a current scout grant. Intel arrives in the existing inbox as `scout.report` (filtered snapshot with `level`) or `scout.blocked`; the target sees only `base.scouted`. A scout whose landing [couldn't be processed](content-pack/scouting.md#when-a-landing-fails) gives its sender `scout.returned` instead, and the target nothing.
 
 All three routes are owner-only (404 `NOT_FOUND` otherwise); recall also returns 404 for a missing or foreign scout. Dispatch errors: 400 `UNKNOWN_BASE` (including self), 403 `SCOUTING_NOT_ALLOWED`, 409 `ALLIED_TARGET`, `TARGET_SHIELDED`, `SCOUT_LIMIT_REACHED` or `INSUFFICIENT_RESOURCES`. Recall returns 409 `SCOUT_NOT_RECALLABLE` at or after arrival, or after a prior recall. See [Scouting](content-pack/scouting.md).
 

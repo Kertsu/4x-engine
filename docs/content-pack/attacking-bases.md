@@ -14,7 +14,7 @@ The fight comes after the defender's own changes due at the same moment (builds,
 
 ### When a landing fails
 
-A landing that keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): the march turns around at `arrivesAt` with every unit and without loot, and is home at `returnsAt`, with the result `{ "outcome": "recalled" }`. The target keeps everything, and its garrison doesn't fight. Only a scout that reaches the target at that very instant can still report the fight, as if it had taken place ([#446](https://github.com/Kertsu/4x-engine/issues/446)). The attacker and the target get an `attack.returned` report dated `arrivesAt` with `{ marchId, attackerBaseId, targetBaseId }`. Until then, requests of every base in it get `503 ARRIVAL_PENDING`, also of the allies stationed there.
+A landing that keeps failing, or that an operator cancels, [ends safely](../arrivals.md#failures): the march turns around at `arrivesAt` with every unit and without loot, and is home at `returnsAt`, with the result `{ "outcome": "recalled" }`. The target keeps everything, and its garrison doesn't fight. The attacker and the target get an `attack.returned` report dated `arrivesAt` with `{ marchId, attackerBaseId, targetBaseId }`. Until then, requests of every base in it get `503 ARRIVAL_PENDING`, also of the allies stationed there.
 
 ### Deploying and going back
 

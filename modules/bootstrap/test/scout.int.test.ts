@@ -3,7 +3,13 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
-import { addMilliseconds, addSeconds, startScout, type ContentPack } from "@4x-engine/core";
+import {
+    addMilliseconds,
+    addSeconds,
+    scoutArrival,
+    startScout,
+    type ContentPack,
+} from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -55,6 +61,10 @@ beforeAll(async () => {
                 { id: "watcher", grants: { antiScout: 2 } },
             ])
         );
+        const itemPath = join(directory, "items.json");
+        const items = JSON.parse(await readFile(itemPath, "utf8"));
+        const lens = { type: "perk", seconds: 3600, grants: { scoutDetail: 1 } };
+        await writeFile(itemPath, JSON.stringify([...items, { id: "lens", effect: lens }]));
         await writeFile(
             join(directory, "quests.json"),
             JSON.stringify({
@@ -178,7 +188,7 @@ async function openScoutingWindow() {
 }
 
 async function seedScout(sender: Player, target: Player) {
-    return transactions.run(async ({ bases, scouts }) => {
+    return transactions.run(async ({ arrivals, bases, scouts }) => {
         await bases.lockByIds([sender.id, target.id]);
         const sending = (await bases.findById(sender.id))!;
         const defending = (await bases.findById(target.id))!;
@@ -190,12 +200,13 @@ async function seedScout(sender: Player, target: Player) {
         );
         await bases.update(base);
         await scouts.insert(scout);
+        await arrivals.add(scoutArrival(scout));
         return scout;
     });
 }
 
 it.each(["target", "sender"])(
-    "saves one immutable result when the %s settles first",
+    "saves one result for both sides when the %s settles first",
     async (first) => {
         const sender = await player("scout");
         const target = await player();
@@ -253,32 +264,12 @@ it.each(["target", "sender"])(
     }
 );
 
-it("delivers a result saved when a building had one level and no array", async () => {
-    const sender = await player("scout");
-    const target = await player();
-    const scout = await seedScout(sender, target);
-    now = scout.arrivesAt;
-    expect((await read(target, "/reports")).json().reports).toHaveLength(1);
-    const { rowCount } = await database.db.execute(`
-        update scouts set result = jsonb_set(result, '{intel,buildings}', '{"storehouse": 1}')
-        where id = '${scout.id}' and result #> '{intel,buildings,storehouse}' = '[0]'
-    `);
-    expect(rowCount).toBe(1);
-
-    // The first read settles the sender and files the report, the second only reads it.
-    for (let reads = 0; reads < 2; reads++) {
-        const inbox = await read(sender, "/reports");
-        expect(inbox.statusCode).toBe(200);
-        expect(inbox.json().reports).toMatchObject([
-            { id: scout.id, payload: { level: 3, buildings: { storehouse: 1 } } },
-        ]);
-    }
-});
-
 it("waits for a target write before capturing its arrival state", async () => {
     const sender = await player("scout");
     const target = await player();
     const scout = await seedScout(sender, target);
+
+    now = scout.arrivesAt;
 
     const [inbox] = await behindBaseLock(
         database.db,
@@ -287,7 +278,6 @@ it("waits for a target write before capturing its arrival state", async () => {
         async (bases) => {
             const stored = (await bases.findById(target.id))!;
             await bases.update({ ...stored, resources: { ...stored.resources, beta: 35 } });
-            now = scout.arrivesAt;
         }
     );
     expect(inbox.json().reports).toMatchObject([
@@ -295,13 +285,13 @@ it("waits for a target write before capturing its arrival state", async () => {
     ]);
 });
 
-it("retries a settlement whose lock set gained a scout while it waited", async () => {
+it("lands a scout that was sent while a read of its target waited", async () => {
     const sender = await player("scout");
     const target = await player();
     let inbox: ReturnType<typeof read> | undefined;
     let scoutId: string | undefined;
     try {
-        await transactions.run(async ({ bases, scouts }) => {
+        await transactions.run(async ({ arrivals, bases, scouts }) => {
             await bases.lockByIds([sender.id, target.id]);
             inbox = read(target, "/reports");
             await expectRowLockWaiters(database.db, "bases", 1);
@@ -315,6 +305,7 @@ it("retries a settlement whose lock set gained a scout while it waited", async (
                 now
             );
             await scouts.insert(scout);
+            await arrivals.add(scoutArrival(scout));
             await bases.update(base);
             scoutId = scout.id;
             now = scout.arrivesAt;
@@ -385,6 +376,24 @@ it("keeps the slot until return and evaluates counter-intel at arrival", async (
     now = new Date(scout.returnsAt);
     expect(await outgoing(sender)).toEqual([]);
     expect((await send(sender, target.id)).statusCode).toBe(201);
+});
+
+it("evaluates its sender's detail at arrival, with a perk used on the way", async () => {
+    const sender = await player("scout");
+    const target = await player("watcher");
+    await transactions.run(async ({ bases }) => {
+        const base = (await bases.findByIdForUpdate(sender.id))!;
+        await bases.update({ ...base, items: { lens: 1 } });
+    });
+    const scout = await seedScout(sender, target);
+    now = addMilliseconds(now, 1);
+    expect((await post(sender, "/items/lens/use")).statusCode).toBe(200);
+
+    now = scout.arrivesAt;
+
+    expect((await read(sender, "/reports")).json().reports).toMatchObject([
+        { type: "scout.report", payload: { level: 2 } },
+    ]);
 });
 
 it.each(["allied", "shielded"])("blocks at landing when the target becomes %s", async (reason) => {
@@ -459,7 +468,7 @@ it("takes the alliance lock before two dispatches compete for the last slot", as
     expect((await read(sender, "")).json().resources.beta.amount).toBe(180);
 });
 
-it("ranks an unsaved scout arrival and keeps the row until both sides save", async () => {
+it("ranks a scout that nobody has landed yet, and keeps its row until then", async () => {
     const sender = await player("scout");
     const target = await player();
     const window = await openScoutingWindow();
@@ -467,6 +476,13 @@ it("ranks an unsaved scout arrival and keeps the row until both sides save", asy
     const [scout] = await outgoing(sender);
     expect(Date.parse(scout.returnsAt)).toBeLessThan(Date.parse(window.endsAt));
     now = addMilliseconds(new Date(window.endsAt), DEFAULT_FREEZE_DELAY_MS);
+    // Home longer ago than the margin, but its landing still needs it.
+    const kept = await transactions.runAlone(async ({ scouts }) => {
+        await scouts.prune(addMilliseconds(now, -pruneMarginMs));
+        return scouts.findById(scout.id);
+    });
+    expect(kept).not.toBeNull();
+
     const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
     expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
@@ -478,11 +494,6 @@ it("ranks an unsaved scout arrival and keeps the row until both sides save", asy
         entries: expect.arrayContaining([expect.objectContaining({ id: sender.id, points: 1 })]),
     });
 
-    const kept = await transactions.runAlone(async ({ scouts }) => {
-        await scouts.prune(addMilliseconds(now, -pruneMarginMs));
-        return scouts.findById(scout.id);
-    });
-    expect(kept).not.toBeNull();
     const pruned = await app.inject({
         method: "POST",
         url: "/maintenance/prune",

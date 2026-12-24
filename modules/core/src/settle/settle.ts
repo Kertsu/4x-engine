@@ -33,8 +33,6 @@ import {
     type RallyReplays,
 } from "../rally/rally.js";
 import type { ReinforcementDefence } from "../reinforcement/reinforcement.js";
-import { recordScoutResult, recordScoutVisit } from "../scout/scout-landing.js";
-import type { ScoutLanding } from "../scout/scout-repository.js";
 import { compareArrivals } from "../shared/arrival-order.js";
 import { compareDates } from "../shared/time.js";
 import { attackLands } from "./attack-landing.js";
@@ -54,7 +52,6 @@ export type SettleInputs = {
     rallies?: RallyReplays;
     /** What this base's deployments fought at their hosts, by deployment id; see settleWith. */
     reinforcementDefences?: ReadonlyMap<string, Array<ReinforcementDefence>>;
-    scoutLandings?: Array<ScoutLanding>;
     /**
      * The march ids of the attacks that land in this settle. A march's attack lands once, when its
      * arrival is processed, so a settle leaves every other one alone, however late it is; those
@@ -181,13 +178,6 @@ function dueCompletions(
         ...reinforcementReturns(pack, base, now),
         ...attackLandings(pack, base, now, inputs),
         ...eventDeliveries(pack, base, now, inputs.alliancePoints ?? []),
-        ...(inputs.scoutLandings ?? []).map(({ scout, result }) => ({
-            at: scout.arrivesAt,
-            apply: (current: Base) =>
-                current.id === scout.senderBaseId
-                    ? recordScoutResult(pack, current, scout, result)
-                    : recordScoutVisit(current, scout),
-        })),
     ];
 
     return due.toSorted((left, right) => compareDates(left.at, right.at));

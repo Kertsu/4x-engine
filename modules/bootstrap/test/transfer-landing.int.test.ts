@@ -6,8 +6,10 @@ import {
     addSeconds,
     KEPT_REPORTS,
     MAX_TRIES,
+    scoutArrival,
     transferArrival,
     type Amounts,
+    type Scout,
     type Transfer,
 } from "@4x-engine/core";
 import { schema } from "@4x-engine/persistence";
@@ -99,6 +101,29 @@ async function ship(
     });
 
     return transfer;
+}
+
+/** A scout on its way, as a send leaves it. */
+async function scoutTo(
+    [senderBaseId, targetBaseId]: [string, string],
+    arrivesAt: Date
+): Promise<Scout> {
+    const scout: Scout = {
+        id: randomUUID(),
+        senderBaseId,
+        targetBaseId,
+        startedAt: start,
+        arrivesAt,
+        returnsAt: addSeconds(arrivesAt, 30),
+        recalledAt: null,
+    };
+    await transaction(state, async ({ arrivals, bases, scouts }) => {
+        await bases.lockByIds([senderBaseId, targetBaseId]);
+        await scouts.insert(scout);
+        await arrivals.add(scoutArrival(scout));
+    });
+
+    return scout;
 }
 
 const setBase = (id: string, values: { resources?: Amounts; debt?: Amounts }) =>
@@ -369,7 +394,7 @@ it("lands sixty at once, and the inbox shows the newest as after any others", as
     );
 });
 
-describe("at the same instant as what is still settled lazily", () => {
+describe("at the same instant as something else", () => {
     it.each(["defender", "attacker"] as const)(
         "an attack comes first and can't take what the transfer brings (%s first)",
         async (first) => {
@@ -410,18 +435,7 @@ describe("at the same instant as what is still settled lazily", () => {
             const [scout, target, ally] = [await player(app), await player(app), await player(app)];
             await setBase(target.id, { resources: { alpha: 0, beta: 40 } });
             const arrivesAt = addSeconds(state.now, 30);
-            await transaction(state, async ({ bases, scouts }) => {
-                await bases.lockByIds([scout.id, target.id]);
-                await scouts.insert({
-                    id: randomUUID(),
-                    senderBaseId: scout.id,
-                    targetBaseId: target.id,
-                    startedAt: state.now,
-                    arrivesAt,
-                    returnsAt: addSeconds(arrivesAt, 30),
-                    recalledAt: null,
-                });
-            });
+            await scoutTo([scout.id, target.id], arrivesAt);
             for (const beta of [5, 7]) {
                 await ship([ally.id, target.id], { arrivesAt, sent: { beta } });
             }
@@ -518,6 +532,20 @@ describe("a transfer that can't land", () => {
             "transfer.returned",
         ]);
         expect((await receiver.get("/transfers")).json()).toEqual({ transfers: [], next: null });
+    });
+
+    it("isn't in the intel of a scout that arrives at the same instant", async () => {
+        const app = await server();
+        const [from, to, scout] = [await player(app), await player(app), await player(app)];
+        await setBase(to.id, { resources: { alpha: 0, beta: 40 } });
+        const arrivesAt = addSeconds(state.now, 30);
+        await scoutTo([scout.id, to.id], arrivesAt);
+        const { id } = await ship([from.id, to.id], { arrivesAt, sent: { beta: 100 } });
+        state.now = arrivesAt;
+
+        await startWorker(state, KINDS).cancel(id);
+
+        expect(await reportOf(scout, "scout.report")).toMatchObject({ resources: { beta: 40 } });
     });
 
     it("frees its bases when its row is gone", async () => {

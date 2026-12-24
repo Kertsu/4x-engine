@@ -45,13 +45,6 @@ export class PgTransferRepository implements TransferRepository {
             .limit(limit);
     }
 
-    landingAt(baseId: string, at: Date): Promise<Array<Transfer>> {
-        return this.db
-            .select(shipment)
-            .from(transfers)
-            .where(and(eq(transfers.toBaseId, baseId), eq(transfers.arrivesAt, at)));
-    }
-
     async take(id: string): Promise<Transfer | null> {
         const [taken] = await this.db
             .delete(transfers)

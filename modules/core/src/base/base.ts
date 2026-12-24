@@ -15,7 +15,6 @@ import { defaultBaseName, newBaseProfile, type BaseProfile } from "../profile/ba
 import type { QuestProgress } from "../quest/quest.js";
 import type { Reinforcement } from "../reinforcement/reinforcement.js";
 import type { Report } from "../report/report.js";
-import type { ScoutResult } from "../scout/scout-landing.js";
 import type { Amounts } from "../shared/amounts.js";
 import type { SignInProgress } from "../sign-in/sign-in.js";
 
@@ -131,8 +130,6 @@ export type Base = {
      * settle that is saved records them again.
      */
     analytics: Array<Fact>;
-    /** Newly resolved intel to commit atomically with this base's settlement checkpoint. */
-    scoutResults?: ReadonlyMap<string, ScoutResult>;
     /** Attacks on this base not yet landed when it was loaded, plus any a settle has landed. */
     incoming: Array<IncomingAttack>;
     /**
