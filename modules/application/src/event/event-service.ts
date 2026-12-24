@@ -7,6 +7,7 @@ import {
     chooseSlotTemplate,
     createSchedule,
     historyEndsAt,
+    isForWorld,
     isRetired,
     requireNotRetired,
     scheduledWindows,
@@ -191,9 +192,9 @@ export class EventService {
      * freezes. One that scores meanwhile can move to a page the client already has. Ranks are
      * those at each read.
      *
-     * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt); `UNKNOWN_WORLD` for a world that doesn't exist; `NOT_FOUND` for a `baseId`
-     * the account doesn't own.
+     * Throws `UNKNOWN_EVENT` for an unknown window, for one past the event history (historyEndsAt),
+     * and for a world the window isn't for, where it doesn't exist either; `UNKNOWN_WORLD` for a
+     * world that doesn't exist; `NOT_FOUND` for a `baseId` the account doesn't own.
      */
     leaderboard(
         accountId: string,
@@ -201,7 +202,7 @@ export class EventService {
         { after, baseId, ...ranking }: LeaderboardRequest
     ): Promise<LeaderboardView> {
         return this.unitOfWork.run(async (repositories) => {
-            const { result } = await this.getReadableWindow(repositories, eventId);
+            const { window, result } = await this.getReadableWindow(repositories, eventId);
             const key: RankingKey =
                 ranking.scope === "world"
                     ? ranking
@@ -209,9 +210,12 @@ export class EventService {
                           scope: ranking.scope,
                           worldId: (await getWorld(repositories, ranking.worldId)).id,
                       };
+            if (key.scope !== "world" && !isForWorld(window, key.worldId)) {
+                throw EventErrors.UNKNOWN_EVENT();
+            }
             const { entries, own } = await repositories.events.ranking({
                 ...key,
-                windowId: eventId,
+                window,
                 final: result !== null,
                 after,
                 // One more, to know whether another page follows.
@@ -241,7 +245,7 @@ export class EventService {
         return this.unitOfWork.run(async ({ events }) => {
             const final = (await events.findResult(window.id)) !== null;
             const { entries } = await events.ranking({
-                windowId: window.id,
+                window,
                 scope: "world",
                 final,
             });

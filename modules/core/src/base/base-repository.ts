@@ -177,8 +177,9 @@ export type BaseRepository = {
     /**
      * Bases with unsaved work that may score in a window ending at `before`: marches or jobs
      * started before then, or arrivals listing them that are due before then and still on the list.
+     * Only bases of the home worlds `worldIds`, the window's, or of any with null.
      */
-    unsettledIds(before: Date): Promise<Array<string>>;
+    unsettledIds(before: Date, worldIds: Array<string> | null): Promise<Array<string>>;
     /** Deletes expired quest periods at or before `before` whose base has saved past the reset. */
     pruneQuestProgress(before: Date): Promise<number>;
 };

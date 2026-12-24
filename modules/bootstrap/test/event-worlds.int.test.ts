@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus, type BaseEventView } from "@4x-engine/application";
+import {
+    createServices,
+    DEFAULT_FREEZE_DELAY_MS,
+    DomainEventBus,
+    type BaseEventView,
+} from "@4x-engine/application";
 import { addSeconds, MS_PER_HOUR, scheduleIdOf } from "@4x-engine/core";
 import {
     openFirstWorld,
@@ -29,6 +34,8 @@ const iso = (seconds: number) => at(seconds).toISOString();
 /** What one upgrade scores in every scope, and what the first tier of each needs. */
 const UPGRADE_POINTS = 10;
 const CLAIM_SECONDS = 600;
+/** When an hour-long window from `start` freezes. */
+const FROZEN_AT = 3600 + DEFAULT_FREEZE_DELAY_MS / 1000;
 const ADMIN = { authorization: "Bearer admin" };
 
 const tiers = [{ points: UPGRADE_POINTS, reward: { resources: { alpha: 1 } } }];
@@ -296,6 +303,58 @@ describe.each(KINDS)("a $kind for some worlds", ({ url, list, request, windowId 
         // So cleanup takes them, as any other.
         now = at(3 * 86_400);
         expect(await server.maintenance.run(MS_PER_HOUR)).toMatchObject({ eventProgress: 1 });
+    });
+
+    it("ranks and freezes only its worlds, whatever an older server saved in it", async () => {
+        const [secondWorldId, thirdWorldId] = [await openWorld(), await openWorld()];
+        const raceId = await create([secondWorldId, thirdWorldId]);
+        const [outsider, insider] = [
+            await insertPlayer(firstWorldId),
+            await insertPlayer(secondWorldId),
+        ];
+        await savedByOlderServer(outsider, raceId);
+        // Nobody loads these bases again before the freeze.
+        await startUpgrade(outsider, at(60));
+        await startUpgrade(insider, at(60));
+        const board = async (scope: string, worldId: string) => {
+            const path = `/events/${raceId}/leaderboard?scope=${scope}&worldId=${worldId}`;
+            const { status, body } = await ask(outsider, "GET", `${path}&baseId=${outsider.id}`);
+            return status === 200 ? body : [status, body.error];
+        };
+
+        for (const final of [false, true]) {
+            now = at(final ? FROZEN_AT : 120);
+            if (final) {
+                expect(await server.freezer.freezeDue()).toMatchObject({ frozenWindows: 1 });
+            }
+            const entryOf = (id: string) =>
+                final ? [{ rank: 1, id, points: UPGRADE_POINTS }] : [];
+            for (const [scope, id] of [
+                ["personal", insider.id],
+                ["alliance", insider.allianceId],
+            ]) {
+                expect(await board(scope, firstWorldId)).toEqual([404, "UNKNOWN_EVENT"]);
+                expect(await board(scope, randomUUID())).toEqual([404, "UNKNOWN_WORLD"]);
+                expect(await board(scope, secondWorldId)).toMatchObject({
+                    final,
+                    entries: entryOf(id),
+                });
+                expect(await board(scope, thirdWorldId)).toMatchObject({ final, entries: [] });
+            }
+            expect(await board("world", firstWorldId)).toMatchObject({
+                final,
+                entries: entryOf(secondWorldId),
+                me: null,
+            });
+        }
+
+        const prizes = await database.select().from(schema.prizes);
+        expect(prizes.map(({ baseId }) => baseId)).toEqual([insider.id]);
+        const ranks = await database.select().from(schema.eventRankings);
+        expect(ranks.map(({ worldId }) => worldId)).toEqual(Array(3).fill(secondWorldId));
+        // The freeze waits for the bases of the window's worlds, and leaves the others alone.
+        const waiting = await database.select().from(schema.queueJobs);
+        expect(waiting.map(({ baseId }) => baseId)).toEqual([outsider.id]);
     });
 });
 

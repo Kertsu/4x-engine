@@ -125,32 +125,39 @@ const progressWindow = (windowId: SQL) => sql`
     order by ${eventProgress.windowEndsAt} desc
     limit 1`;
 
+/** Whether a row's world is one of `worldIds`, found by index; with null every one is. */
+const inWorlds = (worldId: Column, worldIds: Array<string> | null) =>
+    worldIds === null
+        ? sql`true`
+        : sql`${worldId} = any(${sql.param(worldIds)}::${sql.raw(worldId.getSQLType())}[])`;
+
 /**
- * What bases have saved in a window, per base, alliance or world with points: those of `worldId`,
- * found by index, or with null those of every world.
+ * What bases have saved in a window, per base, alliance or world with points: those of `worldIds`,
+ * or with null those of every world.
  */
 const liveStandings = {
-    personal: (windowId: string, worldId: string | null) => sql`
+    personal: (windowId: string, worldIds: Array<string> | null) => sql`
         select ${eventProgress.worldId}::text as world_id, ${eventProgress.baseId}::text as id,
             ${eventProgress.points} as points, ${eventProgress.reachedAt} as reached_at
         from ${eventProgress}
         where ${eventProgress.windowId} = ${windowId} and ${eventProgress.points} > 0
-            and ${worldId === null ? sql`true` : eq(eventProgress.worldId, worldId)}`,
-    alliance: (windowId: string, worldId: string | null) => sql`
+            and ${inWorlds(eventProgress.worldId, worldIds)}`,
+    alliance: (windowId: string, worldIds: Array<string> | null) => sql`
         select ${eventAlliancePoints.worldId}::text as world_id,
             ${eventAlliancePoints.allianceId}::text as id,
             sum(${eventAlliancePoints.points})::bigint as points,
             max(${eventAlliancePoints.reachedAt}) as reached_at
         from ${eventAlliancePoints}
         where ${eventAlliancePoints.windowId} = ${windowId} and ${eventAlliancePoints.points} > 0
-            and ${worldId === null ? sql`true` : eq(eventAlliancePoints.worldId, worldId)}
+            and ${inWorlds(eventAlliancePoints.worldId, worldIds)}
         group by ${eventAlliancePoints.worldId}, ${eventAlliancePoints.allianceId}`,
-    world: (windowId: string) => sql`
+    world: (windowId: string, worldIds: Array<string> | null) => sql`
         select ${eventWorldPoints.worldId} as world_id, ${eventWorldPoints.worldId} as id,
             sum(${eventWorldPoints.points})::bigint as points,
             max(${eventWorldPoints.reachedAt}) as reached_at
         from ${eventWorldPoints}
         where ${eventWorldPoints.windowId} = ${windowId} and ${eventWorldPoints.points} > 0
+            and ${inWorlds(eventWorldPoints.worldId, worldIds)}
         group by ${eventWorldPoints.worldId}`,
 };
 
@@ -166,11 +173,11 @@ const ranked = (standings: SQL, { perWorld }: { perWorld: boolean }) => sql`
     from (${standings}) as standings`;
 
 /** The live ranking `key` names. */
-const liveRanking = (windowId: string, key: RankingKey) =>
+const liveRanking = (window: RankingQuery["window"], key: RankingKey) =>
     ranked(
         key.scope === "world"
-            ? liveStandings.world(windowId)
-            : liveStandings[key.scope](windowId, key.worldId),
+            ? liveStandings.world(window.id, window.worldIds)
+            : liveStandings[key.scope](window.id, [key.worldId]),
         { perWorld: false }
     );
 
@@ -623,14 +630,14 @@ export class PgEventRepository implements EventRepository {
     }
 
     async ranking({
-        windowId,
+        window,
         final,
         after,
         limit,
         ownId = null,
         ...key
     }: RankingQuery): Promise<RankingPage> {
-        const entries = final ? frozenRanking(windowId, key) : liveRanking(windowId, key);
+        const entries = final ? frozenRanking(window.id, key) : liveRanking(window, key);
         const isAfter = after
             ? sql`points < ${after.points} or points = ${after.points} and (
                 coalesce(reached_at, 'infinity'), id collate "C"
@@ -741,7 +748,15 @@ export class PgEventRepository implements EventRepository {
     }
 
     async finalize(window: Required<Omit<EventWindow, "snapshot">>, at: Date): Promise<boolean> {
-        const { id: windowId, templateId, startsAt, endsAt, createdAt, claimEndsAt } = window;
+        const {
+            id: windowId,
+            templateId,
+            startsAt,
+            endsAt,
+            createdAt,
+            claimEndsAt,
+            worldIds,
+        } = window;
         const saved = await this.db
             .insert(eventResults)
             .values({
@@ -770,13 +785,16 @@ export class PgEventRepository implements EventRepository {
                 [
                     rankingOf(
                         "personal",
-                        ranked(liveStandings.personal(windowId, null), { perWorld: true })
+                        ranked(liveStandings.personal(windowId, worldIds), { perWorld: true })
                     ),
                     rankingOf(
                         "alliance",
-                        ranked(liveStandings.alliance(windowId, null), { perWorld: true })
+                        ranked(liveStandings.alliance(windowId, worldIds), { perWorld: true })
                     ),
-                    rankingOf("world", ranked(liveStandings.world(windowId), { perWorld: false })),
+                    rankingOf(
+                        "world",
+                        ranked(liveStandings.world(windowId, worldIds), { perWorld: false })
+                    ),
                 ],
                 sql` union all `
             )}

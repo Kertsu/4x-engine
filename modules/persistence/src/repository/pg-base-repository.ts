@@ -461,7 +461,7 @@ export class PgBaseRepository implements BaseRepository {
         return rows.map((row) => row.id);
     }
 
-    async unsettledIds(before: Date): Promise<Array<string>> {
+    async unsettledIds(before: Date, worldIds: Array<string> | null): Promise<Array<string>> {
         const { arrivalBases, bases, marches, queueJobs: jobs } = schema;
 
         const rows = await this.db
@@ -470,6 +470,7 @@ export class PgBaseRepository implements BaseRepository {
             .where(
                 and(
                     lt(bases.resourcesAt, before),
+                    worldIds === null ? undefined : inArray(bases.homeWorldId, worldIds),
                     or(
                         sql`exists (${this.db
                             .select({ id: marches.id })
