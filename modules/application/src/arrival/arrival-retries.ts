@@ -85,9 +85,9 @@ export class RetryLine {
 
     /**
      * The queues of `due`, which failed and are due for their next try, and of those set aside, but
-     * for `skipIds`. Of those their kind failed, each queue starts anywhere among them, so that
-     * servers that search at the same time don't go along the same ones side by side, each trying
-     * what the other does.
+     * for `skipIds`. The queues, and those that their kind failed in each, start anywhere among
+     * them, so that servers that search at the same time don't go along the same ones side by side,
+     * and one that starts anew again and again doesn't begin with the same queues each time.
      */
     queuesOf(
         due: ReadonlyArray<ListedArrival>,
@@ -100,15 +100,14 @@ export class RetryLine {
         }
         for (const [queue, waiting] of queues) {
             if (!isSlow(waiting[0])) {
-                const from = Math.floor(Math.random() * waiting.length);
-                queues.set(queue, [...waiting.slice(from), ...waiting.slice(0, from)]);
+                queues.set(queue, fromAnywhere(waiting));
             }
         }
         queues.set(
             ASIDE,
             [...this.aside.values()].filter(({ id }) => !skipIds.has(id))
         );
-        return queues;
+        return new Map(fromAnywhere([...queues]));
     }
 
     /**
@@ -203,4 +202,10 @@ function queueOf({ kind, failure }: ListedArrival): string {
 /** Whether it ran past a time limit when it last failed. */
 function isSlow({ failure }: ListedArrival): boolean {
     return failure !== null && failure.group !== "brief" && failure.group !== "often";
+}
+
+/** The same in a circle, from a random one on. */
+function fromAnywhere<T>(items: ReadonlyArray<T>): Array<T> {
+    const from = Math.floor(Math.random() * items.length);
+    return [...items.slice(from), ...items.slice(0, from)];
 }

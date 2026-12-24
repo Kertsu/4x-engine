@@ -197,7 +197,16 @@ function memoryList(
  */
 async function simulate(
     planned: ReadonlyArray<Planned>,
-    { servers, forMs }: { servers: number; forMs: number }
+    {
+        servers,
+        forMs,
+        restartMs = Infinity,
+    }: {
+        servers: number;
+        forMs: number;
+        /** How long each server lives before a new one takes its place. */
+        restartMs?: number;
+    }
 ) {
     let nowMs = 0;
     vi.spyOn(performance, "now").mockImplementation(() => nowMs);
@@ -241,17 +250,24 @@ async function simulate(
         Math.max(0, (plans.get(id)!.heldUntil?.(nowMs) ?? 0) - nowMs)
     );
     const runServer = async (index: number) => {
-        const worker = new ArrivalService(
-            partOf<ContentPack>({}),
-            { now: () => new Date(nowMs) },
-            unitOfWork,
-            new DomainEventBus(() => {}),
-            kinds,
-            { lockWaitMs: ARRIVAL_LOCK_WAIT_MS, passMs: PASS_MS }
-        );
+        const start = () =>
+            new ArrivalService(
+                partOf<ContentPack>({}),
+                { now: () => new Date(nowMs) },
+                unitOfWork,
+                new DomainEventBus(() => {}),
+                kinds,
+                { lockWaitMs: ARRIVAL_LOCK_WAIT_MS, passMs: PASS_MS }
+            );
+        let worker = start();
+        let bornMs = nowMs;
         // Their passes don't start together.
         await sleep(Math.floor((index * SECOND) / servers));
         for (;;) {
+            if (nowMs - bornMs >= restartMs) {
+                worker = start();
+                bornMs = nowMs;
+            }
             const startedMs = nowMs;
             await worker.processDue();
             await sleep(SECOND - ((nowMs - startedMs) % SECOND));
@@ -362,9 +378,14 @@ it("tries a brief failure again at once while a thousand of another kind that wo
     expect(longestWaitMs(retries)).toBeLessThanOrEqual(2 * SECOND);
 });
 
-for (const { when, seeds, heldShare = 0 } of [
+for (const { when, seeds, heldShare = 0, restartMs } of [
     { when: "whatever the kinds, their failures and the servers", seeds: [0, 1, 2, 3] },
     { when: "also when one in ten is held half of the time", seeds: [8, 15, 66], heldShare: 0.1 },
+    {
+        when: "also when each server starts anew every 100 seconds",
+        seeds: [4, 30, 48],
+        restartMs: 100 * SECOND,
+    },
 ]) {
     it(`tries every healthy arrival within a turn of each queue of those too slow, ${when}`, async () => {
         const forMs = 40 * MINUTE;
@@ -395,7 +416,7 @@ for (const { when, seeds, heldShare = 0 } of [
             mixed("healthy", healthyKinds, 2 * SECOND, () =>
                 failsFirst(random() < 0.2 ? 1 + upTo(2) : 0, BROKEN)
             );
-            const { tries, appliedAtMs } = await simulate(planned, { servers, forMs });
+            const { tries, appliedAtMs } = await simulate(planned, { servers, forMs, restartMs });
 
             // A turn of each of the two queues of a kind too slow that share a credit, and the one
             // under way: 40 seconds each to pay it back, and up to 20 of the other tries in between.
