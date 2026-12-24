@@ -48,8 +48,8 @@ export type SettleSources = {
     hostFights(reinforcementIds: Array<string>): Promise<ReadonlyMap<string, HostFights>>;
     /** Every alliance stint, past or current, of the given bases. */
     memberships(baseIds: Array<string>): Promise<Array<Membership>>;
-    /** Every recurring event schedule, so facts can score in their windows. */
-    eventSchedules(): Promise<Array<EventSchedule>>;
+    /** The recurring event schedules for the world, so its bases' facts can score in them. */
+    eventSchedules(worldId: string): Promise<Array<EventSchedule>>;
     /** The windows among `ids` whose times are fixed; see SavedWindows. */
     savedWindows(ids: Array<string>): Promise<Array<EventWindow>>;
     /** Alliances' event points, per window; see EventRepository.alliancePoints. */
@@ -94,9 +94,9 @@ export type ReplayedBases = Map<string, Base | null>;
  * that landing (see resolveDefences). A host's replay needs nothing from its allies: their
  * deployments carry everything they fight with, fixed when sent or recalled.
  *
- * The base also gains the windows of every event schedule that facts up to `now` can score in,
- * and other bases' points for its alliances since its last settle, whose claim periods may end
- * by `now`.
+ * The base also gains the windows of its home world's event schedules that facts up to `now` can
+ * score in, and other bases' points for its alliances since its last settle, whose claim periods
+ * may end by `now`.
  */
 export function settleWith(
     pack: ContentPack,
@@ -173,7 +173,7 @@ async function replay(
         ...nodeArrivals.map((arrival) => arrival.baseId),
     ]);
 
-    const schedules = await sources.eventSchedules();
+    const schedules = await sources.eventSchedules(base.homeWorldId);
     // In this order: a window finalised between the two reads then still counts its frozen totals.
     const savedWindows = await savedWindowsFor(pack, sources, base, schedules, now);
     const alliancePoints = await alliancePointsFor(pack, sources, base, savedWindows);

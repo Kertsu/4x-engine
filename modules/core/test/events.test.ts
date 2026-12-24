@@ -26,6 +26,7 @@ import {
     startGather,
     startAttack,
     startMarch,
+    scheduleWindow,
     type Base,
     type EventRule,
     type EventTemplate,
@@ -58,6 +59,7 @@ const window = (id: string, templateId: string, startsAt: Date, endsAt: Date): E
     startsAt,
     endsAt,
     createdAt: t0,
+    worldIds: null,
 });
 const job = (endsAt: Date) => ({ id: "job", startedAt: t0, endsAt });
 const withWindows = (base: Base, ...windows: Array<EventWindow>): Base => ({
@@ -302,6 +304,53 @@ describe("claiming a tier", () => {
         expect(claimEventTier(pack, c, w, 0, at(3700)).base.events[0].claims).toMatchObject([
             { scope: "personal", tier: 0 },
         ]);
+    });
+});
+
+describe("a window for some worlds", () => {
+    const [everyWorld, own, others] = [null, ["one", "world"], ["one", "two"]].map(
+        (worldIds, index) => ({
+            ...window(`w${index}`, "gather-sprint", at(0), at(3600)),
+            worldIds,
+        })
+    );
+
+    it("takes a base's facts and claims only when its home world is one of them", () => {
+        const scored = recordFact(
+            pack,
+            withWindows(base(), everyWorld, own, others),
+            gathered(200)
+        );
+
+        expect(scored.events.map(({ points }) => points)).toEqual([25, 25, 0]);
+        expect(scored.events[2]).toEqual(emptyProgress(others));
+        expect(claimEventTier(pack, scored, own, 0, at(190)).resources).toEqual({ alpha: 50 });
+        expect(() => claimEventTier(pack, scored, others, 0, at(190))).toThrow(
+            "doesn't run for the base's world"
+        );
+    });
+
+    it("pays nothing for points an older server saved for a base of another world", () => {
+        const saved = withWindows(base(), others);
+        const events = saved.events.map((progress) => ({ ...progress, points: 30 }));
+
+        const settled = settle(pack, { ...saved, events }, at(4300));
+
+        expect(settled.events).toMatchObject([{ points: 30, delivered: true, claims: [] }]);
+        expect(settled.reports).toEqual([]);
+    });
+
+    it("needs worlds that differ, at least one", () => {
+        const request = { templateId: "gather-sprint", startsAt: at(60) };
+        const schedule = (worldIds?: Array<string> | null) =>
+            scheduleWindow(pack, "w", { ...request, worldIds }, at(0)).worldIds;
+
+        expect(schedule()).toBeNull();
+        expect(schedule(null)).toBeNull();
+        expect(schedule(["two", "one"])).toEqual(["two", "one"]);
+        for (const worldIds of [[], ["one", "one"]]) {
+            expect(() => schedule(worldIds)).toThrow("worldIds must be distinct");
+        }
     });
 });
 

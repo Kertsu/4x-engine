@@ -31,6 +31,11 @@ export type EventWindow = {
     endsAt: Date;
     createdAt: Date;
     /**
+     * The worlds it is for, or null for every world, also one that opens later. Fixed when it is
+     * created. For all others it doesn't exist (see windowRunsFor).
+     */
+    worldIds: Array<string> | null;
+    /**
      * Set once the window is finalised: claiming then ends at this moment, whatever the pack says
      * later. Until then it follows the template (see claimEndsAt).
      */
@@ -163,6 +168,22 @@ export function windowRuns(pack: ContentPack, window: EventWindow): boolean {
 }
 
 /**
+ * Whether a window or schedule is for the world: one of its `worldIds`, or any when it has none.
+ */
+export function isForWorld({ worldIds }: Pick<EventWindow, "worldIds">, worldId: string): boolean {
+    return worldIds === null || worldIds.includes(worldId);
+}
+
+/**
+ * Whether a window runs for the bases of a world: it runs (see windowRuns) and is for that world. A
+ * base may still have points in one that isn't, saved by a server that knew no `worldIds`. They
+ * score no more and pay nothing.
+ */
+export function windowRunsFor(pack: ContentPack, window: EventWindow, worldId: string): boolean {
+    return isForWorld(window, worldId) && windowRuns(pack, window);
+}
+
+/**
  * The window's template, or undefined if the pack no longer has it (the window is then ignored).
  * Its times come from the pack, the rest from the window's snapshot when it has one.
  */
@@ -219,10 +240,10 @@ export function scoreFact(
 }
 
 /**
- * Scores a fact into every window of the base that runs (see windowRuns), contains `occurredAt`
- * and whose template's `requires` the base meets as it is now: settle calls this at the fact's
- * moment, with every earlier completion applied. A fact of a base in an alliance (or world) also
- * scores for it.
+ * Scores a fact into every window that runs for the base's home world (see windowRunsFor), contains
+ * `occurredAt` and whose template's `requires` the base meets as it is now: settle calls this at
+ * the fact's moment, with every earlier completion applied. A fact of a base in an alliance (or
+ * world) also scores for it.
  */
 export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
     const contributions: Array<EventContribution> = [];
@@ -234,7 +255,7 @@ export function recordEventFact(pack: ContentPack, base: Base, fact: Fact) {
         if (
             !template ||
             !inWindow ||
-            !windowRuns(pack, window) ||
+            !windowRunsFor(pack, window, base.homeWorldId) ||
             unmetRequirements(base, template.requires).length > 0
         ) {
             return progress;
@@ -468,8 +489,9 @@ export type ClaimOptions = { scope?: TierScope; others?: Array<AlliancePoints> }
  * (resources up to the storage caps). An alliance tier is reached by the points of the base's
  * alliance now, and each member claims its own copy.
  *
- * Throws `EVENT_NOT_STARTED` before the window starts, `EVENT_CLOSED` after its claim period,
- * `NOT_IN_ALLIANCE` for an alliance tier outside an alliance, `UNKNOWN_TIER` for a tier the
+ * Throws `UNKNOWN_EVENT` for a window that doesn't run for the base's home world (see
+ * windowRunsFor), `EVENT_NOT_STARTED` before the window starts, `EVENT_CLOSED` after its claim
+ * period, `NOT_IN_ALLIANCE` for an alliance tier outside an alliance, `UNKNOWN_TIER` for a tier the
  * template doesn't have, `TIER_NOT_REACHED` below its points and `ALREADY_CLAIMED` for a tier the
  * base has.
  */
@@ -481,8 +503,8 @@ export function claimEventTier(
     now: Date,
     { scope = "personal", others = [] }: ClaimOptions = {}
 ): TierCredit {
-    if (!windowRuns(pack, window)) {
-        throw EventErrors.UNKNOWN_EVENT(`event ${window.id} doesn't run`);
+    if (!windowRunsFor(pack, window, base.homeWorldId)) {
+        throw EventErrors.UNKNOWN_EVENT(`event ${window.id} doesn't run for the base's world`);
     }
     const state = eventState(pack, window, now);
     if (state === "upcoming") {
@@ -548,8 +570,9 @@ export function deliverEvent(
     if (progress.delivered || !template) {
         return base;
     }
-    if (!windowRuns(pack, progress.window)) {
-        // Points a server with an older pack saved in it pay nothing; they are done with.
+    if (!windowRunsFor(pack, progress.window, base.homeWorldId)) {
+        // Points an older server, or one with an older pack, saved in it pay nothing; they are done
+        // with.
         return {
             ...base,
             events: base.events.map((entry) =>
@@ -646,16 +669,25 @@ function creditTiers(
     return { ...credit, base: { ...credit.base, events } };
 }
 
-/** What an operator asks for when scheduling a window; `endsAt` defaults to start + duration. */
-export type WindowRequest = { templateId: string; startsAt: Date; endsAt?: Date };
+/**
+ * What an operator asks for when scheduling a window; `endsAt` defaults to start + duration,
+ * `worldIds` to null.
+ */
+export type WindowRequest = {
+    templateId: string;
+    startsAt: Date;
+    endsAt?: Date;
+    worldIds?: Array<string> | null;
+};
 
 /**
  * A new one-off window of a pack template. It may not start in the past: a base settled past
  * `startsAt` before the window existed could no longer score facts from then.
  *
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template the pack doesn't have, `RETIRED` for one it
- * retired, and `INVALID_EVENT_WINDOW` when it starts before `now`, doesn't end after it starts, or
- * ends after LAST_TIME.
+ * retired, and `INVALID_EVENT_WINDOW` when it starts before `now`, doesn't end after it starts,
+ * ends after LAST_TIME, or its `worldIds` are empty or repeat. Whether those worlds exist is for
+ * the caller to check.
  */
 export function scheduleWindow(
     pack: ContentPack,
@@ -680,7 +712,24 @@ export function scheduleWindow(
         throw EventErrors.INVALID_EVENT_WINDOW("a window can't end after the year 9999");
     }
 
-    return { id, templateId: template.id, startsAt: request.startsAt, endsAt, createdAt: now };
+    const worldIds = request.worldIds ?? null;
+    if (!areDistinctWorlds(worldIds)) {
+        throw EventErrors.INVALID_EVENT_WINDOW("worldIds must be distinct, at least one");
+    }
+
+    return {
+        id,
+        templateId: template.id,
+        startsAt: request.startsAt,
+        endsAt,
+        createdAt: now,
+        worldIds,
+    };
+}
+
+/** Whether `worldIds` can say which worlds a window or schedule is for: not empty, none twice. */
+export function areDistinctWorlds(worldIds: Array<string> | null): boolean {
+    return worldIds === null || (worldIds.length > 0 && new Set(worldIds).size === worldIds.length);
 }
 
 /**

@@ -3,7 +3,13 @@ import type { ContentPack } from "../content/content-pack.js";
 import { requireNotRetired } from "../content/retired.js";
 import { addMilliseconds, addSeconds, capTime, LAST_TIME, MS_PER_SECOND } from "../shared/time.js";
 import { EventErrors } from "./event-errors.js";
-import { emptyProgress, windowRuns, type EventWindow } from "./event.js";
+import {
+    areDistinctWorlds,
+    emptyProgress,
+    isForWorld,
+    windowRuns,
+    type EventWindow,
+} from "./event.js";
 
 /**
  * One window per period: it starts `offsetSeconds` into each period, runs `templateId` (default:
@@ -38,6 +44,8 @@ export type EventSchedule = {
     createdAt: Date;
     /** Choices for its selective slots, oldest first. */
     choices: Array<SlotChoice>;
+    /** The worlds each of its windows is for; see EventWindow. */
+    worldIds: Array<string> | null;
 };
 
 /**
@@ -47,9 +55,13 @@ export type EventSchedule = {
  */
 export type SavedWindows = ReadonlyMap<string, EventWindow>;
 
-/** What an operator asks for when creating a schedule. */
-export type ScheduleRequest = Omit<EventSchedule, "id" | "untilAt" | "createdAt" | "choices"> & {
+/** What an operator asks for when creating a schedule; `worldIds` defaults to null. */
+export type ScheduleRequest = Omit<
+    EventSchedule,
+    "id" | "untilAt" | "createdAt" | "choices" | "worldIds"
+> & {
     untilAt?: Date;
+    worldIds?: Array<string> | null;
 };
 
 /** The id of the schedule's window starting at `startsAt`. */
@@ -70,9 +82,10 @@ export function scheduleIdOf(windowId: string): string | null {
  * Throws `UNKNOWN_EVENT_TEMPLATE` for a template (the schedule's or a slot's) the pack doesn't
  * have, `RETIRED` for one it retired, and `INVALID_EVENT_SCHEDULE` when it starts before `now`,
  * has no slots, a period or duration that isn't a positive whole number of seconds, a slot offset
- * outside the period or shared with another slot, an `untilAt` not after `anchorAt`, or a
- * selective slot whose options are empty, repeat, or leave out its default, or whose cutoff isn't
- * a whole number, 0 or more (a cutoff on a slot that isn't selective is rejected too).
+ * outside the period or shared with another slot, an `untilAt` not after `anchorAt`, `worldIds`
+ * that are empty or repeat, or a selective slot whose options are empty, repeat, or leave out its
+ * default, or whose cutoff isn't a whole number, 0 or more (a cutoff on a slot that isn't selective
+ * is rejected too). Whether the worlds exist is for the caller to check.
  */
 export function createSchedule(
     pack: ContentPack,
@@ -126,6 +139,10 @@ export function createSchedule(
     if (request.untilAt !== undefined && request.untilAt <= request.anchorAt) {
         throw EventErrors.INVALID_EVENT_SCHEDULE("a schedule must end after it starts");
     }
+    const worldIds = request.worldIds ?? null;
+    if (!areDistinctWorlds(worldIds)) {
+        throw EventErrors.INVALID_EVENT_SCHEDULE("worldIds must be distinct, at least one");
+    }
 
     return {
         id,
@@ -136,6 +153,7 @@ export function createSchedule(
         untilAt: request.untilAt ?? null,
         createdAt: now,
         choices: [],
+        worldIds,
     };
 }
 
@@ -272,8 +290,8 @@ export function* windowsWithoutTemplate(
 }
 
 /**
- * The schedules' windows that can take the base's facts up to `now` (ending after its last settle,
- * started by `now`) and that it doesn't already have.
+ * The windows of the schedules for the base's home world that can take the base's facts up to `now`
+ * (ending after its last settle, started by `now`) and that it doesn't already have.
  */
 export function missingScheduledWindows(
     pack: ContentPack,
@@ -284,6 +302,7 @@ export function missingScheduledWindows(
     const known = new Set(base.events.map((progress) => progress.window.id));
 
     return schedules
+        .filter((schedule) => isForWorld(schedule, base.homeWorldId))
         .flatMap((schedule) => scheduledWindows(pack, schedule, base.resourcesAt, now))
         .filter((window) => !known.has(window.id));
 }
@@ -335,6 +354,7 @@ function windowAt(
         startsAt,
         endsAt: capTime(addMilliseconds(startsAt, durationMs)),
         createdAt: schedule.createdAt,
+        worldIds: schedule.worldIds,
     };
 }
 

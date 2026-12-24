@@ -20,7 +20,7 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
         attackResult: (rallyId) => repositories.attacks.result(rallyId),
         hostFights: (ids) => repositories.reinforcements.fightsOf(ids),
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
-        eventSchedules: () => repositories.events.schedules(),
+        eventSchedules: (worldId) => repositories.events.schedules(worldId),
         savedWindows: (ids) => repositories.events.savedWindows(ids),
         alliancePoints: (query) => repositories.events.alliancePoints(query),
     };

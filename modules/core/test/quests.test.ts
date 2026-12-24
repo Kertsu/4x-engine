@@ -282,6 +282,7 @@ it("scores a manual quest claim in a timed event through the same fact", () => {
         startsAt: start,
         endsAt: at("01T00:05:00"),
         createdAt: start,
+        worldIds: null,
     };
     const base = { ...found(pack), events: [emptyProgress(window)] };
     const claimed = claimQuestStep(pack, base, "production", 0, start).base;

@@ -61,15 +61,18 @@ export type EventRepository = {
     windowsByIds(ids: Array<string>): Promise<Array<EventWindow>>;
     /** Every window, soonest start first. */
     windows(): Promise<Array<EventWindow>>;
-    /** Windows that end after `after`, soonest start first. */
-    windowsEndingAfter(after: Date): Promise<Array<EventWindow>>;
+    /** Windows that end after `after`, soonest start first; with `worldId`, only those for it. */
+    windowsEndingAfter(after: Date, worldId?: string): Promise<Array<EventWindow>>;
     /** One-off windows that end after `after` and by `upTo`. */
     windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>>;
     deleteWindow(id: string): Promise<void>;
     insertSchedule(schedule: EventSchedule): Promise<void>;
     findSchedule(id: string): Promise<EventSchedule | null>;
-    /** Every schedule, earliest anchor first. Schedules are loaded with their choices. */
-    schedules(): Promise<Array<EventSchedule>>;
+    /**
+     * Every schedule, or with `worldId` only those for it, earliest anchor first. Schedules are
+     * loaded with their choices.
+     */
+    schedules(worldId?: string): Promise<Array<EventSchedule>>;
     /** Stores a schedule's new `untilAt`; nothing else about a schedule changes. */
     updateSchedule(schedule: EventSchedule): Promise<void>;
     deleteSchedule(id: string): Promise<void>;

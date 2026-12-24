@@ -14,6 +14,8 @@ export type EventWindowView = {
     startsAt: string;
     endsAt: string;
     createdAt: string;
+    /** The worlds it is for, or null for every world. */
+    worldIds: Array<string> | null;
 };
 
 /** A window and its state now; `retired` is set on a window of a retired template. */
@@ -38,6 +40,7 @@ export function toEventWindowView(window: EventWindow): EventWindowView {
         startsAt: window.startsAt.toISOString(),
         endsAt: window.endsAt.toISOString(),
         createdAt: window.createdAt.toISOString(),
+        worldIds: window.worldIds,
     };
 }
 
@@ -61,6 +64,8 @@ export type EventScheduleView = {
     createdAt: string;
     /** Choices for its selective slots, oldest first. */
     choices: Array<{ offsetSeconds: number; templateId: string; chosenAt: string }>;
+    /** The worlds its windows are for, or null for every world. */
+    worldIds: Array<string> | null;
 };
 
 export function toEventScheduleView(schedule: EventSchedule): EventScheduleView {

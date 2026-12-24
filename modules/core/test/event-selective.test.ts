@@ -120,6 +120,7 @@ describe("selective event slots", () => {
                 startsAt: hours(37),
                 endsAt: hours(39),
                 createdAt: hours(-1),
+                worldIds: null,
             },
         ]);
         // Found from a time inside its two hours, though the default lasts one.

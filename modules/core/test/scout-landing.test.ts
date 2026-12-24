@@ -227,6 +227,7 @@ function senderAtArrival(): Base {
         startsAt: at,
         endsAt: later,
         createdAt: now,
+        worldIds: null,
     });
     return settle(
         pack,

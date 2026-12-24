@@ -455,6 +455,7 @@ describe("drop items", () => {
             startsAt: t0,
             endsAt: new Date(t0.getTime() + 60_000),
             createdAt: t0,
+            worldIds: null,
         };
         const progress = {
             window,

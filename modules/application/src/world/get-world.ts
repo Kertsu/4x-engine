@@ -9,3 +9,15 @@ export async function getWorld({ worlds }: Repositories, worldId: string): Promi
 
     return world;
 }
+
+/** Throws `UNKNOWN_WORLD` unless every world exists. */
+export async function requireWorlds(
+    { worlds }: Repositories,
+    worldIds: ReadonlyArray<string>
+): Promise<void> {
+    for (const worldId of worldIds) {
+        if (!(await worlds.findById(worldId))) {
+            throw WorldErrors.UNKNOWN_WORLD(`unknown world "${worldId}"`);
+        }
+    }
+}

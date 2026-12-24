@@ -26,6 +26,10 @@ Every world's spawns and nodes have a state of their own, though they have the s
 
 Every world ranks its own bases and its own alliances in an event, live and frozen, with a first place and rank rewards of its own, so an old world's players take no prize from a new one's (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)). Any player can read any world's rankings.
 
+## Events for some worlds
+
+An operator schedules an event window, or a schedule of them, for every world, also those that open later, or for some: `worldIds` on both create routes. A base takes part only in the windows for its home world (see [Windows for some worlds](events.md#windows-for-some-worlds)).
+
 ## Event scope
 
 Each fact records the base's home world, alongside its alliance at the moment it lands (see [Timed events](events.md#facts)). A fact also scores, with the `world` coefficients (`scopes.world` on the template or a rule, default 1), for that world. A world's points in a window are the sum over its bases. Worlds have no tiers or rank rewards of their own. `GET /events/:eventId/leaderboard?scope=world` ranks the worlds against each other, and a window's freeze saves the world ranking with the others (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)).

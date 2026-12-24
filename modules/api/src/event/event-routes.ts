@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema, TimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, TimeSchema, WorldIdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
@@ -104,12 +104,16 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
     });
 }
 
+/** Which worlds a window or schedule is for; null or left out for every world. */
+const WorldIds = z.array(WorldIdSchema).nullable().optional();
+
 const WindowParams = z.object({ windowId: z.uuid() });
 
 const CreateWindowRequest = z.object({
     templateId: z.string().min(1),
     startsAt: TimeSchema,
     endsAt: TimeSchema.optional(),
+    worldIds: WorldIds,
 });
 
 const ScheduleParams = z.object({ scheduleId: z.uuid() });
@@ -133,6 +137,7 @@ const CreateScheduleRequest = z.object({
         })
     ),
     untilAt: TimeSchema.optional(),
+    worldIds: WorldIds,
 });
 
 const SlotParams = ScheduleParams.extend({

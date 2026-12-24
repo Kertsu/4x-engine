@@ -407,6 +407,7 @@ describe("the item.used fact", () => {
         startsAt: t0,
         endsAt: at(3600),
         createdAt: t0,
+        worldIds: null,
     };
     const progress = {
         window,

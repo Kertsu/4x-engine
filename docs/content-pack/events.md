@@ -87,9 +87,17 @@ Boot fails for a negative coefficient, an unknown fact kind, a `where` key or `p
 
 ## Windows
 
-A window is `{ id, templateId, startsAt, endsAt, createdAt }`, scheduled by an operator through `/admin/event-windows` (see [Getting started](../getting-started.md)). It may not start in the past, and can be deleted only while upcoming. It must end by `9999-12-31T23:59:59.999Z`, the last time that can be saved, or gets 400 `INVALID_EVENT_WINDOW`; its claim period and its prizes end then at the latest. Windows may overlap; a fact scores in every window that contains it.
+A window is `{ id, templateId, startsAt, endsAt, createdAt, worldIds }`, scheduled by an operator through `/admin/event-windows` (see [Getting started](../getting-started.md)). It may not start in the past, and can be deleted only while upcoming. It must end by `9999-12-31T23:59:59.999Z`, the last time that can be saved, or gets 400 `INVALID_EVENT_WINDOW`; its claim period and its prizes end then at the latest. Windows may overlap; a fact scores in every window that contains it and is [for its base's world](#windows-for-some-worlds).
 
 Its state is `upcoming` before `startsAt`, `active` until `endsAt`, `ended` until `endsAt + claimSeconds`, then `closed`. Freezing a window's rankings fixes the end of its claim period, so a pack that changes `claimSeconds` later neither reopens nor shortens it. A fact counts in windows with `startsAt ≤ occurredAt < endsAt`.
+
+### Windows for some worlds
+
+`worldIds` says which [worlds](worlds.md) a window is for: a list, or null (the default) for every world, also one that opens later. It is given when the window is created and never changes. An empty list or a world named twice gets 400 `INVALID_EVENT_WINDOW`, a world that doesn't exist 404 `UNKNOWN_WORLD`. A [schedule](#schedules) has `worldIds` too, and each of its windows is for those worlds.
+
+Only bases whose [home world](worlds.md#home-world) a window is for take part. For all others it doesn't exist: their facts score nothing in it in any scope, `GET /bases/:id/events` leaves it out, and a claim answers 404 `UNKNOWN_EVENT`. A settle reads only the open windows for its base's home world, so those of other worlds cost it nothing.
+
+**Beside a server from before `worldIds`,** or after going back to one, such a window runs for every world: that server lists it to everyone, lets every base score and claim in it, and ranks and pays every world when it freezes it. So give windows and schedules `worldIds` only once every server runs a version that knows them; a server that doesn't answers the create route without `worldIds`, and has made the window for every world. Before going back, delete the upcoming windows with `worldIds`, stop such schedules (delete those that haven't started), and wait until their last windows have frozen. Even then a base of another world that has been away since such a window ran scores in it when it settles on the older version, and gets its tiers. What a base of another world got from the older server stays with it, but newer servers pay nothing more for the points it has there.
 
 ## Rules frozen per window
 
@@ -113,7 +121,7 @@ Making the template live again brings such windows back, for the bases that sett
 
 ## Schedules
 
-A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made, nor any after the year 9999, whose end is also the latest a window ends. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
+A schedule repeats windows without storing them: `{ id, templateId, anchorAt, periodSeconds, slots, untilAt, createdAt, worldIds }`, created through `/admin/event-schedules`. From `anchorAt`, every `periodSeconds`, each slot `{ offsetSeconds, templateId?, durationSeconds? }` makes one window starting `offsetSeconds` into the period, running the slot's template (default: the schedule's) for its duration (default: the template's). Windows starting at or after `untilAt` (when set) are not made, nor any after the year 9999, whose end is also the latest a window ends. A window's id is `<scheduleId>:<startsAt ISO>`, and it behaves like a one-off window in every other way.
 
 Nothing is generated ahead of time: a settle adds the windows that end after the base's last settle and start by now, and the event lists compute the rest. A schedule may not start in the past; slot offsets lie within the period and differ from each other. It can be deleted only before `anchorAt`; after that, stopping it sets `untilAt` to now, so windows already started still run.
 
@@ -177,7 +185,7 @@ Tier payments, manual or delivered, keep the point target and the exact reward c
 
 A refund retracts the receipt's saved personal, alliance and world points in windows that aren't frozen, even after delivery. It recovers tiers that fall below their saved targets, including copies paid to former alliance members. A revoked tier can be earned again while claims are open. Old claims without a credit snapshot stay paid; the engine does not guess from today's pack. A point reduction retains the last recorded increase time for any remaining points.
 
-A base loads, with its state, the windows that can still change for it: those ending after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in come from its own rows. How many events have finished makes no difference to what a settle reads: it finds its own undelivered rows, the windows still open and its alliances' totals by index, each by the time from which it can still matter.
+A base loads, with its state, the windows that can still change for it: those for its home world that end after its last settle, and those it has points in that are not delivered yet. Scheduled windows it has points in come from its own rows. How many events have finished makes no difference to what a settle reads: it finds its own undelivered rows, the windows still open and its alliances' totals by index, each by the time from which it can still matter.
 
 ## Alliance scope
 
