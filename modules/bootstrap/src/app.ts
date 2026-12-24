@@ -367,7 +367,8 @@ export async function createApp(
     const activePack = openActivePackCheck(db, hash, limits);
     if (config.packActiveCheckMs) {
         startBackground("active pack check", config.packActiveCheckMs, async (signal) => {
-            if (!(await untilAborted(activePack.isActive(), signal))) {
+            const { isActive } = await untilAborted(activePack.ask(), signal);
+            if (!isActive) {
                 log.warn("another pack is active: refusing requests and stopping background work");
                 outdated.abort(outdatedError);
             }

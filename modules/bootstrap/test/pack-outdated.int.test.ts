@@ -36,16 +36,16 @@ vi.mock(import("@4x-engine/persistence"), async (importOriginal) => {
         openActivePackCheck: (...args: Parameters<typeof persistence.openActivePackCheck>) => {
             const [, hash] = args;
             const check = persistence.openActivePackCheck(...args);
-            const isActive = () =>
-                (started.count++, check.isActive()).then(
-                    (outcome) => (checks.push({ hash, outcome }), outcome),
+            const ask = () =>
+                (started.count++, check.ask()).then(
+                    (answer) => (checks.push({ hash, outcome: answer.isActive }), answer),
                     (error: unknown) => {
                         checks.push({ hash, outcome: "failed" });
                         throw error;
                     }
                 );
 
-            return { ...check, isActive };
+            return { ...check, ask };
         },
     };
 });
