@@ -509,11 +509,12 @@ describe("after-commit work never runs when the transaction doesn't commit", () 
         await slowDownAccounts(database);
         const { bus, act, afterCommit } = listening("commit 60");
 
-        const lost = act(publishing("march"));
+        // Before the session ends: it may fail before the test goes on.
+        const lost = expect(act(publishing("march"))).rejects.toThrow();
         await expectSessions(database, "wait_event = 'PgSleep'", 1);
         await terminateSessions(database, "wait_event = 'PgSleep'");
 
-        await expect(lost).rejects.toThrow();
+        await lost;
         await bus.idle();
         expect(afterCommit).not.toHaveBeenCalled();
     });
