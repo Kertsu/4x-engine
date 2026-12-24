@@ -83,6 +83,9 @@ export type NotificationRepository = {
      * device: the device that had it before, of this account or another, is forgotten. Then
      * forgets the account's devices past `keep`, those registered longest ago first. The caller
      * holds the account's lock (`accounts.lockForSessions`), so the account's devices take turns.
+     * Locks the rows it may change first, in one order for all, so accounts that swap tokens don't
+     * deadlock. Throws `RetryWork` when another account registers the token for the first time
+     * meanwhile.
      */
     registerDevice(device: NotificationDevice, keep: number): Promise<void>;
     /** Forgets the account's device. Returns whether it had one of that id. */

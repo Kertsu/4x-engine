@@ -12,8 +12,9 @@ import {
     type NotificationRepository,
     type RegisteredNotificationTarget,
     type NotificationTrigger,
+    RetryWork,
 } from "@4x-engine/core";
-import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { withoutValues } from "../error/without-values.js";
@@ -348,7 +349,22 @@ export class PgNotificationRepository implements NotificationRepository {
         const tokenHash = hashOf(device.token);
         const { accountId, deviceId } = device;
 
-        await hidingValues(async () => {
+        // Every row this may change, in the order that all registrations take them in: two accounts
+        // that swap tokens take turns.
+        const rows = await this.db
+            .select({ tokenHash: notificationDevices.tokenHash })
+            .from(notificationDevices)
+            .where(
+                or(
+                    eq(notificationDevices.accountId, accountId),
+                    eq(notificationDevices.tokenHash, tokenHash)
+                )
+            )
+            .orderBy(notificationDevices.tokenHash)
+            .for("update");
+        const isKnown = rows.some((row) => row.tokenHash === tokenHash);
+
+        const saved = await hidingValues(async () => {
             // The account's device of this id with another token goes first, so the token's row,
             // wherever it is, can become this device.
             await this.db
@@ -360,14 +376,22 @@ export class PgNotificationRepository implements NotificationRepository {
                         ne(notificationDevices.tokenHash, tokenHash)
                     )
                 );
-            await this.db
+            if (isKnown) {
+                return this.db
+                    .update(notificationDevices)
+                    .set(device)
+                    .where(eq(notificationDevices.tokenHash, tokenHash));
+            }
+
+            return this.db
                 .insert(notificationDevices)
                 .values({ ...device, tokenHash })
-                .onConflictDoUpdate({
-                    target: notificationDevices.tokenHash,
-                    set: { ...device, tokenHash },
-                });
+                .onConflictDoNothing({ target: notificationDevices.tokenHash });
         });
+        if (saved.rowCount === 0) {
+            // Another registration has just added the token: its row has to be locked in order.
+            throw new RetryWork();
+        }
 
         const kept = this.db
             .select({ deviceId: notificationDevices.deviceId })

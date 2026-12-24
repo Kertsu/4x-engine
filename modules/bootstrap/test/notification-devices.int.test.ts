@@ -63,7 +63,7 @@ async function startApp(): Promise<FastifyInstance> {
 
 const register = (
     app: FastifyInstance,
-    { headers }: TestAccount,
+    { headers }: Pick<TestAccount, "headers">,
     deviceId: string,
     body: object = { platform: "android", token: TOKEN }
 ) =>
@@ -73,6 +73,22 @@ const register = (
         headers,
         payload: body,
     });
+
+/**
+ * Every delete of a device waits, holding its row, while the test holds the lock (7, 7). Before the
+ * delete: a cascade runs what comes after its deletes only once it has done all of them.
+ */
+const holdDeviceDeletes = () =>
+    database.execute(`
+        create function hold_device() returns trigger language plpgsql as $$ begin
+            perform pg_advisory_xact_lock_shared(7, 7);
+            return old;
+        end $$;
+        create trigger hold_device before delete on notification_devices
+            for each row execute function hold_device();
+    `);
+
+const withToken = (token: string) => ({ platform: "android", token });
 
 async function devices() {
     const { rows } = await database.execute<{
@@ -381,6 +397,92 @@ describe("a device", () => {
         ]);
         expect(await devices()).toMatchObject([{ account_id: second.accountId, token: TOKEN }]);
     });
+
+    it("keeps its account when two accounts swap the tokens of devices of the same id", async () => {
+        const app = await startApp();
+        const first = await createAccount(app);
+        const second = await createAccount(app);
+        await register(app, first, "phone", withToken("token-1"));
+        await register(app, second, "phone", withToken("token-2"));
+        await holdDeviceDeletes();
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        // The first has deleted the row the second wants when the second starts.
+        const answers = await holder.transaction(async (transaction) => {
+            await transaction.execute("select pg_advisory_xact_lock(7, 7)");
+            const one = register(app, first, "phone", withToken("token-2"));
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            const other = register(app, second, "phone", withToken("token-1"));
+            await expectSessions(database, "wait_event_type = 'Lock'", 2);
+            return [one, other];
+        });
+
+        expect((await Promise.all(answers)).map(({ statusCode }) => statusCode)).toEqual([
+            200, 200,
+        ]);
+        const { rows } = await database.execute(
+            "select account_id, token from notification_devices order by token"
+        );
+        expect(rows).toEqual([
+            { account_id: second.accountId, token: "token-1" },
+            { account_id: first.accountId, token: "token-2" },
+        ]);
+    });
+
+    it.each([
+        ["token-1", "token-2"],
+        ["token-2", "token-1"],
+    ])(
+        "never deadlocks with maintenance that deletes the sessions of %s and %s",
+        async (oldToken, wantedToken) => {
+            const app = await createApp({
+                databaseUrl,
+                contentPackDir: packDir,
+                authSecret: "test",
+                clock: { now: () => now },
+                identityFake: true,
+                refreshTokenTtlDays: 30,
+                maintenanceToken: "maintenance",
+            });
+            onTestFinished(() => app.close());
+            const signIn = async () => {
+                const { accessToken, accountId } = (
+                    await app.inject({
+                        method: "POST",
+                        url: "/auth/sign-in",
+                        payload: { provider: "fake", credential: { subject: "swapper" } },
+                    })
+                ).json<{ accessToken: string; accountId: string }>();
+                return { accountId, headers: { authorization: `Bearer ${accessToken}` } };
+            };
+            const other = await createAccount(app);
+            await register(app, other, "phone", withToken(wantedToken));
+            await register(app, await signIn(), "phone", withToken(oldToken));
+            now = new Date(now.getTime() + 40 * 24 * 3600 * 1000);
+            const caller = await signIn();
+            await holdDeviceDeletes();
+            const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+            const [pruning, registering] = await holder.transaction(async (transaction) => {
+                await transaction.execute("select pg_advisory_xact_lock(7, 7)");
+                const prune = app.inject({
+                    method: "POST",
+                    url: "/maintenance/prune",
+                    headers: { authorization: "Bearer maintenance" },
+                });
+                await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                const registration = register(app, caller, "phone", withToken(wantedToken));
+                await expectSessions(database, "wait_event_type = 'Lock'", 2);
+                return [prune, registration];
+            });
+
+            expect((await pruning).statusCode).toBe(200);
+            expect((await registering).statusCode).toBe(200);
+            expect(await devices()).toMatchObject([
+                { account_id: caller.accountId, token: wantedToken },
+            ]);
+        }
+    );
 
     it("is one of at most 10 of an account: the one registered longest ago goes", async () => {
         const app = await startApp();
