@@ -4,14 +4,27 @@ import type {
     ClaimedNotification,
     NotificationIntent,
     NotificationOutcome,
+    NotificationTrigger,
 } from "./notification.js";
 
 /** What a dispatcher claims: the due pushes, and the time and id of its claim. */
 export type NotificationClaim = {
     now: Date;
+    /** The triggers its pack enables: it leaves the pushes of others. */
+    triggers: ReadonlyArray<NotificationTrigger>;
     claimId: string;
     /** Until when the claim holds: a push not sent by then is due again. */
     leaseUntil: Date;
+    limit: number;
+};
+
+/** The due pushes of triggers that a pack doesn't enable, for `skipNotEnabled`. */
+export type NotEnabledPushes = {
+    now: Date;
+    /** The triggers the pack enables. */
+    triggers: ReadonlyArray<NotificationTrigger>;
+    /** The hash of the pack's version. */
+    packHash: string;
     limit: number;
 };
 
@@ -25,13 +38,17 @@ export type DeviceRegistrationVersion = {
 
 export type RegisteredNotificationTarget = NotificationTarget & DeviceRegistrationVersion;
 
+/** Source keys by their UTF-8 bytes: from `from` on, and before `before`; null for no end. */
+export type SourceKeyRange = { from: string | null; before: string | null };
+
 export type NotificationRepository = {
     /**
      * Saves the push in place of the one of the same source key, whatever became of that: one not
      * sent yet is never sent, and one a dispatcher has claimed is sent all the same, but its
      * outcome no longer counts; under a lease that hasn't ended at its `createdAt`, it counts as
-     * sent then, for collapsing. The time of the key's last push stays. Waits for another unit of
-     * work that changed the key, so give the keys of one unit of work in a fixed order.
+     * sent then, for collapsing, until `finish` says that it wasn't. The time of the key's last
+     * push stays. Waits for another unit of work that changed the key, so give the keys of one
+     * unit of work in a fixed order.
      */
     schedule(intent: NotificationIntent): Promise<void>;
     /**
@@ -42,9 +59,15 @@ export type NotificationRepository = {
      */
     cancel(sourceKey: string, at: Date): Promise<void>;
     /**
-     * Claims up to `limit` pushes due at `now`, also those whose earlier claim's lease has run
-     * out, earliest due first, and passes over those another unit of work holds: each is due
-     * again at `leaseUntil`, and counts one more attempt.
+     * Ends up to `limit` due pushes of triggers other than `triggers`, as `skipped`, while the pack
+     * of `packHash` is the database's active one, and returns how many. Otherwise it leaves them
+     * all: a newer pack may enable them. Passes over those another unit of work holds.
+     */
+    skipNotEnabled(pushes: NotEnabledPushes): Promise<number>;
+    /**
+     * Claims up to `limit` pushes of `triggers` due at `now`, also those whose earlier claim's
+     * lease has run out, earliest due first, and passes over those another unit of work holds:
+     * each is due again at `leaseUntil`, and counts one more attempt.
      */
     claimDue(claim: NotificationClaim): Promise<Array<ClaimedNotification>>;
     /**
@@ -59,7 +82,10 @@ export type NotificationRepository = {
      * Saves what became of claimed pushes, and returns those it didn't save because another unit
      * of work holds their rows. With `waitForHeld`, it waits about a second for those instead,
      * and throws `SERVER_BUSY` after that, so save the others first. Passes over a push whose
-     * claim another replaced, or whose key was changed or taken back meanwhile.
+     * claim another replaced, or whose key was changed or taken back meanwhile, but for one thing:
+     * when such a push wasn't sent, it no longer counts as sent for collapsing, and the key's new
+     * version is due at `nextVersionDueAt`, or at its own time when that is later. Takes as many
+     * queries for one outcome as for many.
      */
     finish(
         outcomes: ReadonlyArray<NotificationOutcome>,
@@ -83,15 +109,23 @@ export type NotificationRepository = {
      * device: the device that had it before, of this account or another, is forgotten. Then
      * forgets the account's devices past `keep`, those registered longest ago first. The caller
      * holds the account's lock (`accounts.lockForSessions`), so the account's devices take turns.
+     * Locks the rows it may change first, in one order for all, so accounts that swap tokens don't
+     * deadlock. Throws `RetryWork` when another account registers the token for the first time
+     * meanwhile.
      */
     registerDevice(device: NotificationDevice, keep: number): Promise<void>;
     /** Forgets the account's device. Returns whether it had one of that id. */
     deleteDevice(accountId: string, deviceId: string): Promise<boolean>;
     /**
-     * Forgets what the bases' player set, and the pushes about the bases, whatever became of them,
-     * when their account is deleted. One a dispatcher has claimed may still go out. The caller
-     * holds the bases' locks, so settings being saved for one are committed, or wait for the
-     * caller. Waits for the pushes that another unit of work changes, in the order of their keys.
+     * Forgets what the bases' player set, when their account is deleted. The caller holds the
+     * bases' locks, so settings being saved for one are committed, or wait for the caller.
      */
-    deleteByBases(baseIds: ReadonlyArray<string>): Promise<void>;
+    deleteSettings(baseIds: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Forgets the pushes about the bases whose source keys are in `range`, whatever became of them.
+     * One a dispatcher has claimed may still go out. Waits for those that another unit of work
+     * changes, in the order of their keys, so give the ranges of one unit of work in that order,
+     * and its `schedule` and `cancel` in between.
+     */
+    deleteByBases(baseIds: ReadonlyArray<string>, range: SourceKeyRange): Promise<void>;
 };

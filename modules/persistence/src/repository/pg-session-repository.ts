@@ -8,7 +8,7 @@ import type {
 import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { sessions, spentRefreshTokens } from "../schema.js";
+import { notificationDevices, sessions, spentRefreshTokens } from "../schema.js";
 
 /** What a session row holds besides the hash of its refresh token. */
 const SESSION_COLUMNS = {
@@ -149,16 +149,28 @@ export class PgSessionRepository implements SessionRepository {
     }
 
     async pruneExpired(refreshedBefore: Date, limit: number): Promise<number> {
-        const old = this.db
-            .select({ ctid: sql`ctid` })
+        const old = await this.db
+            .select({ id: sessions.id })
             .from(sessions)
             .where(lt(sessions.lastRefreshedAt, refreshedBefore))
             .orderBy(asc(sessions.lastRefreshedAt))
             .limit(limit)
             .for("update", { skipLocked: true });
+        if (old.length === 0) {
+            return 0;
+        }
 
-        // As an array the query runs once. After `in` it could run again, and pass the limit.
-        const { rowCount } = await this.db.delete(sessions).where(sql`ctid = any(array(${old}))`);
+        // One parameter however many: a list of them has a limit.
+        const ids = sql`any(${sql.param(old.map(({ id }) => id))}::uuid[])`;
+        // The devices go with their sessions (on delete cascade), in no order of their own: locked
+        // first in the order that registrations take them in, so this never deadlocks with one.
+        await this.db
+            .select({ tokenHash: notificationDevices.tokenHash })
+            .from(notificationDevices)
+            .where(sql`${notificationDevices.sessionId} = ${ids}`)
+            .orderBy(notificationDevices.tokenHash)
+            .for("update");
+        const { rowCount } = await this.db.delete(sessions).where(sql`${sessions.id} = ${ids}`);
         return rowCount ?? 0;
     }
 

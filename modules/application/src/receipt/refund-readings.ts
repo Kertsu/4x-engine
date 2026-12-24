@@ -1,4 +1,11 @@
-import { addMilliseconds, MS_PER_SECOND, type ReceiptProvider } from "@4x-engine/core";
+import {
+    addMilliseconds,
+    type ArrivalPending,
+    MS_PER_SECOND,
+    type Clock,
+    type ReceiptProvider,
+    type VoidCursor,
+} from "@4x-engine/core";
 
 /** Ten minutes: how old an answer may be to count without what the store told since. */
 const MAX_ANSWER_AGE_MS = 600 * MS_PER_SECOND;
@@ -6,40 +13,72 @@ const MAX_ANSWER_AGE_MS = 600 * MS_PER_SECOND;
 type ListVoids = ReceiptProvider["listVoided"];
 type Listed = Awaited<ReturnType<ListVoids>>;
 
+/**
+ * A refund left for the next pass: an arrival of `baseId` can't be processed now, or this server
+ * wasn't the one that left it, and only knows that it was.
+ */
+export type PendingRefund = {
+    isSandbox: boolean;
+    baseId: string;
+    /** The event windows the receipt scored in: a freeze of them waits for the refund. */
+    windowIds: Array<string>;
+    error: ArrivalPending;
+};
+
+/** What came of one store's answer. */
+export type AppliedAnswer = {
+    refunded: number;
+    pending: Array<PendingRefund>;
+    /** False when another answer was used meanwhile, and the rest of this one dropped. */
+    isUsed: boolean;
+    /** Whether the engine has every refund that was dropped with the rest, whoever applied it. */
+    isComplete: boolean;
+};
+
 /** Everything a store told up to `through`. */
 export type RefundAnswer = {
     /** The saved cursor when the store was asked. The answer counts while it is still there. */
-    cursor: Date | null;
+    cursor: VoidCursor | null;
     through: Date;
     /** Null when the store can't be asked. */
     voids: Listed;
+    /** Once this server has applied it. */
+    applied?: AppliedAnswer;
 };
 
 export type RefundOutcome = { answer: RefundAnswer } | { error: unknown };
 
 /** Whether so much may have happened since that the answer doesn't count alone. */
-export function isOldAnswer({ through }: Pick<RefundAnswer, "through">, now: Date): boolean {
+function isOldAnswer({ through }: RefundAnswer, now: Date): boolean {
     return through < addMilliseconds(now, -MAX_ANSWER_AGE_MS);
 }
 
-export function isSameCursor(left: Date | null, right: Date | null): boolean {
-    return left?.getTime() === right?.getTime();
+/** Whether nobody has used an answer of the store between the two. */
+export function isSameCursor(left: VoidCursor | null, right: VoidCursor | null): boolean {
+    return left?.answers === right?.answers && left?.through.getTime() === right?.through.getTime();
 }
 
 /**
  * What this server reads from one store. A store that takes longer than a pass waits goes on
- * answering, and a later pass uses the answer, so a long history gets read however long it takes.
+ * answering, and its answer is late: see `leave`.
  */
 export class RefundReading {
     private question?: Promise<RefundOutcome>;
     private answer?: RefundAnswer;
+    private late?: RefundOutcome;
+    private turn: Promise<unknown> = Promise.resolve();
+
+    /** Whether it has an answer that wasn't used, which may tell of refunds nobody else knows. */
+    get hasUnusedAnswer(): boolean {
+        return this.answer !== undefined;
+    }
 
     /**
      * What the store tells since `cursor`, the saved one. Never asks a second question beside one
      * that isn't answered. An answer that no pass has used is taken if it belongs to this cursor;
      * once it is old, only together with what the store tells since. Never rejects.
      */
-    read(cursor: Date | null, now: Date, list: ListVoids): Promise<RefundOutcome> {
+    read(cursor: VoidCursor | null, now: Date, list: ListVoids): Promise<RefundOutcome> {
         if (this.question) {
             return this.question;
         }
@@ -56,22 +95,60 @@ export class RefundReading {
         return this.question;
     }
 
-    /** Forgets an answer that was used, or that another pass made out of date. */
-    drop(answer: RefundAnswer): void {
-        if (this.answer === answer) {
-            this.answer = undefined;
-        }
+    /** A pass no longer waits for `question`: what comes of it is late, and taken by takeLate. */
+    leave(question: Promise<RefundOutcome>): void {
+        void question.then((outcome) => {
+            this.late = outcome;
+        });
+    }
+
+    /** What came of a question that a pass has left, once. */
+    takeLate(): RefundOutcome | undefined {
+        const outcome = this.late;
+        this.late = undefined;
+
+        return outcome;
+    }
+
+    /**
+     * Applies the answer with `apply` and forgets it. Passes at the same time take turns, and only
+     * the first one applies it: the others get what it left for later, and no refund counts twice.
+     * Undefined when it is old by its turn, and so doesn't count alone. One that fails to apply is
+     * kept.
+     */
+    applyOnce(
+        answer: RefundAnswer,
+        clock: Clock,
+        apply: () => Promise<AppliedAnswer>
+    ): Promise<AppliedAnswer | undefined> {
+        const inTurn = this.turn.then(async () => {
+            if (answer.applied) {
+                return { ...answer.applied, refunded: 0 };
+            }
+            if (isOldAnswer(answer, clock.now())) {
+                return undefined;
+            }
+
+            answer.applied = await apply();
+            if (this.answer === answer) {
+                this.answer = undefined;
+            }
+            return answer.applied;
+        });
+        this.turn = inTurn.catch(() => undefined);
+
+        return inTurn;
     }
 
     /** A question that fails leaves the earlier answer for the next one. */
     private async ask(
-        cursor: Date | null,
+        cursor: VoidCursor | null,
         now: Date,
         list: ListVoids,
         earlier?: RefundAnswer
     ): Promise<RefundOutcome> {
         try {
-            const voids = await list(earlier ? earlier.through : cursor);
+            const voids = await list((earlier ?? cursor)?.through ?? null);
             const answer = { cursor, through: now, voids: withLater(earlier?.voids, voids) };
             this.answer = answer;
 

@@ -21,6 +21,11 @@ export function capTime(time: Date): Date {
     return time <= LAST_TIME ? time : LAST_TIME;
 }
 
+/** The latest of these times. */
+export function latestDate(first: Date, ...others: ReadonlyArray<Date>): Date {
+    return others.reduce((latest, other) => (other > latest ? other : latest), first);
+}
+
 /** Orders dates oldest first, for `toSorted`. */
 export function compareDates(left: Date, right: Date): number {
     return left.getTime() - right.getTime();

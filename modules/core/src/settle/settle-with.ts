@@ -204,6 +204,10 @@ async function replay(
  * Shipments that reach the target at the same instant land before the scout. Earlier ones are in
  * its saved state, but one of the same instant may still be on the list of arrivals: this settle
  * may be the one it is about to land in. Until scouts are on that list too, they are added here.
+ *
+ * A scout may have arrived before the other base's last save without a result: a server with a late
+ * clock sent it before sends counted from what is saved. It finds that base as it was saved, so
+ * that it doesn't hold up everyone who settles this one.
  */
 async function resolveScout(
     pack: ContentPack,
@@ -224,8 +228,8 @@ async function resolveScout(
     if (saved) {
         return saved;
     }
-    if (!other || other.resourcesAt >= arrivesAt) {
-        throw new Error(`Scout ${scout.id} has no replayable base or saved result`);
+    if (!other) {
+        throw new Error(`Scout ${scout.id} has no other base or saved result`);
     }
 
     const arrival = { resolved, before: arrivesAt };

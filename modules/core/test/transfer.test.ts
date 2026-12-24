@@ -264,7 +264,8 @@ describe("dispatch", () => {
         );
         const second = { ...order, id: "second", transfers: [incoming, first.transfer] };
 
-        expect(isTransferInFlight(first.transfer, addSeconds(now, -1))).toBe(false);
+        // Sent by a server whose clock is ahead of this one's.
+        expect(isTransferInFlight(first.transfer, addSeconds(now, -1))).toBe(true);
         expect(isTransferInFlight(first.transfer, now)).toBe(true);
         expect(() => startTransfer(pack, first.base, second, { wood: 1 }, now)).toThrow(
             expect.objectContaining({ code: "TOO_MANY_TRANSFERS", kind: "conflict" })

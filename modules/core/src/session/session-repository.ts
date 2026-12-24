@@ -49,7 +49,7 @@ export type SessionRepository = {
     /**
      * The session with the hash of its refresh token, locked until the unit of work ends so that
      * refreshes, revocations and new sessions of the account wait for it; null when it doesn't
-     * exist.
+     * exist. Also for a device that is registered for the session.
      */
     lockForRefresh(id: string): Promise<RefreshableSession | null>;
     /** Whether the session had a refresh token with this hash, issued after `issuedAfter`. */

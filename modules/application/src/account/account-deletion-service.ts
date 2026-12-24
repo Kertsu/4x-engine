@@ -195,17 +195,17 @@ export class AccountDeletionService {
      * crash leaves all of it for the next pass. Each of its bases leaves its alliance by the rules
      * of a player's leave, loses its request to join one and the invites it has, and gets its
      * fallback name, as an operator's reset gives it, in its chat messages too, and loses the
-     * names it had before and its notification settings and pushes. Then its sessions end
-     * (`deletion`) and go, with their push devices, its identities and its action keys. Last, the
-     * direct threads of its bases go whose other account is deleted too, and the marks of what its
-     * bases have read in chat. The bases stay on their maps. Returns whether it deleted the
-     * account.
+     * names it had before and its notification settings. Then its sessions end (`deletion`) and go,
+     * with their push devices, its identities and its action keys. Last, the direct threads of its
+     * bases go whose other account is deleted too, and the marks of what its bases have read in
+     * chat, and after them, right before the commit, the pushes about its bases. The bases stay on
+     * their maps. Returns whether it deleted the account.
      *
      * It takes the locks in their order: the alliances of its bases, by id, then its bases and
      * those the departures need, then their fallback names by world number, the account (also
      * locked by sign-in, link and cancel), its sessions, its bases' direct threads, by key, the
-     * channels of the alliances that disband, by key, and the marks, by channel key. A cancel that
-     * comes first wins.
+     * channels of the alliances that disband, by key, the marks, by channel key, and the pushes, by
+     * source key, with those that its events ask for. A cancel that comes first wins.
      *
      * It has the long limits of maintenance: how long it takes grows with what its bases wrote in
      * chat, and one that hits a limit would hit it again in every pass.
@@ -315,7 +315,7 @@ export class AccountDeletionService {
         }
         await bases.forgetProfileHistory(baseIds);
 
-        await repositories.notifications.deleteByBases(baseIds);
+        await repositories.notifications.deleteSettings(baseIds);
 
         // Through the one way sessions end, so their devices and live connections hear of it.
         await this.sessions.revokeSessions(repositories, {
@@ -340,6 +340,8 @@ export class AccountDeletionService {
                     chatChannelKey({ kind: "alliance", allianceId: alliance.id })
                 ),
         });
+        // The pushes about its bases go before the commit, with those its events ask for.
+        repositories.domainEvents.publish("account.deleted", { accountId, baseIds });
         return true;
     }
 

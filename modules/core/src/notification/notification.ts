@@ -145,11 +145,39 @@ export type ClaimedNotification = NotificationIntent & {
     disabled: ReadonlyArray<string>;
 };
 
-/** What became of a claimed push. */
-export type NotificationOutcome =
-    | { id: string; claimId: string; kind: "sent" | "skipped" | "failed"; at: Date }
-    /** Not sent, to be tried again at `dueAt`. `released` gives the attempt back. */
-    | { id: string; claimId: string; kind: "retry"; dueAt: Date; released: boolean };
+/** What became of a claimed push, by what its claim found. */
+export type NotificationOutcome = Pick<
+    ClaimedNotification,
+    "sourceKey" | "claimId" | "lastSentAt"
+> &
+    (
+        | { kind: "sent" | "skipped"; at: Date }
+        /** Dropped. A newer version of its key, asked for during the send, goes from `nextAt` on. */
+        | { kind: "failed"; at: Date; nextAt: Date }
+        /** The send failed: tried again at `dueAt`. */
+        | { kind: "retry"; dueAt: Date }
+        /** Not sent, as the server stops: due again at `dueAt`. Not an attempt. */
+        | { kind: "released"; dueAt: Date }
+        /** Not sent, as `lastSentAt` holds it back: due again at `dueAt`. Not an attempt. */
+        | { kind: "postponed"; dueAt: Date }
+    );
+
+/**
+ * From when the version of a key that replaced a claimed push during its send may go, when that
+ * push wasn't sent after all: null when it was, and holds the new version back.
+ */
+export function nextVersionDueAt(outcome: NotificationOutcome): Date | null {
+    switch (outcome.kind) {
+        case "sent":
+            return null;
+        case "skipped":
+            return outcome.at;
+        case "failed":
+            return outcome.nextAt;
+        default:
+            return outcome.dueAt;
+    }
+}
 
 /** How often a push is claimed before it is dropped: a lost push changes nothing in the game. */
 export const MAX_SEND_ATTEMPTS = 5;

@@ -1,0 +1,2 @@
+ALTER TABLE "receipt_void_cursors" ADD COLUMN "read_through" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "receipt_void_cursors" ADD COLUMN "left_transaction_ids" text[] DEFAULT '{}' NOT NULL;

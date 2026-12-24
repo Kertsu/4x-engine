@@ -1,6 +1,6 @@
 {
-  "id": "da731d2f-5ec3-4d83-9d7a-be918277f5f5",
-  "prevId": "444ab20c-e194-4c92-bd90-35d18895a8e6",
+  "id": "fbe754fe-8211-4f28-8299-c8c5c0cb37a1",
+  "prevId": "c1eb312d-49e6-4bd3-8117-289f3c315319",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4280,6 +4280,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "overtaken_claim_id": {
+          "name": "overtaken_claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "finished_at": {
           "name": "finished_at",
           "type": "timestamp with time zone",
@@ -5122,6 +5128,26 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "answers": {
+          "name": "answers",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "read_through": {
+          "name": "read_through",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "left_transaction_ids": {
+          "name": "left_transaction_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
         }
       },
       "indexes": {},
@@ -5377,12 +5403,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "arrived": {
-          "name": "arrived",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
         },
         "returned": {
           "name": "returned",

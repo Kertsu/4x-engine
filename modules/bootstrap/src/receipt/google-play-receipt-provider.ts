@@ -22,6 +22,8 @@ const GOOGLE_PLAY_ENDPOINTS = {
 const ANDROID_PUBLISHER_SCOPE = "https://www.googleapis.com/auth/androidpublisher";
 const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const PURCHASED = 0;
+/** The `purchaseType` of a purchase by a license tester, who doesn't pay. */
+const TEST_PURCHASE = 0;
 const VOID_HISTORY_MS = 30 * SECONDS_PER_DAY * MS_PER_SECOND;
 const TOKEN_REFRESH_MARGIN_MS = 30 * MS_PER_SECOND;
 
@@ -45,6 +47,8 @@ const ProductPurchaseSchema = z.object({
     productId: z.string().min(1).optional(),
     obfuscatedExternalAccountId: z.string().optional(),
     quantity: z.literal(1).optional(),
+    /** Absent for an ordinary purchase. Whatever else it is, the purchase counts as paid. */
+    purchaseType: z.unknown().optional(),
 });
 const VoidedPurchasesPageSchema = z.object({
     voidedPurchases: z
@@ -161,7 +165,7 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
             transactionId: purchase.orderId,
             productId: purchase.productId ?? productId,
             accountId: purchase.obfuscatedExternalAccountId,
-            environment: "production",
+            environment: purchase.purchaseType === TEST_PURCHASE ? "sandbox" : "production",
         };
     }
 

@@ -5,6 +5,7 @@ import { buildApi } from "@4x-engine/api";
 import {
     createServices,
     DomainEventBus,
+    NOTIFICATION_BATCH_SIZE,
     NOTIFICATION_LEASE_MS,
     NotificationDispatcher,
     type MarchDispatched,
@@ -13,6 +14,7 @@ import {
 } from "@4x-engine/application";
 import { MAX_SEND_ATTEMPTS, retryDelaySeconds, type NotificationTrigger } from "@4x-engine/core";
 import {
+    activatePack,
     DEFAULT_DATABASE_LIMITS,
     openFirstWorld,
     PgUnitOfWork,
@@ -23,11 +25,11 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { cryptoRandom, loadContentPack } from "../src/app.js";
+import { cryptoRandom, loadContentPack, loadPack } from "../src/app.js";
 import { oneAtATime } from "../src/background/one-at-a-time.js";
 import { createAccount } from "./accounts.js";
 import { addArrival, testArrival, testKind } from "./arrival-kinds.js";
-import { copyFixturePack, unbootedPack } from "./content-packs.js";
+import { copyFixturePack } from "./content-packs.js";
 import { FakeNotificationAdapter } from "./fake-notification-adapter.js";
 import { spawnServer } from "./server-process.js";
 import { createApp, TEST_AUTH, withActionKeys } from "./test-app.js";
@@ -123,6 +125,19 @@ function march(id: string, target: string | null, inSeconds = 0): MarchDispatche
     };
 }
 
+/** A pack that enables these triggers and no other, removed when the test ends. */
+async function packWith(...triggers: Array<NotificationTrigger>): Promise<string> {
+    const directory = await copyFixturePack();
+    onTestFinished(() => rm(directory, { force: true, recursive: true }));
+    const enabled = Object.fromEntries(triggers.map((trigger) => [trigger, {}]));
+    await writeFile(join(directory, "notifications.json"), JSON.stringify({ triggers: enabled }));
+
+    return directory;
+}
+
+/** Makes the pack the active one, as a server that boots with it does. */
+const activate = (directory: string) => activatePack(database, loadPack(directory).version);
+
 type ServerOptions = {
     adapter?: FakeNotificationAdapter | null;
     pack?: string;
@@ -143,9 +158,10 @@ function startServer({
 }: ServerOptions = {}) {
     const sourceFailures: Array<{ error: unknown; type: string }> = [];
     const bus = new DomainEventBus(() => {});
+    const loaded = loadPack(pack);
     const services = createServices({
-        pack: loadContentPack(pack),
-        packIdentity: unbootedPack,
+        pack: loaded.content,
+        packIdentity: loaded.version,
         clock: { now: () => now },
         random: cryptoRandom,
         unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), {
@@ -205,6 +221,25 @@ async function player(api: FastifyInstance, token = `token-${crypto.randomUUID()
     expect(device.statusCode).toBe(200);
 
     return { ...account, baseId: founded.json<{ id: string }>().id, token };
+}
+
+/** Sends "attack:1", and lets the test change what is due meanwhile; the send then fails. */
+async function failSendDuring(
+    server: ReturnType<typeof startServer>,
+    meanwhile: () => Promise<void>
+) {
+    const { adapter } = server;
+    if (!adapter) {
+        throw new Error("no adapter");
+    }
+    const before = adapter.started.length;
+    adapter.hold();
+    const sending = server.dispatch();
+    await vi.waitUntil(() => adapter.started.length === before + 1, WAIT);
+    await meanwhile();
+    adapter.failures = 1;
+    adapter.letGo();
+    await sending;
 }
 
 async function intents() {
@@ -333,12 +368,8 @@ describe("an intent", () => {
             payload: { disabled: ["job.done"] },
         });
 
-        const changed = await copyFixturePack();
-        onTestFinished(() => rm(changed, { force: true, recursive: true }));
-        await writeFile(
-            join(changed, "notifications.json"),
-            JSON.stringify({ triggers: { "job.done": {} } })
-        );
+        const changed = await packWith("job.done");
+        await activate(changed);
         const updated = startServer({ pack: changed });
 
         expect(await updated.dispatch()).toMatchObject({ sent: 0, skipped: 2 });
@@ -500,6 +531,91 @@ describe("collapsing", () => {
         await server.act(march("attack:1", target.baseId));
 
         expect(await server.dispatch()).toMatchObject({ sent: 0, postponed: 1 });
+    });
+
+    it("doesn't hold the new version back when the send fails: it goes after the retry delay", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            now = later(1);
+            await server.act(march("attack:1", target.baseId));
+            now = later(1);
+        });
+
+        now = later(retryDelaySeconds(1) - 1);
+        expect(await server.dispatch()).toMatchObject({ sent: 0, postponed: 0 });
+        now = later(1);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+        // That send counts, as any other does.
+        await server.act(march("attack:1", target.baseId));
+        expect(await server.dispatch()).toMatchObject({ postponed: 1 });
+    });
+
+    it("doesn't hold back a new version that another dispatcher postponed before the send failed", async () => {
+        const server = startServer();
+        const second = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId));
+            expect(await second.dispatch()).toMatchObject({ postponed: 1 });
+        });
+
+        expect(await intents()).toMatchObject([
+            { status: "pending", attempts: 0, due_at: later(retryDelaySeconds(1)) },
+        ]);
+    });
+
+    it("keeps the new version's own time when the send fails and that is later", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId, 40));
+        });
+
+        expect(await intents()).toMatchObject([{ status: "pending", due_at: later(40) }]);
+        now = later(40);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("doesn't hold back a key taken back while its send failed, and asked for again", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", null));
+        });
+        expect(await intents()).toMatchObject([{ status: "skipped" }]);
+        await server.act(march("attack:1", target.baseId));
+
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("doesn't hold back a version asked for while another dispatcher postpones the one before", async () => {
+        const server = startServer();
+        const second = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId), march("job:slow", target.baseId));
+            // The second dispatcher is busy with another push of the batch, as one may be for 10 s.
+            second.adapter?.hold();
+            const postponing = second.dispatch();
+            await vi.waitUntil(() => second.adapter?.started.length === 1, WAIT);
+            await server.act(march("attack:1", target.baseId));
+            second.adapter?.letGo();
+            await postponing;
+        });
+
+        now = later(retryDelaySeconds(1));
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
     });
 
     it("never deadlocks two actions that change the same keys in opposite orders", async () => {
@@ -731,6 +847,270 @@ describe("a deleted account", () => {
         expect(await acting).toBe("done");
         expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await intents()).toEqual([]);
+    });
+
+    it("loses its pushes also when its own events change some of them, and another base's stay", async () => {
+        let other = "";
+        const server = startServer({
+            sources: {
+                ...SOURCES,
+                "account.sessions-revoked": ({ payload }) =>
+                    payload.reason === "deletion"
+                        ? [{ cancel: "attack:b" }, ...moved("attack:d", other)]
+                        : [],
+            },
+        });
+        const moved = (sourceKey: string, baseId: string) => [
+            {
+                schedule: {
+                    sourceKey,
+                    trigger: "attack.incoming" as const,
+                    baseId,
+                    deliverAt: later(60),
+                    data: {},
+                },
+            },
+        ];
+        const target = await player(server.api);
+        other = (await player(server.api)).baseId;
+        await server.act(
+            ...["attack:a", "attack:b", "attack:c", "attack:d", "attack:e"].map((key) =>
+                march(key, target.baseId)
+            ),
+            march("attack:bb", other)
+        );
+        // A sent push outlives a take-back, but not its base's account.
+        expect(await server.dispatch()).toMatchObject({ sent: 6 });
+        await server.services.accountDeletions.schedule(target.accountId);
+        await server.services.sessions.start(target.accountId);
+        now = later(DUE_SECONDS);
+
+        expect(await server.services.accountDeletions.deleteDue()).toMatchObject({
+            deletedAccounts: 1,
+        });
+
+        expect(await intents()).toMatchObject([
+            { source_key: "attack:bb", status: "sent" },
+            { source_key: "attack:d", status: "pending" },
+        ]);
+    });
+
+    it("loses its pushes also on a server without an adapter", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("job:1", target.baseId, 3600));
+        const without = startServer({ adapter: null });
+        await without.services.accountDeletions.schedule(target.accountId);
+        now = later(DUE_SECONDS);
+
+        expect(await without.services.accountDeletions.deleteDue()).toMatchObject({
+            deletedAccounts: 1,
+        });
+        expect(await intents()).toEqual([]);
+    });
+
+    it("never deadlocks with a logout that changes one of its pushes", async () => {
+        const inside = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        let baseId = "";
+        const server = startServer({
+            sources: {
+                ...SOURCES,
+                "account.sessions-revoked": async ({ payload }) => {
+                    if (payload.reason === "logout") {
+                        inside.resolve();
+                        await gate.promise;
+                    }
+                    return [{ cancel: `job:${baseId}` }];
+                },
+            },
+        });
+        const target = await player(server.api);
+        baseId = target.baseId;
+        await server.services.accountDeletions.schedule(target.accountId);
+        // Signed in again while the deletion waits.
+        const { accessToken } = await server.services.sessions.start(target.accountId);
+        await server.act(march(`job:${baseId}`, baseId, 3600));
+        now = later(DUE_SECONDS);
+
+        // The logout holds its session, and changes the push once the deletion holds that.
+        const leaving = server.api.inject({
+            method: "POST",
+            url: "/auth/logout",
+            headers: { authorization: `Bearer ${accessToken}` },
+        });
+        void leaving.then(() => {});
+        await inside.promise;
+        const deleting = server.services.accountDeletions.deleteDue();
+        await expectSessions(database, "wait_event_type = 'Lock'", 1);
+        gate.resolve();
+
+        expect((await leaving).statusCode).toBe(204);
+        expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
+
+    it("takes its pushes and those its events ask for in one order", async () => {
+        const server = startServer({
+            sources: { ...SOURCES, "account.sessions-revoked": () => [{ cancel: "job:a" }] },
+        });
+        const target = await player(server.api);
+        const other = await player(server.api);
+        await server.services.accountDeletions.schedule(target.accountId);
+        await server.services.sessions.start(target.accountId);
+        const changes = [
+            march("job:a", other.baseId, 60),
+            march("job:b", other.baseId, 60),
+            march("job:c", target.baseId, 60),
+        ];
+        await server.act(...changes);
+        now = later(DUE_SECONDS);
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        // The action holds "job:a" and waits for "job:b"; the deletion holds "job:c" by then.
+        const [acting, deleting] = await holder.transaction(async (transaction) => {
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'job:b' for update"
+            );
+            const action = server.act(...changes);
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            const deletion = server.services.accountDeletions.deleteDue();
+            await expectSessions(database, "wait_event_type = 'Lock'", 2);
+            return [action, deletion];
+        });
+
+        expect(await acting).toBe("done");
+        expect(await deleting).toMatchObject({ deletedAccounts: 1, failedAccountDeletions: 0 });
+    });
+});
+
+/** A server booted with the pack, whose loop sends; it never checks which pack is active. */
+async function booted(contentPackDir: string) {
+    const adapter = new FakeNotificationAdapter();
+    const app = await createApp({
+        databaseUrl,
+        contentPackDir,
+        authSecret: "test",
+        clock: { now: () => now },
+        notificationAdapter: adapter,
+        notificationSources: SOURCES,
+        notificationPollMs: 10,
+    });
+    onTestFinished(() => app.close());
+    return adapter;
+}
+
+describe("a push of a trigger that the server's pack doesn't enable", () => {
+    it("is left for a server of the newer pack, also by a server that hasn't noticed that pack", async () => {
+        await activate(packDir);
+        const newPack = await packWith("job.done", "scout.incoming");
+        const updated = startServer({ pack: newPack });
+        const old = startServer();
+        const target = await player(updated.api);
+        await activate(newPack);
+        await updated.act(march("scout:1", target.baseId, -1), march("job:1", target.baseId));
+
+        // It goes on sending what its own pack enables.
+        expect(await old.dispatch()).toMatchObject({ sent: 1, skipped: 0 });
+        expect(sentIds(old.adapter)).toEqual(["job:1"]);
+        expect(await intents()).toMatchObject([
+            { source_key: "job:1", status: "sent" },
+            { source_key: "scout:1", status: "pending", attempts: 0 },
+        ]);
+
+        expect(await updated.dispatch()).toMatchObject({ sent: 1 });
+        expect(sentIds(updated.adapter)).toEqual(["scout:1"]);
+    });
+
+    it("is ended once due when that pack is the active one, without a claim", async () => {
+        await activate(packDir);
+        const old = startServer();
+        const target = await player(old.api);
+        await old.act(march("job:1", target.baseId), march("job:2", target.baseId, 60));
+        const newPack = await packWith("scout.incoming");
+        const updated = startServer({ pack: newPack });
+
+        // Not yet active, as while it boots.
+        expect(await updated.dispatch()).toMatchObject({ skipped: 0 });
+        await activate(newPack);
+        expect(await updated.dispatch()).toMatchObject({ sent: 0, skipped: 1 });
+
+        expect(await intents()).toMatchObject([
+            { source_key: "job:1", status: "skipped", attempts: 0 },
+            { source_key: "job:2", status: "pending" },
+        ]);
+        expect(updated.adapter?.started).toEqual([]);
+    });
+
+    it("is left when the newer pack becomes active between the look for it and its end", async () => {
+        await activate(packDir);
+        const newPack = await packWith("scout.incoming");
+        const updated = startServer({ pack: newPack });
+        const target = await player(updated.api);
+        await updated.act(march("scout:1", target.baseId));
+        const connection = connectForTest(databaseUrl, { poolSize: 1 });
+        const client = await connection.$client.connect();
+        const query = client.query.bind(client);
+        let looks = 0;
+        Reflect.set(client, "query", async (...sent: Array<unknown>) => {
+            const result: unknown = await Reflect.apply(query, client, sent);
+            // The first query about these pushes locks them, and the second ends them.
+            if (JSON.stringify(sent[0]).includes("trigger <> all")) {
+                looks += 1;
+                await activate(newPack);
+            }
+            return result;
+        });
+        client.release();
+
+        const skipped = await new PgUnitOfWork(connection).run(({ notifications }) =>
+            notifications.skipNotEnabled({
+                now,
+                triggers: ["job.done"],
+                packHash: loadPack(packDir).version.hash,
+                limit: 10,
+            })
+        );
+
+        expect({ looks, skipped }).toEqual({ looks: 1, skipped: 0 });
+        expect(await updated.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("that an action holds is passed over, and the others are ended", async () => {
+        const old = startServer();
+        const target = await player(old.api);
+        await old.act(march("job:1", target.baseId), march("job:2", target.baseId));
+        const newPack = await packWith("scout.incoming");
+        await activate(newPack);
+        const updated = startServer({ pack: newPack });
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        await holder.transaction(async (transaction) => {
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'job:1' for update"
+            );
+            expect(await updated.dispatch()).toMatchObject({ skipped: 1 });
+        });
+
+        expect(await updated.dispatch()).toMatchObject({ skipped: 1 });
+        expect(await intents()).toMatchObject([{ status: "skipped" }, { status: "skipped" }]);
+    });
+
+    it("is left by the loop of a booted server until a server of the newer pack sends it", async () => {
+        const newPack = await packWith("job.done", "scout.incoming");
+        const oldAdapter = await booted(packDir);
+        await activate(newPack);
+        const other = startServer({ pack: newPack });
+        const target = await player(other.api);
+
+        await other.act(march("scout:1", target.baseId, -1));
+        await other.act(march("job:1", target.baseId));
+        // The pass that sends this one saw the scout's too.
+        await vi.waitUntil(() => oldAdapter.sent.length === 1, WAIT);
+        expect(sentIds(oldAdapter)).toEqual(["job:1"]);
+
+        const newAdapter = await booted(newPack);
+        await vi.waitUntil(() => newAdapter.sent.length === 1, WAIT);
+        expect(sentIds(newAdapter)).toEqual(["scout:1"]);
     });
 });
 
@@ -1009,6 +1389,7 @@ describe("a send", () => {
         adapter.failures = 1;
         const dispatcher = new NotificationDispatcher(
             loadContentPack(packDir),
+            loadPack(packDir).version.hash,
             { now: () => now },
             new PgUnitOfWork(connectForTest(databaseUrl)),
             adapter,
@@ -1074,6 +1455,7 @@ describe("a dispatcher", () => {
         const lane = oneAtATime(new PgUnitOfWork(connectForTest(databaseUrl)));
         const dispatcher = new NotificationDispatcher(
             loadContentPack(packDir),
+            loadPack(packDir).version.hash,
             { now: () => now },
             lane,
             adapter,
@@ -1116,6 +1498,79 @@ describe("a dispatcher", () => {
 
         expect(await sending).toMatchObject({ sent: 1, deadDevices: 1 });
         expect(await deviceCount()).toBe(0);
+    });
+});
+
+describe("a batch", () => {
+    it("takes as many queries to claim and save as a single push", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        const connection = connectForTest(databaseUrl, { poolSize: 1 });
+        const dispatcher = new NotificationDispatcher(
+            loadContentPack(packDir),
+            loadPack(packDir).version.hash,
+            { now: () => now },
+            new PgUnitOfWork(connection),
+            new FakeNotificationAdapter(),
+            TEST_AUTH.refreshTokenTtlDays * 24 * 3600 * 1000
+        );
+        const client = await connection.$client.connect();
+        const queries = vi.spyOn(client, "query");
+        client.release();
+        const queriesOf = async (pushes: number) => {
+            const keys = Array.from({ length: pushes }, (_, index) => `job:${index}`);
+            await server.act(...keys.map((key) => march(key, target.baseId)));
+            queries.mockClear();
+            expect(await dispatcher.dispatch()).toMatchObject({ sent: pushes });
+            return queries.mock.calls.length;
+        };
+
+        const single = await queriesOf(1);
+        expect(single).toBeGreaterThan(0);
+        // One less than a full batch, after which the pass would claim again.
+        expect(await queriesOf(NOTIFICATION_BATCH_SIZE - 1)).toBe(single);
+    });
+
+    it("saves each push's own outcome, and leaves those whose key changed meanwhile", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        const { adapter } = server;
+        if (!adapter) {
+            throw new Error("no adapter");
+        }
+        await server.act(march("attack:postponed", target.baseId));
+        await server.dispatch();
+        const sentAt = now;
+        now = later(1);
+        await server.act(
+            march("attack:failed", target.baseId),
+            march("attack:again", target.baseId),
+            march("attack:back", target.baseId),
+            march("attack:postponed", target.baseId),
+            march("attack:sent", target.baseId)
+        );
+        adapter.fails = ({ data }) => ["attack:failed", "attack:again"].includes(`${data.marchId}`);
+        adapter.hold();
+        const sending = server.dispatch();
+        await vi.waitUntil(() => adapter.started.length === 5, WAIT);
+        await server.act(march("attack:again", target.baseId, 300), march("attack:back", null));
+        adapter.letGo();
+
+        expect(await sending).toMatchObject({ sent: 2, retried: 2, postponed: 1 });
+        const retryAt = later(retryDelaySeconds(1));
+        const windowEnd = new Date(sentAt.getTime() + COLLAPSE_SECONDS * 1000);
+        const { rows } = await database.execute(
+            `select source_key from notification_intents where last_sent_at is null
+             order by source_key`
+        );
+        expect(rows).toEqual([{ source_key: "attack:again" }, { source_key: "attack:failed" }]);
+        expect(await intents()).toMatchObject([
+            { source_key: "attack:again", status: "pending", attempts: 0, due_at: later(300) },
+            { source_key: "attack:back", status: "skipped" },
+            { source_key: "attack:failed", status: "pending", attempts: 1, due_at: retryAt },
+            { source_key: "attack:postponed", status: "pending", attempts: 0, due_at: windowEnd },
+            { source_key: "attack:sent", status: "sent", attempts: 1 },
+        ]);
     });
 });
 

@@ -78,13 +78,7 @@ export class PgScoutRepository implements ScoutRepository {
         return this.db
             .select(trip)
             .from(scouts)
-            .where(
-                and(
-                    eq(scouts.senderBaseId, baseId),
-                    lte(scouts.startedAt, now),
-                    gt(scouts.returnsAt, now)
-                )
-            )
+            .where(and(eq(scouts.senderBaseId, baseId), gt(scouts.returnsAt, now)))
             .orderBy(asc(scouts.startedAt), asc(scouts.id));
     }
 
