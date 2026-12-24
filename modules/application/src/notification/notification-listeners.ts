@@ -7,6 +7,7 @@ import type {
 
 import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
+import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
 
 /** What a source asks for: a push of the trigger it is a source of, or the end of a key's. */
@@ -41,8 +42,10 @@ type PendingChanges = { changes: Array<NotificationChange>; deletedBaseIds: Arra
 /** Reports a source that threw, with the type of its event. A lost push changes no game. */
 export type NotificationSourceFailure = (error: unknown, type: DomainEventType) => void;
 
-/** The engine's triggers. None yet: they come one by one (#132). */
-export const NOTIFICATION_SOURCES: NotificationSources = {};
+/** The engine's triggers. The others come one by one (#132). */
+export const NOTIFICATION_SOURCES: NotificationSources = {
+    "job.done": { "job.scheduled": jobDoneSource },
+};
 
 type NotificationListenerOptions = {
     /** Those this server writes pushes of: the ones its pack enables, none without an adapter. */
@@ -126,6 +129,7 @@ export function listenForNotifications(
         const everyEvent: { [Type in DomainEventType]: () => void } = {
             "base.founded": () => listen("base.founded", ofTrigger["base.founded"]),
             "march.dispatched": () => listen("march.dispatched", ofTrigger["march.dispatched"]),
+            "job.scheduled": () => listen("job.scheduled", ofTrigger["job.scheduled"]),
             "alliance.invite-sent": () =>
                 listen("alliance.invite-sent", ofTrigger["alliance.invite-sent"]),
             "alliance.invite-ended": () =>

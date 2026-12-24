@@ -16,17 +16,17 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 }
 ```
 
-| Trigger             | Pushed when                                    |
-| ------------------- | ---------------------------------------------- |
-| `attack.incoming`   | a march is on its way to attack the base.      |
-| `scout.incoming`    | a scout is on its way to the base.             |
-| `rally.incoming`    | a rally is on its way to the base.             |
-| `job.done`          | a building, training or research job finishes. |
-| `march.returned`    | a march is home again.                         |
-| `transfer.received` | resources sent to the base arrive.             |
-| `alliance.invite`   | an alliance invites the base.                  |
-| `alliance.request`  | a base asks to join the base's alliance.       |
-| `alliance.joined`   | the base joins an alliance.                    |
+| Trigger             | Pushed when                                                           |
+| ------------------- | --------------------------------------------------------------------- |
+| `attack.incoming`   | a march is on its way to attack the base.                             |
+| `scout.incoming`    | a scout is on its way to the base.                                    |
+| `rally.incoming`    | a rally is on its way to the base.                                    |
+| `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
+| `march.returned`    | a march is home again.                                                |
+| `transfer.received` | resources sent to the base arrive.                                    |
+| `alliance.invite`   | an alliance invites the base.                                         |
+| `alliance.request`  | a base asks to join the base's alliance.                              |
+| `alliance.joined`   | the base joins an alliance.                                           |
 
 Each trigger takes these settings, both optional:
 
@@ -37,7 +37,30 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-The engine writes no trigger yet: the actions that cause them will (#132). This file, the settings, the devices, the outbox and the dispatcher are ready for them.
+So far the engine pushes `job.done` alone. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+
+### Jobs
+
+`job.done` is due the moment the job ends, and its `data` says what is there then:
+
+| `kind`     | Besides `kind`                | Meaning                                            |
+| ---------- | ----------------------------- | -------------------------------------------------- |
+| `build`    | `buildingId`, `slot`, `level` | The [slot](building-slots.md) has reached `level`. |
+| `training` | `unitId`, `count`             | So many new units are home.                        |
+| `heal`     | `unitId`, `count`             | So many wounded units are back.                    |
+| `research` | `researchId`, `level`         | The research has reached `level`.                  |
+
+`slot` is 0 for a building without slots. For example, `{ "kind": "build", "buildingId": "tower", "slot": 1, "level": 3 }`.
+
+The push is written when the job starts, with the key `job:<job id>`. A speed-up [item](items.md) or an ally's [build help](alliances.md#build-help) moves it to the job's new end, for the player whose job it is; one that ends the job, like a job that takes no time, makes it due at once. Nothing else moves the end of a job or takes it away, so nobody has to write anything when it comes:
+
+- Reading the base, or an attack on it, changes neither the job nor its push. It is sent at the job's end, whether the base was saved before, after or not at all.
+- No other job can raise the same building slot or research meanwhile, so `level` is the one it reaches.
+- A new pack leaves a running job as it is: [ids and levels never go](versioning.md#what-a-patch-may-not-change), an entry it [retires](versioning.md#retiring-an-entry) still finishes, and other times count for the next job only. A pack in development that drops an id all the same (`PACK_ALLOW_ID_REMOVAL`) still gets the push, with the id it dropped.
+- A player who turns `job.done` off and on again still gets the push of a job that nothing moved meanwhile. One that started or moved while it was off has none, unless something moves it again.
+- When the account is [deleted](accounts.md#when-it-is-carried-out), its pushes go. The job still ends on the base that stays behind, and nobody is told.
+
+As each job has a key of its own, `collapseSeconds` never makes one push of two jobs.
 
 ## Settings of a base
 
@@ -118,6 +141,7 @@ Pushes are sent at least once, and a few cases can send one twice:
 | The server dies after its claim, before it sends                                                                     | Sent once, by the next claim after the lease. The claim counted as an attempt.                                                                                                                                                                                 |
 | The server dies after it sends, before it saves the outcome                                                          | **Sent twice**: the next claim after the lease sends it again.                                                                                                                                                                                                 |
 | A send fails after it reached a phone: it took longer than 10 seconds, or reached only some of the account's devices | **Sent twice** to the devices it reached: the whole push counts as failed, and is tried again.                                                                                                                                                                 |
+| A speed-up or a help is saved in the moment its job ends by itself, with the push just sent                          | **Sent twice**, with the same data: the change asks for a push of its key again. Between servers whose clocks are apart, that moment lasts as long as the difference.                                                                                          |
 | Actions hold the rows of some pushes while their outcomes are saved                                                  | The other pushes of the batch are saved first, then the save waits for those rows, about a second for all of them together. When that isn't enough it gives up (`SERVER_BUSY`), and the next claim after the lease **sends each of them twice**, and no other. |
 | The save of the outcome fails: the connection is lost, or it hits a [time limit](../getting-started.md#setup)        | As if the server died after the send: **sent twice** after the lease. Maintenance that holds the work lock alone doesn't hold a save up: the dispatcher takes no work lock.                                                                                    |
 | A server's clock is ahead of another's by more than the lease                                                        | **Sent twice**: it finds the other's claim ended, and claims the push again. It also sends what is due within that much early. Keep servers' clocks within seconds of each other (#248).                                                                       |

@@ -16,6 +16,7 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
+import { publishJobsScheduled } from "../base/job-scheduled.js";
 import { toBuildHelpView } from "./alliance-build-help-view.js";
 
 export class AllianceBuildHelpService {
@@ -78,9 +79,9 @@ export class AllianceBuildHelpService {
 
             const now = this.clock.now();
             const settled = await settleBase(this.pack, repositories, base, now);
-            await repositories.bases.update(
-                helpBuildUpgrade(this.pack, settled, requestId, ownedBaseId, now)
-            );
+            const helped = helpBuildUpgrade(this.pack, settled, requestId, ownedBaseId, now);
+            await repositories.bases.update(helped);
+            publishJobsScheduled(repositories.domainEvents, settled, helped, now);
 
             return null;
         });
