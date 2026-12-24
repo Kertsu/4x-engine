@@ -43,8 +43,8 @@ const plain = {
     ],
     units: [{ id: "guard", trainSeconds: 1, trainedIn: "hall", stats: { hp: 1, atk: 1, load: 1 } }],
     research: [{ id: "warding", levels: [study, study] }],
-    // So slow that no march of a test lands: a landing would save its target.
-    map: { width: 200, height: 200, secondsPerTile: 100_000, baseSize: 1, spawns: [], nodes: [] },
+    // So slow that no march of a test lands in its days: a landing would save its target.
+    map: { width: 200, height: 200, secondsPerTile: 1e6, baseSize: 1, spawns: [], nodes: [] },
     chat: { direct: { postIntervalSeconds: 0 } },
     base,
 };
