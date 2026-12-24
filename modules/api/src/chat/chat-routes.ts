@@ -27,6 +27,8 @@ const ListChatThreadsRequest = z.object({
         .optional(),
 });
 
+const ReadChatRequest = z.object({ seq: z.int().min(0) });
+
 const PostChatMessageRequest = z.object({ text: z.string() });
 
 export function registerChatRoutes({ app, services, callers }: RouteContext) {
@@ -63,6 +65,14 @@ export function registerChatRoutes({ app, services, callers }: RouteContext) {
     registerChannel("/bases/:baseId/chat/direct/:otherBaseId/messages", (params) => {
         const { baseId, otherBaseId } = DirectChatParams.parse(params);
         return { baseId, address: { kind: "direct", otherBaseId } };
+    });
+
+    app.post("/bases/:baseId/chat/:kind/read", async (request, reply) => {
+        const { baseId, kind } = ChatParams.parse(request.params);
+        const { seq } = ReadChatRequest.parse(request.body);
+        const accountId = await callers.accountIdOf(request);
+
+        return reply.send(await services.chat.markRead(accountId, baseId, kind, seq));
     });
 
     app.get("/bases/:baseId/chat/direct", async (request, reply) => {

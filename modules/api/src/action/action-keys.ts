@@ -32,6 +32,10 @@ const ROUTES_WITHOUT_KEY = new Map([
     ],
     ["DELETE /accounts/me/deletion", "a second copy finds no deletion, and changes nothing"],
     ["POST /bases/:baseId/receipts", "the store's transaction id already grants a receipt once"],
+    [
+        "POST /bases/:baseId/chat/:kind/read",
+        "a mark only moves forward, so a second copy finds it there and changes nothing",
+    ],
     ["POST /live/ticket", "a second ticket changes nothing, and the unused one expires"],
 ]);
 

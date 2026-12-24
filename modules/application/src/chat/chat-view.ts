@@ -28,6 +28,12 @@ export type ChatPage = {
     lastSeq: number;
 };
 
+/**
+ * Where the base stands in a channel: the seq of its newest message (0 before the first), and how
+ * many kept messages of others it hasn't read, 100 at most.
+ */
+export type ChatChannelSummary = { channel: ChatChannel; lastSeq: number; unread: number };
+
 /** A direct thread in a base's list: the other base as it is now, and the newest message. */
 export type ChatThreadView = {
     otherBaseId: string;

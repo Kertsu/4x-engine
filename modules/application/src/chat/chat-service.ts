@@ -14,10 +14,10 @@ import {
     publicVip,
     requireChatRequirements,
     requirePostInterval,
+    SessionRevoked,
     type Base,
     type ChatAddress,
     type ChatChannel,
-    type ChatReader,
     type ChatSettings,
     type ChatThreadCursor,
     type Clock,
@@ -30,9 +30,16 @@ import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
 import {
+    findChannelSummary,
+    findOwnChannel,
+    type OwnChatKind,
+    type ReadableChannel,
+} from "./channel-access.js";
+import {
     toChatMessageView,
     toChatThreadCursor,
     toChatThreadView,
+    type ChatChannelSummary,
     type ChatMessageView,
     type ChatPage,
     type ChatThreadsPage,
@@ -172,28 +179,58 @@ export class ChatService {
         });
     }
 
+    /**
+     * Marks the messages through `seq`, or through the newest if that is lower, as read by the
+     * base, and returns where it stands now. A mark never goes back, so this may be sent twice, or
+     * out of order. Locks no base, no alliance, and the channel only for a base's first mark, for
+     * key share. It holds off the deletion of the base's account, which deletes its marks.
+     *
+     * A base that is kicked before the answer is read marks nothing. Throws `SESSION_REVOKED`
+     * (`deletion`) when the account was deleted meanwhile.
+     */
+    markRead(
+        accountId: string,
+        baseId: string,
+        kind: OwnChatKind,
+        seq: number
+    ): Promise<ChatChannelSummary> {
+        return this.unitOfWork.run(async (repositories) => {
+            const { accounts, bases, chat } = repositories;
+            const base = requireOwnedBase(await bases.findIdentity(baseId), accountId);
+            const settings = getChatSettings(this.pack, kind);
+            const readable = await this.readableChannel(repositories, base, { kind });
+
+            if (await accounts.holdOffDeletion(accountId, this.clock.now())) {
+                await chat.markRead(chatChannelKey(readable.channel), base.id, seq);
+            } else if (await accounts.isDeleted(accountId)) {
+                throw new SessionRevoked("deletion");
+            }
+
+            // Reads the membership again: outside by now, this fails, and the mark isn't saved.
+            const summary = await findChannelSummary(repositories, base.id, readable, settings);
+            if (!summary) {
+                throw AllianceErrors.NOT_IN_ALLIANCE();
+            }
+            return summary;
+        });
+    }
+
     /** The channel the base may read, and who to check membership for in the read. */
     private async readableChannel(
         repositories: Repositories,
         base: Identity,
         address: ChatAddress
-    ): Promise<{ channel: ChatChannel; reader?: ChatReader }> {
-        if (address.kind === "world") {
-            return { channel: { kind: "world", worldId: base.homeWorldId } };
-        }
+    ): Promise<ReadableChannel> {
         if (address.kind === "direct") {
             const other = await this.otherBase(repositories, base, address.otherBaseId);
             return { channel: directChannel(base.id, other.id) };
         }
 
-        const allianceId = await repositories.alliances.allianceOf(base.id);
-        if (!allianceId) {
+        const own = await findOwnChannel(repositories, base, address.kind);
+        if (!own) {
             throw AllianceErrors.NOT_IN_ALLIANCE();
         }
-        return {
-            channel: { kind: "alliance", allianceId },
-            reader: { baseId: base.id, allianceId },
-        };
+        return own;
     }
 
     /**

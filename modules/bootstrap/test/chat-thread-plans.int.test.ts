@@ -29,7 +29,10 @@ beforeAll(async () => {
 
 afterAll(() => postgres?.stop());
 
-/** A database with the threads of `busy`, one of `quiet`, and one or two of every other base. */
+/**
+ * A database with the threads of `busy`, one of `quiet`, and one or two of every other base. Each
+ * base has also read its world's channel and its alliance's.
+ */
 async function databaseWithThreads() {
     const databaseUrl = await postgres.createDatabase();
     const setup = connectForTest(databaseUrl);
@@ -64,6 +67,12 @@ async function databaseWithThreads() {
         insert into chat_messages (channel_key, seq, id, kind, author_base_id, author, text, posted_at)
             select key, seq, gen_random_uuid(), 'text', lower_base_id, '{}', 'Hello', last_posted_at
             from chat_channels, generate_series(1, 2) seq;
+        insert into chat_channels (key, kind, last_seq, last_posted_at)
+            select 'world:' || id, 'world', 2, now() from worlds
+            union all select 'alliance:' || alliance_id, 'alliance', 2, now() from others;
+        insert into chat_reads (channel_key, base_id, read_seq)
+            select 'world:' || worlds.id, others.id, 1 from others, worlds
+            union all select 'alliance:' || alliance_id, id, 1 from others;
         analyze;
     `);
     await sendPlansAsNotices(setup, { analyze: true });
