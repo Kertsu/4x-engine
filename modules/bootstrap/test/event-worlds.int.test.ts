@@ -465,6 +465,270 @@ it("lets a match count only windows that are for all of its worlds", async () =>
     }
 });
 
+/** Random numbers from 0 to 1 that a seed gives again. */
+function seeded(seed: number): () => number {
+    let state = seed;
+
+    return () => {
+        state = (Math.imul(state, 48_271) >>> 0) % 2_147_483_647 || 1;
+        return state / 2_147_483_647;
+    };
+}
+
+/** Seconds since `start`. */
+const clock = () => (now.getTime() - start.getTime()) / 1000;
+
+it("does what a simple model does with random windows, schedules, scores, claims and freezes", async () => {
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    const random = seeded(seed);
+    const below = (count: number) => Math.floor(random() * count);
+    const pick = <T>(values: ReadonlyArray<T>) => values[below(values.length)];
+
+    /** One hour-long window, and the worlds it is for. */
+    type Hour = { id: string; from: number; worldIds: Array<string> | null };
+    type Upgrade = { player: Player; startedAt: number; endsAt: number; saved: boolean };
+    const worldIds = [firstWorldId, await openWorld(), await openWorld()];
+    const players: Array<Player> = [];
+    const hours: Array<Hour> = [];
+    const upgrades: Array<Upgrade> = [];
+    const claimed = new Set<string>();
+    const frozenIds = new Set<string>();
+    const settledTo = new Map<string, number>();
+
+    const isFor = (hour: Hour, worldId: string) => hour.worldIds?.includes(worldId) ?? true;
+    /** The upgrades of the player that count in the window, as of now or as last saved. */
+    const counted = (hour: Hour, player: Player, onlySaved: boolean) =>
+        upgrades.filter(
+            ({ player: { id }, endsAt, saved }) =>
+                id === player.id &&
+                isFor(hour, player.homeWorldId) &&
+                endsAt >= hour.from &&
+                endsAt < hour.from + 3600 &&
+                (saved || (!onlySaved && endsAt <= clock()))
+        );
+    const pointsOf = (hour: Hour, player: Player, onlySaved = false) =>
+        counted(hour, player, onlySaved).length * UPGRADE_POINTS;
+    const noteSettled = (player: Player) => {
+        settledTo.set(player.id, clock());
+        for (const upgrade of upgrades) {
+            if (upgrade.player === player && upgrade.endsAt <= clock()) {
+                upgrade.saved = true;
+            }
+        }
+    };
+    const stateOf = ({ from }: Hour) => {
+        if (clock() < from) {
+            return "upcoming";
+        }
+        if (clock() < from + 3600) {
+            return "active";
+        }
+        return clock() < from + 3600 + CLAIM_SECONDS ? "ended" : "closed";
+    };
+    /** The world's bases with points, best first, from what is saved. */
+    const boardOf = (hour: Hour, worldId: string) =>
+        players
+            .filter((player) => player.homeWorldId === worldId)
+            .map((player) => ({
+                id: player.id,
+                points: pointsOf(hour, player, true),
+                reachedAt: Math.max(...counted(hour, player, true).map(({ endsAt }) => endsAt)),
+            }))
+            .filter(({ points }) => points > 0)
+            .toSorted(
+                (left, right) =>
+                    right.points - left.points ||
+                    left.reachedAt - right.reachedAt ||
+                    (left.id < right.id ? -1 : 1)
+            )
+            .map(({ id, points }, index) => ({ rank: index + 1, id, points }));
+
+    const steps: Array<() => Promise<void>> = [
+        async function schedule() {
+            const { kind, url, request, windowId } = pick(KINDS);
+            const some = worldIds.filter(() => random() < 0.5);
+            const scope = some.length === 0 ? null : some;
+            // Never now: a base settled this very moment has passed by what it did until now.
+            const from = clock() + pick([600, 1800]);
+            const untilAt = kind === "schedule" ? iso(from + 7200) : undefined;
+            const { status, body } = await admin("POST", url, {
+                ...request(iso(from)),
+                ...(kind === "schedule" && { periodSeconds: 3600, untilAt }),
+                worldIds: scope,
+            });
+            expect(status).toBe(201);
+            for (const offset of kind === "schedule" ? [0, 3600] : [0]) {
+                const id = windowId(body.id, iso(from + offset));
+                hours.push({ id, from: from + offset, worldIds: scope });
+            }
+        },
+        async function upgrade() {
+            const player = pick(players);
+            if (upgrades.some((other) => other.player === player && !other.saved)) {
+                await visit(player);
+                noteSettled(player);
+                return;
+            }
+            // Between the whole minutes that windows start and end at, and one exactly at them.
+            const endsAt = clock() + pick([600, 1777, 1800, 2711]);
+            upgrades.push({ player, startedAt: clock(), endsAt, saved: false });
+            await startUpgrade(player, at(endsAt));
+        },
+        async function claimTier() {
+            const [player, hour] = [pick(players), pick(hours)];
+            const state = stateOf(hour);
+            const expected = () => {
+                if (!isFor(hour, player.homeWorldId)) {
+                    return "UNKNOWN_EVENT";
+                }
+                if (state === "upcoming" || state === "closed") {
+                    return state === "upcoming" ? "EVENT_NOT_STARTED" : "EVENT_CLOSED";
+                }
+                if (pointsOf(hour, player) === 0) {
+                    return "TIER_NOT_REACHED";
+                }
+                return claimed.has(`${hour.id} ${player.id}`) ? "ALREADY_CLAIMED" : undefined;
+            };
+            const error = expected();
+
+            const { body } = await claim(player, hour.id);
+
+            expect(body.error, `${state} for ${hour.worldIds?.join()}`).toBe(error);
+            if (error === undefined) {
+                claimed.add(`${hour.id} ${player.id}`);
+                noteSettled(player);
+            }
+        },
+        async function pass() {
+            now = at(clock() + pick([600, 1200, 1800]));
+        },
+        async function freeze() {
+            const due = hours.filter(
+                ({ id, from }) => !frozenIds.has(id) && clock() >= from + FROZEN_AT
+            );
+            expect((await server.freezer.freezeDue()).frozenWindows).toBe(due.length);
+            for (const hour of due) {
+                frozenIds.add(hour.id);
+                const end = hour.from + 3600;
+                for (const player of players) {
+                    const isUnsettled = upgrades.some(
+                        (upgrade) =>
+                            upgrade.player === player && !upgrade.saved && upgrade.startedAt < end
+                    );
+                    if (
+                        isFor(hour, player.homeWorldId) &&
+                        isUnsettled &&
+                        settledTo.get(player.id)! < end
+                    ) {
+                        noteSettled(player);
+                    }
+                }
+            }
+        },
+        async function openAnother() {
+            if (worldIds.length < 5) {
+                worldIds.push(await openWorld());
+                for (let count = 0; count < 2; count++) {
+                    await joinWorld(worldIds.at(-1)!);
+                }
+            }
+        },
+    ];
+    const joinWorld = async (worldId: string) => {
+        const player = await insertPlayer(worldId);
+        players.push(player);
+        settledTo.set(player.id, clock());
+    };
+    const compare = async () => {
+        const player = pick(players);
+        const lookahead = clock() + 86_400;
+        const listed = (worldId: string) =>
+            hours.filter(
+                (hour) =>
+                    isFor(hour, worldId) && stateOf(hour) !== "closed" && hour.from <= lookahead
+            );
+        expect(
+            new Map((await eventsOf(player)).map(({ eventId, points }) => [eventId, points]))
+        ).toEqual(
+            new Map(listed(player.homeWorldId).map((hour) => [hour.id, pointsOf(hour, player)]))
+        );
+
+        const [worldId, hour] = [pick(worldIds), pick(hours)];
+        const { events } = (await ask(player, "GET", `/events?worldId=${worldId}`)).body;
+        expect(events.map(({ id }: { id: string }) => id).toSorted()).toEqual(
+            listed(worldId)
+                .map(({ id }) => id)
+                .toSorted()
+        );
+        const url = `/events/${hour.id}/leaderboard?worldId=${worldId}`;
+        const { body } = await ask(player, "GET", url);
+        if (isFor(hour, worldId)) {
+            expect([body.final, body.entries]).toEqual([
+                frozenIds.has(hour.id),
+                boardOf(hour, worldId),
+            ]);
+        } else {
+            expect(body.error).toBe("UNKNOWN_EVENT");
+        }
+    };
+
+    try {
+        for (const worldId of [...worldIds, ...worldIds]) {
+            await joinWorld(worldId);
+        }
+        await steps[0]();
+        // More upgrades and time than the rest.
+        const likely = [...steps, steps[0], steps[1], steps[1], steps[1], steps[2], steps[3]];
+        for (let index = 0; index < 150; index++) {
+            await pick(likely)();
+            await compare();
+        }
+
+        // Everyone comes back once all is over: each has its tiers, and each world its winners.
+        now = at(clock() + 86_400);
+        await steps[4]();
+        for (const player of players) {
+            await visit(player);
+            noteSettled(player);
+        }
+        const key = (hour: Hour, player: Player) => `${hour.id} ${player.id}`;
+        const claims = await database.select().from(schema.eventClaims);
+        for (const scope of ["personal", "alliance"]) {
+            expect(
+                claims
+                    .filter((paid) => paid.scope === scope)
+                    .map(({ windowId, baseId }) => `${windowId} ${baseId}`)
+                    .toSorted()
+            ).toEqual(
+                hours
+                    .flatMap((hour) =>
+                        players
+                            .filter((player) => pointsOf(hour, player) > 0)
+                            .map((player) => key(hour, player))
+                    )
+                    .toSorted()
+            );
+        }
+        const prizes = await database.select().from(schema.prizes);
+        const winners = hours.flatMap((hour) =>
+            worldIds.flatMap((worldId) =>
+                boardOf(hour, worldId)
+                    .slice(0, 1)
+                    .map(({ id }) => `${hour.id} ${id}`)
+            )
+        );
+        expect(prizes).toHaveLength(winners.length);
+        expect(new Set(prizes.map(({ sourceId, baseId }) => `${sourceId} ${baseId}`))).toEqual(
+            new Set(winners)
+        );
+        // Otherwise it showed little.
+        expect(hours.filter((hour) => hour.worldIds !== null).length).toBeGreaterThan(5);
+        expect(prizes.length).toBeGreaterThan(5);
+    } catch (error) {
+        throw new Error(`with seed ${seed}`, { cause: error });
+    }
+});
+
 /** What a server that knows no `worldIds` saves when the base scores in the hour from `start`. */
 async function savedByOlderServer(player: Player, windowId: string) {
     const key = { baseId: player.id, windowId };
