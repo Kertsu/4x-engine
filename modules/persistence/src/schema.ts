@@ -411,9 +411,15 @@ export const notificationIntents = pgTable(
         status: text("status").$type<NotificationStatus>().notNull(),
         dueAt: timestamp("due_at", { withTimezone: true, mode: "date" }).notNull(),
         attempts: integer("attempts").notNull().default(0),
+        /** Whose send this waits for; on a pending push, whose claim postponed it. */
         claimId: uuid("claim_id"),
-        /** The last time a push of this key was sent, kept when the key is asked for again. */
+        /**
+         * The last time a push of this key was sent, kept when the key is asked for again. One that
+         * was being sent when its key changed counts as sent then.
+         */
         lastSentAt: timestamp("last_sent_at", { withTimezone: true, mode: "date" }),
+        /** The claim of that push, whose outcome still says whether it was sent. */
+        overtakenClaimId: uuid("overtaken_claim_id"),
         finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
     },

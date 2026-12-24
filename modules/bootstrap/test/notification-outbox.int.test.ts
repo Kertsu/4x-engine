@@ -207,6 +207,25 @@ async function player(api: FastifyInstance, token = `token-${crypto.randomUUID()
     return { ...account, baseId: founded.json<{ id: string }>().id, token };
 }
 
+/** Sends "attack:1", and lets the test change what is due meanwhile; the send then fails. */
+async function failSendDuring(
+    server: ReturnType<typeof startServer>,
+    meanwhile: () => Promise<void>
+) {
+    const { adapter } = server;
+    if (!adapter) {
+        throw new Error("no adapter");
+    }
+    const before = adapter.started.length;
+    adapter.hold();
+    const sending = server.dispatch();
+    await vi.waitUntil(() => adapter.started.length === before + 1, WAIT);
+    await meanwhile();
+    adapter.failures = 1;
+    adapter.letGo();
+    await sending;
+}
+
 async function intents() {
     const { rows } = await database.execute<{
         source_key: string;
@@ -500,6 +519,91 @@ describe("collapsing", () => {
         await server.act(march("attack:1", target.baseId));
 
         expect(await server.dispatch()).toMatchObject({ sent: 0, postponed: 1 });
+    });
+
+    it("doesn't hold the new version back when the send fails: it goes after the retry delay", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            now = later(1);
+            await server.act(march("attack:1", target.baseId));
+            now = later(1);
+        });
+
+        now = later(retryDelaySeconds(1) - 1);
+        expect(await server.dispatch()).toMatchObject({ sent: 0, postponed: 0 });
+        now = later(1);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+        // That send counts, as any other does.
+        await server.act(march("attack:1", target.baseId));
+        expect(await server.dispatch()).toMatchObject({ postponed: 1 });
+    });
+
+    it("doesn't hold back a new version that another dispatcher postponed before the send failed", async () => {
+        const server = startServer();
+        const second = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId));
+            expect(await second.dispatch()).toMatchObject({ postponed: 1 });
+        });
+
+        expect(await intents()).toMatchObject([
+            { status: "pending", attempts: 0, due_at: later(retryDelaySeconds(1)) },
+        ]);
+    });
+
+    it("keeps the new version's own time when the send fails and that is later", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId, 40));
+        });
+
+        expect(await intents()).toMatchObject([{ status: "pending", due_at: later(40) }]);
+        now = later(40);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("doesn't hold back a key taken back while its send failed, and asked for again", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", null));
+        });
+        expect(await intents()).toMatchObject([{ status: "skipped" }]);
+        await server.act(march("attack:1", target.baseId));
+
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+    });
+
+    it("doesn't hold back a version asked for while another dispatcher postpones the one before", async () => {
+        const server = startServer();
+        const second = startServer();
+        const target = await player(server.api);
+        await server.act(march("attack:1", target.baseId));
+
+        await failSendDuring(server, async () => {
+            await server.act(march("attack:1", target.baseId), march("job:slow", target.baseId));
+            // The second dispatcher is busy with another push of the batch, as one may be for 10 s.
+            second.adapter?.hold();
+            const postponing = second.dispatch();
+            await vi.waitUntil(() => second.adapter?.started.length === 1, WAIT);
+            await server.act(march("attack:1", target.baseId));
+            second.adapter?.letGo();
+            await postponing;
+        });
+
+        now = later(retryDelaySeconds(1));
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
     });
 
     it("never deadlocks two actions that change the same keys in opposite orders", async () => {

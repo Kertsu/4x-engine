@@ -33,8 +33,9 @@ export type NotificationRepository = {
      * Saves the push in place of the one of the same source key, whatever became of that: one not
      * sent yet is never sent, and one a dispatcher has claimed is sent all the same, but its
      * outcome no longer counts; under a lease that hasn't ended at its `createdAt`, it counts as
-     * sent then, for collapsing. The time of the key's last push stays. Waits for another unit of
-     * work that changed the key, so give the keys of one unit of work in a fixed order.
+     * sent then, for collapsing, until `finish` says that it wasn't. The time of the key's last
+     * push stays. Waits for another unit of work that changed the key, so give the keys of one
+     * unit of work in a fixed order.
      */
     schedule(intent: NotificationIntent): Promise<void>;
     /**
@@ -62,7 +63,9 @@ export type NotificationRepository = {
      * Saves what became of claimed pushes, and returns those it didn't save because another unit
      * of work holds their rows. With `waitForHeld`, it waits about a second for those instead,
      * and throws `SERVER_BUSY` after that, so save the others first. Passes over a push whose
-     * claim another replaced, or whose key was changed or taken back meanwhile.
+     * claim another replaced, or whose key was changed or taken back meanwhile, but for one thing:
+     * when such a push wasn't sent, it no longer counts as sent for collapsing, and the key's new
+     * version is due at `nextVersionDueAt`, or at its own time when that is later.
      */
     finish(
         outcomes: ReadonlyArray<NotificationOutcome>,

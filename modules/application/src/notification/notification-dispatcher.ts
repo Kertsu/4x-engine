@@ -73,7 +73,7 @@ export type DispatchCounts = {
 /** What one claimed push came to, how it counts, and the tokens it found dead. */
 type Delivery = {
     outcome: NotificationOutcome;
-    count: Exclude<keyof DispatchCounts, "deadDevices">;
+    count: Exclude<keyof DispatchCounts, "deadDevices" | "postponed">;
     deadRegistrations: ReadonlyArray<DeviceRegistrationVersion>;
 };
 
@@ -123,8 +123,9 @@ export class NotificationDispatcher {
         for (let batch = 0; batch < MAX_BATCHES_PER_PASS; batch += 1) {
             stopping?.throwIfAborted();
             const claimed = await this.claim();
+            counts.postponed += claimed.postponed;
             const deliveries = await Promise.all(
-                claimed.pushes.map((push) => this.deliver(push, claimed.targets, stopping))
+                claimed.toSend.map((push) => this.deliver(push, claimed.targets, stopping))
             );
             // Also when stopping: otherwise a push sent now would be sent again after its lease.
             counts.deadDevices += await this.save(deliveries);
@@ -140,6 +141,10 @@ export class NotificationDispatcher {
         return counts;
     }
 
+    /**
+     * Claims a batch of due pushes. Those that their key's last push holds back are postponed in the same transaction: nobody
+     * sees them claimed, so a change of their key never counts them as being sent.
+     */
     private claim() {
         return this.unitOfWork.runWithoutWorkLock(async ({ notifications }) => {
             // Read here, so that a wait for the lane before it takes nothing from the lease.
@@ -150,13 +155,22 @@ export class NotificationDispatcher {
                 leaseUntil: addMilliseconds(now, NOTIFICATION_LEASE_MS),
                 limit: NOTIFICATION_BATCH_SIZE,
             });
-            const accountIds = [...new Set(pushes.map(({ accountId }) => accountId))];
+            const postponed = pushes.flatMap(({ trigger, sourceKey, claimId, lastSentAt }) => {
+                const dueAt = collapsedUntil(this.pack, trigger, lastSentAt, now);
+                return dueAt
+                    ? [{ kind: "postponed" as const, sourceKey, claimId, lastSentAt, dueAt }]
+                    : [];
+            });
+            await notifications.finish(postponed, { waitForHeld: false });
+            const waiting = new Set(postponed.map(({ sourceKey }) => sourceKey));
+            const toSend = pushes.filter(({ sourceKey }) => !waiting.has(sourceKey));
+            const accountIds = [...new Set(toSend.map(({ accountId }) => accountId))];
             const targets = await notifications.listTargets(
                 accountIds,
                 addMilliseconds(now, -this.sessionLifetimeMs)
             );
 
-            return { pushes, targets };
+            return { pushes, toSend, targets, postponed: postponed.length };
         });
     }
 
@@ -165,27 +179,17 @@ export class NotificationDispatcher {
         targets: ReadonlyArray<RegisteredNotificationTarget>,
         stopping?: AbortSignal
     ): Promise<Delivery> {
-        const { id, claimId, trigger, baseId, worldId, data, createdAt } = push;
+        const { id, trigger, baseId, worldId, data, createdAt } = push;
+        const { sourceKey, claimId, lastSentAt } = push;
+        const claim = { sourceKey, claimId, lastSentAt };
         const now = this.clock.now();
         const own = targets.filter(({ accountId }) => accountId === push.accountId);
         if (!wantsNotification(this.pack, trigger, push.disabled) || own.length === 0) {
-            const outcome = { id, claimId, kind: "skipped", at: now } as const;
+            const outcome = { ...claim, kind: "skipped", at: now } as const;
             return { outcome, count: "skipped", deadRegistrations: [] };
         }
-        // Not an attempt: the key goes once its window ends, with the data it has then.
-        const windowEnd = collapsedUntil(this.pack, trigger, push.lastSentAt, now);
-        if (windowEnd) {
-            const outcome = {
-                id,
-                claimId,
-                kind: "retry",
-                dueAt: windowEnd,
-                released: true,
-            } as const;
-            return { outcome, count: "postponed", deadRegistrations: [] };
-        }
         if (stopping?.aborted) {
-            const outcome = { id, claimId, kind: "retry", dueAt: now, released: true } as const;
+            const outcome = { ...claim, kind: "released", dueAt: now } as const;
             return { outcome, count: "released", deadRegistrations: [] };
         }
 
@@ -203,21 +207,18 @@ export class NotificationDispatcher {
                     deviceId,
                     registrationVersion,
                 }));
-            const outcome = { id, claimId, kind: "sent", at: this.clock.now() } as const;
+            const outcome = { ...claim, kind: "sent", at: this.clock.now() } as const;
             return { outcome, count: "sent", deadRegistrations };
         } catch {
             // The error may come from the push service, with a token in it: it is not kept.
             const at = this.clock.now();
+            const retryAt = addSeconds(at, retryDelaySeconds(push.attempts));
             if (push.attempts >= MAX_SEND_ATTEMPTS) {
-                return {
-                    outcome: { id, claimId, kind: "failed", at },
-                    count: "failed",
-                    deadRegistrations: [],
-                };
+                const outcome = { ...claim, kind: "failed", at, nextAt: retryAt } as const;
+                return { outcome, count: "failed", deadRegistrations: [] };
             }
 
-            const dueAt = addSeconds(at, retryDelaySeconds(push.attempts));
-            const outcome = { id, claimId, kind: "retry", dueAt, released: false } as const;
+            const outcome = { ...claim, kind: "retry", dueAt: retryAt } as const;
             return { outcome, count: "retried", deadRegistrations: [] };
         }
     }
