@@ -29,6 +29,7 @@ import {
     type PendingRefund,
     type RefundAnswer,
     type RefundOutcome,
+    UNKNOWN_TIME,
 } from "./refund-readings.js";
 
 export type { PendingRefund } from "./refund-readings.js";
@@ -38,7 +39,7 @@ const DEFAULT_PATIENCE_MS = 15 * MS_PER_SECOND;
 
 const STILL_ANSWERING = "the store is still answering; its answer is used once it is there";
 const OLD_ANSWER =
-    "the store took over ten minutes to answer; the next pass asks what it told since";
+    "the store's answer is too old to count alone; the next pass asks what it told since";
 const LEFT_BEFORE = "an earlier answer of the store, maybe to another server, left the refund";
 const READ_ELSEWHERE = "another pass read the store's refunds meanwhile; a later one asks again";
 
@@ -554,10 +555,11 @@ function toPending(receipt: Receipt, isSandbox: boolean, error: ArrivalPending):
     };
 }
 
-/** The refunds the answer tells of, up to when the store was asked. */
+/** The refunds the answer tells of, up to when the store was asked, or all if nobody knows that. */
 function refundsIn({ voids, through }: RefundAnswer): Array<VoidedReceipt> {
     return (voids ?? []).filter(
-        (entry): entry is VoidedReceipt => "voidedAt" in entry && entry.voidedAt <= through
+        (entry): entry is VoidedReceipt =>
+            "voidedAt" in entry && (through === UNKNOWN_TIME || entry.voidedAt <= through)
     );
 }
 

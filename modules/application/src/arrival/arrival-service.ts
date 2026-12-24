@@ -756,7 +756,16 @@ export class ArrivalService {
             return await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) => {
                 trace.started = true;
                 trace.next.length = 0;
-                return this.process(arrival.id, { ...repositories, domainEvents }, purpose, trace);
+                return this.process(
+                    arrival.id,
+                    { ...repositories, domainEvents },
+                    purpose,
+                    trace
+                ).catch((error: unknown) => {
+                    // It starts again from the beginning, unless it is refused by then.
+                    trace.started = !(error instanceof RetryWork);
+                    throw error;
+                });
             });
         } catch (error) {
             if (error instanceof CatchUpNeeded) {
@@ -781,6 +790,10 @@ export class ArrivalService {
             // A deadlock, a serialisation failure, a commit whose connection was lost: no try.
             if (!(error instanceof ServerBusy) && this.settings.isTemporary?.(error)) {
                 return { type: "temporary", error };
+            }
+            // Refused: the server stopped working, maybe only for a while.
+            if (!trace.started) {
+                throw error;
             }
 
             // A kind that throws, or a time limit its work ran past: noted, and tried again later.

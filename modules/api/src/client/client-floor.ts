@@ -28,9 +28,9 @@ const PREFIXES_FOR_ANY_APP = ["/admin/", "/maintenance/"];
  * goes by the route the request matched, not by the text of its URL. Its hook runs before the
  * session, the body and the `Idempotency-Key` are read, so it reads no database and saves nothing,
  * and the same request runs once the app is updated. Must be called after `refuseRequests`: a
- * server that is starting or outdated sends the app on to one that takes requests, whose pack
- * decides. A request without the headers, or with ones it can't read, goes on. Throws nothing; its
- * hook throws `CLIENT_UPDATE_REQUIRED`.
+ * server that takes no requests sends the app on to one that does, whose pack decides. A request
+ * without the headers, or with ones it can't read, goes on. Throws nothing; its hook throws
+ * `CLIENT_UPDATE_REQUIRED`.
  */
 export function refuseOldClients(app: FastifyInstance, floor: ClientFloor) {
     if (Object.keys(floor).length === 0) {

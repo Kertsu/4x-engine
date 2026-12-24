@@ -144,9 +144,8 @@ export function buildApi(services: Services, options: ApiOptions = {}): FastifyI
     const callers = new CallerResolver(services.authenticator);
     const clock = options.clock ?? SYSTEM_CLOCK;
     const rateLimits = registerAuthRateLimits(app, { clock, ...options.authRateLimits });
-    // On each route's own onRequest, which Fastify runs after the server's: so a server that is
-    // starting or outdated, and the floor of app versions, refuse a request before it takes from
-    // a budget.
+    // On each route's own onRequest, which Fastify runs after the server's: so a server that takes
+    // no requests, and the floor of app versions, refuse a request before it takes from a budget.
     registerAccountRateLimits(
         app,
         (request) => callers.signedAccountOf(request) ?? ticketAccountOf(request, services.live),

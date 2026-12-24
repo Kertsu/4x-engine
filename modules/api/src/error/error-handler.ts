@@ -28,7 +28,10 @@ const STATUS_BY_KIND: Record<ErrorKind, StatusCodes> = {
 const RETRY_AFTER_SECONDS = 2;
 
 /** Codes whose client may try again sooner: another server can take the request at once. */
-const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = { PACK_OUTDATED: 1 };
+const RETRY_SOONER_SECONDS: Partial<Record<string, number>> = {
+    PACK_OUTDATED: 1,
+    CLOCK_WRONG: 1,
+};
 
 /**
  * Answers a domain error with its code, its details and the status of its kind (a 503 also says

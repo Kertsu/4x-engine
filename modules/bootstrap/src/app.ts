@@ -23,13 +23,16 @@ import {
     applyRetiredTimes,
     clientFloorOf,
     CommonErrors,
+    describeDifference,
     isAnalyticsKind,
     MAX_CLOCK_DIFFERENCE_MS,
+    type ClockComparison,
     type IdentityProvider,
     MS_PER_DAY,
     PackErrors,
     retiredKeys,
     type ReceiptProvider,
+    type UnitOfWork,
 } from "@4x-engine/core";
 import {
     activatePack,
@@ -40,6 +43,7 @@ import {
     isTemporaryDatabaseError,
     PgLiveRelay,
     PgUnitOfWork,
+    requireRightClock,
     runMigrations,
     type AnalyticsSettings,
 } from "@4x-engine/persistence";
@@ -47,7 +51,7 @@ import type { FastifyInstance } from "fastify";
 
 import { arrivalLog } from "./arrival/arrival-log.js";
 import { startLoop, type LoopPass } from "./background/background-loop.js";
-import { oneAtATime, queue } from "./background/one-at-a-time.js";
+import { oneAtATime } from "./background/one-at-a-time.js";
 import { refuseWork } from "./background/refuse-work.js";
 import { WorkPause } from "./background/work-pause.js";
 import { systemClock } from "./clock/system-clock.js";
@@ -122,6 +126,11 @@ function budgetOf(
  * the requests in progress, then stops the background work, then lets the after-commit work of
  * domain events finish, then closes the live relay's connection and the connection pools.
  *
+ * With `maxClockDifferenceMs`, that check also compares the server's clock with the database's.
+ * While they are further apart, this server does the same with `CLOCK_WRONG`, but goes on once its
+ * clock is right. One whose clock is wrong at the start saves nothing by it and never makes its
+ * pack the active one.
+ *
  * Background work holds at most two connections of the pool at a time, one in each of two lanes: the
  * prompt lane, for the short steps that have to be on time (arrivals, and the claims and saves of
  * push notifications), and one for every other loop. The rest is left for requests; the check of the
@@ -129,7 +138,8 @@ function budgetOf(
  *
  * Throws `MIGRATION_SKIPPED` when the database missed a migration, the codes of `loadPack` for a
  * broken pack, those of `activatePack` for one that this database refuses, and an error for an
- * unknown kind in `ANALYTICS_DISABLED_KINDS`.
+ * unknown kind in `ANALYTICS_DISABLED_KINDS`. Throws `CLOCK_WRONG` when the server's clock is too
+ * far from the database's.
  */
 export async function createApp(
     config: AppConfig,
@@ -174,6 +184,9 @@ export async function createApp(
     }
 
     const limits = { ...DEFAULT_DATABASE_LIMITS, ...config.databaseLimits };
+    const clockLimit = config.maxClockDifferenceMs
+        ? { clock, maxDifferenceMs: config.maxClockDifferenceMs }
+        : undefined;
     let app: FastifyInstance | undefined;
     const { db, close } = connect(config.databaseUrl, {
         poolSize: config.databasePoolSize,
@@ -184,6 +197,10 @@ export async function createApp(
     });
     try {
         await runMigrations(db);
+        // Before the first thing it saves by its clock.
+        if (clockLimit) {
+            await requireRightClock(db, clockLimit);
+        }
         await openFirstWorld(db, clock.now());
     } catch (error) {
         await close();
@@ -210,16 +227,24 @@ export async function createApp(
     const outdated = new AbortController();
     // Aborts `outdated` too, so that a loop that gets it from its work knows it was stopped.
     const outdatedError = PackErrors.PACK_OUTDATED();
+    const stopping = new AbortController();
+    // For good: when the server stops, and once its pack is outdated.
+    const halted = AbortSignal.any([stopping.signal, outdated.signal]);
+    // Every loop and maintenance pass, and the live sockets, stop with the others: for good, or
+    // while the server's clock is wrong.
+    const work = new WorkPause(halted);
     let active = false;
-    const refusal = () =>
-        outdated.signal.aborted
-            ? outdatedError
-            : active
-              ? undefined
-              : CommonErrors.SERVER_STARTING();
+    const refusal = () => {
+        if (outdated.signal.aborted) {
+            return outdatedError;
+        }
+
+        return active ? work.reason : CommonErrors.SERVER_STARTING();
+    };
     // A request admitted before the server knew starts no work after it.
     const anyWork = new PgUnitOfWork(db, limits, analytics, pack.content);
-    const unitOfWork = refuseWork(anyWork, refusal);
+    const refusing = (unit: UnitOfWork) => refuseWork(unit, refusal, work.pauseSignal);
+    const unitOfWork = refusing(anyWork);
     const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {
         pack: pack.content,
@@ -266,10 +291,10 @@ export async function createApp(
     const backgroundEvents = new DomainEventBus((error, type) =>
         app?.log.error({ err: error, type }, "after-commit work failed")
     );
-    const inTurn = queue();
+    const lane = refusing(oneAtATime(anyWork));
     const background = createServices({
         ...dependencies,
-        unitOfWork: oneAtATime(unitOfWork, inTurn),
+        unitOfWork: lane,
         domainEvents: backgroundEvents,
     });
     const pruneMarginMs = config.pruneMarginMs ?? DEFAULT_PRUNE_MARGIN_MS;
@@ -283,7 +308,7 @@ export async function createApp(
     const arrivals = new ArrivalService(
         pack.content,
         clock,
-        refuseWork(prompt, refusal),
+        refusing(prompt),
         domainEvents,
         arrivalKinds,
         {
@@ -299,21 +324,13 @@ export async function createApp(
         }
     }
 
-    const stopping = new AbortController();
-    // For good: when the server stops, and once its pack is outdated.
-    const halted = AbortSignal.any([stopping.signal, outdated.signal]);
-    // Every loop and maintenance pass, and the live sockets, stop with the others.
-    const work = new WorkPause(halted);
-    // Background work in the same queue: the reads of the alliance feed and the check of the live
+    // Background work in the same lane: the reads of the alliance feed and the check of the live
     // sockets' sessions. One that waits for its turn when the server stops does nothing: its
     // sockets are gone.
     const liveReads = new LiveService(
         clock,
-        oneAtATime(
-            refuseWork(unitOfWork, () =>
-                stopping.signal.aborted ? CommonErrors.SERVER_STOPPING() : undefined
-            ),
-            inTurn
+        refuseWork(lane, () =>
+            stopping.signal.aborted ? CommonErrors.SERVER_STOPPING() : undefined
         ),
         new LiveTickets(config.authSecret, clock)
     );
@@ -362,19 +379,51 @@ export async function createApp(
     const { log } = app;
     // Every loop starts here, once the pack is active, and stops with the others.
     const starts = new Map<string, () => void>();
-    const startBackground = (name: string, intervalMs: number, pass: LoopPass) =>
+    const startBackground = (
+        name: string,
+        intervalMs: number,
+        pass: LoopPass,
+        signal = work.signal
+    ) =>
         starts.set(name, () =>
-            loops.push(startLoop(log, { name, intervalMs, stopping: work.signal }, pass))
+            loops.push(startLoop(log, { name, intervalMs, stopping: signal }, pass))
         );
-    const activePack = openActivePackCheck(db, hash, limits);
+    const activePack = openActivePackCheck(db, hash, limits, clockLimit);
+    /** Pauses the work once the clock is wrong, and ends that once it is right. */
+    const followClock = ({ verdict, aheadMs }: ClockComparison) => {
+        if (verdict === "wrong" && !work.reason) {
+            log.warn(
+                { clockAheadMs: aheadMs },
+                `this server's clock is ${describeDifference(aheadMs)}: refusing requests and pausing background work until it is right`
+            );
+            work.pause(CommonErrors.CLOCK_WRONG());
+        } else if (verdict === "right" && work.reason) {
+            // Before anything uses them again: what the stores told is dated by this clock.
+            dependencies.refundPolls.readings.distrustDates();
+            work.resume();
+            log.info(
+                { clockAheadMs: aheadMs },
+                "this server's clock is right again: taking requests and background work"
+            );
+        }
+    };
     if (config.packActiveCheckMs) {
-        startBackground("active pack check", config.packActiveCheckMs, async (signal) => {
-            const { isActive } = await untilAborted(activePack.ask(), signal);
-            if (!isActive) {
+        const checkPackAndClock = async (signal: AbortSignal) => {
+            const answer = await untilAborted(activePack.ask(), signal);
+            if (!answer.isActive) {
                 log.warn("another pack is active: refusing requests and stopping background work");
                 outdated.abort(outdatedError);
+            } else if (answer.clock) {
+                followClock(answer.clock);
             }
-        });
+        };
+        // Goes on while the clock is wrong, or nothing would notice that it is right again.
+        startBackground(
+            "active pack check",
+            config.packActiveCheckMs,
+            checkPackAndClock,
+            () => halted
+        );
     }
     if (config.eventFreezePollMs) {
         const logPass = freezeLog(log);
@@ -407,7 +456,7 @@ export async function createApp(
               pack.content,
               hash,
               clock,
-              refuseWork(prompt, refusal),
+              refusing(prompt),
               config.notificationAdapter,
               (config.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY,
               { savesOn: prompt }
@@ -463,7 +512,8 @@ export async function createApp(
                 allowIdRemoval: config.allowPackIdRemoval,
                 allowTimeChange: config.allowPackTimeChange,
             },
-            retiredKeys(pack.content)
+            retiredKeys(pack.content),
+            clockLimit
         );
         // Before any request or loop: the rules of retired entries read these times.
         applyRetiredTimes(pack.content, retiredTimes);

@@ -1098,14 +1098,17 @@ it("keeps a window waiting while an answer that wasn't used is here", async () =
  */
 async function overtakenAnswer(reason: string) {
     const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
-    const server = startServer({ unitOfWork });
+    const readings = new RefundReadings();
+    const server = startServer({ unitOfWork, refundPolls: { patienceMs: PATIENCE_MS, readings } });
     const answers = answerByHand(server.slow);
     const { buy } = await player(server);
     const dueAt = await spendingWindow();
     await buy("slow", "order");
     now = addSeconds(dueAt, 2);
     await server.refunds.reconcile();
-    if (reason === "failed to be applied") {
+    if (reason === "was dated by a wrong clock") {
+        readings.distrustDates();
+    } else if (reason === "failed to be applied") {
         vi.spyOn(unitOfWork, "runAlone").mockRejectedValueOnce(new Error("busy"));
     } else {
         now = addSeconds(now, 601);
@@ -1121,7 +1124,7 @@ async function overtakenAnswer(reason: string) {
     return { server, refund };
 }
 
-it.each(["took over ten minutes", "failed to be applied"])(
+it.each(["took over ten minutes", "failed to be applied", "was dated by a wrong clock"])(
     "keeps a window waiting for a refund in an overtaken answer that %s",
     async (reason) => {
         const { server } = await overtakenAnswer(reason);

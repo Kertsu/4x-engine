@@ -1,3 +1,4 @@
+import { MAX_CLOCK_DIFFERENCE_MS } from "@4x-engine/core";
 import { DEFAULT_DATABASE_LIMITS } from "@4x-engine/persistence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -47,6 +48,7 @@ it("uses the defaults for what is unset or empty", () => {
         arrivalsPollMs: 1000,
         live: { connectionsPerSession: undefined },
         packActiveCheckMs: 5000,
+        maxClockDifferenceMs: 2500,
     });
     expect(portFromEnvironment()).toBe(3000);
     expect(shutdownTimeoutFromEnvironment()).toBe(20_000);
@@ -123,6 +125,19 @@ it("turns the arrivals worker off with ARRIVALS_POLL_SECONDS=0", () => {
     expect(appConfigFromEnvironment().arrivalsPollMs).toBeUndefined();
 });
 
+it("lets two servers be no further apart than the rules allow, with nothing set", () => {
+    // One ahead of the database's clock, the other behind it.
+    expect(2 * appConfigFromEnvironment().maxClockDifferenceMs!).toBe(MAX_CLOCK_DIFFERENCE_MS);
+});
+
+it("takes MAX_CLOCK_DIFFERENCE_SECONDS, and compares no clocks with 0", () => {
+    vi.stubEnv("MAX_CLOCK_DIFFERENCE_SECONDS", "1.5");
+    expect(appConfigFromEnvironment().maxClockDifferenceMs).toBe(1500);
+
+    vi.stubEnv("MAX_CLOCK_DIFFERENCE_SECONDS", "0");
+    expect(appConfigFromEnvironment().maxClockDifferenceMs).toBeUndefined();
+});
+
 it.each([
     ["DATABASE_POOL_SIZE", "ten"],
     ["DATABASE_POOL_SIZE", "1"],
@@ -171,6 +186,8 @@ it.each([
     ["PACK_ACTIVE_CHECK_SECONDS", "0"],
     ["PACK_ACTIVE_CHECK_SECONDS", "5s"],
     ["PACK_ACTIVE_CHECK_SECONDS", "-1"],
+    ["MAX_CLOCK_DIFFERENCE_SECONDS", "-1"],
+    ["MAX_CLOCK_DIFFERENCE_SECONDS", "5s"],
     ["NOTIFICATIONS_POLL_SECONDS", "-1"],
     ["NOTIFICATIONS_POLL_SECONDS", "often"],
 ])("refuses %s=%s by name", (name, value) => {

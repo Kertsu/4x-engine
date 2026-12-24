@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { baseTopic, inboxTopic, type LiveHello } from "@4x-engine/application";
 import type { LiveEnvelope, LiveMessage } from "@4x-engine/core";
 import {
+    LIVE_CHANNEL,
     LIVE_RELAY_APPLICATION_NAME,
     PgLiveRelay,
     schema,
@@ -17,6 +18,7 @@ import { WebSocket, type ClientOptions, type RawData } from "ws";
 import { z } from "zod";
 
 import type { AppConfig } from "../src/app.js";
+import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, writePackInfo } from "./content-packs.js";
 import { delayLiveMessages } from "./late-live-messages.js";
@@ -346,15 +348,21 @@ describe("connecting", () => {
     it.each([
         ["CLIENT_UPDATE_REQUIRED", { minClientVersion: { ios: "2" } }],
         ["PACK_OUTDATED", {}],
+        ["CLOCK_WRONG", {}],
     ])(
         "ends the connection of an upgrade the whole server refuses with %s",
         async (error, info) => {
             const server = await startServer({
                 contentPackDir: await newPack(info),
                 packActiveCheckMs: 20,
+                maxClockDifferenceMs: 2500,
             });
-            if (error === "PACK_OUTDATED") {
-                await startServer({ contentPackDir: await newPack() });
+            if (error !== "CLIENT_UPDATE_REQUIRED") {
+                if (error === "PACK_OUTDATED") {
+                    await startServer({ contentPackDir: await newPack() });
+                } else {
+                    aheadMs = 86_400_000;
+                }
                 const ready = () => server.app.inject({ method: "GET", url: "/ready" });
                 await expect.poll(async () => (await ready()).statusCode, WAIT).toBe(503);
             }
@@ -911,6 +919,58 @@ describe("a server whose pack is outdated", () => {
         }
         const again = await connectLive(current, baseId, { ticket });
         expect(await again.received(1)).toMatchObject([{ type: "hello", base: { id: baseId } }]);
+    });
+});
+
+describe("a server whose clock is wrong", () => {
+    it("closes its sockets with 'server restarting', and takes new ones once it is right", async () => {
+        const lines: Array<{ level: number; msg: string }> = [];
+        const server = await startServer({
+            packActiveCheckMs: 20,
+            maxClockDifferenceMs: 2500,
+            logger: serverLogger({ write: (line: string) => void lines.push(JSON.parse(line)) }),
+        });
+        const me = await player(server.app);
+        const before = await connectLive(server, me.baseId, me);
+        await before.received(1);
+        const ready = async () =>
+            (await server.app.inject({ method: "GET", url: "/ready" })).statusCode;
+
+        // Twice: what a pause closes is made anew each time.
+        let last = before;
+        for (const wrongMs of [86_400_000, -86_400_000]) {
+            aheadMs = wrongMs;
+            expect(await last.closed).toEqual({ code: 1012, reason: "server restarting" });
+            expect(await refusalOf(connectLive(server, me.baseId, me))).toMatchObject({
+                status: 503,
+                body: { error: "CLOCK_WRONG" },
+            });
+            await database.$client.query(`select pg_notify($1, '{"missed":true}')`, [LIVE_CHANNEL]);
+
+            aheadMs = 0;
+            await expect.poll(ready, WAIT).toBe(200);
+            last = await connectLive(server, me.baseId, me);
+            expect(await last.received(1)).toMatchObject([
+                { type: "hello", base: { id: me.baseId } },
+            ]);
+        }
+
+        // The new socket gets what comes, and follows its session.
+        const relay = await startRelay();
+        await relay.publish(baseTopic(me.baseId), doorbell(1));
+        await vi.waitUntil(() => last.messages.some((one) => "cursor" in one), WAIT);
+        const out = await server.app.inject({
+            method: "POST",
+            url: "/auth/sign-out-everywhere",
+            headers: me.headers,
+        });
+        expect(out.statusCode).toBeLessThan(300);
+        expect(await last.closed).toMatchObject({ code: 4002 });
+        expect(before.messages.some((one) => "cursor" in one)).toBe(false);
+        expect(lines.filter(({ level }) => level >= 40).map(({ msg }) => msg)).toEqual([
+            expect.stringContaining("seconds ahead of the database's clock"),
+            expect.stringContaining("seconds behind the database's clock"),
+        ]);
     });
 });
 

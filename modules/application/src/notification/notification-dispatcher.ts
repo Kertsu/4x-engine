@@ -54,8 +54,8 @@ export type DispatcherOptions = {
     sendTimeoutMs?: number;
     /**
      * Where the outcomes of sends are saved, unless that is where pushes are claimed. A server
-     * whose pack is outdated starts no other unit of work, but what it sent has to be saved all
-     * the same, or another server sends it again.
+     * whose pack is outdated, or whose clock is wrong, starts no other unit of work, but what it
+     * sent has to be saved all the same, or another server sends it again.
      */
     savesOn?: UnitOfWork;
 };

@@ -33,6 +33,13 @@ export type AppConfig = {
      */
     packActiveCheckMs?: number;
     /**
+     * If set, the server doesn't start when its clock is further than this from the database's, and
+     * each check of its pack (`packActiveCheckMs`) compares them again: it takes no requests and
+     * does no background work while they are further apart. The environment's default is 2.5
+     * seconds; unset here, tests may run servers with clocks of their own.
+     */
+    maxClockDifferenceMs?: number;
+    /**
      * Lets `POST /accounts` create an account without signing in, for development and tests
      * (DEV_AUTH). Off by default.
      */
