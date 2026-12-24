@@ -177,7 +177,7 @@ It fails when:
 
 A pull request is compared with the `main` it was tested against, and a push to `main` with the commit before it. If `main` gains a migration after your checks passed, rebase before merging.
 
-The server migrates on boot. Servers starting together take turns. If the database never ran a migration that a newer one has overtaken, the server stops with `MIGRATION_SKIPPED: <name>`. Recreate a local database. For one you must keep, back it up, check that the skipped `.sql` file still fits the current tables, then run it and record it in one transaction:
+The server migrates on boot. Servers starting together take turns. While servers of the version before run, new migrations wait until no work is in progress. They try for a second at a time, so requests go on beside a long step of maintenance. Then new requests wait until all of the migrations are applied, or get `503 SERVER_BUSY` after `DATABASE_LOCK_TIMEOUT_SECONDS`. Don't deploy while a backup (`pg_dump`) runs: a migration that changes a table waits for its end, and all requests with it. If the database never ran a migration that a newer one has overtaken, the server stops with `MIGRATION_SKIPPED: <name>`. Recreate a local database. For one you must keep, back it up, check that the skipped `.sql` file still fits the current tables, then run it and record it in one transaction:
 
 ```sql
 begin;

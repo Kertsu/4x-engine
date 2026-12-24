@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { createApp } from "./test-app.js";
-import { startPostgres, WAIT } from "./test-database.js";
+import { expectSessions, startPostgres, WAIT } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -98,6 +98,62 @@ it("brings up two apps that start at once on an empty database", async () => {
         { status: "fulfilled", value: expect.anything() },
     ]);
     expect(await recordedTimes()).toEqual((await readJournal()).map(({ when }) => when));
+});
+
+/** Work that a server of the version before has in progress, until `end` is called. */
+async function workInProgress() {
+    const working = await database.db.$client.connect();
+    await working.query("begin; select pg_advisory_xact_lock_shared(4000000001)");
+    return async () => {
+        await working.query("rollback");
+        working.release();
+    };
+}
+
+it("runs new migrations only once the work in progress has ended", async () => {
+    const end = await workInProgress();
+    const starting = startApp();
+    try {
+        await expectSessions(database.db, "wait_event = 'advisory'", 1);
+        // It holds no table meanwhile, which that work could still need.
+        const { rows } = await database.db.execute(`
+            select from pg_locks join pg_stat_activity using (pid)
+            where wait_event = 'advisory' and relation is not null
+        `);
+        expect(rows).toEqual([]);
+    } finally {
+        await end();
+    }
+
+    await (await starting).close();
+});
+
+it("holds other work up only briefly while the work in progress takes long", async () => {
+    const end = await workInProgress();
+    const starting = startApp();
+    const request = await database.db.$client.connect();
+    try {
+        await expectSessions(database.db, "wait_event = 'advisory'", 1);
+
+        // As every unit of work begins. It gives up after 5 seconds.
+        await request.query("begin; set local lock_timeout = '5s'");
+        await request.query("select pg_advisory_xact_lock_shared(4000000001)");
+    } finally {
+        await request.query("rollback");
+        request.release();
+        await end();
+    }
+
+    await (await starting).close();
+});
+
+it("waits for nobody without a new migration", async () => {
+    await (await startApp()).close();
+
+    const end = await workInProgress();
+
+    await (await startApp()).close();
+    await end();
 });
 
 it("refuses a database that skipped a migration until it is applied by hand", async () => {

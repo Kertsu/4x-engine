@@ -1,6 +1,6 @@
 /** Advisory lock keys. They share one database-wide space, so every key is listed here. */
 
-/** Every unit of work holds it shared, `runAlone` and `tryAlone` hold it exclusively. */
+/** Every unit of work holds it shared; `runAlone`, `tryAlone` and new migrations exclusively. */
 export const WORK_LOCK = 4_000_000_001;
 
 /** Held while migrating, so servers starting together take turns. */

@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { MS_PER_SECOND } from "@4x-engine/core";
@@ -7,9 +8,10 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
 
 import { MigrationErrors } from "../error/migration-errors.js";
+import { limitReached } from "../error/postgres-errors.js";
 import { readJournal } from "../migration/migration-journal.js";
 import * as schema from "../schema.js";
-import { MIGRATION_LOCK } from "./advisory-locks.js";
+import { MIGRATION_LOCK, WORK_LOCK } from "./advisory-locks.js";
 import { takeBootTurn } from "./boot-turn.js";
 import { DEFAULT_DATABASE_LIMITS, DEFAULT_POOL_SIZE } from "./database-limits.js";
 
@@ -60,13 +62,63 @@ export function connect(
  * Applies every migration in `drizzle/` that the database hasn't run yet. Servers starting together
  * take turns, and the later ones find nothing to do.
  *
+ * With one to apply, it first waits until no unit of work runs, and the next ones wait for all of
+ * it: they run in one transaction, so without that, a request that holds a lock which a later one
+ * needs could wait for a table that an earlier one changed.
+ *
  * Throws `MIGRATION_SKIPPED` when the database never ran a migration that Drizzle passed over.
  */
 export async function runMigrations(db: Db): Promise<void> {
     await takeBootTurn(db.$client, MIGRATION_LOCK, async (connection) => {
+        if (await hasNewMigration(connection)) {
+            await stopWork(connection);
+        }
         await migrate(connection, { migrationsFolder: MIGRATIONS_FOLDER });
         await requireNoSkippedMigration(connection);
     });
+}
+
+/** Every request that arrives during a try waits as long, so keep it short; as long a pause. */
+const WORK_LOCK_TRY_MS = MS_PER_SECOND;
+
+/** Takes the lock of all work alone, until the connection closes at the end of the turn. */
+async function stopWork(connection: NodePgDatabase): Promise<void> {
+    const limitTo = (ms: number) =>
+        connection.execute(sql`select set_config('lock_timeout', ${String(ms)}, false)`);
+    await limitTo(WORK_LOCK_TRY_MS);
+    for (;;) {
+        try {
+            await connection.execute(sql`select pg_advisory_lock(${WORK_LOCK})`);
+            break;
+        } catch (error) {
+            if (limitReached(error) !== "lock_limit") {
+                throw error;
+            }
+            await setTimeout(WORK_LOCK_TRY_MS);
+        }
+    }
+    await limitTo(0);
+}
+
+/** Whether Drizzle will run one: it goes by the last one that the database recorded. */
+async function hasNewMigration(connection: NodePgDatabase): Promise<boolean> {
+    const {
+        rows: [{ exists }],
+    } = await connection.execute<{ exists: boolean }>(
+        sql`select to_regclass('drizzle.__drizzle_migrations') is not null as exists`
+    );
+    const recorded = exists ? await recordedTimes(connection) : [];
+
+    return readJournal(MIGRATIONS_FOLDER).some(({ when }) =>
+        recorded.every((createdAt) => createdAt < when)
+    );
+}
+
+async function recordedTimes(connection: NodePgDatabase): Promise<Array<number>> {
+    const { rows } = await connection.execute<{ created_at: string }>(
+        sql`select created_at from drizzle.__drizzle_migrations`
+    );
+    return rows.map((row) => Number(row.created_at));
 }
 
 /**
@@ -75,10 +127,7 @@ export async function runMigrations(db: Db): Promise<void> {
  * server has already migrated.
  */
 async function requireNoSkippedMigration(connection: NodePgDatabase): Promise<void> {
-    const { rows } = await connection.execute<{ created_at: string }>(
-        sql`select created_at from drizzle.__drizzle_migrations`
-    );
-    const recorded = new Set(rows.map((row) => Number(row.created_at)));
+    const recorded = new Set(await recordedTimes(connection));
 
     const skipped = readJournal(MIGRATIONS_FOLDER).filter(({ when }) => !recorded.has(when));
     if (skipped.length > 0) {
