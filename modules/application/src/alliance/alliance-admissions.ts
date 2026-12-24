@@ -12,6 +12,7 @@ import {
     type Clock,
     type ContentPack,
     type JoinedBy,
+    type Membership,
     type Repositories,
 } from "@4x-engine/core";
 
@@ -27,6 +28,9 @@ export type Admission = {
     rankId?: string | null;
 };
 
+/** When a join counts from, and every stint of the base before it, read under the base's lock. */
+export type AdmissionTime = { joinedAt: Date; history: Array<Membership> };
+
 /** Throws `ALREADY_IN_ALLIANCE` for a base in one. The caller holds the base's lock. */
 export async function requireNoAlliance(
     alliances: AllianceRepository,
@@ -40,24 +44,30 @@ export async function requireNoAlliance(
 /**
  * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, the
  * bases that replay a rally which its join can alter, whichever alliance that belongs to, and
- * `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded. Returns
- * when the join counts from (see membershipChangeTime).
+ * `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded. The join
+ * counts from the end of the base's last stint at the earliest (see membershipChangeTime).
  *
  * Throws `RetryWork` when another such rally was sent while the locks were taken.
  */
 export async function lockForAdmission(
-    { rallies, bases }: Pick<Repositories, "rallies" | "bases">,
+    { alliances, rallies, bases }: Pick<Repositories, "alliances" | "rallies" | "bases">,
     clock: Clock,
     alliance: Alliance | null,
     baseId: string,
     alsoLock: ReadonlyArray<string> = []
-): Promise<Date> {
+): Promise<AdmissionTime> {
     const change = { allianceId: alliance?.id ?? null, baseIds: [baseId], after: clock.now() };
     const plannedIds = await rallies.basesReplaying(change);
     const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...plannedIds]);
     const replayingIds = await lockedReplaying(rallies, change, settledTo);
+    // Whatever ends a stint of the base locks it, so none ends from here on.
+    const history = await alliances.memberships([baseId]);
+    const endedAt = history.flatMap(({ leftAt }) => (leftAt ? [leftAt] : []));
 
-    return membershipChangeTime(clock.now(), settledTo, replayingIds);
+    return {
+        joinedAt: membershipChangeTime(clock.now(), endedAt, settledTo, replayingIds),
+        history,
+    };
 }
 
 /**
@@ -66,7 +76,7 @@ export async function lockForAdmission(
  * a member, starts its stint, which drops its request to join and the invites it has, publishes
  * `alliance.member-joined`, and files a report to every member, the new one included, in place of
  * the one about that base's join before. The caller has taken the locks with `lockForAdmission`,
- * which returns `now`, and has checked its own way in.
+ * which returns its last argument, and has checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
  * waited, since joining or founding one drops the request.
@@ -78,21 +88,21 @@ export async function admitBase(
     pack: ContentPack,
     { alliances, bases, reports, domainEvents }: PublishingRepositories,
     { alliance, baseId, joinedBy, rankId }: Admission,
-    now: Date
+    { joinedAt, history }: AdmissionTime
 ): Promise<Alliance> {
     await requireNoAlliance(alliances, baseId);
     requireSameWorld(alliance, (await bases.findIdentity(baseId))!.homeWorldId);
     if (joinedBy !== "request") {
-        requireCooldownOver(pack, await alliances.memberships([baseId]), baseId, now);
+        requireCooldownOver(pack, history, baseId, joinedAt);
     }
 
-    const joined = joinAlliance(pack, alliance, baseId, now, rankId);
-    const dropped = await alliances.update(joined, now);
+    const joined = joinAlliance(pack, alliance, baseId, joinedAt, rankId);
+    const dropped = await alliances.update(joined, joinedAt);
     domainEvents.publish("alliance.member-joined", {
         allianceId: alliance.id,
         baseId,
         joinedBy,
-        at: now,
+        at: joinedAt,
         ...dropped,
     });
 
@@ -101,7 +111,7 @@ export async function admitBase(
         allianceId: alliance.id,
         baseId,
         joinedBy,
-        at: now,
+        at: joinedAt,
     });
     // The alliance's lock is the one that `replace` asks for.
     await reports.replace(

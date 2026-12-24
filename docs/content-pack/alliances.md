@@ -12,6 +12,8 @@ An alliance is a named group of bases that don't fight each other. A base is in 
 
 A founding, a join, a leave, a kick, a disband and the deletion of an account count from the server's time, read after their locks. When the change can matter to a rally on its way, or to a [reinforcement](reinforcements.md) it sends home, and one of their bases was saved to a later moment by a server whose clock is ahead, the change counts from that moment instead. So a fight or a launch that is saved for one of them never ends differently for another of them because of a change that came after it. The reinforcements sent home by the change turn around at that moment too.
 
+No change of a base counts from before its last one, which a server whose clock is ahead may have made. A base that has just left an alliance joins or founds the next one from the end of its last stint at the earliest, and one that has just joined leaves, is kicked or loses its alliance from its join at the earliest. A disband counts from the latest join among its members, for all of them. So a base is never in two alliances at once, and no stint ends before it began. The answer, the reports and the events of the change carry that moment, so it can be up to a few seconds later than the server's time.
+
 ## Joining
 
 An alliance's `joinPolicy` says who may join it. A new alliance starts with `request`.

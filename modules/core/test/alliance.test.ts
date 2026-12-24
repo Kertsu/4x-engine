@@ -11,6 +11,7 @@ import {
     joinAlliance,
     kickMember,
     leaveAlliance,
+    membershipChangeTime,
     membershipPruneBefore,
     parseContentPack,
     requireCooldownOver,
@@ -159,6 +160,20 @@ describe("alliances", () => {
         expect(allianceAt(history, "a", at(150))).toBeNull();
         expect(allianceAt(history, "a", at(151))).toBe("y");
         expect(allianceAt(history, "b", at(50))).toBeNull();
+    });
+
+    it("dates a change after the last one, and what is saved for whoever works with it", () => {
+        const settledTo = new Map([
+            ["a", at(12)],
+            ["b", at(20)],
+        ]);
+
+        expect(membershipChangeTime(at(10), [], settledTo, [])).toEqual(at(10));
+        expect(membershipChangeTime(at(10), [at(5), at(14), at(11)], settledTo, [])).toEqual(
+            at(14)
+        );
+        expect(membershipChangeTime(at(10), [at(14)], settledTo, ["a"])).toEqual(at(14));
+        expect(membershipChangeTime(at(10), [at(14)], settledTo, ["a", "b"])).toEqual(at(20));
     });
 
     describe("cooldown", () => {

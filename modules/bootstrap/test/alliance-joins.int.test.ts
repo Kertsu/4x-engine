@@ -605,24 +605,24 @@ describe("the report of a join", () => {
     });
 
     it("is dated in each inbox no earlier than the one before it", async () => {
-        const [leader, joining, member] = await players(3);
-        const allianceId = await allianceWith("open", leader);
-        const first = now;
-        await joining.post("/join", { allianceId });
-        await joining.post("/leave");
-        // The next requests reach a server whose clock is behind.
-        now = addSeconds(now, -2);
-        onTestFinished(() => void (now = first));
-        await member.post("/join", { allianceId });
+        const [told, untold] = [crypto.randomUUID(), crypto.randomUUID()];
+        const first = memberJoinedReport({
+            reportId: "joined",
+            allianceId: "alliance",
+            baseId: "joining",
+            joinedBy: "open",
+            at: now,
+        });
+        // A server whose clock is behind files the next.
+        const behind = { ...first, at: addSeconds(now, -2) };
 
-        expect((await joining.post("/join", { allianceId })).statusCode).toBe(200);
+        await new PgUnitOfWork(database).run(async ({ reports }) => {
+            await reports.replace([told], first, "baseId");
+            await reports.replace([told, untold], behind, "baseId");
+        });
 
-        const datesFor = async (player: Player) =>
-            (await player.reports("alliance.memberJoined"))
-                .filter(({ payload }) => payload.baseId === joining.id)
-                .map(({ at }) => at);
-        expect(await datesFor(leader)).toEqual([first.toISOString()]);
-        expect(await datesFor(member)).toEqual([now.toISOString()]);
+        expect(await inboxOf({ id: told })).toEqual([first]);
+        expect(await inboxOf({ id: untold })).toEqual([behind]);
     });
 
     it("takes as many queries for a hundred members as for one", async () => {
