@@ -1,5 +1,5 @@
 import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "@4x-engine/core";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, min, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
@@ -145,11 +145,6 @@ export class PgRallyRepository implements RallyRepository {
             )
         `);
         return rows.map(({ id }) => id);
-    }
-
-    async earliestLaunch(): Promise<Date | null> {
-        const [row] = await this.db.select({ earliest: min(rallies.launchAt) }).from(rallies);
-        return row.earliest;
     }
 
     private async withJoins(rows: Array<RallyRow>): Promise<Array<Rally>> {

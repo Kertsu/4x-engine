@@ -165,11 +165,11 @@ export function requireCooldownOver(
 
 /**
  * The cut for pruning stints: those that ended before it can't matter again. Replays only ask who
- * was allied at retained node arrivals, rally launches and unsaved attacks, and an arrival on the
- * list asks it for its own time, however late it is processed. A cooldown only reads stints that
- * ended within it (from `now` minus `allianceCooldownSeconds`). A freeze asks who was in a ranked
- * alliance at a window's end, so no stint goes that ended after `frozenThrough` (null: before any
- * freeze, so none goes). The cut is the earliest of those and `horizon`.
+ * was allied at retained node arrivals and unsaved attacks, and an arrival on the list, such as a
+ * rally's launch, asks it for its own time, however late it is processed. A cooldown only reads
+ * stints that ended within it (from `now` minus `allianceCooldownSeconds`). A freeze asks who was
+ * in a ranked alliance at a window's end, so no stint goes that ended after `frozenThrough` (null:
+ * before any freeze, so none goes). The cut is the earliest of those and `horizon`.
  */
 export function membershipPruneBefore(
     pack: ContentPack,
@@ -178,7 +178,6 @@ export function membershipPruneBefore(
         horizon: Date;
         earliestNodeArrival: Date | null;
         earliestPendingAttack: Date | null;
-        earliestRallyLaunch: Date | null;
         earliestWaitingArrival: Date | null;
         frozenThrough: Date | null;
     }
@@ -188,7 +187,6 @@ export function membershipPruneBefore(
         limits.horizon,
         limits.earliestNodeArrival,
         limits.earliestPendingAttack,
-        limits.earliestRallyLaunch,
         limits.earliestWaitingArrival,
         limits.frozenThrough ?? new Date(0),
         cooldownStart,

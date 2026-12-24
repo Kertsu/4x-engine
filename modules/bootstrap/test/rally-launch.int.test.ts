@@ -47,7 +47,8 @@ let packDir: string;
 let app: FastifyInstance;
 
 beforeAll(async () => {
-    packDir = await attackPack();
+    // Without a cooldown, which keeps a stint for a while by itself.
+    packDir = await attackPack({ allianceCooldownSeconds: undefined });
 });
 afterAll(() => removePack(packDir));
 
@@ -434,6 +435,58 @@ describe("a race with the launch", () => {
         expect((await joinRally(founder, rallyId)).json().error).toBe("RALLY_NOT_GATHERING");
         expect(await roster()).toEqual(idsOf(leader, joiner));
     });
+});
+
+/** What a maintenance pass deletes. */
+async function prune() {
+    const pruned = await app.inject({
+        method: "POST",
+        url: "/maintenance/prune",
+        headers: { authorization: "Bearer maintenance" },
+    });
+    expect(pruned.statusCode, pruned.body).toBe(200);
+    return pruned.json<{ memberships: number; spawnArrivals: number }>();
+}
+
+it("prunes a rally on a spawn that was called off, once another came after it", async () => {
+    const { leader, rallyId, arrivesAt } = await rallyOn({ spawnId: "spawn-1" });
+    expect((await recall(leader, rallyId)).statusCode).toBe(200);
+    state.now = addSeconds(state.now, 40);
+    const again = await leader.call("POST", "/rallies", {
+        spawnId: "spawn-1",
+        waitSeconds: RALLY_WAIT_SECONDS,
+        army: { "unit-a": 5 },
+    });
+    expect(again.statusCode, again.body).toBe(201);
+    const second = again.json<{ marches: Array<{ rallyId: string }> }>().marches.at(-1)!;
+    expect((await recall(leader, second.rallyId)).statusCode).toBe(200);
+    state.now = addSeconds(arrivesAt, 3600);
+
+    expect(await prune()).toMatchObject({ spawnArrivals: 1 });
+    expect(await state.database.select().from(schema.rallies)).toMatchObject([
+        { id: second.rallyId },
+    ]);
+});
+
+it("keeps the alliance history until the launch is processed, and no longer", async () => {
+    const { leader, joiner, launchAt } = await rallyOn({ spawnId: "spawn-1" });
+    state.now = launchAt;
+    await failing().processDue();
+    state.now = addMilliseconds(launchAt, 100);
+    expect((await joiner.post("/leave")).statusCode).toBe(200);
+    // It isn't tried again for long.
+    const nextTry = (at: Date) =>
+        state.database.execute(`update arrivals set retry_at = '${at.toISOString()}'`);
+    await nextTry(addSeconds(launchAt, 7200));
+    state.now = addSeconds(launchAt, 3600);
+    expect(await prune()).toMatchObject({ memberships: 0 });
+
+    await nextTry(state.now);
+    expect(await worker().processDue()).toMatchObject({ applied: 1 });
+    expect(await roster()).toEqual(idsOf(leader, joiner));
+    expect(await prune()).toMatchObject({ memberships: 1 });
+    // The rally is kept as the last at its spawn, and needs none of it.
+    expect(await roster()).toEqual(idsOf(leader, joiner));
 });
 
 describe("a launch that can't be processed", () => {

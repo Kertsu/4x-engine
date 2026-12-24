@@ -312,7 +312,6 @@ export class PruneService {
                 horizon: pass.horizon,
                 earliestNodeArrival: await repositories.nodes.earliest(),
                 earliestPendingAttack: await repositories.attacks.earliestPending(),
-                earliestRallyLaunch: await repositories.rallies.earliestLaunch(),
                 earliestWaitingArrival: await repositories.arrivals.earliestDue(),
                 frozenThrough: await this.frozenThrough(repositories),
             });

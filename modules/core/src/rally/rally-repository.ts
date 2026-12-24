@@ -44,5 +44,4 @@ export type RallyRepository = {
      * and its target.
      */
     basesReplaying(change: MembershipChange): Promise<Array<string>>;
-    earliestLaunch(): Promise<Date | null>;
 };
