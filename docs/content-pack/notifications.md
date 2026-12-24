@@ -119,7 +119,7 @@ Every push has a **source key** that names what it is about, such as `march:<id>
 
 **A deleted account** gets no push: carrying out its [deletion](accounts.md#when-it-is-carried-out) deletes the pushes about its bases, in the same pass as it writes what its own events ask of pushes, and one asked for later, as when someone attacks a base it left behind, isn't written. One that an action writes at that same moment finds no device when it is due, and is skipped.
 
-What one action asks of pushes is written at once, after all its events, in ascending order of the keys' UTF-8 bytes (Postgres' `"C"` collation). Two actions that change the same key take turns on its row, and two that change several in any order never deadlock.
+What one action asks of pushes is written at once, after all its events, in ascending order of the keys' UTF-8 bytes (Postgres' `"C"` collation). Two actions that change the same key take turns on its row, and two that change several in any order never deadlock. Keys that follow each other in that order and are all asked for, or all taken back, take a few queries together, however many they are.
 
 ### Sources
 

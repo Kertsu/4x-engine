@@ -41,23 +41,47 @@ export type RegisteredNotificationTarget = NotificationTarget & DeviceRegistrati
 /** Source keys by their UTF-8 bytes: from `from` on, and before `before`; null for no end. */
 export type SourceKeyRange = { from: string | null; before: string | null };
 
+/** Whose pushes a base gets: the account that owns it, its home world, and what is turned off. */
+export type NotificationRecipient = {
+    baseId: string;
+    accountId: string;
+    worldId: string;
+    disabled: ReadonlyArray<string>;
+};
+
 export type NotificationRepository = {
     /**
-     * Saves the push in place of the one of the same source key, whatever became of that: one not
+     * Whose pushes these bases get now, in one query. Leaves out a base that doesn't exist, and one
+     * whose account was deleted.
+     */
+    listRecipients(baseIds: ReadonlyArray<string>): Promise<Array<NotificationRecipient>>;
+    /**
+     * Saves each push in place of the one of the same source key, whatever became of that: one not
      * sent yet is never sent, and one a dispatcher has claimed is sent all the same, but its
      * outcome no longer counts; under a lease that hasn't ended at its `createdAt`, it counts as
      * sent then, for collapsing, until `finish` says that it wasn't. The time of the key's last
-     * push stays. Waits for another unit of work that changed the key, so give the keys of one
-     * unit of work in a fixed order.
+     * push stays. Takes one query, and waits for other units of work that changed one of the keys,
+     * in the order given: give all the keys of a unit of work, here and to `takeBack`, in ascending
+     * order of their UTF-8 bytes, each once.
      */
-    schedule(intent: NotificationIntent): Promise<void>;
+    schedule(intents: ReadonlyArray<NotificationIntent>): Promise<void>;
     /**
-     * Takes back the push of the key that isn't sent yet. One a dispatcher has claimed is sent all
-     * the same, but its outcome no longer counts, so it isn't sent again. A key that was sent
+     * Takes back the pushes of the keys that aren't sent yet. One a dispatcher has claimed is sent
+     * all the same, but its outcome no longer counts, so it isn't sent again. A key that was sent
      * before, or is being sent under a lease that hasn't ended at `at`, keeps the time of that
      * push, so asking for it again collapses as before.
+     *
+     * With `forget`, also forgets the pushes about its bases whose keys are in its range, whatever
+     * became of them; one a dispatcher has claimed may still go out.
+     *
+     * Takes the same few queries for any number of rows, and waits for those that another unit of
+     * work changes in ascending order of their keys: see `schedule`.
      */
-    cancel(sourceKey: string, at: Date): Promise<void>;
+    takeBack(
+        sourceKeys: ReadonlyArray<string>,
+        at: Date,
+        forget?: { baseIds: ReadonlyArray<string>; range: SourceKeyRange }
+    ): Promise<void>;
     /**
      * Ends up to `limit` due pushes of triggers other than `triggers`, as `skipped`, while the pack
      * of `packHash` is the database's active one, and returns how many. Otherwise it leaves them
@@ -121,11 +145,4 @@ export type NotificationRepository = {
      * bases' locks, so settings being saved for one are committed, or wait for the caller.
      */
     deleteSettings(baseIds: ReadonlyArray<string>): Promise<void>;
-    /**
-     * Forgets the pushes about the bases whose source keys are in `range`, whatever became of them.
-     * One a dispatcher has claimed may still go out. Waits for those that another unit of work
-     * changes, in the order of their keys, so give the ranges of one unit of work in that order,
-     * and its `schedule` and `cancel` in between.
-     */
-    deleteByBases(baseIds: ReadonlyArray<string>, range: SourceKeyRange): Promise<void>;
 };

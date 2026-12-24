@@ -115,13 +115,12 @@ export function listenForNotifications(
                     onSourceFailure(error, type);
                     return;
                 }
-                if (changes.length > 0) {
+                // One by one: a disband can end more pushes than a call may have arguments.
+                for (const change of changes) {
                     pendingOf(context).changes.push(
-                        ...changes.map((change) =>
-                            "schedule" in change
-                                ? { schedule: { ...change.schedule, trigger } }
-                                : change
-                        )
+                        "schedule" in change
+                            ? { schedule: { ...change.schedule, trigger } }
+                            : change
                     );
                 }
             });
