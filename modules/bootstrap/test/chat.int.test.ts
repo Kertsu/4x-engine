@@ -163,7 +163,7 @@ async function foundPlayer(server: FastifyInstance) {
             }),
         summary: (on = server) => on.inject({ method: "GET", url: `/bases/${id}/chat`, headers }),
         /** Marks what the base has read; with 0 it only asks how many are unread. */
-        mark: (kind: "world" | "alliance", seq: unknown = 0, on = server) =>
+        mark: (kind: Kind, seq: unknown = 0, on = server) =>
             on.inject({
                 method: "POST",
                 url: `/bases/${id}/chat/${kind}/read`,
@@ -1777,7 +1777,7 @@ describe("direct chat", () => {
 });
 
 /** The thread with `base` as a list shows it, whatever the profile, with `message` its newest. */
-const threadView = (base: Player, lastSeq: number, message: ChatMessageView) => ({
+const threadView = (base: Player, lastSeq: number, message: ChatMessageView, unread: number) => ({
     otherBaseId: base.id,
     profile: expect.objectContaining({ baseId: base.id }),
     lastSeq,
@@ -1786,9 +1786,16 @@ const threadView = (base: Player, lastSeq: number, message: ChatMessageView) => 
         authorBaseId: message.authorBaseId,
         postedAt: message.postedAt,
     },
+    unread,
 });
 
 const otherIds = ({ threads }: ChatThreadsPage) => threads.map(({ otherBaseId }) => otherBaseId);
+
+/** How many messages the base has unread in its thread with `other`, by its list. */
+const unreadWith = async (player: Player, other: Player, on?: FastifyInstance) =>
+    (await threadsOf(player.threads(null, on))).threads.find(
+        ({ otherBaseId }) => otherBaseId === other.id
+    )?.unread;
 
 describe("the list of direct threads", () => {
     it("shows each with the other base as it is now, and the newest message", async () => {
@@ -1811,7 +1818,7 @@ describe("the list of direct threads", () => {
         const { tag } = await allianceOf(other);
 
         const { threads, next } = await threadsOf(player.threads());
-        expect(threads).toEqual([threadView(third, 1, reply), threadView(other, 2, newest)]);
+        expect(threads).toEqual([threadView(third, 1, reply, 1), threadView(other, 2, newest, 0)]);
         expect(next).toBeNull();
         expect(threads[1].profile).toEqual({
             baseId: other.id,
@@ -1822,15 +1829,116 @@ describe("the list of direct threads", () => {
             allianceTag: tag,
         });
         expect(threads[0].profile.allianceTag).toBeNull();
-        expect((await threadsOf(other.threads())).threads).toEqual([threadView(player, 2, newest)]);
+        expect((await threadsOf(other.threads())).threads).toEqual([
+            threadView(player, 2, newest, 2),
+        ]);
 
         // A new message in the older thread takes it to the top.
         now = addSeconds(now, 1);
         const latest = await posted(other.post(threadWith(player), "Here"));
         expect((await threadsOf(player.threads())).threads).toEqual([
-            threadView(other, 3, latest),
-            threadView(third, 1, reply),
+            threadView(other, 3, latest, 1),
+            threadView(third, 1, reply, 1),
         ]);
+    });
+
+    it("says how many messages of the other base are unread, as a mark there does", async () => {
+        const settings = { direct: { keep: 500 } };
+        const server = await serverWith(settings);
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        const key = await fillThread(other, player, 250);
+
+        // Without a mark the whole thread counts, for the one who didn't write it.
+        expect([await unreadWith(player, other), await unreadWith(other, player)]).toEqual([
+            100, 0,
+        ]);
+        for (const [seq, unread] of [
+            [150, 100],
+            [151, 99],
+            [100, 99],
+        ]) {
+            expect(await standing(player.mark(threadWith(other), seq))).toEqual({
+                lastSeq: 250,
+                unread,
+            });
+            expect(await unreadWith(player, other)).toBe(unread);
+        }
+
+        // Neither a removed message nor one that a lower `keep` hides counts.
+        await database.db.execute(
+            `update chat_messages set removed_at = now() where channel_key = '${key}' and seq = 250`
+        );
+        expect(await unreadWith(player, other)).toBe(98);
+        expect(await unreadWith(player, other, await serverWith({ direct: { keep: 20 } }))).toBe(
+            19
+        );
+
+        await standing(player.mark(threadWith(other), 250));
+        await posted(player.post(threadWith(other), "Own"));
+        expect(await unreadWith(player, other)).toBe(0);
+        expect(await unreadWith(other, player)).toBe(1);
+    });
+
+    it("counts by the mark when another transaction holds messages that it reads", async () => {
+        const server = await serverWith({ direct: {} });
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        const key = await fillThread(other, player, 5);
+        const stillListed = async () => {
+            const { rows } = await database.db.execute<{ seq: string }>(
+                `select seq from chat_messages where channel_key = '${key}'
+                    and not read_by_recipient order by seq`
+            );
+            return rows.map(({ seq }) => Number(seq));
+        };
+
+        // As the deletion of the other account does while it gives them the fallback name.
+        const rename = await hold(
+            `update chat_messages set author = '{}' where channel_key = '${key}' and seq <= 2`
+        );
+        expect(await standing(player.mark(threadWith(other), 4))).toEqual({
+            lastSeq: 5,
+            unread: 1,
+        });
+        expect(await unreadWith(player, other)).toBe(1);
+        await rename.release();
+        expect(await stillListed()).toEqual([1, 2, 5]);
+        const { direct } = (await player.summary()).json<ChatSummary>();
+        expect(direct).toEqual({ unreadThreads: 1, unread: 1 });
+
+        // The next mark there takes them out, also one that moves nothing.
+        await standing(player.mark(threadWith(other), 1));
+        expect(await stillListed()).toEqual([5]);
+        expect(await unreadWith(player, other)).toBe(1);
+    });
+
+    it("stays right while both bases post and mark at once, on two servers", async () => {
+        const settings = { direct: { postIntervalSeconds: 0, keep: 3 } };
+        const servers = [await serverWith(settings), await serverWith(settings)];
+        const pair = [await foundPlayer(servers[0]), await foundPlayer(servers[0])] as const;
+        const [player, other] = pair;
+        const both = [
+            [player, other],
+            [other, player],
+        ] as const;
+
+        for (let round = 0; round < 10; round += 1) {
+            const answers = await Promise.all(
+                both.flatMap(([base, partner]) =>
+                    servers.flatMap((on) => [
+                        base.post(threadWith(partner), "Hello", { on }),
+                        base.mark(threadWith(partner), 1000, on),
+                    ])
+                )
+            );
+            expect(new Set(answers.map(({ statusCode }) => statusCode))).toEqual(
+                new Set([200, 201])
+            );
+            for (const [base, partner] of both) {
+                const { lastSeq, unread } = await standing(base.mark(threadWith(partner)));
+                expect(lastSeq).toBe(4 * (round + 1));
+                expect(await unreadWith(base, partner)).toBe(unread);
+            }
+        }
     });
 
     it("is the base's own, and takes only a cursor it gave", async () => {
@@ -1966,6 +2074,20 @@ async function fillWorld(author: Player, count: number): Promise<string> {
     return key;
 }
 
+/** Adds `count` messages of `author` to its new thread with `other`, as `fillWorld` does. */
+async function fillThread(author: Player, other: Player, count: number): Promise<string> {
+    const key = directKey(author, other);
+    const [lower, higher] = byId(author, other);
+    await database.db.execute(`
+        insert into chat_channels (key, kind, lower_base_id, higher_base_id, last_seq, last_posted_at)
+            values ('${key}', 'direct', '${lower.id}', '${higher.id}', ${count}, now());
+        insert into chat_messages (channel_key, seq, id, kind, author_base_id, author, text, posted_at)
+            select '${key}', seq, gen_random_uuid(), 'text', '${author.id}', '{}', 'Hello', now()
+            from generate_series(1, ${count}) seq;
+    `);
+    return key;
+}
+
 /** The bases with a mark in the channel, and how far they have read. */
 async function marksIn(key: string): Promise<Record<string, number>> {
     const { rows } = await database.db.execute<{ baseId: string; seq: string }>(
@@ -1975,7 +2097,11 @@ async function marksIn(key: string): Promise<Record<string, number>> {
 }
 
 describe("what a base has read", () => {
-    const settings = { world: { postIntervalSeconds: 0 }, alliance: { postIntervalSeconds: 0 } };
+    const settings = {
+        world: { postIntervalSeconds: 0 },
+        alliance: { postIntervalSeconds: 0 },
+        direct: { postIntervalSeconds: 0 },
+    };
 
     it("moves forward only, stops at the newest message, and leaves out own and removed", async () => {
         const server = await serverWith(settings);
@@ -2093,7 +2219,12 @@ describe("what a base has read", () => {
         expect((await server.inject({ method: "POST", url, payload })).statusCode).toBe(401);
     });
 
-    it.each(["first", "later"])("keeps the higher of two %s marks at once", async (which) => {
+    it.each([
+        ["first", "world"],
+        ["later", "world"],
+        ["first", "direct"],
+        ["later", "direct"],
+    ])("keeps the higher of two %s marks at once in %s chat", async (which, chat) => {
         const [server, second] = [await serverWith(settings), await serverWith(settings)];
         for (const order of [
             [3, 5],
@@ -2101,10 +2232,12 @@ describe("what a base has read", () => {
         ]) {
             await openWorld(server);
             const [reader, author] = [await foundPlayer(server), await foundPlayer(server)];
-            const key = await fillWorld(author, 6);
+            const kind = chat === "world" ? chat : threadWith(author);
+            const key =
+                chat === "world" ? await fillWorld(author, 6) : await fillThread(author, reader, 6);
             const first = which === "first";
             if (!first) {
-                await standing(reader.mark("world", 1));
+                await standing(reader.mark(kind, 1));
             }
             // A mark of the test's own that never commits: both wait for it, then go in turn.
             const own = await hold(
@@ -2113,9 +2246,9 @@ describe("what a base has read", () => {
                     : `update chat_reads set read_seq = 6 where base_id = '${reader.id}'`
             );
             const waiting = first ? WAITING_FOR_FIRST_MARK : WAITING_FOR_MARK;
-            const marks = [reader.mark("world", order[0])];
+            const marks = [reader.mark(kind, order[0])];
             await expectWaiting(waiting, 1);
-            marks.push(reader.mark("world", order[1], second));
+            marks.push(reader.mark(kind, order[1], second));
             await expectWaiting(waiting, 2);
             await own.release();
 
@@ -2156,6 +2289,97 @@ describe("what a base has read", () => {
             await refused(mark, 409, "NOT_IN_ALLIANCE");
         }
         expect(await marksIn(key)).toEqual({ [later.id]: 1 });
+    });
+
+    it("is each base's own in a direct thread, which counts whole without one", async () => {
+        const server = await serverWith(settings);
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        const key = directKey(player, other);
+        for (const [author, reader] of [
+            [other, player],
+            [other, player],
+            [player, other],
+            [other, player],
+        ]) {
+            await posted(author.post(threadWith(reader), "Hello"));
+        }
+
+        expect((await player.mark(threadWith(other))).json()).toEqual({
+            channel: { kind: "direct", baseIds: byId(player, other).map(({ id }) => id) },
+            lastSeq: 4,
+            unread: 3,
+        });
+        expect(await standing(other.mark(threadWith(player)))).toEqual({ lastSeq: 4, unread: 1 });
+
+        expect(await standing(player.mark(threadWith(other), 2))).toEqual({
+            lastSeq: 4,
+            unread: 1,
+        });
+        expect(await standing(player.mark(threadWith(other), 1))).toEqual({
+            lastSeq: 4,
+            unread: 1,
+        });
+        expect(await marksIn(key)).toEqual({ [player.id]: 2 });
+        expect(await standing(other.mark(threadWith(player), 1000))).toEqual({
+            lastSeq: 4,
+            unread: 0,
+        });
+        expect(await marksIn(key)).toEqual({ [player.id]: 2, [other.id]: 4 });
+
+        // The next message is unread, for the one who didn't write it.
+        await posted(player.post(threadWith(other), "Bye"));
+        expect(await standing(other.mark(threadWith(player)))).toEqual({ lastSeq: 5, unread: 1 });
+        expect(await standing(player.mark(threadWith(other)))).toEqual({ lastSeq: 5, unread: 1 });
+    });
+
+    it("makes nothing in an empty direct thread, and is refused where reading is", async () => {
+        const server = await serverWith(settings);
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        const worldOnly = await serverWith({ world: {} });
+
+        expect(await standing(player.mark(threadWith(other), 5))).toEqual({
+            lastSeq: 0,
+            unread: 0,
+        });
+        expect(await channelRows(directKey(player, other))).toBe(0);
+        await posted(other.post(threadWith(player), "Hello"));
+        expect(await standing(player.mark(threadWith(other)))).toEqual({ lastSeq: 1, unread: 1 });
+
+        await refused(player.mark(threadWith(player), 1), 400, "INVALID_RECIPIENT");
+        await refused(player.mark(`direct/${crypto.randomUUID()}`, 1), 400, "UNKNOWN_BASE");
+        await refused(player.mark(threadWith(other), 1, worldOnly), 409, "NOT_ENABLED");
+        expect((await player.mark(threadWith(other), -1)).statusCode).toBe(400);
+        const stranger = { method: "POST", headers: other.headers, payload: { seq: 1 } } as const;
+        const url = `/bases/${player.id}/chat/direct/${other.id}/read`;
+        await refused(server.inject({ ...stranger, url }), 404, "NOT_FOUND");
+        expect(await marksIn(directKey(player, other))).toEqual({});
+    });
+
+    it("holds up no message of either base of a thread, and loses none", async () => {
+        const [server, second] = [await serverWith(settings), await serverWith(settings)];
+        const [player, other] = [await foundPlayer(server), await foundPlayer(server)];
+        await posted(player.post(threadWith(other), "1"));
+        await posted(other.post(threadWith(player), "2"));
+        await standing(player.mark(threadWith(other), 1));
+
+        // One base moves its mark and the other makes its first; both hold what they lock.
+        const held = await holdMarks();
+        const marks = [player.mark(threadWith(other), 2), other.mark(threadWith(player), 2)];
+        await expectWaiting(WAITING_FOR_MARK, 1);
+        await expectWaiting(WAITING_FOR_FIRST_MARK, 1);
+        await posted(player.post(threadWith(other), "3", { on: second }));
+        await posted(other.post(threadWith(player), "4", { on: second }));
+        expect(await countWaiting('%"chat_reads"%')).toBe(2);
+        await held.release();
+
+        // The messages that came meanwhile are unread.
+        for (const mark of marks) {
+            expect(await standing(mark)).toEqual({ lastSeq: 4, unread: 1 });
+        }
+        expect(await marksIn(directKey(player, other))).toEqual({
+            [player.id]: 2,
+            [other.id]: 2,
+        });
     });
 
     it("waits for no lock on the base, the alliance or the channel", async () => {
@@ -2222,6 +2446,7 @@ describe("the summary", () => {
         expect(empty.json()).toEqual({
             world: { channel: world, lastSeq: 0, unread: 0 },
             alliance: { channel: alliance, lastSeq: 0, unread: 0 },
+            direct: null,
             mutedUntil: null,
         });
 
@@ -2236,6 +2461,7 @@ describe("the summary", () => {
         expect(summary).toEqual({
             world: { channel: world, lastSeq: 3, unread: 2 },
             alliance: { channel: alliance, lastSeq: 4, unread: 1 },
+            direct: null,
             mutedUntil: null,
         });
         expect([worldMark.json(), allianceMark.json()]).toEqual([summary.world, summary.alliance]);
@@ -2249,17 +2475,28 @@ describe("the summary", () => {
         const state = expect.objectContaining({ lastSeq: expect.any(Number) });
         const of = async (on?: FastifyInstance) => (await member.summary(on)).json<ChatSummary>();
 
-        expect(await of()).toEqual({ world: state, alliance: state, mutedUntil: null });
+        expect(await of()).toEqual({
+            world: state,
+            alliance: state,
+            direct: null,
+            mutedUntil: null,
+        });
         expect(await of(await serverWith({ alliance: {} }))).toMatchObject({ world: null });
         expect(await of(await serverWith({ world: {} }))).toMatchObject({ alliance: null });
         expect(await of(await serverWith(null))).toEqual({
             world: null,
             alliance: null,
+            direct: null,
             mutedUntil: null,
         });
 
         expect((await leader.alliance("/kick", { baseId: member.id })).statusCode).toBe(200);
-        expect(await of()).toEqual({ world: state, alliance: null, mutedUntil: null });
+        expect(await of()).toEqual({
+            world: state,
+            alliance: null,
+            direct: null,
+            mutedUntil: null,
+        });
         await refused(
             server.inject({
                 method: "GET",
@@ -2269,5 +2506,195 @@ describe("the summary", () => {
             404,
             "NOT_FOUND"
         );
+    });
+
+    it("counts the direct threads with unread messages, and those messages", async () => {
+        const server = await serverWith({ direct: { postIntervalSeconds: 0, keep: 200 } });
+        const [player, ...others] = await Promise.all(
+            Array.from({ length: 4 }, () => foundPlayer(server))
+        );
+        const [first, second, third] = others;
+        const direct = async (base = player, on?: FastifyInstance) =>
+            (await base.summary(on)).json<ChatSummary>().direct;
+        expect(await direct()).toEqual({ unreadThreads: 0, unread: 0 });
+
+        await fillThread(first, player, 60);
+        await fillThread(second, player, 30);
+        await posted(player.post(threadWith(third), "Own"));
+        expect(await direct()).toEqual({ unreadThreads: 2, unread: 90 });
+        expect(await direct(third)).toEqual({ unreadThreads: 1, unread: 1 });
+        expect(await direct(first)).toEqual({ unreadThreads: 0, unread: 0 });
+
+        await posted(third.post(threadWith(player), "Hello"));
+        await standing(player.mark(threadWith(second), 10));
+        expect(await direct()).toEqual({ unreadThreads: 3, unread: 81 });
+        // Only what a lower `keep` still shows, and at most 100 together.
+        expect(await direct(player, await serverWith({ direct: { keep: 5 } }))).toEqual({
+            unreadThreads: 3,
+            unread: 11,
+        });
+        await standing(player.mark(threadWith(second), 30));
+        expect(await direct()).toEqual({ unreadThreads: 2, unread: 61 });
+        await fillThread(await foundPlayer(server), player, 60);
+        expect(await direct()).toEqual({ unreadThreads: 3, unread: 100 });
+    });
+
+    it("agrees with the list, the marks and the pages, whatever happens to threads", async () => {
+        const KEEPS = [4, 2];
+        const servers = await Promise.all(
+            KEEPS.map((keep) => serverWith({ direct: { postIntervalSeconds: 0, keep } }))
+        );
+        const players = await Promise.all(Array.from({ length: 6 }, () => foundPlayer(servers[0])));
+        let seed = 453;
+        /** A whole number from 0 to below `below`, the same ones in every run. */
+        const random = (below: number) => {
+            seed = (seed * 48_271) % 2_147_483_647;
+            return seed % below;
+        };
+
+        /** The threads as they should be: every message ever, and what is no longer stored. */
+        type Thread = {
+            messages: Array<{ author: Player; removed: boolean }>;
+            trimmed: number;
+            read: Map<Player, number>;
+        };
+        const threads = new Map<string, Thread>();
+        const deleted = new Set<Player>();
+        const threadOf = (one: Player, two: Player) => threads.get(directKey(one, two));
+        const shownFrom = ({ messages, trimmed }: Thread, keep: number) =>
+            Math.max(trimmed, messages.length - keep) + 1;
+        const unreadIn = (thread: Thread, reader: Player, keep: number) =>
+            thread.messages.filter(
+                ({ author, removed }, index) =>
+                    author !== reader &&
+                    !removed &&
+                    index + 1 >= shownFrom(thread, keep) &&
+                    index + 1 > (thread.read.get(reader) ?? 0)
+            ).length;
+
+        const steps = {
+            async post(player: Player, other: Player) {
+                const at = random(2);
+                const text = player.post(threadWith(other), "Hello", { on: servers[at] });
+                if (deleted.has(other)) {
+                    await refused(text, 409, "CANNOT_MESSAGE");
+                    return;
+                }
+                const { seq } = await posted(text);
+                const thread = threadOf(player, other) ?? {
+                    messages: [],
+                    trimmed: 0,
+                    read: new Map(),
+                };
+                threads.set(directKey(player, other), thread);
+                thread.messages.push({ author: player, removed: false });
+                thread.trimmed = Math.max(thread.trimmed, seq - KEEPS[at]);
+                expect(seq).toBe(thread.messages.length);
+            },
+            async mark(player: Player, other: Player) {
+                const at = random(2);
+                const thread = threadOf(player, other);
+                const lastSeq = thread?.messages.length ?? 0;
+                const seq = random(lastSeq + 3);
+                const marked = await standing(player.mark(threadWith(other), seq, servers[at]));
+                thread?.read.set(
+                    player,
+                    Math.max(thread.read.get(player) ?? 0, Math.min(seq, lastSeq))
+                );
+                const unread = thread ? unreadIn(thread, player, KEEPS[at]) : 0;
+                expect(marked).toEqual({ lastSeq, unread });
+            },
+            async remove(player: Player, other: Player) {
+                const thread = threadOf(player, other);
+                if (!thread) {
+                    return;
+                }
+                const seq = 1 + random(thread.messages.length);
+                await database.db.execute(`update chat_messages set removed_at = now()
+                    where channel_key = '${directKey(player, other)}' and seq = ${seq}`);
+                thread.messages[seq - 1].removed = true;
+            },
+            async deleteAccount(player: Player) {
+                await (
+                    await deleteAccount(servers[0], player)
+                ).pass;
+                deleted.add(player);
+                for (const other of deleted) {
+                    if (other !== player) {
+                        threads.delete(directKey(player, other));
+                    }
+                }
+            },
+        };
+        /** Checks the player's list and summary, and the pages of its threads with `read`. */
+        const agree = async (player: Player, read: Array<Player>, at: number) => {
+            const on = servers[at];
+            const [{ threads: listed }, summary] = await Promise.all([
+                threadsOf(player.threads(null, on)),
+                player.summary(on),
+            ]);
+            const expected = players.flatMap((other) => {
+                const thread = other === player ? undefined : threadOf(player, other);
+                return thread ? [{ other, thread }] : [];
+            });
+            const unread = expected.map(({ thread }) => unreadIn(thread, player, KEEPS[at]));
+
+            const byThread = new Map(
+                expected.map(({ other, thread }, index) => [
+                    other.id,
+                    { lastSeq: thread.messages.length, unread: unread[index] },
+                ])
+            );
+            expect(
+                new Map(
+                    listed.map(({ otherBaseId, lastSeq, unread: count }) => [
+                        otherBaseId,
+                        { lastSeq, unread: count },
+                    ])
+                )
+            ).toEqual(byThread);
+            expect(summary.json<ChatSummary>().direct).toEqual({
+                unreadThreads: unread.filter((count) => count > 0).length,
+                unread: unread.reduce((sum, count) => sum + count, 0),
+            });
+            for (const { other, thread } of expected.filter((entry) =>
+                read.includes(entry.other)
+            )) {
+                const shown = await page(player.read(threadWith(other), undefined, on));
+                expect(seqs(shown)).toEqual(
+                    range(shownFrom(thread, KEEPS[at]), thread.messages.length)
+                );
+            }
+        };
+
+        const STEPS = 300;
+        for (let step = 1; step <= STEPS; step += 1) {
+            now = addSeconds(now, 1);
+            const alive = players.filter((player) => !deleted.has(player));
+            const player = alive[random(alive.length)];
+            const others = players.filter((other) => other !== player);
+            const other = others[random(others.length)];
+            const kind = step % (STEPS / 4) === 0 ? "deletion" : random(10);
+            if (kind === "deletion") {
+                await steps.deleteAccount(player);
+            } else if (kind < 5) {
+                await steps.post(player, other);
+            } else if (kind < 9) {
+                await steps.mark(player, other);
+            } else {
+                await steps.remove(player, other);
+            }
+
+            const checks =
+                kind === "deletion"
+                    ? players.map((reader) => [reader, players] as const)
+                    : [[player, [other]] as const, [other, [player]] as const];
+            await Promise.all(
+                checks
+                    .filter(([reader]) => !deleted.has(reader))
+                    .map(([reader, read]) => agree(reader, [...read], step % 2))
+            );
+        }
+        expect(deleted.size).toBe(4);
     });
 });

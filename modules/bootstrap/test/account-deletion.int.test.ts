@@ -760,6 +760,7 @@ describe("the direct threads of a deleted account's base", () => {
                 profile: expect.objectContaining({ baseId, name: fallbackName(baseId) }),
                 lastSeq: 2,
                 lastMessage: expect.objectContaining({ authorBaseId: otherId }),
+                unread: 1,
             },
         ]);
     });
@@ -897,10 +898,16 @@ describe("the direct threads of a deleted account's base", () => {
     });
 });
 
-const mark = (app: FastifyInstance, player: Device, baseId: string, seq: number) =>
+const mark = (
+    app: FastifyInstance,
+    player: Device,
+    baseId: string,
+    seq: number,
+    kind: "world" | `direct/${string}` = "world"
+) =>
     app.inject({
         method: "POST",
-        url: `/bases/${baseId}/chat/world/read`,
+        url: `/bases/${baseId}/chat/${kind}/read`,
         headers: player.headers,
         payload: { seq },
     });
@@ -942,6 +949,30 @@ describe("what a deleted account's bases have read in chat", () => {
 
         expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await markedBases()).toEqual([otherId]);
+    });
+
+    it("goes in its direct threads too, where the other's stays until the thread goes", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        expect((await post(app, player, baseId, `direct/${otherId}`)).statusCode).toBe(201);
+        expect((await post(app, other, otherId, `direct/${baseId}`)).statusCode).toBe(201);
+        expect((await mark(app, player, baseId, 2, `direct/${otherId}`)).statusCode).toBe(200);
+        expect((await mark(app, other, otherId, 1, `direct/${baseId}`)).statusCode).toBe(200);
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([otherId]);
+        const again = await device(app, "other");
+        const read = await mark(app, again, otherId, 1, `direct/${baseId}`);
+        expect(read.json()).toMatchObject({ lastSeq: 2, unread: 0 });
+
+        await database.execute(`update accounts set deletion_requested_at = created_at,
+            deletes_at = created_at where id = '${again.accountId}'`);
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([]);
+        expect(await threadsLeft()).toEqual([]);
     });
 
     it("goes also when a mark is in progress, or waits for the deletion", async () => {

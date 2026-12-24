@@ -1,4 +1,7 @@
-/** The most unread messages a count says: a client shows "100" or "99+" for any more. */
+/**
+ * The most unread messages, and threads with some, that a count says: a client shows "100" or
+ * "99+" for any more.
+ */
 export const MAX_UNREAD_COUNT = 100;
 
 /**
@@ -7,3 +10,9 @@ export const MAX_UNREAD_COUNT = 100;
  * ones don't count.
  */
 export type ChatReadState = { lastSeq: number; unread: number };
+
+/**
+ * In how many of its direct threads a base has unread messages, and how many those are together,
+ * MAX_UNREAD_COUNT at most each.
+ */
+export type DirectUnread = { unreadThreads: number; unread: number };
