@@ -63,9 +63,12 @@ export class PgAllianceRepository implements AllianceRepository {
     constructor(private readonly db: Executor) {}
 
     async insert(alliance: Alliance): Promise<DroppedByJoin> {
-        const { members, ...row } = alliance;
+        const { members, requirements, ...row } = alliance;
 
-        await this.db.insert(schema.alliances).values(row).catch(rethrowIdentityConflict);
+        await this.db
+            .insert(schema.alliances)
+            .values({ ...row, ...requirements })
+            .catch(rethrowIdentityConflict);
         const dropped = await this.startStints(alliance.id, members);
         await this.saveMemberCount(alliance.id);
         await this.saveRoles(alliance, alliance.createdAt, []);
@@ -254,6 +257,7 @@ export class PgAllianceRepository implements AllianceRepository {
                 leaderBaseId: alliance.leaderBaseId,
                 description: alliance.description,
                 joinPolicy: alliance.joinPolicy,
+                minPower: alliance.requirements.minPower,
             })
             .where(eq(schema.alliances.id, alliance.id))
             .catch(rethrowIdentityConflict);
@@ -473,9 +477,10 @@ export class PgAllianceRepository implements AllianceRepository {
             memberCount: _stored,
             membershipVersion: _version,
             ralliesStarted: _started,
+            minPower,
             ...alliance
         } = row;
-        return { ...alliance, members };
+        return { ...alliance, requirements: { minPower }, members };
     }
 
     /**

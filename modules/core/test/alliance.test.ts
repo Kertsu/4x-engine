@@ -8,6 +8,7 @@ import {
     changeJoinSettings,
     cooldownEndsAt,
     createAlliance,
+    hasRequirements,
     joinAlliance,
     kickMember,
     leaveAlliance,
@@ -18,6 +19,7 @@ import {
     requireOpen,
     requireRequestsTaken,
     requireRequestTo,
+    requireRequirementsMet,
     requireSameWorld,
     MAX_ALLIANCE_DESCRIPTION_LENGTH,
     setDescription,
@@ -320,6 +322,8 @@ describe("alliance ranks", () => {
     const promote = (alliance: Alliance, baseId: string, rankId: string) =>
         setMemberRank(ranked, alliance, "a", baseId, rankId);
 
+    const needing = (minPower: number | null) => ({ ...four, requirements: { minPower } });
+
     it("admits at the lowest rank, and the leader has none", () => {
         expect(four.members.map((m) => m.rankId)).toEqual([null, "r1", "r1", "r1"]);
     });
@@ -392,6 +396,38 @@ describe("alliance ranks", () => {
         expect(() => requireRequestsTaken({ ...four, joinPolicy: "open" })).not.toThrow();
         expect(() => requireRequestsTaken(four)).not.toThrow();
         expect(() => requireRequestsTaken({ ...four, joinPolicy: "closed" })).toThrow(closed);
+    });
+
+    it("changes the requirements and the policy each on its own, with none at first", () => {
+        expect(four.requirements).toEqual({ minPower: null });
+        const strict = changeJoinSettings(ranked, four, "a", { requirements: { minPower: 5 } });
+        expect(strict).toEqual({ ...four, requirements: { minPower: 5 } });
+
+        const open = changeJoinSettings(ranked, strict, "a", { joinPolicy: "open" });
+        expect(open).toEqual({ ...strict, joinPolicy: "open" });
+        for (const requirements of [undefined, {}, { minPower: 5 }]) {
+            expect(changeJoinSettings(ranked, open, "a", { requirements })).toBe(open);
+        }
+        const cleared = changeJoinSettings(ranked, open, "a", { requirements: { minPower: null } });
+        expect(cleared).toEqual({ ...four, joinPolicy: "open" });
+        expect(() =>
+            changeJoinSettings(ranked, four, "b", { requirements: { minPower: 5 } })
+        ).toThrow(denied);
+    });
+
+    it("asks for the least power, and for nothing at null or 0", () => {
+        const notMet = expect.objectContaining({ code: "REQUIREMENTS_NOT_MET" });
+
+        expect(() => requireRequirementsMet(needing(5), 4.999)).toThrow(notMet);
+        expect(() => requireRequirementsMet(needing(5), 5)).not.toThrow();
+        for (const minPower of [null, 0]) {
+            expect(() => requireRequirementsMet(needing(minPower), 0)).not.toThrow();
+        }
+        expect([null, 0, 1].map((minPower) => hasRequirements(needing(minPower)))).toEqual([
+            false,
+            false,
+            true,
+        ]);
     });
 
     it("gives titles to members of the minimum rank, up to the seats", () => {

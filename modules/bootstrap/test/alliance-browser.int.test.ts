@@ -289,6 +289,8 @@ describe("listing", () => {
                     name: "Night Wolves",
                     tag: "WLF",
                     description: "We hunt at night.",
+                    joinPolicy: "request",
+                    requirements: { minPower: null },
                     memberCount: 2,
                     allianceSize: ALLIANCE_SIZE,
                     full: false,
@@ -313,6 +315,32 @@ describe("listing", () => {
         expect(worldId).not.toBe(ownWorld);
         expect(await abroad.names()).toEqual(["Elsewhere"]);
         expect(await abroad.names({ q: "wolves" })).toEqual([]);
+    });
+
+    it("shows who may join and what they need, closed alliances and strict ones too", async () => {
+        const settings = [
+            { joinPolicy: "open", requirements: { minPower: 1_000_000 } },
+            { joinPolicy: "closed", requirements: { minPower: null } },
+        ];
+        for (const [index, payload] of settings.entries()) {
+            const leader = await foundPlayer();
+            await leader.post("", { name: `Alliance ${index}`, tag: `TAG${index}` });
+            const changed = await app.inject({
+                method: "PATCH",
+                url: `/bases/${leader.id}/alliance/join-settings`,
+                headers: leader.headers,
+                payload,
+            });
+            expect(changed.statusCode, changed.body).toBe(200);
+        }
+
+        const { alliances } = await (await foundPlayer()).page();
+
+        expect(
+            alliances
+                .toSorted((one, other) => one.name.localeCompare(other.name))
+                .map(({ joinPolicy, requirements }) => ({ joinPolicy, requirements }))
+        ).toEqual(settings);
     });
 
     it("is an empty page in a world without alliances", async () => {

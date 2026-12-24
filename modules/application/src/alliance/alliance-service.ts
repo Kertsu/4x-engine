@@ -33,7 +33,12 @@ import {
 
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { admitBase, lockForAdmission, requireNoAlliance } from "./alliance-admissions.js";
+import {
+    admitBase,
+    lockForAdmission,
+    requireNoAlliance,
+    settleAndCheckRequirements,
+} from "./alliance-admissions.js";
 import { completeDeparture, planDeparture } from "./alliance-departures.js";
 import { lockAllianceOf } from "./alliance-lock.js";
 import {
@@ -132,11 +137,13 @@ export class AllianceService {
     }
 
     /**
-     * Joins an alliance that is `open`, at once.
+     * Joins an alliance that is `open`, at once. When it has requirements, the base is settled and
+     * saved too.
      *
      * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `ALLIANCE_CLOSED` or
      * `ALLIANCE_NOT_OPEN` for an alliance that isn't open, `WRONG_WORLD` for one of another world,
-     * `ALLIANCE_COOLDOWN` while the base waits out a past stint, `ALLIANCE_FULL` and `RANK_FULL`.
+     * `ALLIANCE_COOLDOWN` while the base waits out a past stint, `ALLIANCE_FULL`, `RANK_FULL` and
+     * `REQUIREMENTS_NOT_MET`.
      */
     joinOpenAlliance(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
@@ -164,11 +171,12 @@ export class AllianceService {
     /**
      * Asks to join an alliance, replacing the base's earlier request if it has one. Publishes
      * `alliance.request-sent`, and `alliance.request-ended` for an earlier one to another alliance;
-     * neither when the base had asked this one already.
+     * neither when the base had asked this one already. When the alliance has requirements, the
+     * base is settled and saved too; a refusal keeps the earlier request.
      *
      * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_WORLD` for an
-     * alliance of another world, `ALLIANCE_CLOSED` for one that takes no requests, and
-     * `ALLIANCE_COOLDOWN` while the base waits out a past stint.
+     * alliance of another world, `ALLIANCE_CLOSED` for one that takes no requests,
+     * `ALLIANCE_COOLDOWN` while the base waits out a past stint, and `REQUIREMENTS_NOT_MET`.
      */
     requestToJoin(accountId: string, baseId: string, allianceId: string): Promise<JoinRequestView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
@@ -187,6 +195,7 @@ export class AllianceService {
             const now = this.clock.now();
             const history = await repositories.alliances.memberships([ownedId]);
             requireCooldownOver(this.pack, history, ownedId, now);
+            await settleAndCheckRequirements(this.pack, repositories, alliance, ownedId, now);
 
             const request = { baseId: ownedId, allianceId, requestedAt: now };
             const replacedId = await repositories.alliances.saveRequest(request);
@@ -416,10 +425,11 @@ export class AllianceService {
     }
 
     /**
-     * The leader, or a rank with `editJoinSettings`, changes who may join. Unchanged values are a
-     * no-op. Closing the alliance drops the requests to join it, with a report to each base that
-     * had asked; those bases are neither locked, settled nor saved. Publishes
-     * `alliance.requests-dropped` then. Opening it admits nobody: the requests stay.
+     * The leader, or a rank with `editJoinSettings`, changes who may join and what they need.
+     * Unchanged values are a no-op. Closing the alliance drops the requests to join it, with a
+     * report to each base that had asked; those bases are neither locked, settled nor saved.
+     * Publishes `alliance.requests-dropped` then. Opening it admits nobody: the requests stay, as
+     * they do when its requirements change.
      *
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
@@ -441,7 +451,7 @@ export class AllianceService {
             const now = this.clock.now();
             await alliances.update(changed, now);
 
-            if (changed.joinPolicy === "closed") {
+            if (changed.joinPolicy === "closed" && alliance.joinPolicy !== "closed") {
                 const report = requestDroppedReport({
                     reportId: randomUUID(),
                     allianceId: alliance.id,

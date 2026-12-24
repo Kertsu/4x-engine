@@ -1,4 +1,9 @@
-import type { AllianceBrowserCursor, AllianceListing } from "@4x-engine/core";
+import type {
+    AllianceBrowserCursor,
+    AllianceListing,
+    JoinPolicy,
+    JoinRequirements,
+} from "@4x-engine/core";
 
 import type { ProfileView } from "../profile/profile-view.js";
 
@@ -9,6 +14,10 @@ export type AllianceBrowserEntryView = {
     /** Null when the alliance has no tag. */
     tag: string | null;
     description: string;
+    /** Who may join it without an invite; closed ones are listed too. */
+    joinPolicy: JoinPolicy;
+    /** What a base needs to join it or to ask, without an invite. */
+    requirements: JoinRequirements;
     memberCount: number;
     /** The most members it may have; null for no limit. */
     allianceSize: number | null;
@@ -40,6 +49,8 @@ export function toAllianceBrowserEntryView(
         name: listing.name,
         tag: listing.tag,
         description: listing.description,
+        joinPolicy: listing.joinPolicy,
+        requirements: listing.requirements,
         memberCount: listing.memberCount,
         allianceSize,
         full: allianceSize !== null && listing.memberCount >= allianceSize,

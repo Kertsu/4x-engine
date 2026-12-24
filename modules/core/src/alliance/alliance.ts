@@ -15,6 +15,15 @@ export const JOIN_POLICIES = ["open", "request", "closed"] as const;
 export type JoinPolicy = (typeof JOIN_POLICIES)[number];
 
 /**
+ * What a base must have to join an open alliance, or to ask to join one. A member's approval and an
+ * invite don't look at it.
+ */
+export type JoinRequirements = {
+    /** The least power, a whole number from 0; null for none, as a new alliance starts. */
+    minPower: number | null;
+};
+
+/**
  * `rankId` is one of the pack's allianceRanks, or null for the leader and when the pack has none.
  * `titleId` is one of its allianceTitles, or null. Neither is part of the membership history.
  */
@@ -42,6 +51,7 @@ export type Alliance = {
     description: string;
     leaderBaseId: string;
     joinPolicy: JoinPolicy;
+    requirements: JoinRequirements;
     members: Array<AllianceMember>;
     createdAt: Date;
 };
@@ -278,6 +288,7 @@ export function createAlliance(
         description: "",
         leaderBaseId: founderBaseId,
         joinPolicy: "request",
+        requirements: { minPower: null },
         members: [{ baseId: founderBaseId, joinedAt: now, rankId: null, titleId: null }],
         createdAt: now,
     };
@@ -535,13 +546,35 @@ export function requireOpen(alliance: Alliance): void {
     }
 }
 
-/** What a change of who may join an alliance asks for; a field left out stays as it is. */
-export type JoinSettingsChanges = { joinPolicy?: JoinPolicy };
+/** Whether a base can fail the alliance's requirements. When none can, its power isn't needed. */
+export function hasRequirements({ requirements: { minPower } }: Alliance): boolean {
+    return minPower !== null && minPower > 0;
+}
+
+/** Throws `REQUIREMENTS_NOT_MET` for a base whose `power` is below the alliance's `minPower`. */
+export function requireRequirementsMet(
+    { requirements: { minPower } }: Alliance,
+    power: number
+): void {
+    if (minPower !== null && power < minPower) {
+        throw AllianceErrors.REQUIREMENTS_NOT_MET(`needs a power of at least ${minPower}`);
+    }
+}
+
+/**
+ * What a change of who may join an alliance asks for. What is left out, a single requirement too,
+ * stays as it is.
+ */
+export type JoinSettingsChanges = {
+    joinPolicy?: JoinPolicy;
+    requirements?: Partial<JoinRequirements>;
+};
 
 /**
  * The leader, or a member whose rank has `editJoinSettings`, changes who may join. Returns
  * `alliance` itself when nothing changes. Members stay, and so does whoever may decide on
- * requests: opening admits nobody by itself, and for closing the caller drops the requests.
+ * requests: opening admits nobody by itself, and for closing the caller drops the requests. New
+ * requirements leave the requests that wait as they are.
  *
  * Throws `NOT_PERMITTED` for anyone else.
  */
@@ -549,11 +582,16 @@ export function changeJoinSettings(
     pack: ContentPack,
     alliance: Alliance,
     byBaseId: string,
-    { joinPolicy = alliance.joinPolicy }: JoinSettingsChanges
+    { joinPolicy = alliance.joinPolicy, requirements = {} }: JoinSettingsChanges
 ): Alliance {
     requirePermission(pack, alliance, byBaseId, "editJoinSettings");
 
-    return joinPolicy === alliance.joinPolicy ? alliance : { ...alliance, joinPolicy };
+    const { minPower = alliance.requirements.minPower } = requirements;
+    if (joinPolicy === alliance.joinPolicy && minPower === alliance.requirements.minPower) {
+        return alliance;
+    }
+
+    return { ...alliance, joinPolicy, requirements: { minPower } };
 }
 
 /** What a change of an alliance's identity asks for; a field left out stays as it is. */

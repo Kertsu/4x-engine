@@ -37,7 +37,12 @@ const ChangeIdentityRequest = z.strictObject({
     tag: TagSchema.optional(),
 });
 
-const ChangeJoinSettingsRequest = z.strictObject({ joinPolicy: z.enum(JOIN_POLICIES).optional() });
+const ChangeJoinSettingsRequest = z.strictObject({
+    joinPolicy: z.enum(JOIN_POLICIES).optional(),
+    requirements: z
+        .strictObject({ minPower: z.number().int().nonnegative().nullable().optional() })
+        .optional(),
+});
 
 const ListRewardsRequest = z.object({
     after: z
