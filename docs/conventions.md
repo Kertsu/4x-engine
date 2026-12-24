@@ -17,6 +17,8 @@ The layers above stay as they are; these keep the code inside them consistent.
 
 **Errors.** Each feature declares its codes with `defineErrors` in its own `<feature>-errors.ts`. Every exported operation that can fail says in its doc comment which codes it throws and when ("Throws `QUEUE_BUSY` when every build queue is taken").
 
+**Ids.** The rules compare ids as text, and the database returns a UUID in lower case. So a route reads every UUID with a schema of `api/src/shared/requests.ts`, which puts it in lower case: `UuidSchema`, `EventIdSchema` for a window, or `UuidOrTextSchema` where other text may come too. `IdSchema` is for the ids of a pack. Lint refuses `z.uuid()` and its like anywhere else in `api`; it can't tell when `IdSchema` is used for a UUID.
+
 **Numbers.** No unexplained literals in rules: name the constant (`MAX_COMBAT_ROUNDS`, `KEPT_REPORTS`) and use the shared helpers in `core/src/shared/` for time (`addSeconds`, `MS_PER_HOUR`), percents (`percentOf`, `withBonus`) and amounts.
 
 **Functions.** A function with more than a few optional inputs takes them as one options object (see `settle`'s `SettleInputs`). Blank lines separate a function's steps: load, check, change, save.

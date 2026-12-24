@@ -1,12 +1,13 @@
 import { MapErrors, type Viewport } from "@4x-engine/core";
 import { z } from "zod";
 
+import { UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** The world, and maybe a rectangle, read from the rest of the query by viewportOf. */
-const MapQuery = z.looseObject({ worldId: z.uuid() });
+const MapQuery = z.looseObject({ worldId: UuidSchema });
 
-const MapInfoQuery = z.object({ worldId: z.uuid() });
+const MapInfoQuery = z.object({ worldId: UuidSchema });
 
 const VIEWPORT_KEYS = ["x", "y", "width", "height"] as const;
 

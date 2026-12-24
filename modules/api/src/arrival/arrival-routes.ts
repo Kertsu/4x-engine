@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { CursorTimeSchema } from "../shared/requests.js";
+import { CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** The largest rank a cursor may name: the largest `smallint`, which ranks are saved as. */
@@ -23,7 +23,7 @@ const ArrivalCursor = z
                 .regex(/^\d{1,5}$/)
                 .transform(Number)
                 .pipe(z.number().max(MAX_RANK)),
-            id: z.uuid(),
+            id: UuidSchema,
         })
     );
 
@@ -35,7 +35,7 @@ const ArrivalsQuery = z.object({
     after: ArrivalCursor.optional(),
 });
 
-const ArrivalParams = z.object({ arrivalId: z.uuid() });
+const ArrivalParams = z.object({ arrivalId: UuidSchema });
 
 /**
  * The scheduled arrivals, for operators only: they check a token of their own, not an account.

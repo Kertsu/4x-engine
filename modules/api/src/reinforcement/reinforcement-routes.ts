@@ -1,11 +1,11 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ArmySchema, BaseParams } from "../shared/requests.js";
+import { ArmySchema, BaseParams, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const SendReinforcementRequest = z.object({ baseId: z.uuid(), army: ArmySchema });
-const ReinforcementParams = BaseParams.extend({ reinforcementId: z.uuid() });
+const SendReinforcementRequest = z.object({ baseId: UuidSchema, army: ArmySchema });
+const ReinforcementParams = BaseParams.extend({ reinforcementId: UuidSchema });
 
 export function registerReinforcementRoutes({ app, callers, services }: RouteContext) {
     app.post("/bases/:baseId/reinforcements", async (request, reply) => {

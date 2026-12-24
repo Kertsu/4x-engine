@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ArmySchema, BaseParams, IdSchema } from "../shared/requests.js";
+import { ArmySchema, BaseParams, IdSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const RallyDeploymentRequest = z.object({
@@ -10,10 +10,10 @@ const RallyDeploymentRequest = z.object({
 });
 const StartRallyRequest = z.union([
     RallyDeploymentRequest.extend({ spawnId: IdSchema, baseId: z.never().optional() }),
-    RallyDeploymentRequest.extend({ baseId: z.uuid(), spawnId: z.never().optional() }),
+    RallyDeploymentRequest.extend({ baseId: UuidSchema, spawnId: z.never().optional() }),
 ]);
 const JoinRallyRequest = z.object({ army: ArmySchema });
-const RallyParams = BaseParams.extend({ rallyId: z.uuid() });
+const RallyParams = BaseParams.extend({ rallyId: UuidSchema });
 
 export function registerRallyRoutes({ app, callers, services }: RouteContext) {
     app.get("/bases/:baseId/rallies", async (request) => {

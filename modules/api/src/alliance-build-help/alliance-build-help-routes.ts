@@ -1,7 +1,7 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, IdSchema, SlotSchema } from "../shared/requests.js";
+import { BaseParams, IdSchema, SlotSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const BuildHelpRequestBody = z.object({
@@ -9,7 +9,7 @@ const BuildHelpRequestBody = z.object({
     slot: SlotSchema.optional(),
     targetLevel: z.int().positive(),
 });
-const BuildHelpParams = BaseParams.extend({ requestId: z.uuid().toLowerCase() });
+const BuildHelpParams = BaseParams.extend({ requestId: UuidSchema });
 
 export function registerAllianceBuildHelpRoutes({ app, services, callers }: RouteContext) {
     app.get("/bases/:baseId/alliance/build-help", async (request, reply) => {

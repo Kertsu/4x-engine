@@ -1,23 +1,23 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ListInvitesRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, UuidSchema]))
         .transform(([invitedAt, id]) => ({ invitedAt, id }))
         .optional(),
 });
 
-const SendInviteRequest = z.object({ baseId: z.uuid(), rankId: z.string().optional() });
+const SendInviteRequest = z.object({ baseId: UuidSchema, rankId: z.string().optional() });
 
-const RevokeInviteRequest = z.object({ baseId: z.uuid() });
+const RevokeInviteRequest = z.object({ baseId: UuidSchema });
 
-const AnswerInviteRequest = z.object({ allianceId: z.uuid() });
+const AnswerInviteRequest = z.object({ allianceId: UuidSchema });
 
 export function registerAllianceInviteRoutes({ app, services, callers }: RouteContext) {
     const invites = services.allianceInvites;

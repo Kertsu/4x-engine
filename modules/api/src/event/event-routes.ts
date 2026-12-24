@@ -1,21 +1,22 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema, TimeSchema, WorldIdSchema } from "../shared/requests.js";
+import {
+    BaseParams,
+    CursorTimeSchema,
+    EventIdSchema,
+    TimeSchema,
+    UuidOrTextSchema,
+    UuidSchema,
+} from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-/** A one-off window's id, or a scheduled window's `<scheduleId>:<startsAt>`. */
-export const EventId = z.union([
-    z.uuid(),
-    z.string().regex(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}:\S+$/i),
-]);
-
-const EventParams = BaseParams.extend({ eventId: EventId });
+const EventParams = BaseParams.extend({ eventId: EventIdSchema });
 
 /** Which world's windows to list; left out for those of every world. */
-const EventsQuery = z.object({ worldId: WorldIdSchema.optional() });
+const EventsQuery = z.object({ worldId: UuidSchema.optional() });
 
-const LeaderboardParams = z.object({ eventId: EventId });
+const LeaderboardParams = z.object({ eventId: EventIdSchema });
 
 /**
  * The `next` of a leaderboard page, `<points>/<reachedAt or nothing>/<id>`. The id may hold any
@@ -32,7 +33,7 @@ const RankingCursor = z
         z.object({
             points: z.number(),
             reachedAt: CursorTimeSchema.nullable(),
-            id: z.string(),
+            id: UuidOrTextSchema,
         })
     );
 
@@ -40,9 +41,9 @@ const RankingCursor = z
 const LeaderboardQuery = z
     .object({
         scope: z.enum(["personal", "alliance", "world"]).default("personal"),
-        worldId: z.uuid().optional(),
+        worldId: UuidSchema.optional(),
         after: RankingCursor.optional(),
-        baseId: z.uuid().optional(),
+        baseId: UuidSchema.optional(),
     })
     .transform(({ scope, worldId, ...page }, context) => {
         if (scope === "world") {
@@ -110,9 +111,9 @@ export function registerEventRoutes({ app, services, callers }: RouteContext) {
 }
 
 /** Which worlds a window or schedule is for; null or left out for every world. */
-const WorldIds = z.array(WorldIdSchema).nullable().optional();
+const WorldIds = z.array(UuidSchema).nullable().optional();
 
-const WindowParams = z.object({ windowId: z.uuid() });
+const WindowParams = z.object({ windowId: UuidSchema });
 
 const CreateWindowRequest = z.object({
     templateId: z.string().min(1),
@@ -121,7 +122,7 @@ const CreateWindowRequest = z.object({
     worldIds: WorldIds,
 });
 
-const ScheduleParams = z.object({ scheduleId: z.uuid() });
+const ScheduleParams = z.object({ scheduleId: UuidSchema });
 
 /** The most seconds a schedule's period or offsets may hold: they are stored as Postgres integers. */
 const MAX_SCHEDULE_SECONDS = 2_147_483_647;

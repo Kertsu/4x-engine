@@ -2,12 +2,12 @@ import type { ChatAddress } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ChatParams = BaseParams.extend({ kind: z.enum(["world", "alliance"]) });
 
-const DirectChatParams = BaseParams.extend({ otherBaseId: z.uuid() });
+const DirectChatParams = BaseParams.extend({ otherBaseId: UuidSchema });
 
 const ListChatMessagesRequest = z.object({
     after: z
@@ -23,7 +23,7 @@ const ListChatThreadsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, UuidSchema]))
         .optional(),
 });
 

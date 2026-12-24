@@ -7,10 +7,12 @@ import {
     IdSchema,
     MAX_COUNT_PER_REQUEST,
     SlotSchema,
+    UuidOrTextSchema,
+    UuidSchema,
 } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const FoundBaseRequest = z.object({ worldId: z.uuid().optional() }).optional();
+const FoundBaseRequest = z.object({ worldId: UuidSchema.optional() }).optional();
 
 /** `slot` may be left out for a building with one; core checks that the building has it. */
 const StartBuildRequest = z.object({ buildingId: IdSchema, slot: SlotSchema.optional() });
@@ -30,7 +32,7 @@ const UseItemRequest = z
         target: z
             .object({
                 queue: z.enum(["build", "training", "heal", "research"]),
-                jobId: IdSchema,
+                jobId: UuidOrTextSchema,
             })
             .optional(),
     })

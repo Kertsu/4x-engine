@@ -2,7 +2,7 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import { adminActorOf, type RequireAdmin } from "../security/admin-access.js";
-import { TimeSchema } from "../shared/requests.js";
+import { TimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Longest device label. */
@@ -65,7 +65,7 @@ const MAX_REASON_CODE_LENGTH = 64;
 /** Longest note on a ban. */
 const MAX_BAN_NOTE_LENGTH = 2000;
 
-const AccountParams = z.object({ accountId: z.uuid() });
+const AccountParams = z.object({ accountId: UuidSchema });
 
 /** The most refunds a query names: an account never gets near it. */
 const MAX_REFUND_COUNT = 2_147_483_647;
@@ -83,7 +83,7 @@ const ListByRefundsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([RefundCount, z.uuid()]))
+        .pipe(z.tuple([RefundCount, UuidSchema]))
         .optional(),
 });
 

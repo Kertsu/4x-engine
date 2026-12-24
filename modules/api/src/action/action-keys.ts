@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import type { Services } from "@4x-engine/application";
 import { ActionErrors } from "@4x-engine/core";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { z } from "zod";
 
 import type { CallerResolver } from "../security/caller-resolver.js";
+import { ActionKeySchema } from "../shared/requests.js";
 
 const CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -45,9 +45,6 @@ const ROUTES_WITHOUT_KEY = new Map([
 
 /** Routes that aren't a player's: they take a token of their own instead of an account's. */
 const PREFIXES_WITHOUT_KEY = ["/admin/", "/maintenance/"];
-
-/** Any UUID. Nothing is read from it, so its version doesn't matter. */
-const KeySchema = z.guid("Idempotency-Key must be a UUID");
 
 /**
  * Makes every changing route an action that runs once, however often it is sent. This is where a
@@ -97,7 +94,7 @@ function keyOf(request: FastifyRequest): string {
         throw ActionErrors.IDEMPOTENCY_KEY_REQUIRED("send a UUID in the Idempotency-Key header");
     }
 
-    return KeySchema.parse(header);
+    return ActionKeySchema.parse(header);
 }
 
 /**

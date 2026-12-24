@@ -1,16 +1,15 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { EventId } from "../event/event-routes.js";
-import { WorldIdSchema } from "../shared/requests.js";
+import { EventIdSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** The longest name an operator may give a world. */
 const MAX_WORLD_NAME_LENGTH = 100;
 
-const MatchParams = z.object({ matchId: z.uuid() });
+const MatchParams = z.object({ matchId: UuidSchema });
 
-const SeasonParams = z.object({ seasonId: z.uuid() });
+const SeasonParams = z.object({ seasonId: UuidSchema });
 
 /** Matches as players see them. */
 export function registerWorldRoutes({ app, services, callers }: RouteContext) {
@@ -35,15 +34,15 @@ const OpenWorldRequest = z
 
 const CreateMatchRequest = z.object({
     formatId: z.string().min(1),
-    worldIds: z.array(WorldIdSchema),
-    windowIds: z.array(EventId),
+    worldIds: z.array(UuidSchema),
+    windowIds: z.array(EventIdSchema),
 });
 
 const CreateSeasonRequest = z.object({
-    tiers: z.array(z.array(WorldIdSchema)),
+    tiers: z.array(z.array(UuidSchema)),
     promote: z.number().int().nonnegative(),
     demote: z.number().int().nonnegative(),
-    matchIds: z.array(z.uuid()),
+    matchIds: z.array(UuidSchema),
     phases: z.array(
         z.object({
             name: z.string().min(1),
