@@ -10,10 +10,13 @@ import {
     recallReinforcement,
     settleWith,
     startAttack,
+    startBaseRally,
     startReinforcement,
     type Army,
     type AttackResult,
     type Base,
+    type Membership,
+    type Rally,
     type Reinforcement,
     type SettleSources,
 } from "../src/index.js";
@@ -35,7 +38,7 @@ const pack = parseContentPack({
         },
     ],
     map: load("map.json"),
-    base: { grants: { marches: 2 } },
+    base: { grants: { marches: 2 }, rallyWaitSeconds: [60] },
 });
 
 const t0 = new Date("2026-01-01T00:00:00Z");
@@ -45,15 +48,26 @@ const at = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
 let world: Map<string, Base>;
 let rows: Map<string, Reinforcement>;
 let stored: Map<string, AttackResult>;
+let rallies: Map<string, Rally>;
+/** The leaders of `rallies`, each in an alliance of its own. */
+let stints: Array<Membership>;
 const sources: SettleSources = {
     base: async (id) => get(id),
     spawnArrivals: async () => [],
     transfersLandingAt: async () => [],
     scouts: { arrivals: async () => [], result: async () => null },
-    rallies: async () => [],
+    rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     nodeArrivals: async () => [],
     attackResult: async (id) => stored.get(id) ?? null,
-    memberships: async () => [],
+    hostFights: async (ids) =>
+        new Map(
+            ids.map((id) => {
+                const { defences, hostBaseId } = rows.get(id)!;
+                const incoming = world.get(hostBaseId)!.incoming.filter(({ result }) => !result);
+                return [id, { defences, unsavedAt: incoming.map(({ arrivesAt }) => arrivesAt) }];
+            })
+        ),
+    memberships: async (baseIds) => stints.filter(({ baseId }) => baseIds.includes(baseId)),
     eventSchedules: async () => [],
     alliancePoints: async () => [],
     savedWindows: async () => [],
@@ -165,6 +179,8 @@ beforeEach(() => {
     world = new Map();
     rows = new Map();
     stored = new Map();
+    rallies = new Map();
+    stints = [];
 });
 
 it("defends with stationed allies, reports their losses, and brings back survivors and wounded", async () => {
@@ -321,4 +337,71 @@ it("settles two bases reinforcing each other while both are attacked", async () 
     ]);
     save(west);
     expect((await read("east", 200)).units).toEqual(east.units);
+});
+
+/** Three allies, a minute's march apart, each with troops at both others since `at(60)`. */
+async function circle() {
+    const ids = ["east", "west", "north"];
+    for (const [index, id] of ids.entries()) {
+        base(id, index * 6, { "unit-a": 50 });
+        world.set(id, { ...world.get(id)!, position: { x: (index % 2) * 6, y: index * 3 } });
+    }
+    for (const id of ids) {
+        for (const host of ids.filter((other) => other !== id)) {
+            await reinforce(id, host, { "unit-a": 5 }, 0);
+        }
+    }
+    return ids;
+}
+
+/** How often a settle of the base at `seconds` loads another one. */
+async function loadsOf(id: string, seconds: number) {
+    let loads = 0;
+    const counting: SettleSources = {
+        ...sources,
+        base: (baseId) => {
+            loads += 1;
+            return sources.base(baseId);
+        },
+    };
+    // Once the list has processed what arrived by then.
+    await read(id, seconds);
+    const settled = await settleWith(pack, counting, get(id)!, at(seconds));
+    return { loads, settled };
+}
+
+it("settles bases that garrison each other without their hosts, however long it was", async () => {
+    await circle();
+
+    expect((await loadsOf("east", 12 * 3600)).loads).toBe(0);
+});
+
+it("loads a host once for each rally that landed there and isn't saved", async () => {
+    const ids = await circle();
+    const perHost = 8;
+    for (let index = 0; index < 3 * perHost; index++) {
+        const [id, seconds] = [`leader-${index}`, 200 + index * 100];
+        const leader = base(id, 40, { "unit-a": 2 });
+        stints.push({ baseId: id, allianceId: id, joinedAt: t0, leftAt: null });
+        const target = get(ids[index % 3])!;
+        const { rally, attack: landing } = startBaseRally(
+            pack,
+            leader,
+            { id: `rally-${index}`, target, waitSeconds: 60 },
+            { "unit-a": 2 },
+            id,
+            at(seconds)
+        );
+        rallies.set(rally.id, { ...rally, joins: [] });
+        const defender = world.get(target.id)!;
+        world.set(target.id, { ...defender, incoming: [...defender.incoming, landing] });
+    }
+
+    const { loads, settled } = await loadsOf("east", 12 * 3600);
+
+    // Many ways lead from one of them to another, and there are far more ways than rallies.
+    expect(loads).toBeLessThanOrEqual(3 * perHost);
+    expect(settled.reports.filter(({ type }) => type === "garrison.fought")).toHaveLength(
+        2 * perHost
+    );
 });
