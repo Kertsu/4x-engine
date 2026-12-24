@@ -20,13 +20,13 @@ import {
     type SeasonRequest,
     type SeasonStandings,
     type SeasonWindow,
-    type Repositories,
     type UnitOfWork,
     type World,
 } from "@4x-engine/core";
 
 import { requireFrozen, type EventFreezeService } from "../event/event-freeze-service.js";
 import type { EventService } from "../event/event-service.js";
+import { requireWorlds } from "./get-world.js";
 
 /** A world as a client (or operator) sees it. */
 export type WorldView = { id: string; number: number; name: string; openedAt: string };
@@ -248,17 +248,5 @@ export class WorldService {
         }
 
         return season;
-    }
-}
-
-/** Throws `UNKNOWN_WORLD` unless every world exists. */
-async function requireWorlds(
-    { worlds }: Repositories,
-    worldIds: ReadonlyArray<string>
-): Promise<void> {
-    for (const worldId of worldIds) {
-        if (!(await worlds.findById(worldId))) {
-            throw WorldErrors.UNKNOWN_WORLD(`unknown world "${worldId}"`);
-        }
     }
 }

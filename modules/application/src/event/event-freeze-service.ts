@@ -440,15 +440,17 @@ export class EventFreezeService {
     }
 
     /**
-     * Settles and saves every base last settled before the window's end with work that may land
-     * by then, as its player's next request would, each in its own short transaction. Returns the
-     * bases that failed, with why; the others go on.
+     * Settles and saves every base of the window's worlds last settled before its end with work
+     * that may land by then, as its player's next request would, each in its own short transaction.
+     * Returns the bases that failed, with why; the others go on.
      */
     private async settleUnsettled(
         window: EventWindow,
         signal?: AbortSignal
     ): Promise<Map<string, unknown>> {
-        const baseIds = await this.unitOfWork.run(({ bases }) => bases.unsettledIds(window.endsAt));
+        const baseIds = await this.unitOfWork.run(({ bases }) =>
+            bases.unsettledIds(window.endsAt, window.worldIds)
+        );
 
         const failed = new Map<string, unknown>();
         for (const baseId of baseIds) {
@@ -475,8 +477,8 @@ export class EventFreezeService {
 
     /**
      * In one transaction under the window's lock, unless it is frozen already: saves its result
-     * and the rankings of every scope and world, and one prize per base that won something. Locks
-     * no base. Returns whether this call froze it.
+     * and the rankings of every scope and of every world it is for, and one prize per base that won
+     * something. Locks no base. Returns whether this call froze it.
      */
     private async freeze(
         repositories: Repositories,

@@ -58,6 +58,7 @@ const window = (id: string, snapshot?: EventDefinition): EventWindow => ({
     startsAt: at(0),
     endsAt: at(3600),
     createdAt: t0,
+    worldIds: null,
     ...(snapshot && { snapshot: { definition: snapshot, saved: true } }),
 });
 const base = (...windows: Array<EventWindow>): Base => ({

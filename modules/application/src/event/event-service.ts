@@ -7,6 +7,7 @@ import {
     chooseSlotTemplate,
     createSchedule,
     historyEndsAt,
+    isForWorld,
     isRetired,
     requireNotRetired,
     scheduledWindows,
@@ -43,7 +44,7 @@ import {
 
 import type { PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { getWorld } from "../world/get-world.js";
+import { getWorld, requireWorlds } from "../world/get-world.js";
 import {
     toBaseEventView,
     toEventScheduleView,
@@ -110,14 +111,16 @@ export class EventService {
     ) {}
 
     /**
-     * Windows that are not closed, soonest start first, with their state now. A schedule's
-     * upcoming windows are listed a day ahead.
+     * Windows that are not closed, soonest start first, with their state now: those for `worldId`,
+     * any world, or of every world without it. A schedule's upcoming windows are listed a day
+     * ahead. Throws `UNKNOWN_WORLD` for a world that doesn't exist.
      */
-    listEvents(): Promise<Array<EventView>> {
+    listEvents(worldId?: string): Promise<Array<EventView>> {
         return this.unitOfWork.run(async (repositories) => {
+            const world = worldId === undefined ? null : await getWorld(repositories, worldId);
             const now = this.clock.now();
 
-            return (await this.openWindows(repositories, now)).map((window) => {
+            return (await this.openWindows(repositories, now, world?.id)).map((window) => {
                 const template = templateOf(this.pack, window)!;
                 return {
                     ...toEventWindowView(window),
@@ -129,14 +132,17 @@ export class EventService {
         });
     }
 
-    /** Read-only: the base's standing in every window that is not closed. Throws `NOT_FOUND`. */
+    /**
+     * Read-only: the base's standing in every window for its home world that is not closed. Throws
+     * `NOT_FOUND`.
+     */
     getBaseEvents(accountId: string, baseId: string): Promise<Array<BaseEventView>> {
         return this.unitOfWork.run(async (repositories) => {
             const base = requireOwnedBase(await repositories.bases.findById(baseId), accountId);
             const now = this.clock.now();
             const settled = await settleBase(this.pack, repositories, base, now);
             // Before the alliance's points: a window finalised in between then still has them.
-            const windows = await this.openWindows(repositories, now);
+            const windows = await this.openWindows(repositories, now, base.homeWorldId);
             const others = await this.othersInAlliance(repositories, settled, now);
 
             return windows.map((window) =>
@@ -147,8 +153,8 @@ export class EventService {
 
     /**
      * Claims one reached tier, personal or the base's copy of an alliance tier. Throws
-     * `NOT_FOUND` for an unowned base, `UNKNOWN_EVENT` for an unknown window, and what
-     * claimEventTier throws.
+     * `NOT_FOUND` for an unowned base, `UNKNOWN_EVENT` for an unknown window, also one that isn't
+     * for the base's home world, and what claimEventTier throws.
      */
     claimTier(
         accountId: string,
@@ -188,9 +194,9 @@ export class EventService {
      * freezes. One that scores meanwhile can move to a page the client already has. Ranks are
      * those at each read.
      *
-     * Throws `UNKNOWN_EVENT` for an unknown window, and for one past the event history
-     * (historyEndsAt); `UNKNOWN_WORLD` for a world that doesn't exist; `NOT_FOUND` for a `baseId`
-     * the account doesn't own.
+     * Throws `UNKNOWN_EVENT` for an unknown window, for one past the event history (historyEndsAt),
+     * and for a world the window isn't for, where it doesn't exist either; `UNKNOWN_WORLD` for a
+     * world that doesn't exist; `NOT_FOUND` for a `baseId` the account doesn't own.
      */
     leaderboard(
         accountId: string,
@@ -198,7 +204,7 @@ export class EventService {
         { after, baseId, ...ranking }: LeaderboardRequest
     ): Promise<LeaderboardView> {
         return this.unitOfWork.run(async (repositories) => {
-            const { result } = await this.getReadableWindow(repositories, eventId);
+            const { window, result } = await this.getReadableWindow(repositories, eventId);
             const key: RankingKey =
                 ranking.scope === "world"
                     ? ranking
@@ -206,9 +212,12 @@ export class EventService {
                           scope: ranking.scope,
                           worldId: (await getWorld(repositories, ranking.worldId)).id,
                       };
+            if (key.scope !== "world" && !isForWorld(window, key.worldId)) {
+                throw EventErrors.UNKNOWN_EVENT();
+            }
             const { entries, own } = await repositories.events.ranking({
                 ...key,
-                windowId: eventId,
+                window,
                 final: result !== null,
                 after,
                 // One more, to know whether another page follows.
@@ -238,7 +247,7 @@ export class EventService {
         return this.unitOfWork.run(async ({ events }) => {
             const final = (await events.findResult(window.id)) !== null;
             const { entries } = await events.ranking({
-                windowId: window.id,
+                window,
                 scope: "world",
                 final,
             });
@@ -272,10 +281,14 @@ export class EventService {
         });
     }
 
-    /** Schedules a window. Throws what scheduleWindow throws. */
+    /**
+     * Schedules a window. Throws what scheduleWindow throws, and `UNKNOWN_WORLD` when it is for a
+     * world that doesn't exist.
+     */
     createWindow(request: WindowRequest): Promise<EventWindowView> {
         return this.unitOfWork.run(async (repositories) => {
             const window = scheduleWindow(this.pack, randomUUID(), request, this.clock.now());
+            await requireWorlds(repositories, window.worldIds ?? []);
             await repositories.events.insertWindow(window);
 
             return toEventWindowView(window);
@@ -299,10 +312,14 @@ export class EventService {
         });
     }
 
-    /** Schedules recurring windows. Throws what createSchedule throws. */
+    /**
+     * Schedules recurring windows. Throws what createSchedule throws, and `UNKNOWN_WORLD` when they
+     * are for a world that doesn't exist.
+     */
     createSchedule(request: ScheduleRequest): Promise<EventScheduleView> {
         return this.unitOfWork.run(async (repositories) => {
             const schedule = createSchedule(this.pack, randomUUID(), request, this.clock.now());
+            await requireWorlds(repositories, schedule.worldIds ?? []);
             await repositories.events.insertSchedule(schedule);
 
             return toEventScheduleView(schedule);
@@ -433,15 +450,19 @@ export class EventService {
         return { window, result };
     }
 
-    /** Windows that end after `from` and, if a schedule's, start by `to`, with fixed times. */
+    /**
+     * Windows that end after `from` and, if a schedule's, start by `to`, with fixed times: those
+     * for `worldId`, or of every world without it.
+     */
     private async windowsBetween(
         { events }: Repositories,
         from: Date,
-        to: Date
+        to: Date,
+        worldId?: string
     ): Promise<Array<EventWindow>> {
         const windows = [
-            ...(await events.windowsEndingAfter(from)),
-            ...(await events.schedules()).flatMap((schedule) =>
+            ...(await events.windowsEndingAfter(from, worldId)),
+            ...(await events.schedules(worldId)).flatMap((schedule) =>
                 scheduledWindows(this.pack, schedule, from, to)
             ),
         ];
@@ -457,11 +478,15 @@ export class EventService {
             .map((window) => saved.get(window.id) ?? window);
     }
 
-    private async openWindows(repositories: Repositories, now: Date): Promise<Array<EventWindow>> {
+    private async openWindows(
+        repositories: Repositories,
+        now: Date,
+        worldId?: string
+    ): Promise<Array<EventWindow>> {
         const endedSince = addSeconds(now, -maxClaimSeconds(this.pack));
         const lookahead = addSeconds(now, SCHEDULE_LOOKAHEAD_SECONDS);
 
-        return (await this.windowsBetween(repositories, endedSince, lookahead))
+        return (await this.windowsBetween(repositories, endedSince, lookahead, worldId))
             .filter((window) => eventState(this.pack, window, now) !== "closed")
             .toSorted(
                 (left, right) =>

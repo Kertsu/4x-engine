@@ -1,6 +1,6 @@
 import type { ContentPack, MatchFormat } from "../content/content-pack.js";
 import type { Standing } from "../event/event-ranking.js";
-import type { EventWindow } from "../event/event.js";
+import { isForWorld, type EventWindow } from "../event/event.js";
 import { WorldErrors } from "./world-errors.js";
 
 /** The fewest worlds a match pairs. */
@@ -26,7 +26,8 @@ export type MatchRequest = { formatId: string; worldIds: Array<string>; windowId
  * A new match. `windows` are the request's windows, already found.
  *
  * Throws `UNKNOWN_MATCH_FORMAT` for a format the pack doesn't have, and `INVALID_MATCH` for fewer
- * than two worlds, a repeated world or window, or not one window per victory-point entry.
+ * than two worlds, a repeated world or window, not one window per victory-point entry, or a window
+ * that isn't for one of the worlds, which could never win it.
  */
 export function createMatch(
     pack: ContentPack,
@@ -52,6 +53,12 @@ export function createMatch(
         throw WorldErrors.INVALID_MATCH(
             `format "${format.id}" needs ${format.victoryPoints.length} windows`
         );
+    }
+    for (const window of windows) {
+        const leftOut = request.worldIds.find((worldId) => !isForWorld(window, worldId));
+        if (leftOut !== undefined) {
+            throw WorldErrors.INVALID_MATCH(`window ${window.id} isn't for world "${leftOut}"`);
+        }
     }
 
     return {

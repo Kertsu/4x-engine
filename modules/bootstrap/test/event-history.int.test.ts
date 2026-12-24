@@ -161,6 +161,7 @@ async function insertWindow(templateId = "gather-sprint", startsAt = start): Pro
         startsAt,
         endsAt: addSeconds(startsAt, 3600),
         createdAt: start,
+        worldIds: null,
     };
     await database.insert(schema.eventWindows).values(window);
 
@@ -394,6 +395,41 @@ describe("a settle", () => {
         expect(await readBase()).toEqual(before);
         // Two events are open, with three players' rows; planning a query reads a few more.
         expect(Object.values(before).reduce((sum, count) => sum + count)).toBeLessThan(40);
+    });
+
+    it("reads no windows that are only for other worlds, however many are open", async () => {
+        const [player] = await insertPlayers(1);
+        const [home, other] = [player.homeWorldId, await insertWorld()];
+        // Windows from an hour ago until in an hour.
+        const open = (count: number, worldIds: string) =>
+            database.execute(`
+                with added as (
+                    insert into event_windows
+                            (id, template_id, starts_at, ends_at, created_at, world_ids)
+                        select gen_random_uuid(), 'gather-sprint', '${at(-3600).toISOString()}',
+                            '${at(3600).toISOString()}', '${at(-3600).toISOString()}', ${worldIds}
+                        from generate_series(1, ${count})
+                        returning id, ends_at, world_ids
+                )
+                insert into event_window_worlds (window_id, world_id, ends_at)
+                    select id, unnest(world_ids), ends_at from added;
+                analyze;
+            `);
+        const counting = new CountingUnitOfWork(connectForTest(databaseUrl, { poolSize: 1 }));
+        const { bases, events } = startServer({ unitOfWork: counting });
+        now = at(60);
+        await open(3, "null");
+        await open(2, `array['${other}', '${home}']::uuid[]`);
+        await open(2000, `array['${other}']::uuid[]`);
+
+        await bases.getBase(player.accountId, player.id);
+        const settling = counting.rowsRead;
+        const listed = await events.getBaseEvents(player.accountId, player.id);
+
+        expect(settling).toMatchObject({ event_windows: 5, event_window_worlds: 2 });
+        expect(listed).toHaveLength(5);
+        // The settle, and the list itself.
+        expect(counting.rowsRead).toMatchObject({ event_windows: 10, event_window_worlds: 4 });
     });
 });
 
@@ -714,6 +750,7 @@ async function dailyWindow(server: Server, templateId: string): Promise<EventWin
         startsAt: start,
         endsAt: at(3600),
         createdAt: start,
+        worldIds: null,
     };
 }
 

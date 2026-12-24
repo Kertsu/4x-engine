@@ -37,6 +37,7 @@ const w: EventWindow = {
     startsAt: at(0),
     endsAt: at(3600),
     createdAt: t0,
+    worldIds: null,
 };
 const base = (): Base => foundBase(pack, { id: "a", accountId: "a", homeWorldId: "g1" }, t0);
 /** 200 beta gathered at 100 by a base of `worldId`. */

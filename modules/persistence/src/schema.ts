@@ -1413,7 +1413,8 @@ export const allianceMemberships = pgTable(
 
 /**
  * The event schedule: one row per one-off window of a pack template. Deleted only while upcoming,
- * so no base has progress in a deleted window.
+ * so no base has progress in a deleted window. `worldIds` are the worlds it is for, null for every
+ * world; `event_window_worlds` holds them too.
  */
 export const eventWindows = pgTable(
     "event_windows",
@@ -1423,13 +1424,39 @@ export const eventWindows = pgTable(
         startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }).notNull(),
         endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        worldIds: uuid("world_ids").array(),
     },
-    (t) => [index("event_windows_ends_at_idx").on(t.endsAt)]
+    (t) => [
+        index("event_windows_ends_at_idx").on(t.endsAt),
+        index("event_windows_every_world_idx")
+            .on(t.endsAt)
+            .where(sql`${t.worldIds} is null`),
+    ]
+);
+
+/**
+ * The worlds of each window that is only for some, once more: Postgres can't index a list together
+ * with a time, and a settle reads the open windows of its own world without passing over others'.
+ */
+export const eventWindowWorlds = pgTable(
+    "event_window_worlds",
+    {
+        windowId: uuid("window_id")
+            .notNull()
+            .references(() => eventWindows.id, { onDelete: "cascade" }),
+        worldId: uuid("world_id").notNull(),
+        endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }).notNull(),
+    },
+    (t) => [
+        primaryKey({ columns: [t.windowId, t.worldId] }),
+        index("event_window_worlds_world_idx").on(t.worldId, t.endsAt),
+    ]
 );
 
 /**
  * Recurring windows: from `anchorAt`, every `periodSeconds`, one window per slot, until `untilAt`.
- * Their windows are computed, never stored. Deleted only before `anchorAt`.
+ * Their windows are computed, never stored. Deleted only before `anchorAt`. `worldIds` are the
+ * worlds its windows are for, null for every world.
  */
 export const eventSchedules = pgTable("event_schedules", {
     id: uuid("id").primaryKey(),
@@ -1439,6 +1466,7 @@ export const eventSchedules = pgTable("event_schedules", {
     slots: jsonb("slots").$type<Array<ScheduleSlot>>().notNull(),
     untilAt: timestamp("until_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    worldIds: uuid("world_ids").array(),
 });
 
 /**

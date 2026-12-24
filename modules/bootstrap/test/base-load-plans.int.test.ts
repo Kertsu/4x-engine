@@ -74,8 +74,13 @@ const FILLER_ROWS = {
         select alliance_id, world_id, 'filler ' || i, id, at`,
     alliance_tag_history: `(alliance_id, replaced_at, tag) select alliance_id, at, 'OLD'`,
     alliance_memberships: `(base_id, alliance_id, joined_at) select id, alliance_id, at`,
-    event_windows: `(id, template_id, starts_at, ends_at, created_at)
-        select other_id, 'gather-sprint', ended_at, ended_at, ended_at`,
+    // Every other one is for another world alone, and still open.
+    event_windows: `(id, template_id, starts_at, ends_at, created_at, world_ids)
+        select other_id, 'gather-sprint', ended_at,
+            case when i % 2 = 0 then at + interval '1 hour' else ended_at end, ended_at,
+            case when i % 2 = 0 then array[other_id] end`,
+    event_window_worlds: `(window_id, world_id, ends_at)
+        select other_id, other_id, at + interval '1 hour'`,
     event_definitions: `(hash, definition) select 'filler-' || i, '{}'`,
     event_window_definitions: `(window_id, definition_hash) select other_id, 'filler-' || i`,
     event_progress: `(base_id, window_id, world_id, points, delivered)
@@ -104,11 +109,11 @@ const READ_IN_FULL = [
 ];
 
 /**
- * Indexes a load may read a stretch of. Events that haven't ended count for every base, so it needs
- * every row it finds there; finished ones, which only ever grow in number, come before them. The
- * same goes for the results of windows that ended within the longest claim period.
+ * Indexes a load may read a stretch of. Events for every world that haven't ended count for every
+ * base, so it needs every row it finds there; finished ones, which only ever grow in number, come
+ * before them. The same goes for the results of windows that ended within the longest claim period.
  */
-const READ_BY_TIME = ["event_windows_ends_at_idx", "event_results_ends_at_idx"];
+const READ_BY_TIME = ["event_windows_every_world_idx", "event_results_ends_at_idx"];
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 

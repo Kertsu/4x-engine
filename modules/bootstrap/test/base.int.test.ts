@@ -2855,6 +2855,11 @@ describe("worlds and matches", () => {
         );
         expect((await create({ worldIds: [redWorld] })).json().error).toBe("INVALID_MATCH");
         expect((await create({ worldIds: [redWorld, "blue"] })).statusCode).toBe(400);
+        // An id in capitals is the same world.
+        const capitals = redWorld.toUpperCase();
+        expect((await create({ worldIds: [redWorld, capitals] })).json().error).toBe(
+            "INVALID_MATCH"
+        );
         const unknown = await create({ worldIds: [redWorld, crypto.randomUUID()] });
         expect(unknown.statusCode).toBe(404);
         expect(unknown.json().error).toBe("UNKNOWN_WORLD");
@@ -2870,6 +2875,10 @@ describe("worlds and matches", () => {
             windowIds,
         });
         expect((await admin("GET", "/admin/matches")).json().matches[0]).toEqual(match);
+        expect((await create({ worldIds: [capitals, blueWorld] })).json().worldIds).toEqual([
+            redWorld,
+            blueWorld,
+        ]);
         expect((await standings(crypto.randomUUID())).json().error).toBe("UNKNOWN_MATCH");
 
         // Red gathers in the first window; nobody scores in the second; blue in the third.
@@ -2959,6 +2968,10 @@ describe("worlds and matches", () => {
             [blueWorld, goldWorld],
         ];
         expect((await season({ tiers: unknownTiers })).json().error).toBe("UNKNOWN_WORLD");
+        const twice = [[redWorld], [redWorld.toUpperCase()]];
+        expect((await season({ tiers: twice, promote: 0, demote: 0 })).json().error).toBe(
+            "INVALID_SEASON"
+        );
         expect((await season({ matchIds: [crypto.randomUUID()] })).json().error).toBe(
             "UNKNOWN_MATCH"
         );

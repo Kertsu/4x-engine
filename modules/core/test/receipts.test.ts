@@ -284,6 +284,7 @@ describe("granting a verified product", () => {
             startsAt,
             endsAt,
             createdAt: startsAt,
+            worldIds: null,
         };
         const currentQuest = {
             questId: "daily",
@@ -422,6 +423,7 @@ it("retracts only saved contributions to mutable scores and recovers lost claims
         id: "live",
         templateId: "spending",
         createdAt: grantedAt,
+        worldIds: null,
         startsAt: grantedAt,
         endsAt: new Date("2026-01-02T00:05:00Z"),
     };

@@ -27,6 +27,7 @@ import {
     between,
     eq,
     exists,
+    getTableColumns,
     gt,
     gte,
     inArray,
@@ -64,7 +65,7 @@ import type { PendingSnapshots } from "../unit-of-work/pending-snapshots.js";
 import { withLockWait } from "../unit-of-work/pg-transaction.js";
 import { waitBriefly } from "./brief-wait.js";
 import { ANALYTICS_OFF, PgAnalyticsRepository } from "./pg-analytics-repository.js";
-import { PgEventRepository } from "./pg-event-repository.js";
+import { PgEventRepository, scheduleIdIn } from "./pg-event-repository.js";
 import { reinforcementsForBase } from "./pg-reinforcement-repository.js";
 import { PgReportRepository } from "./pg-report-repository.js";
 import { shieldColumns, withShieldStates } from "./shield-columns.js";
@@ -460,7 +461,7 @@ export class PgBaseRepository implements BaseRepository {
         return rows.map((row) => row.id);
     }
 
-    async unsettledIds(before: Date): Promise<Array<string>> {
+    async unsettledIds(before: Date, worldIds: Array<string> | null): Promise<Array<string>> {
         const { arrivalBases, bases, marches, queueJobs: jobs } = schema;
 
         const rows = await this.db
@@ -469,6 +470,7 @@ export class PgBaseRepository implements BaseRepository {
             .where(
                 and(
                     lt(bases.resourcesAt, before),
+                    worldIds === null ? undefined : inArray(bases.homeWorldId, worldIds),
                     or(
                         sql`exists (${this.db
                             .select({ id: marches.id })
@@ -664,7 +666,7 @@ export class PgBaseRepository implements BaseRepository {
             reports: [],
             analytics: [],
             incoming: pendingAttacks.map(fromAttackRow),
-            events: await this.loadEvents(row.id, row.resourcesAt, includeEventWindows),
+            events: await this.loadEvents(row, includeEventWindows),
             questProgress: await this.loadQuestProgress(row),
             memberships,
         };
@@ -695,19 +697,20 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Windows that can still change for the base: those ending after its last settle (facts
-     * from then on may score), and those it has points in that are not delivered yet. Scheduled
-     * windows are not stored: their progress rows hold them, and settle adds the rest.
+     * Windows that can still change for the base: those for its home world that end after its last
+     * settle (facts from then on may score), and those it has points in that are not delivered yet.
+     * Scheduled windows are not stored: their progress rows hold them, and settle adds the rest.
      */
     private async loadEvents(
-        baseId: string,
-        resourcesAt: Date,
+        { id: baseId, homeWorldId, resourcesAt }: BaseRow,
         includeEventWindows: Array<string>
     ): Promise<Array<EventProgress>> {
-        const { eventWindows: windows, eventProgress: progress } = schema;
+        const { eventProgress: progress, eventSchedules: schedules } = schema;
+        const events = new PgEventRepository(this.db, this.snapshots);
         const own = await this.db
-            .select()
+            .select({ ...getTableColumns(progress), worldIds: schedules.worldIds })
             .from(progress)
+            .leftJoin(schedules, eq(schedules.id, scheduleIdIn(progress.windowId)))
             .where(
                 and(
                     eq(progress.baseId, baseId),
@@ -724,16 +727,7 @@ export class PgBaseRepository implements BaseRepository {
             .map((row) => row.windowId)
             .filter((windowId) => scheduleIdOf(windowId) === null);
         // The windows are looked up by id, not joined: a join would read every window ever held.
-        const oneOff = await this.db
-            .select()
-            .from(windows)
-            .where(
-                or(
-                    gt(windows.endsAt, resourcesAt),
-                    ownOneOffIds.length > 0 ? inArray(windows.id, ownOneOffIds) : undefined
-                )
-            )
-            .orderBy(asc(windows.startsAt), asc(windows.id));
+        const oneOff = await events.windowsForWorld(homeWorldId, resourcesAt, ownOneOffIds);
         const ownByWindowId = new Map(own.map((row) => [row.windowId, row]));
         const rows = [
             ...oneOff.map((window) => {
@@ -754,6 +748,7 @@ export class PgBaseRepository implements BaseRepository {
                         startsAt: row.windowStartsAt!,
                         endsAt: row.windowEndsAt!,
                         createdAt: row.windowCreatedAt!,
+                        worldIds: row.worldIds,
                     },
                     points: row.points,
                     reachedAt: row.reachedAt,
@@ -764,9 +759,7 @@ export class PgBaseRepository implements BaseRepository {
             return [];
         }
 
-        const snapshotted = await new PgEventRepository(this.db, this.snapshots).withSnapshots(
-            rows.map((row) => row.window)
-        );
+        const snapshotted = await events.withSnapshots(rows.map((row) => row.window));
         const windowIds = snapshotted.map((window) => window.id);
         const claims = await this.db
             .select()

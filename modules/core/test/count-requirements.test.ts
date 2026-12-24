@@ -86,6 +86,7 @@ const window = {
     startsAt: now,
     endsAt: new Date(now.getTime() + 60_000),
     createdAt: now,
+    worldIds: null,
 };
 const baseWith = (leafcutters: Array<number>, research: Base["research"] = {}): Base => ({
     ...foundBase(pack, { id: "base", accountId: "account", homeWorldId: "world" }, now),

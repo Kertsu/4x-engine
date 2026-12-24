@@ -24,6 +24,7 @@ const window = (id: string): EventWindow => ({
     startsAt: t0,
     endsAt: t0,
     createdAt: t0,
+    worldIds: null,
 });
 const request = {
     formatId: "weekly",
@@ -66,6 +67,10 @@ describe("matches", () => {
             createMatch(pack, "m", { ...request, windowIds: ids }, ids.map(window), t0);
         expect(over(["w1", "w2"])).toThrow('format "weekly" needs 3 windows');
         expect(over(["w1", "w1", "w2"])).toThrow("window can't be in a match twice");
+        const withThird = (worldIds: Array<string>) => () =>
+            createMatch(pack, "m", request, [...windows.slice(1), { ...windows[0], worldIds }], t0);
+        expect(withThird(["blue", "green", "red"])).not.toThrow();
+        expect(withThird(["green", "red"])).toThrow('window w1 isn\'t for world "blue"');
     });
 
     it("gives each final window's victory points to the match world with the most points", () => {

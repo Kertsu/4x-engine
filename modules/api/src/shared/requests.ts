@@ -37,4 +37,10 @@ export const TimeSchema = z.iso
     .transform((time) => new Date(time))
     .refine(isStorable, UNSTORABLE_TIME);
 
+/**
+ * A world's id, in lower case as the database returns it, since the rules compare ids as text. A
+ * UUID may come in either.
+ */
+export const WorldIdSchema = z.uuid().toLowerCase();
+
 export const BaseParams = z.object({ baseId: z.uuid() });

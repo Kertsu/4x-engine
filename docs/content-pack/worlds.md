@@ -26,6 +26,10 @@ Every world's spawns and nodes have a state of their own, though they have the s
 
 Every world ranks its own bases and its own alliances in an event, live and frozen, with a first place and rank rewards of its own, so an old world's players take no prize from a new one's (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)). Any player can read any world's rankings.
 
+## Events for some worlds
+
+An operator schedules an event window, or a schedule of them, for every world, also those that open later, or for some: `worldIds` on both create routes. A base takes part only in the windows for its home world (see [Windows for some worlds](events.md#windows-for-some-worlds)).
+
 ## Event scope
 
 Each fact records the base's home world, alongside its alliance at the moment it lands (see [Timed events](events.md#facts)). A fact also scores, with the `world` coefficients (`scopes.world` on the template or a rule, default 1), for that world. A world's points in a window are the sum over its bases. Worlds have no tiers or rank rewards of their own. `GET /events/:eventId/leaderboard?scope=world` ranks the worlds against each other, and a window's freeze saves the world ranking with the others (see [Leaderboards and freezing](events.md#leaderboards-and-freezing)).
@@ -40,7 +44,7 @@ A match pits worlds (two or more) against each other over a run of event windows
 
 `victoryPoints` has one whole, non-negative number per window. Boot fails for an empty list, a number that isn't a whole non-negative one, or a repeated format id.
 
-An operator creates a match (`POST /admin/matches`, see [Getting started](../getting-started.md)) from a format, its worlds (each must exist, `UNKNOWN_WORLD`) and one window per `victoryPoints` entry, in that order. The match creation fails with `UNKNOWN_MATCH_FORMAT` for a format the pack doesn't have, and with `INVALID_MATCH` for fewer than two worlds, a repeated world or window, or a window count that doesn't match the format.
+An operator creates a match (`POST /admin/matches`, see [Getting started](../getting-started.md)) from a format, its worlds (each must exist, `UNKNOWN_WORLD`) and one window per `victoryPoints` entry, in that order. The match creation fails with `UNKNOWN_MATCH_FORMAT` for a format the pack doesn't have, and with `INVALID_MATCH` for fewer than two worlds, a repeated world or window, a window count that doesn't match the format, or a window that [isn't for](events.md#windows-for-some-worlds) one of the match's worlds, which could never win it.
 
 Nothing is paid or stored for a match when a window ends. A match's standings are worked out when they are read (`GET /matches/:matchId`) from each window's world ranking: once its rankings have [frozen](events.md#leaderboards-and-freezing), the match world with the most points in that window gets that window's victory points. Reading freezes nothing: until the freeze, also past the window's due time, its points are live. A window of a match is frozen also when nobody scored in it. Worlds outside the match don't count, and a tie at the top, or no points at all, gives nobody anything. Until a window is final its points are live and it has no winner. A window that no longer exists (deleted while upcoming, or past the end of a stopped schedule) is final at once with no points, so nobody wins it and the match and its seasons can still be read and closed. Worlds are listed by victory points, ties to the lower world id. Standings can be read at any age: cleanup keeps the worlds' totals of every window a match counts after its [leaderboards are gone](events.md#history). A new match can't count a window past that history (`UNKNOWN_EVENT`).
 

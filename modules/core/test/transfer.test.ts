@@ -457,6 +457,7 @@ describe("landing", () => {
             startsAt,
             endsAt: addSeconds(startsAt, 60),
             createdAt: now,
+            worldIds: null,
         });
         const departure = addSeconds(now, 10);
         const receiverAtArrival: Base = {

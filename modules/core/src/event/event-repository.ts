@@ -23,7 +23,8 @@ export type RankingKey = { scope: TierScope; worldId: string } | { scope: "world
 
 /** Which part of one of a window's rankings to read. */
 export type RankingQuery = RankingKey & {
-    windowId: string;
+    /** The live ranking of all worlds has only those the window is for. */
+    window: Pick<EventWindow, "id" | "worldIds">;
     /** The frozen ranking, or the live one of what bases have saved. */
     final: boolean;
     /** Starts after this place. */
@@ -61,15 +62,18 @@ export type EventRepository = {
     windowsByIds(ids: Array<string>): Promise<Array<EventWindow>>;
     /** Every window, soonest start first. */
     windows(): Promise<Array<EventWindow>>;
-    /** Windows that end after `after`, soonest start first. */
-    windowsEndingAfter(after: Date): Promise<Array<EventWindow>>;
+    /** Windows that end after `after`, soonest start first; with `worldId`, only those for it. */
+    windowsEndingAfter(after: Date, worldId?: string): Promise<Array<EventWindow>>;
     /** One-off windows that end after `after` and by `upTo`. */
     windowsEndingBetween(after: Date, upTo: Date): Promise<Array<EventWindow>>;
     deleteWindow(id: string): Promise<void>;
     insertSchedule(schedule: EventSchedule): Promise<void>;
     findSchedule(id: string): Promise<EventSchedule | null>;
-    /** Every schedule, earliest anchor first. Schedules are loaded with their choices. */
-    schedules(): Promise<Array<EventSchedule>>;
+    /**
+     * Every schedule, or with `worldId` only those for it, earliest anchor first. Schedules are
+     * loaded with their choices.
+     */
+    schedules(worldId?: string): Promise<Array<EventSchedule>>;
     /** Stores a schedule's new `untilAt`; nothing else about a schedule changes. */
     updateSchedule(schedule: EventSchedule): Promise<void>;
     deleteSchedule(id: string): Promise<void>;
@@ -126,9 +130,9 @@ export type EventRepository = {
      */
     lockWindows(windowIds: Array<string>): Promise<void>;
     /**
-     * Saves the window's result and freezes the rankings of every world, unless it has a result;
-     * returns whether this call did. Of several transactions freezing one window, exactly one
-     * succeeds. `window` carries its claimEndsAt. Locks no base.
+     * Saves the window's result and freezes the rankings of every world it is for, unless it has a
+     * result; returns whether this call did. Of several transactions freezing one window, exactly
+     * one succeeds. `window` carries its claimEndsAt. Locks no base.
      */
     finalize(window: Required<Omit<EventWindow, "snapshot">>, at: Date): Promise<boolean>;
     /**

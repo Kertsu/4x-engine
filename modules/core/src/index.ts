@@ -122,6 +122,8 @@ export {
     scoreFact,
     templateOf,
     windowRuns,
+    windowRunsFor,
+    isForWorld,
     type AlliancePoints,
     type ClaimOptions,
     type EventClaim,

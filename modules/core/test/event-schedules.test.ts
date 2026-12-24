@@ -9,6 +9,7 @@ import {
     foundBase,
     frozenClaimEndsAt,
     parseContentPack,
+    scheduledWindowId,
     scheduledWindows,
     settle,
     stopSchedule,
@@ -80,6 +81,7 @@ describe("event schedules", () => {
                 startsAt: hours(9),
                 endsAt: hours(10),
                 createdAt: monday,
+                worldIds: null,
             },
         ]);
         expect(windowsAt(24 + 17.5).map((w) => w.templateId)).toEqual(["research"]);
@@ -231,6 +233,38 @@ describe("scheduled windows at settle", () => {
         expect(again.events.filter((p) => p.window.id === `mon:${hours(2).toISOString()}`)).toEqual(
             [expect.objectContaining({ points: 1 })]
         );
+    });
+
+    it("are the base's only when they are for its home world", () => {
+        const forWorlds = (id: string, worldIds: Array<string> | null) =>
+            createSchedule(
+                pack,
+                id,
+                {
+                    templateId: "gathering",
+                    anchorAt: monday,
+                    periodSeconds: 24 * HOUR,
+                    slots: [{ offsetSeconds: 0 }],
+                    worldIds,
+                },
+                monday
+            );
+        const schedules = [
+            forWorlds("every", null),
+            forWorlds("own", ["other", "world"]),
+            forWorlds("others", ["other"]),
+        ];
+        const base = foundBase(pack, { id: "a", accountId: "a", homeWorldId: "world" }, monday);
+
+        const { events } = settle(pack, base, hours(0.5), { schedules });
+
+        expect(events.map(({ window }) => window)).toMatchObject([
+            { id: scheduledWindowId("every", monday), worldIds: null },
+            { id: scheduledWindowId("own", monday), worldIds: ["other", "world"] },
+        ]);
+        for (const worldIds of [[], ["one", "one"]]) {
+            expect(() => forWorlds("s", worldIds)).toThrow("worldIds must be distinct");
+        }
     });
 
     it("give a window the times it was saved with, whatever the pack says now", () => {
