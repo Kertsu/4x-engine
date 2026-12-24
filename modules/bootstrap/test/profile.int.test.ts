@@ -159,6 +159,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
         frame: null,
         motto: null,
         allianceTag: null,
+        shielded: false,
     });
     expect((await get(visitor, "/profile/unlocks")).statusCode).toBe(404);
     expect((await patch(visitor, { motto: "No" })).statusCode).toBe(404);
@@ -223,13 +224,16 @@ it("embeds live profiles in alliance rosters without changing membership order",
     const created = await post(leader, "/alliance", { name: `Roster-${leader.id}` });
     expect(created.statusCode).toBe(201);
     const { id: allianceId } = created.json();
-    const leaderProfile = (await get(leader)).json();
+    // A roster shows what the profile endpoint does, but for who is shielded.
+    const { shielded, ...leaderProfile } = (await get(leader)).json();
+    expect(shielded).toBe(false);
     expect(created.json().members[0].profile).toEqual(leaderProfile);
     expect((await post(member, "/alliance/request", { allianceId })).statusCode).toBe(200);
     now = addSeconds(now, 1);
     const approved = await post(leader, "/alliance/approve", { baseId: member.id });
     expect(approved.statusCode).toBe(200);
-    expect(approved.json().members[1].profile).toEqual((await get(member)).json());
+    const { shielded: _, ...memberProfile } = (await get(member)).json();
+    expect(approved.json().members[1].profile).toEqual(memberProfile);
 
     await allowRename(member);
     const updated = await patch(member, { name: "Roster Renamed", avatar: "second" });

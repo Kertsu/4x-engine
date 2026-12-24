@@ -201,6 +201,25 @@ export class PgBaseRepository implements BaseRepository {
         return found ?? null;
     }
 
+    async findPublicProfile(
+        id: string,
+        shieldParts: ShieldParts
+    ): ReturnType<BaseRepository["findPublicProfile"]> {
+        const { bases } = schema;
+        const isBase = eq(bases.id, id);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                shield: shieldColumns(shieldParts, isBase),
+            })
+            .from(bases)
+            .where(isBase);
+        const [found] = withShieldStates(shieldParts, rows);
+        return found ?? null;
+    }
+
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db

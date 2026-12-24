@@ -63,6 +63,11 @@ export type BaseRepository = {
     findProfile(
         id: string
     ): Promise<Pick<Base, "id" | "accountId" | "profile" | "vipPoints"> | null>;
+    /**
+     * What other players see of a base: its profile state and VIP points, and what `shieldParts`
+     * asks for to tell whether it is shielded, in one read without a lock.
+     */
+    findPublicProfile(id: string, shieldParts: ShieldParts): Promise<PublicProfile | null>;
     /** Profile state and VIP points for a roster, without owners or gameplay state. */
     profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile" | "vipPoints">>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */

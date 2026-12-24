@@ -1,7 +1,12 @@
 import { rm } from "node:fs/promises";
 
 import { buildApi } from "@4x-engine/api";
-import { createServices, DomainEventBus, type MapView } from "@4x-engine/application";
+import {
+    createServices,
+    DomainEventBus,
+    type MapView,
+    type PublicProfileView,
+} from "@4x-engine/application";
 import { addSeconds, type Base } from "@4x-engine/core";
 import {
     connect,
@@ -14,7 +19,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
-import { foundPlayer, type Player } from "./alliance-players.js";
+import { allianceOf, foundPlayer, type Player } from "./alliance-players.js";
 import { createPack, unbootedPack } from "./content-packs.js";
 import { connectRecordingPlans, nodesOf, sendPlansAsNotices } from "./query-plans.js";
 import { TEST_API, TEST_AUTH, withActionKeys } from "./test-app.js";
@@ -135,13 +140,14 @@ async function mapOf(viewer: Player, { on = app, rectangle = "" } = {}): Promise
     return read(viewer, `/map?worldId=${rows[0].id}${rectangle}`, on);
 }
 
-/** Whether `target` is shielded on the whole map, and on its tile alone. */
+/** Whether `target` is shielded in each view: the whole map, its tile alone, and its profile. */
 async function shownTo(viewer: Player, target: Player, on = app) {
     const whole = (await mapOf(viewer, { on })).bases.find(({ id }) => id === target.id)!;
     const rectangle = `&x=${whole.x}&y=${whole.y}&width=1&height=1`;
     const [alone] = (await mapOf(viewer, { on, rectangle })).bases;
+    const profile = await read<PublicProfileView>(viewer, `/bases/${target.id}/profile`, on);
 
-    expect(alone).toEqual(whole);
+    expect([alone.shielded, profile.shielded]).toEqual([whole.shielded, whole.shielded]);
     return whole.shielded;
 }
 
@@ -186,7 +192,7 @@ it.each<[string, () => Partial<Base>]>([
     ["research", () => ({ research: { warding: 2 } })],
     ["a role", () => ({ role: "warden" })],
     ["a VIP level", () => ({ vipPoints: 10 })],
-])("shows a base with a shield from %s", async (_, changes) => {
+])("shows a base with a shield from %s, on the map and in its profile", async (_, changes) => {
     const [viewer, target] = [await player(), await player(changes())];
     expect(await shownTo(viewer, target)).toBe(true);
     expect(await refusesAttack(viewer, target)).toBe(true);
@@ -205,7 +211,11 @@ it("shows a base without any as not shielded, with the same fields", async () =>
     const fields = ["id", "homeWorldId", "x", "y", "profile", "shielded"];
     for (const { id } of [open, shielded]) {
         const marker = markers.find((entry) => entry.id === id)!;
+        const profile = await read<PublicProfileView>(viewer, `/bases/${id}/profile`);
         expect(Object.keys(marker)).toEqual(fields);
+        const { shielded: _, ...shared } = profile;
+        expect(marker.profile).toEqual(shared);
+        expect(Object.keys(profile)).toEqual([...Object.keys(marker.profile), "shielded"]);
     }
 });
 
@@ -253,6 +263,37 @@ it("follows a shield that starts or ends while nobody saves the base", async () 
     expect(await Promise.all(targets.map(versionOf))).toEqual(versions);
 });
 
+it("stays out of everything else that shows a profile", async () => {
+    const [target, other] = [await player({ role: "warden" }), await player()];
+    const allianceId = await allianceOf(target, other);
+    const posted = await app.inject({
+        method: "POST",
+        url: `/bases/${target.id}/chat/direct/${other.id}/messages`,
+        headers: target.headers,
+        payload: { text: "hello" },
+    });
+    expect(posted.statusCode, posted.body).toBeLessThan(300);
+    const renamed = await app.inject({
+        method: "PATCH",
+        url: `/bases/${target.id}/profile`,
+        headers: target.headers,
+        payload: {},
+    });
+
+    const answers = {
+        own: await read(target, "/accounts/me/bases"),
+        roster: await read(other, `/alliances/${allianceId}`),
+        browser: await read(other, `/bases/${other.id}/alliances`),
+        threads: await read(other, `/bases/${other.id}/chat/direct`),
+        change: renamed.json(),
+    };
+    for (const [where, answer] of Object.entries(answers)) {
+        const text = JSON.stringify(answer);
+        expect({ where, shown: text.includes(target.id) }).toEqual({ where, shown: true });
+        expect({ where, told: text.includes("shield") }).toEqual({ where, told: false });
+    }
+});
+
 /** A small, seeded pseudo-random generator, so a failing run can be repeated by its seed. */
 function randomFrom(seed: number) {
     let state = seed;
@@ -298,8 +339,13 @@ it("agrees with a real attack at that moment on many random bases", async () => 
         const markers = new Map((await mapOf(viewer)).bases.map((marker) => [marker.id, marker]));
         for (const [index, target] of targets.entries()) {
             const { shielded } = markers.get(target.id)!;
+            const profile = await read<PublicProfileView>(viewer, `/bases/${target.id}/profile`);
             const refused = await refusesAttack(attacker, target);
-            expect({ index, shielded }).toEqual({ index, shielded: refused });
+            expect({ index, map: shielded, profile: profile.shielded }).toEqual({
+                index,
+                map: refused,
+                profile: refused,
+            });
             seen[shielded ? "shielded" : "open"]++;
             seen.changed += (before.get(target.id) ?? shielded) === shielded ? 0 : 1;
             before.set(target.id, shielded);
@@ -330,18 +376,22 @@ it("reads only what the pack's shields need, in no more statements than without 
         await mapOf(viewer, { on: server });
         statements.length = 0;
         await mapOf(viewer, { on: server });
+        const count = statements.length;
         const map = statements.filter((text) => text.includes('"motto"'));
-        expect(map.length).toBe(1);
+        await read(viewer, `/bases/${viewer.id}/profile`, server);
+        const profile = statements.slice(count).filter((text) => text.includes('"motto"'));
+        expect([map.length, profile.length]).toEqual([1, 1]);
 
         const parts = ["perks", "role", "founded_at", "buildings", "research", "queue_jobs"];
-        return {
-            count: statements.length,
-            parts: parts.filter((part) => map[0].includes(`"${part}"`)),
-        };
+        const inBoth = parts.map((part) =>
+            [map[0], profile[0]].map((text) => new RegExp(`"${part}"`).test(text))
+        );
+        expect(inBoth.every(([onMap, inProfile]) => onMap === inProfile)).toBe(true);
+        return { count, parts: parts.filter((_, index) => inBoth[index][0]) };
     };
 
-    const { count, parts: none } = await readsOf(plain);
-    expect(none).toEqual([]);
+    const { count, ...none } = await readsOf(plain);
+    expect(none.parts).toEqual([]);
     expect(await readsOf({ ...plain, items: [ward] })).toEqual({ count, parts: ["perks"] });
     expect(await readsOf({ ...plain, research: every.research })).toEqual({
         count,
