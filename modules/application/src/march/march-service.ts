@@ -80,26 +80,32 @@ export class MarchService {
      * server whose clock is ahead can do that a little before `now`.
      */
     recallMarch(accountId: string, baseId: string, marchId: string): Promise<BaseView> {
-        return this.commands.run(accountId, baseId, async (base, now, repositories) => {
-            const sources = settleSourcesOf(repositories);
-            const march = base.marches.find((candidate) => candidate.id === marchId);
-            const nodeArrivals = await nodeArrivalsFor(sources, base, now);
-            const allied = await alliesAt(sources, nodeArrivals);
+        return this.commands.run(
+            accountId,
+            baseId,
+            async (base, now, repositories) => {
+                const sources = settleSourcesOf(repositories);
+                const march = base.marches.find((candidate) => candidate.id === marchId);
+                const nodeArrivals = await nodeArrivalsFor(sources, base, now);
+                const allied = await alliesAt(sources, nodeArrivals);
 
-            const recalled = recallMarch(
-                this.pack,
-                base,
-                marchId,
-                now,
-                "walk",
-                nodeArrivals,
-                allied
-            );
+                const recalled = recallMarch(
+                    this.pack,
+                    base,
+                    marchId,
+                    now,
+                    "walk",
+                    nodeArrivals,
+                    allied
+                );
 
-            await this.forgetArrival(repositories, march, now);
+                await this.forgetArrival(repositories, march, now);
 
-            return recalled;
-        });
+                return recalled;
+            },
+            // No other base, but the march may have been sent later than the clock says it is.
+            { lockAlso: [] }
+        );
     }
 
     private async marchToSpawn(

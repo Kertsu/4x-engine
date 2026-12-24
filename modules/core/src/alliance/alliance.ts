@@ -1,6 +1,6 @@
 import type { AlliancePermission, ContentPack } from "../content/content-pack.js";
 import { isProfileTextAllowed } from "../profile/base-profile.js";
-import { addSeconds } from "../shared/time.js";
+import { addSeconds, latestDate } from "../shared/time.js";
 import { AllianceErrors } from "./alliance-errors.js";
 
 /** The longest description an alliance may have, in characters. */
@@ -122,9 +122,7 @@ export function membershipChangeTime(
     settledTo: ReadonlyMap<string, Date>,
     replayingIds: ReadonlyArray<string>
 ): Date {
-    return replayingIds
-        .map((baseId) => settledTo.get(baseId) ?? now)
-        .reduce((latest, savedTo) => (savedTo > latest ? savedTo : latest), now);
+    return latestDate(now, ...replayingIds.map((baseId) => settledTo.get(baseId) ?? now));
 }
 
 /**

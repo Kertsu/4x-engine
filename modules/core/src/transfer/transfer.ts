@@ -10,7 +10,10 @@ export type Transfer = {
     arrivesAt: Date;
 };
 
-/** A shipment occupies a slot from dispatch up to, but not including, its arrival. */
+/**
+ * A shipment occupies a slot from the moment it is saved, also when a clock ahead sent it and it
+ * starts after `now`, up to, but not including, its arrival.
+ */
 export function isTransferInFlight(transfer: Transfer, now: Date): boolean {
-    return transfer.sentAt <= now && now < transfer.arrivesAt;
+    return now < transfer.arrivesAt;
 }

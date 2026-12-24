@@ -12,10 +12,6 @@ export function transferAfterCheckpoint(checkpoint: Date | SQLWrapper) {
     return gt(transfers.arrivesAt, checkpoint);
 }
 
-function inFlightAt(now: Date) {
-    return and(lte(transfers.sentAt, now), gt(transfers.arrivesAt, now));
-}
-
 export class PgTransferRepository implements TransferRepository {
     constructor(private readonly db: Executor) {}
 
@@ -27,7 +23,7 @@ export class PgTransferRepository implements TransferRepository {
         return this.db
             .select()
             .from(transfers)
-            .where(and(eq(transfers.fromBaseId, baseId), inFlightAt(now)));
+            .where(and(eq(transfers.fromBaseId, baseId), transferAfterCheckpoint(now)));
     }
 
     listInFlight(
@@ -44,7 +40,7 @@ export class PgTransferRepository implements TransferRepository {
         return this.db
             .select()
             .from(transfers)
-            .where(and(transfersInvolving(baseId), inFlightAt(now), older))
+            .where(and(transfersInvolving(baseId), transferAfterCheckpoint(now), older))
             .orderBy(desc(transfers.sentAt), desc(transfers.id))
             .limit(limit);
     }
