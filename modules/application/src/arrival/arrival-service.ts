@@ -47,7 +47,8 @@ export const ARRIVAL_LOCK_WAIT_MS = 500;
  * The limits an arrival hits by itself once its work started: waiting for its locks, which sets
  * it aside (see RetryLine), and a query, its transaction or an idle moment taking too long (also a
  * query an operator cancelled), which is noted as its failure but never counts as a try: it may
- * be the database's fault as well as its own. Other reasons are the database's, and end the pass.
+ * be the database's fault as well as its own. Other reasons are the database's, and end the pass;
+ * the arrival is set aside then too, or one that always meets them would end every pass.
  */
 const ARRIVAL_LIMITS: ReadonlySet<BusyReason> = new Set([
     "lock_limit",
@@ -254,6 +255,8 @@ type Purpose =
 
 /** What one try found out besides its outcome, also when it threw. */
 type Trace = {
+    /** Whether its unit of work held the work lock: what stops it later may be its own doing. */
+    started: boolean;
     /** The due arrivals that come next on its bases and point, once it was applied. */
     next: Array<ListedArrival>;
     /** Its failures so far, when it was last read: to note a failure only once (see recordFailure). */
@@ -331,7 +334,8 @@ export class ArrivalService {
      * those that failed before and whose next try has come, at most RETRY_SLICE_TRIES, and while
      * those that never failed keep coming, at most a third of the batch before it. The queues they
      * wait in (each kind's, by how they failed) take turns at it (see RetryLine), and so do those
-     * whose locks weren't free when they were last tried, in a queue of their own.
+     * whose locks weren't free when they were last tried, or whose last try ended its pass, in a
+     * queue of their own.
      *
      * The order per base and per map point stays as it is: an arrival behind a failing one waits
      * for it. First the pass wakes the resting arrivals of kinds whose pause ran out, and after
@@ -434,7 +438,7 @@ export class ArrivalService {
                 this.retryLine.note(arrival, performance.now() - started, {
                     applied: outcome?.type === "applied",
                     failed: outcome?.type === "failed",
-                    setAside: outcome?.type === "busy",
+                    setAside: outcome ? outcome.type === "busy" : trace.started,
                 });
             }
             if (trace.pausedWith !== null) {
@@ -747,11 +751,9 @@ export class ArrivalService {
         purpose: Purpose,
         trace: Trace
     ): Promise<Outcome> {
-        // Set once the unit of work holds the work lock: a lock limit hit later is the arrival's own.
-        let started = false;
         try {
             return await this.domainEvents.run(this.unitOfWork, (repositories, domainEvents) => {
-                started = true;
+                trace.started = true;
                 trace.next.length = 0;
                 return this.process(arrival.id, { ...repositories, domainEvents }, purpose, trace);
             });
@@ -762,7 +764,10 @@ export class ArrivalService {
             }
             // Before the work started, or with the database out of reach, it is no arrival's
             // fault: the pass ends, and the next one tries again.
-            if (error instanceof ServerBusy && (!started || !ARRIVAL_LIMITS.has(error.reason))) {
+            if (
+                error instanceof ServerBusy &&
+                (!trace.started || !ARRIVAL_LIMITS.has(error.reason))
+            ) {
                 throw error;
             }
             if (error instanceof ServerBusy && error.reason === "lock_limit") {
@@ -1101,6 +1106,7 @@ export class ArrivalService {
 
 function newTrace(arrival: ListedArrival | null): Trace {
     return {
+        started: false,
         next: [],
         failure: arrival?.failure ?? null,
         ending: false,

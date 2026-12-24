@@ -1,5 +1,5 @@
 import { ARRIVAL_LOCK_WAIT_MS, PASS_MS } from "@4x-engine/application";
-import { addMilliseconds } from "@4x-engine/core";
+import { addMilliseconds, ServerBusy } from "@4x-engine/core";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -7,11 +7,13 @@ import {
     after,
     arrivalDatabase,
     insertBases,
+    listed,
     startWorker,
     testReports,
     transaction,
 } from "./arrival-fixture.js";
 import { addArrival, testArrival, testKind } from "./arrival-kinds.js";
+import { terminateSessions } from "./test-database.js";
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 });
 
@@ -139,3 +141,50 @@ it("applies the healthy arrivals behind more held ones than a pass leaves out of
 
     expect(kind.applied).toEqual(healthy);
 });
+
+for (const failedBefore of [false, true]) {
+    it(`applies the others beside one that loses its connection at every try, ${failedBefore ? "all in one queue of failed ones" : "none of which ever failed"}`, async () => {
+        const baseIds = await insertBases(state, 6);
+        const failed = new Set<string>();
+        let losing = "";
+        let lost = 0;
+        const applied: Array<string> = [];
+        const kind = testKind({
+            beforeApply: async ({ arrival }) => {
+                if (failedBefore && !failed.has(arrival.id)) {
+                    failed.add(arrival.id);
+                    throw new ServerBusy("query_limit", null);
+                }
+                if (arrival.id === losing) {
+                    lost += 1;
+                    await terminateSessions(state.database, "state = 'idle in transaction'");
+                } else {
+                    applied.push(arrival.id);
+                }
+            },
+        });
+        const worker = startWorker(state, [kind]);
+        // Due first, also for its next try.
+        losing = await add(state, { dueAt: after(1), baseIds: [baseIds[0]] });
+        if (failedBefore) {
+            await worker.processDue();
+            state.now = addMilliseconds(state.now, 1);
+        }
+        const others = await addOneEach(baseIds.slice(1), 2);
+        if (failedBefore) {
+            await worker.processDue();
+        }
+
+        let endedPasses = 0;
+        for (let passes = 0; passes < 12; passes++) {
+            state.now = addMilliseconds(state.now, 1_000);
+            await worker.processDue().catch(() => (endedPasses += 1));
+        }
+
+        expect(applied.toSorted()).toEqual(others.toSorted());
+        // It is tried again all the while, and that never counts, as a try or as a failure.
+        expect(lost).toBeGreaterThanOrEqual(6);
+        expect(endedPasses).toBe(lost);
+        expect(await listed(state, losing)).toMatchObject({ tries: 0, failures: 0 });
+    });
+}

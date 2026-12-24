@@ -65,10 +65,11 @@ export class RetryLine {
     /** Whether the last try was of one that ran past a time limit (see next). */
     private lastTryWasSlow = false;
     /**
-     * Those whose last try found their locks taken, whether they ever failed or not, first to
-     * last. They are out of the searches, so that none holds up the others again, and wait in one
-     * queue of their own, each once a pass at most. It needs no credit: each had its turn, and only
-     * its locks were missing. It grows by one for each half second waited, so it stays short.
+     * Those whose last try found their locks taken, or ended its pass (its connection was lost),
+     * whether they ever failed or not, first to last. They are out of the searches, so that none
+     * holds up the others again, and wait in one queue of their own, each once a pass at most. It
+     * needs no credit: each had its turn, and noted no failure at it. It grows by one for each half
+     * second waited, or for a pass, so it stays short.
      */
     private readonly aside = new Map<string, ListedArrival>();
 
