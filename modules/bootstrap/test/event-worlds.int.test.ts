@@ -429,6 +429,42 @@ it("lists the windows of one world, or of every world", async () => {
     });
 });
 
+/** A window and a schedule's, both from 60 seconds after `start`, for these worlds. */
+async function windowsFor(worldIds: Array<string> | null): Promise<Array<string>> {
+    const ids: Array<string> = [];
+    for (const { url, request, windowId } of KINDS) {
+        const { body } = await admin("POST", url, { ...request(iso(60)), worldIds });
+        ids.push(windowId(body.id, iso(60)));
+    }
+
+    return ids;
+}
+
+it("lets a match count only windows that are for all of its worlds", async () => {
+    const [secondWorldId, thirdWorldId] = [await openWorld(), await openWorld()];
+    const worldIds = [firstWorldId, secondWorldId];
+    const [everyWorld, both, more, one] = [
+        await windowsFor(null),
+        await windowsFor(worldIds),
+        await windowsFor([thirdWorldId, ...worldIds.toReversed()]),
+        await windowsFor([firstWorldId, thirdWorldId]),
+    ];
+    const createMatch = (windowIds: Array<string>) =>
+        admin("POST", "/admin/matches", { formatId: "weekly", worldIds, windowIds });
+
+    // The format needs three windows.
+    const [third] = everyWorld;
+    for (const windowIds of [both, more]) {
+        expect((await createMatch([...windowIds, third])).status).toBe(201);
+    }
+    for (const windowId of one) {
+        const { status, body } = await createMatch([...both, windowId]);
+        expect([status, body.error]).toEqual([400, "INVALID_MATCH"]);
+        expect(body.message).toContain(windowId);
+        expect(body.message).toContain(secondWorldId);
+    }
+});
+
 /** What a server that knows no `worldIds` saves when the base scores in the hour from `start`. */
 async function savedByOlderServer(player: Player, windowId: string) {
     const key = { baseId: player.id, windowId };
