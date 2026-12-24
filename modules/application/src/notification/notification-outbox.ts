@@ -12,24 +12,21 @@ import {
 } from "@4x-engine/core";
 
 /**
- * Writes what changes ask of pushes into the outbox, in the transaction of the change. It writes
- * nothing on a server without an adapter, so pushes that nothing would send don't pile up.
+ * Writes what changes ask of pushes into the outbox, in the transaction of the change. The changes
+ * are only of triggers that are on (see listenForNotifications).
  */
 export class NotificationOutbox {
     constructor(
         private readonly pack: ContentPack,
-        private readonly clock: Clock,
-        /** Whether this server has an adapter. */
-        private readonly sends: boolean
+        private readonly clock: Clock
     ) {}
 
     /**
      * Applies the changes, the last one of each source key, in ascending order of the keys' UTF-8
      * bytes, the order of Postgres' "C" collation, which a dispatcher saving outcomes locks them
      * in too. So two units of work that change the same keys take turns instead of deadlocking.
-     * A push the pack doesn't enable, or the base's player turned off, takes back the one of its
-     * key, as it stands for the newest state; so does one for a base that doesn't exist, or whose
-     * account was deleted.
+     * A push that the base's player turned off takes back the one of its key, as it stands for the
+     * newest state; so does one for a base that doesn't exist, or whose account was deleted.
      *
      * Forgets the pushes about `deletedBaseIds`, the bases of an account that is being deleted, in
      * the same pass, each when its key's turn comes; also on a server without an adapter, since
@@ -40,9 +37,7 @@ export class NotificationOutbox {
         changes: ReadonlyArray<NotificationChange>,
         deletedBaseIds: ReadonlyArray<string> = []
     ) {
-        const last = new Map(
-            (this.sends ? changes : []).map((change) => [sourceKeyOf(change), change])
-        );
+        const last = new Map(changes.map((change) => [sourceKeyOf(change), change]));
         const forget = async (range: SourceKeyRange) => {
             if (deletedBaseIds.length > 0) {
                 await repositories.notifications.deleteByBases(deletedBaseIds, range);

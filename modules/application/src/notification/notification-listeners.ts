@@ -1,23 +1,39 @@
-import type { NotificationChange, Repositories } from "@4x-engine/core";
+import type {
+    NotificationChange,
+    NotificationSchedule,
+    NotificationTrigger,
+    Repositories,
+} from "@4x-engine/core";
 
 import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
 
+/** What a source asks for: a push of the trigger it is a source of, or the end of a key's. */
+export type SourceChange =
+    | { schedule: Omit<NotificationSchedule, "trigger"> }
+    | Extract<NotificationChange, { cancel: string }>;
+
 /**
- * What one event asks of pushes. It reads what it needs, and writes nothing itself. When it
- * throws, the event asks for no push and the action goes on, unless one of its reads failed. A
- * failed query fails the action, since Postgres has given up on the transaction; and a base with an
- * overdue arrival (`CatchUpNeeded`) makes the action run again once that is processed. So a source
- * never catches the error of a read.
+ * What one event asks of the pushes of one trigger. It reads what it needs, and writes nothing
+ * itself. When it throws, it asks for no push and the action goes on, unless one of its reads
+ * failed. A failed query fails the action, since Postgres has given up on the transaction; and a
+ * base with an overdue arrival (`CatchUpNeeded`) makes the action run again once that is processed.
+ * So a source never catches the error of a read.
  */
 export type NotificationSource<Type extends DomainEventType> = (
     event: DomainEvent<Type>,
     repositories: Repositories
-) => ReadonlyArray<NotificationChange> | Promise<ReadonlyArray<NotificationChange>>;
+) => ReadonlyArray<SourceChange> | Promise<ReadonlyArray<SourceChange>>;
 
-/** The events that ask for pushes, each with what it asks for. */
-export type NotificationSources = { [Type in DomainEventType]?: NotificationSource<Type> };
+/** The events that change the pushes of one trigger, each with what it asks for. */
+export type TriggerSources = { [Type in DomainEventType]?: NotificationSource<Type> };
+
+/**
+ * The sources of each trigger. Those of a trigger that is off are never asked, so it costs an
+ * action nothing; an event may have a source under several triggers.
+ */
+export type NotificationSources = { [Trigger in NotificationTrigger]?: TriggerSources };
 
 /** What the events of one try ask of the outbox. */
 type PendingChanges = { changes: Array<NotificationChange>; deletedBaseIds: Array<string> };
@@ -25,24 +41,32 @@ type PendingChanges = { changes: Array<NotificationChange>; deletedBaseIds: Arra
 /** Reports a source that threw, with the type of its event. A lost push changes no game. */
 export type NotificationSourceFailure = (error: unknown, type: DomainEventType) => void;
 
-/**
- * The engine's triggers, by the event that causes each. None yet: the actions that cause them
- * publish their events in a later slice (#132).
- */
+/** The engine's triggers. None yet: they come one by one (#132). */
 export const NOTIFICATION_SOURCES: NotificationSources = {};
 
+type NotificationListenerOptions = {
+    /** Those this server writes pushes of: the ones its pack enables, none without an adapter. */
+    triggers: ReadonlyArray<NotificationTrigger>;
+    sources?: NotificationSources;
+    onSourceFailure?: NotificationSourceFailure;
+};
+
 /**
- * Listens to the events of `sources` and writes what they ask for into the outbox, in the action's
- * transaction. What all the events of one action ask for is written at once, before the commit,
- * so the rows of the outbox are locked in one order (see NotificationOutbox.apply); with it go the
- * pushes about the bases of an account that is deleted. A source that throws is reported to
- * `onSourceFailure`, and only its event's pushes are lost.
+ * Listens to the events that the sources of `triggers` name, and writes what they ask for into the
+ * outbox, in the action's transaction. What all the events of one action ask for is written at
+ * once, before the commit, so the rows of the outbox are locked in one order (see
+ * NotificationOutbox.apply); with it go the pushes about the bases of an account that is deleted,
+ * whatever the triggers. A source that throws is reported to `onSourceFailure`, and only what it
+ * asks for that event is lost.
  */
 export function listenForNotifications(
     domainEvents: DomainEventBus,
     outbox: NotificationOutbox,
-    sources: NotificationSources = NOTIFICATION_SOURCES,
-    onSourceFailure: NotificationSourceFailure = () => {}
+    {
+        triggers,
+        sources = NOTIFICATION_SOURCES,
+        onSourceFailure = () => {},
+    }: NotificationListenerOptions
 ): void {
     const pending = new WeakMap<Repositories, PendingChanges>();
     /** What the try's events ask for so far, which is applied once all of them were heard. */
@@ -65,52 +89,62 @@ export function listenForNotifications(
         pendingOf(context).deletedBaseIds.push(...payload.baseIds);
     });
 
-    const listen = <Type extends DomainEventType>(
-        type: Type,
-        source: NotificationSource<Type> | undefined
-    ) => {
-        if (!source) {
-            return;
-        }
-        domainEvents.listen(type, async (event, context) => {
-            const watched = watchingQueries(context.repositories);
-            let changes: ReadonlyArray<NotificationChange>;
-            try {
-                changes = await source(event, watched.repositories);
-            } catch (error) {
-                if (watched.failed()) {
-                    throw error;
-                }
-                onSourceFailure(error, type);
+    for (const trigger of triggers) {
+        const ofTrigger = sources[trigger] ?? {};
+        const listen = <Type extends DomainEventType>(
+            type: Type,
+            source: NotificationSource<Type> | undefined
+        ) => {
+            if (!source) {
                 return;
             }
-            if (changes.length > 0) {
-                pendingOf(context).changes.push(...changes);
-            }
-        });
-    };
+            domainEvents.listen(type, async (event, context) => {
+                const watched = watchingQueries(context.repositories);
+                let changes: ReadonlyArray<SourceChange>;
+                try {
+                    changes = await source(event, watched.repositories);
+                } catch (error) {
+                    if (watched.failed()) {
+                        throw error;
+                    }
+                    onSourceFailure(error, type);
+                    return;
+                }
+                if (changes.length > 0) {
+                    pendingOf(context).changes.push(
+                        ...changes.map((change) =>
+                            "schedule" in change
+                                ? { schedule: { ...change.schedule, trigger } }
+                                : change
+                        )
+                    );
+                }
+            });
+        };
 
-    // Every event, so that a new one fails to compile until it is listed here.
-    const everyEvent: { [Type in DomainEventType]: () => void } = {
-        "base.founded": () => listen("base.founded", sources["base.founded"]),
-        "march.dispatched": () => listen("march.dispatched", sources["march.dispatched"]),
-        "alliance.invite-sent": () =>
-            listen("alliance.invite-sent", sources["alliance.invite-sent"]),
-        "alliance.invite-ended": () =>
-            listen("alliance.invite-ended", sources["alliance.invite-ended"]),
-        "alliance.member-joined": () =>
-            listen("alliance.member-joined", sources["alliance.member-joined"]),
-        "alliance.member-left": () =>
-            listen("alliance.member-left", sources["alliance.member-left"]),
-        "alliance.disbanded": () => listen("alliance.disbanded", sources["alliance.disbanded"]),
-        "account.sessions-revoked": () =>
-            listen("account.sessions-revoked", sources["account.sessions-revoked"]),
-        "account.deleted": () => listen("account.deleted", sources["account.deleted"]),
-        "alliance.announcement-posted": () =>
-            listen("alliance.announcement-posted", sources["alliance.announcement-posted"]),
-    };
-    for (const listenToEvent of Object.values(everyEvent)) {
-        listenToEvent();
+        // Every event, so that a new one fails to compile until it is listed here.
+        const everyEvent: { [Type in DomainEventType]: () => void } = {
+            "base.founded": () => listen("base.founded", ofTrigger["base.founded"]),
+            "march.dispatched": () => listen("march.dispatched", ofTrigger["march.dispatched"]),
+            "alliance.invite-sent": () =>
+                listen("alliance.invite-sent", ofTrigger["alliance.invite-sent"]),
+            "alliance.invite-ended": () =>
+                listen("alliance.invite-ended", ofTrigger["alliance.invite-ended"]),
+            "alliance.member-joined": () =>
+                listen("alliance.member-joined", ofTrigger["alliance.member-joined"]),
+            "alliance.member-left": () =>
+                listen("alliance.member-left", ofTrigger["alliance.member-left"]),
+            "alliance.disbanded": () =>
+                listen("alliance.disbanded", ofTrigger["alliance.disbanded"]),
+            "account.sessions-revoked": () =>
+                listen("account.sessions-revoked", ofTrigger["account.sessions-revoked"]),
+            "account.deleted": () => listen("account.deleted", ofTrigger["account.deleted"]),
+            "alliance.announcement-posted": () =>
+                listen("alliance.announcement-posted", ofTrigger["alliance.announcement-posted"]),
+        };
+        for (const listenToEvent of Object.values(everyEvent)) {
+            listenToEvent();
+        }
     }
 }
 
