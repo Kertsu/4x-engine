@@ -15,6 +15,7 @@ import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
 import { rallyIncomingSources } from "./rally-incoming-sources.js";
 import { scoutIncomingSource } from "./scout-incoming-source.js";
+import { transferReceivedSource } from "./transfer-received-source.js";
 
 /** What a source asks for: a push of the trigger it is a source of, or the end of a key's. */
 export type SourceChange =
@@ -54,6 +55,7 @@ export const NOTIFICATION_SOURCES: NotificationSources = {
     "scout.incoming": { "scout.landed": scoutIncomingSource },
     "rally.incoming": rallyIncomingSources,
     "job.done": { "job.scheduled": jobDoneSource },
+    "transfer.received": { "transfer.landed": transferReceivedSource },
     "alliance.invite": allianceInviteSources,
     "alliance.request": allianceRequestSources,
     "alliance.joined": allianceJoinedSources,
@@ -142,6 +144,7 @@ export function listenForNotifications(
             "march.dispatched": () => listen("march.dispatched", ofTrigger["march.dispatched"]),
             "march.recalled": () => listen("march.recalled", ofTrigger["march.recalled"]),
             "scout.landed": () => listen("scout.landed", ofTrigger["scout.landed"]),
+            "transfer.landed": () => listen("transfer.landed", ofTrigger["transfer.landed"]),
             "rally.recalled": () => listen("rally.recalled", ofTrigger["rally.recalled"]),
             "job.scheduled": () => listen("job.scheduled", ofTrigger["job.scheduled"]),
             "alliance.invite-sent": () =>

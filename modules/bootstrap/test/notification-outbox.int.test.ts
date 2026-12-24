@@ -1724,7 +1724,8 @@ describe("a batch", () => {
             march("attack:postponed", target.baseId),
             march("attack:sent", target.baseId)
         );
-        adapter.fails = ({ data }) => ["attack:failed", "attack:again"].includes(`${data.marchId}`);
+        adapter.fails = ({ data }) =>
+            ["attack:failed", "attack:again"].some((marchId) => marchId === data.marchId);
         adapter.hold();
         const sending = server.dispatch();
         await vi.waitUntil(() => adapter.started.length === 5, WAIT);

@@ -700,9 +700,11 @@ it("pushes a scout exactly when its target has the report, on servers with clock
     await servers[0].dispatch();
 
     const reports = await Promise.all(players.map((target) => target.reports("base.scouted")));
-    const told = reports.flat().map(({ at, payload }) => [payload.senderBaseId, at].join(" "));
+    const told = reports
+        .flat()
+        .map(({ at, payload }) => JSON.stringify([payload.senderBaseId, at]));
     const pushes = adapter.sent.map(({ message: { data } }) =>
-        [data.senderBaseId, data.arrivesAt].join(" ")
+        JSON.stringify([data.senderBaseId, data.arrivesAt])
     );
     expect(told).toHaveLength(24 - recalled.size);
     expect(pushes.toSorted()).toEqual(told.toSorted());

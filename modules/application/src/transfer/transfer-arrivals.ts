@@ -13,7 +13,8 @@ import type { ArrivalContext, ArrivalKind } from "../arrival/arrival-kinds.js";
 /**
  * How a shipment lands (see docs/content-pack/transfers.md#landing): the receiver is credited, both
  * sides get their report and the sender its facts, in the transaction that takes the arrival off
- * the list and deletes the shipment. It lists both bases, so nothing else says who is involved.
+ * the list and deletes the shipment. It lists both bases, so nothing else says who is involved. A
+ * landing publishes `transfer.landed`.
  */
 export const transferArrivals: ArrivalKind = {
     kind: TRANSFER_ARRIVAL_KIND,
@@ -23,8 +24,16 @@ export const transferArrivals: ArrivalKind = {
             throw new Error(`the transfer of arrival ${context.arrival.id} is gone`);
         }
 
-        const { pack } = context;
+        const { pack, repositories } = context;
         const { sender, receiver } = sidesOf(context, transfer);
+        const { id: transferId, fromBaseId, toBaseId, delivered, arrivesAt } = transfer;
+        repositories.domainEvents.publish("transfer.landed", {
+            transferId,
+            fromBaseId,
+            toBaseId,
+            delivered,
+            arrivesAt,
+        });
         return [recordTransferSent(pack, sender, transfer), landTransfer(pack, receiver, transfer)];
     },
     async end(context) {

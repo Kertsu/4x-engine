@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { ContentPack } from "../content/content-pack.js";
+import type { Amounts } from "../shared/amounts.js";
 import { MS_PER_SECOND, SECONDS_PER_DAY } from "../shared/time.js";
 import { NotificationErrors } from "./notification-errors.js";
 
@@ -96,10 +97,11 @@ export function requireDisablable(pack: ContentPack, disabled: ReadonlyArray<Not
 }
 
 /**
- * What a push says besides its trigger, base and world: ids, coordinates, times as ISO text. From
- * its `expiresAt` on, if it has one, it isn't sent any more (see isNotificationExpired).
+ * What a push says besides its trigger, base and world: ids, coordinates, times as ISO text, and
+ * amounts by resource. From its `expiresAt` on, if it has one, it isn't sent any more (see
+ * isNotificationExpired).
  */
-export type NotificationData = Readonly<Record<string, string | number | boolean | null>>;
+export type NotificationData = Readonly<Record<string, string | number | boolean | null | Amounts>>;
 
 /** Whether what the push tells of has ended by `now`, by the `expiresAt` of its data. */
 export function isNotificationExpired({ expiresAt }: NotificationData, now: Date): boolean {
