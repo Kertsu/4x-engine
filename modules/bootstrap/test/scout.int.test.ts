@@ -15,7 +15,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { createAccount } from "./accounts.js";
+import { createAccount, homeWorldOf } from "./accounts.js";
 import { withoutJoins } from "./alliance-players.js";
 import { copyFixturePack } from "./content-packs.js";
 import { eventFreezer } from "./event-freezer.js";
@@ -486,7 +486,7 @@ it("ranks a scout that nobody has landed yet, and keeps its row until then", asy
     const frozen = await eventFreezer(pack, { now: () => now }, transactions).freezeDue();
     expect(frozen).toMatchObject({ frozenWindows: 1 });
     const board = await app.inject({
-        url: `/events/${window.id}/leaderboard`,
+        url: `/events/${window.id}/leaderboard?worldId=${await homeWorldOf(app, sender)}`,
         headers: sender.headers,
     });
     expect(board.json()).toMatchObject({

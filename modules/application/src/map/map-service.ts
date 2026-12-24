@@ -12,10 +12,8 @@ import {
     requireViewportArea,
     shieldSourcesOf,
     wholeMap,
-    WorldErrors,
     type Clock,
     type ContentPack,
-    type Repositories,
     type ShieldSources,
     type UnitOfWork,
     type Viewport,
@@ -23,6 +21,7 @@ import {
 
 import { settleSourcesOf } from "../base/base-settlement.js";
 import { toProfileView } from "../profile/profile-view.js";
+import { getWorld } from "../world/get-world.js";
 import type { MapInfoView, MapView, NodeView, SpawnView } from "./map-view.js";
 
 /**
@@ -49,7 +48,7 @@ export class MapService {
      */
     getInfo(worldId: string): Promise<MapInfoView> {
         return this.unitOfWork.run(async (repositories) => {
-            await requireWorld(repositories, worldId);
+            await getWorld(repositories, worldId);
             const { width, height, baseSize, secondsPerTile, maxViewportArea } = this.pack.map;
 
             return {
@@ -81,7 +80,7 @@ export class MapService {
         requireViewportArea(this.pack.map, area);
 
         return this.unitOfWork.run(async (repositories) => {
-            await requireWorld(repositories, worldId);
+            await getWorld(repositories, worldId);
             const now = this.clock.now();
             const { width, height, baseSize } = this.pack.map;
             const spawns = this.pack.map.spawns.filter((spawn) => isInViewport(spawn, area));
@@ -156,12 +155,5 @@ export class MapService {
                 nodes: nodeViews,
             };
         });
-    }
-}
-
-/** Throws `UNKNOWN_WORLD` when there is no world `worldId`. */
-async function requireWorld(repositories: Repositories, worldId: string): Promise<void> {
-    if (!(await repositories.worlds.findById(worldId))) {
-        throw WorldErrors.UNKNOWN_WORLD("world not found");
     }
 }

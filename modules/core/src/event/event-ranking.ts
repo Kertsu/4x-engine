@@ -10,7 +10,8 @@ export type Standing = { id: string; points: number };
 /**
  * A standing with its place on the leaderboard, 1 first. Most points come first, then whoever
  * reached them first (see RankingCursor), then the lower id, so every reader ranks the same
- * standings the same way and no two share a rank. Standings without points have no place.
+ * standings the same way and no two share a rank. Standings without points have no place. Bases and
+ * alliances are ranked within their home world only, so each world has a rank 1.
  */
 export type RankedStanding = Standing & { rank: number };
 
@@ -110,7 +111,10 @@ export function rankRewardOf(ranges: Array<RankReward>, rank: number): RankRewar
 /** A base in an alliance at a window's end. */
 export type MemberAtEnd = { baseId: string; allianceId: string };
 
-/** Who placed where in a frozen window: the paid places of each scope, and the alliances' members. */
+/**
+ * Who placed where in a frozen window: the paid places of each scope in every world, and the
+ * alliances' members. A base or an alliance has one place at most, in its own world.
+ */
 export type FrozenPlaces = {
     personal: Array<RankedStanding>;
     alliance: Array<RankedStanding>;

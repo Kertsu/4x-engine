@@ -281,7 +281,7 @@ describe("long work", () => {
         expect(pass.json()).toMatchObject({ frozenWindows: 1 });
         const board = await app.inject({
             method: "GET",
-            url: `/events/${window.json().id}/leaderboard`,
+            url: `/events/${window.json().id}/leaderboard?scope=world`,
             headers,
         });
 

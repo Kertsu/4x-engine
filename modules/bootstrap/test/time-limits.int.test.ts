@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
-import { createAccount, type TestAccount } from "./accounts.js";
+import { createAccount, homeWorldOf, type TestAccount } from "./accounts.js";
 import { createPack, fixturePack } from "./content-packs.js";
 import { createApp } from "./test-app.js";
 import { startPostgres } from "./test-database.js";
@@ -20,6 +20,7 @@ let app: FastifyInstance;
 let player: TestAccount;
 let baseId: string;
 let windowId: string;
+let worldId: string;
 
 beforeAll(async () => {
     postgres = await startPostgres();
@@ -32,6 +33,7 @@ beforeAll(async () => {
     });
     player = await createAccount(app);
     baseId = await idOfCreated("/bases", player.headers, {});
+    worldId = await homeWorldOf(app, player);
     await idOfCreated(`/bases/${baseId}/alliance`, player.headers, { name: "Readers" });
     windowId = await idOfCreated("/admin/event-windows", ADMIN, {
         templateId: "gather-sprint",
@@ -100,7 +102,7 @@ const LISTS: Array<{
     },
     ...["personal", "alliance", "world"].map((scope) => ({
         list: `${scope} leaderboard`,
-        path: () => `/events/${windowId}/leaderboard?scope=${scope}&`,
+        path: () => `/events/${windowId}/leaderboard?scope=${scope}&worldId=${worldId}&`,
         cursor: (time: string) => `5/${time}/${ID}`,
     })),
 ];
@@ -278,11 +280,12 @@ async function lastDays() {
             events: async ({ id, headers }: Player) =>
                 (await send<{ events: Array<Event> }>("GET", `/bases/${id}/events`, headers))
                     .events,
+            /** The points on the leaderboard of the player's world, best first. */
             points: async (eventId: string, { headers }: Player) =>
                 (
                     await send<{ entries: Array<{ points: number }> }>(
                         "GET",
-                        `/events/${eventId}/leaderboard`,
+                        `/events/${eventId}/leaderboard?worldId=${await homeWorldOf(server, { headers })}`,
                         headers
                     )
                 ).entries.map(({ points }) => points),

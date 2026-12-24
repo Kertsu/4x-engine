@@ -77,15 +77,16 @@ const FILLER_ROWS = {
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at`,
     event_definitions: `(hash, definition) select 'filler-' || i, '{}'`,
     event_window_definitions: `(window_id, definition_hash) select other_id, 'filler-' || i`,
-    event_progress: `(base_id, window_id, points, delivered) select id, other_id, 1, true`,
+    event_progress: `(base_id, window_id, world_id, points, delivered)
+        select id, other_id, world_id, 1, true`,
     event_claims: `(base_id, window_id, tier) select id, other_id, 0`,
-    event_alliance_points: `(base_id, window_id, alliance_id, window_ends_at, points)
-        select id, other_id, alliance_id, ended_at, 1`,
+    event_alliance_points: `(base_id, window_id, alliance_id, world_id, window_ends_at, points)
+        select id, other_id, alliance_id, world_id, ended_at, 1`,
     event_world_points: `(base_id, window_id, world_id, points) select id, other_id, 'world', 1`,
     event_results: `(window_id, template_id, starts_at, ends_at, created_at, claim_ends_at, finalized_at)
         select other_id, 'gather-sprint', ended_at, ended_at, ended_at, at, at`,
-    event_rankings: `(window_id, scope, rank, id, points, claim_ends_at)
-        select other_id, 'alliance', 1, alliance_id, 1, at`,
+    event_rankings: `(window_id, scope, world_id, rank, id, points, claim_ends_at)
+        select other_id, 'alliance', world_id, 1, alliance_id, 1, at`,
     prizes: `(id, base_id, kind, source_id, details, reward, created_at, expires_at)
         select other_id, id, 'event.ranked', other_id, '{}', '{}', at, at`,
     // Other bases' arrivals, which the check for an overdue arrival of this base steps over.
@@ -432,13 +433,14 @@ async function insertEvents(
     database: Connection["db"],
     { base, ally, allianceId }: { base: Ids; ally: Ids; allianceId: string }
 ) {
+    const [{ id: worldId }] = await database.select().from(schema.worlds);
     const event = { templateId: "gather-sprint", createdAt: after(-9000) };
     const running = { ...event, id: randomUUID(), startsAt: after(-60), endsAt: after(3540) };
     const finished = { ...event, id: randomUUID(), startsAt: after(-3700), endsAt: after(-100) };
     await database.insert(schema.eventWindows).values([running, finished]);
 
     const scores = [running, finished].flatMap((window) =>
-        [base, ally].map(({ id }) => ({ baseId: id, windowId: window.id, points: 20 }))
+        [base, ally].map(({ id }) => ({ baseId: id, windowId: window.id, worldId, points: 20 }))
     );
     await database
         .insert(schema.eventProgress)
@@ -458,6 +460,7 @@ async function insertEvents(
     await database.insert(schema.eventRankings).values({
         windowId,
         scope: "alliance",
+        worldId,
         rank: 1,
         id: allianceId,
         points: 40,

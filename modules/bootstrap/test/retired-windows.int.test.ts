@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { loadContentPack } from "../src/app.js";
-import { createAccount } from "./accounts.js";
+import { createAccount, homeWorldOf } from "./accounts.js";
 import { createPack } from "./content-packs.js";
 import { eventFreezer } from "./event-freezer.js";
 import { createApp } from "./test-app.js";
@@ -158,7 +158,7 @@ it("freezes, ranks and pays nothing for points an old server saved after the pat
     expect(JSON.stringify(reports.json())).not.toContain("event.rewarded");
     for (const id of windowIds) {
         const leaderboard = await patched.app.inject({
-            url: `/events/${id}/leaderboard`,
+            url: `/events/${id}/leaderboard?worldId=${await homeWorldOf(patched.app, player)}`,
             headers: player.headers,
         });
         expect({ status: leaderboard.statusCode, body: leaderboard.json() }).toMatchObject({

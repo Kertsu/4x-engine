@@ -475,8 +475,8 @@ export class EventFreezeService {
 
     /**
      * In one transaction under the window's lock, unless it is frozen already: saves its result
-     * and the rankings of every scope, and one prize per base that won something. Locks no base.
-     * Returns whether this call froze it.
+     * and the rankings of every scope and world, and one prize per base that won something. Locks
+     * no base. Returns whether this call froze it.
      */
     private async freeze(
         repositories: Repositories,
@@ -513,25 +513,19 @@ export class EventFreezeService {
         return true;
     }
 
-    /** The frozen places that rank rewards reach, and the members at the end of those alliances. */
+    /**
+     * The frozen places that rank rewards reach in every world, and the members at the end of those
+     * alliances.
+     */
     private async placesOf(
         { events, alliances }: Repositories,
         window: EventWindow,
         template: EventTemplate
     ): Promise<FrozenPlaces> {
         const placed = async (scope: TierScope) => {
-            const limit = lastRewardedRank(template.rankRewards[scope]);
-            if (limit === 0) {
-                return [];
-            }
-            const { entries } = await events.ranking({
-                windowId: window.id,
-                scope,
-                final: true,
-                limit,
-            });
+            const lastRank = lastRewardedRank(template.rankRewards[scope]);
 
-            return entries.map(({ rank, id, points }) => ({ rank, id, points }));
+            return lastRank === 0 ? [] : events.frozenPlaces(window.id, scope, lastRank);
         };
         const personal = await placed("personal");
         const alliance = await placed("alliance");

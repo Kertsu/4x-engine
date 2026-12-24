@@ -869,6 +869,7 @@ export class PgBaseRepository implements BaseRepository {
                 .values({
                     baseId: base.id,
                     windowId,
+                    worldId: base.homeWorldId,
                     points: progress.points,
                     reachedAt: progress.reachedAt,
                     delivered: progress.delivered,
@@ -895,6 +896,8 @@ export class PgBaseRepository implements BaseRepository {
                         baseId: base.id,
                         windowId,
                         allianceId,
+                        // An alliance only has members of its own world.
+                        worldId: base.homeWorldId,
                         windowEndsAt: window.endsAt,
                         points,
                         reachedAt,
