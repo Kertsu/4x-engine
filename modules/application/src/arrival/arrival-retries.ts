@@ -18,6 +18,12 @@ export const RETRY_SLICE_MS = 250;
 export const RETRY_SHARE = 1 / 3;
 
 /**
+ * Of how many tries of one that is set aside one waits in full for its locks: brief waits alone
+ * could miss, again and again, the moments when locks that are taken over and over are free.
+ */
+const FULL_WAIT_EVERY = 10;
+
+/**
  * How long, in milliseconds, tries on this server of arrivals that failed before may still fail:
  * it grows by a third of the time that passes otherwise (RETRY_SHARE), up to RETRY_SLICE_MS, and
  * each such try that fails again spends what it took. Nothing else spends it: not the first try of
@@ -70,8 +76,10 @@ export class RetryLine {
      * holds up the others again, and wait in one queue of their own, each once a pass at most. It
      * needs no credit: each had its turn, and noted no failure at it. It grows by one for each half
      * second waited, or for a pass, so it stays short.
+     *
+     * `turn` counts the tries of each towards the next that waits in full (see waitsBriefly).
      */
-    private readonly aside = new Map<string, ListedArrival>();
+    private readonly aside = new Map<string, { arrival: ListedArrival; turn: number }>();
 
     constructor(private readonly clock: Clock) {}
 
@@ -82,6 +90,15 @@ export class RetryLine {
 
     isAside(id: string): boolean {
         return this.aside.has(id);
+    }
+
+    /**
+     * Whether its next try waits only briefly for its locks: when it is set aside, but for every
+     * tenth of those tries (FULL_WAIT_EVERY).
+     */
+    waitsBriefly(id: string): boolean {
+        const turn = this.aside.get(id)?.turn;
+        return turn !== undefined && turn % FULL_WAIT_EVERY !== FULL_WAIT_EVERY - 1;
     }
 
     /**
@@ -106,7 +123,9 @@ export class RetryLine {
         }
         queues.set(
             ASIDE,
-            [...this.aside.values()].filter(({ id }) => !skipIds.has(id))
+            [...this.aside.values()]
+                .map(({ arrival }) => arrival)
+                .filter(({ id }) => !skipIds.has(id))
         );
         return new Map(fromAnywhere([...queues]));
     }
@@ -162,6 +181,7 @@ export class RetryLine {
             this.creditOf(arrival).spend(tookMs, this.clock.now());
         }
 
+        const turnBefore = this.aside.get(arrival.id)?.turn;
         const wasAside = this.aside.delete(arrival.id);
         if (arrival.failure || wasAside) {
             const queue = wasAside ? ASIDE : queueOf(arrival);
@@ -173,7 +193,10 @@ export class RetryLine {
             this.line.set(queue, goesOn ? turnMs : 0);
         }
         if (setAside) {
-            this.aside.set(arrival.id, arrival);
+            // Those set aside one after the other begin at different turns, so that their full waits
+            // don't all come in one pass.
+            const turn = turnBefore === undefined ? this.aside.size : turnBefore + 1;
+            this.aside.set(arrival.id, { arrival, turn });
         }
     }
 

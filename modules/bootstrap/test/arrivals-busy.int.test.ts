@@ -116,6 +116,32 @@ it("takes turns between held arrivals and one that failed before", async () => {
     });
 });
 
+it("tries each of 30 held arrivals again in one pass, so one whose base is free waits for no other pass", async () => {
+    const heldBases = await insertBases(state, 30);
+    const held = await addOneEach(heldBases, 1);
+    const tried = new Set<string>();
+    const kind = testKind({
+        otherBaseIds: async ({ id }) => {
+            tried.add(id);
+            return [];
+        },
+    });
+    const worker = startWorker(state, [kind], {
+        lockWaitMs: ARRIVAL_LOCK_WAIT_MS,
+        passMs: PASS_MS,
+    });
+
+    await transaction(state, async ({ bases }) => {
+        await bases.lockByIds(heldBases);
+        while (tried.size < held.length) {
+            await worker.processDue();
+        }
+        tried.clear();
+        await worker.processDue();
+        expect(tried.size).toBe(held.length);
+    });
+});
+
 it("applies the healthy arrivals behind more held ones than a pass leaves out of its searches", async () => {
     const baseIds = await insertBases(state, 1_045);
     await addOneEach(baseIds.slice(0, 1_005), 1);
