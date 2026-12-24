@@ -32,7 +32,7 @@ export class ScoutService {
         });
     }
 
-    /** Publishes a scout with its sender's debit. Throws `NOT_FOUND` or what `startScout` throws. */
+    /** Saves a scout with its sender's debit. Throws `NOT_FOUND` or what `startScout` throws. */
     send(accountId: string, baseId: string, targetId: string): Promise<BaseView> {
         return this.commands.runWithCurrentAlliance(
             accountId,
@@ -55,6 +55,12 @@ export class ScoutService {
                     now
                 );
                 await repositories.scouts.insert(sent.scout);
+                repositories.domainEvents.publish("scout.dispatched", {
+                    scoutId: sent.scout.id,
+                    baseId: sender.id,
+                    targetBaseId: sent.scout.targetBaseId,
+                    arrivesAt: sent.scout.arrivesAt,
+                });
                 return sent.base;
             },
             { lockAlso: [targetId] }
@@ -66,9 +72,10 @@ export class ScoutService {
         return this.commands.runWithCurrentAlliance(
             accountId,
             baseId,
-            async (sender, now, { scouts }) => {
+            async (sender, now, { scouts, domainEvents }) => {
                 const scout = await getSentScout(scouts, scoutId, sender.id);
                 await scouts.recall(recallScout(scout, now));
+                domainEvents.publish("scout.recalled", { scoutId, baseId: sender.id });
                 return sender;
             },
             {

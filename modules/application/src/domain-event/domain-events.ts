@@ -13,6 +13,8 @@ export type DomainEvents = {
     "base.founded": BaseFounded;
     "march.dispatched": MarchDispatched;
     "march.recalled": MarchRecalled;
+    "scout.dispatched": ScoutDispatched;
+    "scout.recalled": ScoutRecalled;
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
@@ -74,6 +76,32 @@ export type MarchRecalled = {
     /** The base that sent it. */
     baseId: string;
     target: MarchDispatched["target"];
+};
+
+/**
+ * A scout has left its base. Published by `POST /bases/:id/scouts`, while both bases are locked.
+ *
+ * For the sender alone until `arrivesAt`: the target can't see a scout on its way, and hears of it
+ * when it arrives (`base.scouted`), or never when it was recalled. So whatever tells the target of
+ * it waits until then.
+ */
+export type ScoutDispatched = {
+    scoutId: string;
+    /** The base that sent it. */
+    baseId: string;
+    targetBaseId: string;
+    arrivesAt: Date;
+};
+
+/**
+ * A scout was called back on its way, so it never arrives and its target never hears of it.
+ * Published by `POST /bases/:id/scouts/:scoutId/recall`, while both bases are locked. Nothing else
+ * turns a scout around: those of a deleted account go on.
+ */
+export type ScoutRecalled = {
+    scoutId: string;
+    /** The base that sent it. */
+    baseId: string;
 };
 
 /**

@@ -24,13 +24,13 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 const START = new Date("2026-01-01T00:00:00Z");
 /** How far the clock of a server that is ahead is before the test's. */
 const APART_SECONDS = 5;
-/** Long enough to delete an account on the way. */
+/** For a march and a scout alike: long enough to delete an account on the way. */
 const SECONDS_PER_TILE = 100;
 /** Long enough for an ally's march to reach the leader from anywhere on the map. */
 const RALLY_WAIT_SECONDS = 100_000;
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
-/** With the trigger, and room for several marches. */
+/** With both triggers, and room for several marches and scouts. */
 let packDir: string;
 let databaseUrl: string;
 let database: Connection["db"];
@@ -50,12 +50,13 @@ beforeAll(async () => {
         // Without the fixture's cooldown for joining alliances.
         allianceCooldownSeconds: undefined,
         rallyWaitSeconds: [RALLY_WAIT_SECONDS],
-        grants: { marches: 4, rallySize: 100 },
+        scoutSpeed: 3600 / SECONDS_PER_TILE,
+        grants: { marches: 4, rallySize: 100, scouts: 3 },
     });
     await edit("map.json", { secondsPerTile: SECONDS_PER_TILE });
     await writeFile(
         join(packDir, "notifications.json"),
-        JSON.stringify({ triggers: { "attack.incoming": {} } })
+        JSON.stringify({ triggers: { "attack.incoming": {}, "scout.incoming": {} } })
     );
 });
 
@@ -204,6 +205,18 @@ const KINDS = [
         dueAt: (_trip: Trip, sentAt: Date) => sentAt,
         data: (sender: Player, { arrivesAt }: Trip) => ({ attackerBaseId: sender.id, arrivesAt }),
         report: "base.attacked",
+    },
+    {
+        name: "scout",
+        trigger: "scout.incoming",
+        path: "/scouts",
+        order: (baseId: string) => ({ baseId }),
+        trips: async (server: Server, sender: Player) =>
+            (await read<{ scouts: Array<Trip> }>(server, sender, "/scouts")).scouts,
+        keyOf: (id: string) => `scout:${id}:incoming`,
+        dueAt: ({ arrivesAt }: Trip) => new Date(arrivesAt),
+        data: (sender: Player, { arrivesAt }: Trip) => ({ senderBaseId: sender.id, arrivesAt }),
+        report: "base.scouted",
     },
 ];
 
@@ -420,7 +433,43 @@ describe("an attack", () => {
     });
 });
 
-/** The queries of sending and recalling an attack, and a march to a spawn. */
+describe("a scout", () => {
+    it("is told of when its target can read the report, and no sooner", async () => {
+        const server = startServer();
+        const [sender, target] = [await player(server), await player(server)];
+        const trip = await send(server, KINDS[1], sender, target);
+
+        now = addMilliseconds(new Date(trip.arrivesAt), -1);
+        await save(server, target);
+        expect(await target.reports("base.scouted")).toEqual([]);
+        expect(await server.dispatch()).toMatchObject({ sent: 0 });
+        now = new Date(trip.arrivesAt);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+
+        const [{ data }] = server.sent();
+        expect(await target.reports("base.scouted")).toMatchObject([
+            { at: data.arrivesAt, payload: { senderBaseId: data.senderBaseId } },
+        ]);
+        const late = await recall(server, KINDS[1], sender, trip);
+        expect(late.json().error).toBe("SCOUT_NOT_RECALLABLE");
+    });
+
+    it("that finds an ally by then is told of too, as the report is", async () => {
+        const server = startServer();
+        const [sender, target] = [await player(server), await player(server)];
+        const trip = await send(server, KINDS[1], sender, target);
+        now = later(1);
+        await allianceOf(sender, target);
+
+        now = new Date(trip.arrivesAt);
+        expect(await server.dispatch()).toMatchObject({ sent: 1 });
+
+        expect(await sender.reports("scout.blocked")).toHaveLength(1);
+        expect(await target.reports("base.scouted")).toHaveLength(1);
+    });
+});
+
+/** The queries of sending and recalling an attack and a scout, and a march to a spawn. */
 const queriesOf = async (options: ServerOptions) => {
     const connection = connectForTest(databaseUrl, { poolSize: 1 });
     const client = await connection.$client.connect();
@@ -442,6 +491,7 @@ const queriesOf = async (options: ServerOptions) => {
 
     return {
         attack: await both(KINDS[0]),
+        scout: await both(KINDS[1]),
         spawn: await both({ ...KINDS[0], order: () => ({ spawnId: "spawn-1", army }) }),
     };
 };
@@ -464,6 +514,7 @@ it("costs no query when it is off by the pack, or without an adapter", async () 
 
     expect(await queriesOf({})).toEqual({
         attack: more(without.attack),
+        scout: more(without.scout),
         spawn: without.spawn,
     });
 });
@@ -550,7 +601,7 @@ it("keeps exactly the pushes of what is on its way, whatever is sent and recalle
         now = later(below(120));
     }
 
-    // Nothing waits any more, and nothing was pushed twice.
+    // Each scout on its way when the sends end is told of at its arrival, and nothing else.
     now = later(24 * 3600);
     await dispatch();
     expect(await waiting()).toEqual([]);

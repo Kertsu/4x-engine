@@ -14,7 +14,7 @@ Before `arrivesAt`, a scout can turn around and take exactly as long to return a
 
 ## Landing and intel
 
-An unrecalled scout reads the target at `arrivesAt`, after the target's changes due then. At landing, an alliance-mate or a shield blocks all intel. Recall skips the landing and both reports, so the target never knows.
+An unrecalled scout reads the target at `arrivesAt`, after the target's changes due then. At landing, an alliance-mate or a shield blocks all intel. Recall skips the landing and both reports, so the target never knows. That holds for its player's phone too: the push [`scout.incoming`](notifications.md#attacks-and-scouts) is due at `arrivesAt`, and a recall takes it back, except sometimes in the scout's last moment.
 
 The detail level is the sender's `scoutDetail` at arrival minus the target's `antiScout` then, clamped to 0–3:
 
