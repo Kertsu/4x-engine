@@ -512,12 +512,9 @@ describe("a job that nobody writes about when it ends", () => {
         now = new Date(next.endsAt);
         await server.dispatch();
 
-        const levels = server.sent().map(({ data }) => `slot ${data.slot}: level ${data.level}`);
-        expect(levels.toSorted()).toEqual([
-            "slot 0: level 1",
-            "slot 0: level 2",
-            "slot 1: level 1",
-        ]);
+        const levels = server.sent().map(({ data }) => JSON.stringify([data.slot, data.level]));
+        // Each a slot and its level.
+        expect(levels.toSorted()).toEqual(["[0,1]", "[0,2]", "[1,1]"]);
         expect((await read(server, owner)).buildings.tower).toEqual([2, 1]);
     });
 

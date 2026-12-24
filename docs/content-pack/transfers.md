@@ -36,7 +36,7 @@ At `arrivesAt`, the receiver gains the post-tax cargo even if either base left t
 
 The sender gets a `transfer.sent` report and the receiver a `transfer.received` report, both dated `arrivesAt` with `{ transferId, fromBaseId, toBaseId, delivered }`. `delivered` is the post-tax cargo before storage caps or debt. Each positive delivered amount records a `resource.transferred` fact for the sender, at `arrivesAt`, for [events](events.md#facts) and [quests](quests.md).
 
-A landing is an [arrival](../arrivals.md): it is processed once, when it happens, whether anyone reads the bases or not. Both bases are settled to `arrivesAt`, and one transaction saves what each side gains, both reports and the sender's facts, takes the arrival off the list and deletes the shipment. However late that runs, everything is dated `arrivesAt`. A request that reads or changes either base lands what is overdue first.
+A landing is an [arrival](../arrivals.md): it is processed once, when it happens, whether anyone reads the bases or not. Both bases are settled to `arrivesAt`, and one transaction saves what each side gains, both reports and the sender's facts, takes the arrival off the list and deletes the shipment. However late that runs, everything is dated `arrivesAt`. A request that reads or changes either base lands what is overdue first. The receiver is also pushed [`transfer.received`](notifications.md#transfers) then, if the pack turns that on.
 
 At the same instant, a transfer lands after jobs, march returns, attacks (an attack can't take what it brings) and [event rewards](events.md) due then, and before scouts (their intel shows it). Several transfers at one instant land in the order of their ids.
 
@@ -48,5 +48,5 @@ A shipment whose landing keeps failing, or that an operator cancels, [ends safel
 
 - The sender gets the full load, `sent`, so the tax too. Like other gains it pays debt first. The rest is kept in full, also above the storage cap: production of that resource then stops until there is room, and nothing is lost.
 - The receiver gets nothing and loses nothing. Its base is settled to `arrivesAt` as for a landing.
-- Both get a `transfer.returned` report with `{ transferId, fromBaseId, toBaseId, returned }`, where `returned` is the full load. No fact is recorded.
+- Both get a `transfer.returned` report with `{ transferId, fromBaseId, toBaseId, returned }`, where `returned` is the full load. No fact is recorded. Nobody is pushed anything.
 - Bases are never deleted. The base of a [deleted account](accounts.md#when-it-is-carried-out) stays on the map, so it receives and gets shipments back like any other.

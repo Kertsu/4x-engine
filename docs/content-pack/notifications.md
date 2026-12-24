@@ -23,7 +23,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 | `rally.incoming`    | a [rally](#rallies) launches toward the base.                         |
 | `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
 | `march.returned`    | a march is home again.                                                |
-| `transfer.received` | resources sent to the base arrive.                                    |
+| `transfer.received` | [resources](#transfers) sent to the base arrive.                      |
 | `alliance.invite`   | an [alliance](#alliances) invites the base.                           |
 | `alliance.request`  | a base asks to [join](#alliances) the base's alliance.                |
 | `alliance.joined`   | an alliance approves the base's request to [join](#alliances).        |
@@ -37,7 +37,7 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `attack.incoming`, `scout.incoming`, `rally.incoming`, `job.done`, `alliance.invite`, `alliance.request` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes all of them but `march.returned`, which comes later (#132): until then, a pack may enable it and players may turn it off, but nothing asks for such a push.
 
 ### Attacks
 
@@ -90,6 +90,16 @@ The push is written when the job starts, with the key `job:<job id>`. A speed-up
 - When the account is [deleted](accounts.md#when-it-is-carried-out), its pushes go. The job still ends on the base that stays behind, and nobody is told.
 
 As each job has a key of its own, `collapseSeconds` never makes one push of two jobs.
+
+### Transfers
+
+`transfer.received` goes to the owner of the base that a [transfer](transfers.md) was sent to, never to the sender, once it has [landed](transfers.md#landing): it is asked for in the transaction that adds the goods and saves the receiver's `transfer.received` report, and due at once. Its `data` is `{ transferId, fromBaseId, delivered, arrivesAt }`, for example `{ "transferId": "…", "fromBaseId": "…", "delivered": { "wood": 90 }, "arrivesAt": "2026-01-01T00:10:00.000Z" }`, and its key `base:<receiving base's id>:transfer`.
+
+- It says what the report does. `delivered` is what arrived after tax, by resource, also when a debt or a full storage left the base with less; neither tells.
+- **One key per receiving base**, whoever sends. Transfers that land before the push is sent, or within `collapseSeconds` of the last one, make one push that tells of the newest only, not of a sum; the reports have them all. Without `collapseSeconds`, transfers that land seconds apart are mostly pushed one by one.
+- The newest is the one that lands last in the game: a base's landings are processed in their [order](../arrivals.md#order), at one instant by id, however late that is. Of two pushes that arrive out of order, a client keeps the one with the later `arrivesAt`, and of the same `arrivesAt` the one with the greater `transferId`, compared as text, which is that order. It doesn't go by `createdAt`: two servers whose clocks are apart may date the newer one's earlier.
+- Nothing is pushed when a transfer sets out, nor when it [goes back](transfers.md#going-back) to its sender. One that goes back takes no push back either: the one that waits tells of another that did land.
+- One that lands late, as after an outage, is pushed late too. `arrivesAt` is when it was there.
 
 ### Alliances
 
@@ -146,7 +156,7 @@ Both routes change something for a player, so each takes an [`Idempotency-Key`](
 
 A push is written where the change that causes it is saved, in the same transaction: the action publishes a [domain event](../architecture.md#domain-events), and the notifications listener turns it into a row of `notification_intents`. So a push exists exactly when its change was saved, and an action that fails leaves none. Action code never knows about pushes.
 
-Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack or a scout, the launch for a rally, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
+Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack, a scout or a transfer, the launch for a rally, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
 
 **Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. The one there is sends through [FCM](#fcm).
 
@@ -219,7 +229,7 @@ There is no `notification` block and no text, so no phone shows anything by itse
 
 **A client** does this with a message:
 
-1. Drop it if it has seen its `id`, or a later `createdAt` for the same thing.
+1. Drop it if it has seen its `id`, or a later `createdAt` for the same thing (for transfers to a base, a [later `arrivesAt` or, at the same one, a greater `transferId`](#transfers)).
 2. Drop it if it is no use any more: its `expiresAt`, or an attack's `arrivesAt`, has passed.
 3. Put `type` and `data` into words in the player's language, naming the base and its world, and show that as a local notification. Ignore a `type` it doesn't know: a newer server may send more.
 

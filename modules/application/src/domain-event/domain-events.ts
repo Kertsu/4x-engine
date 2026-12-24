@@ -1,4 +1,4 @@
-import type { JoinedBy, SessionRevokeReason } from "@4x-engine/core";
+import type { Amounts, JoinedBy, SessionRevokeReason } from "@4x-engine/core";
 
 /**
  * Every domain event, by type, with its payload. An action publishes them on the bus (see
@@ -14,6 +14,7 @@ export type DomainEvents = {
     "march.dispatched": MarchDispatched;
     "march.recalled": MarchRecalled;
     "scout.landed": ScoutLanded;
+    "transfer.landed": TransferLanded;
     "rally.recalled": RallyRecalled;
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
@@ -93,6 +94,25 @@ export type ScoutLanded = {
     /** The base that sent it. */
     senderBaseId: string;
     targetBaseId: string;
+    /** When it was there, however late the landing was processed. */
+    arrivesAt: Date;
+};
+
+/**
+ * A shipment reached its receiver, which has the `transfer.received` report of it now, as its
+ * sender has the `transfer.sent` one. Published by the landing, which a server's worker or whatever
+ * needs one of the two bases processes (docs/arrivals.md). The landings at one base are published
+ * in the order they happen in the game. No event for a shipment that sets out, nor for one that
+ * goes back because its landing ended safely.
+ */
+export type TransferLanded = {
+    transferId: string;
+    /** The base that sent it. */
+    fromBaseId: string;
+    /** The base that received it. */
+    toBaseId: string;
+    /** What both reports say arrived: after tax, whatever the receiver had room for. */
+    delivered: Amounts;
     /** When it was there, however late the landing was processed. */
     arrivesAt: Date;
 };
