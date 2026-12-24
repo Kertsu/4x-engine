@@ -55,10 +55,11 @@ export function reinforcementArrival({
     });
 }
 
+/**
+ * Null once it is home. One that starts after `now` was sent by a clock ahead: it is on its way from
+ * the moment it is saved.
+ */
 export function reinforcementStatusAt(row: Reinforcement, now: Date): ReinforcementStatus | null {
-    if (now < row.startedAt) {
-        return null;
-    }
     if (row.recall && now >= row.recall.at) {
         return now < row.recall.returnsAt ? "returning" : null;
     }

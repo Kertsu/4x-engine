@@ -1,0 +1,1 @@
+ALTER TABLE "notification_intents" ADD COLUMN "overtaken_claim_id" uuid;

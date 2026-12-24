@@ -72,6 +72,9 @@ export { cryptoRandom } from "./random/crypto-random.js";
 export type { AppConfig, LiveConfig } from "./config/app-config.js";
 export { loadContentPack, loadPack } from "./content/content-pack-loader.js";
 
+/** How soon the answer of a store that was too slow for a pass is used, once it is there. */
+const LATE_REFUNDS_POLL_MS = 1000;
+
 /**
  * What this server writes to analytics. Throws for a disabled kind the engine doesn't know, so a
  * typo stops the boot instead of leaving a kind on.
@@ -376,6 +379,19 @@ export async function createApp(
             logPass(await background.freezer.freezeDue({ signal }))
         );
     }
+    if (receiptProviders.size > 0) {
+        // Not switched off with maintenance: an operator's pass leaves slow stores behind too.
+        startBackground("late refunds", LATE_REFUNDS_POLL_MS, async (signal) => {
+            const used = await background.refunds.useLateAnswers(signal);
+            for (const { name, refunded, pending } of used) {
+                const pendingBases = pending.map(({ baseId }) => baseId);
+                log.info(
+                    { provider: name, refundedReceipts: refunded, pendingBases },
+                    "used the late answer of a slow store"
+                );
+            }
+        });
+    }
     if (config.arrivalsPollMs) {
         const report = arrivalLog(log);
         startBackground("arrivals", config.arrivalsPollMs, async (signal) => {
@@ -386,6 +402,7 @@ export async function createApp(
     const dispatcher = config.notificationAdapter
         ? new NotificationDispatcher(
               pack.content,
+              hash,
               clock,
               refuseWork(prompt, refusal),
               config.notificationAdapter,

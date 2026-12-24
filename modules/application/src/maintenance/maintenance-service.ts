@@ -36,7 +36,9 @@ export class MaintenanceService {
             frozenWindows,
             waitingWindows,
             refundedReceipts: refunds.refundedReceipts,
-            failedRefundPolls: refunds.failedPolls.map(({ name }) => name),
+            failedRefundPolls: refunds.polls
+                .filter(({ error }) => error !== undefined)
+                .map(({ name }) => name),
             pendingBases: [
                 ...new Set([
                     ...pruned.pendingBases,

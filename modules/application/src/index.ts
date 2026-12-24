@@ -197,12 +197,14 @@ export type Services = {
     vip: VipService;
     signIn: SignInService;
     receipts: ReceiptService;
+    refunds: ReceiptRefundService;
     maintenance: MaintenanceService;
 };
 
 /** Builds every service from the same dependencies. */
 export function createServices({
     pack,
+    packIdentity,
     clock,
     random,
     unitOfWork: anyWork,
@@ -317,6 +319,7 @@ export function createServices({
         notificationDispatcher: notificationAdapter
             ? new NotificationDispatcher(
                   pack,
+                  packIdentity.hash,
                   clock,
                   unitOfWork,
                   notificationAdapter,
@@ -334,6 +337,7 @@ export function createServices({
         vip: new VipService(pack, clock, unitOfWork, commands),
         signIn: new SignInService(pack, clock, unitOfWork, commands),
         receipts: new ReceiptService(pack, clock, unitOfWork, commands, receiptProviders),
+        refunds,
         maintenance: new MaintenanceService(
             refunds,
             freezer,

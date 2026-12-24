@@ -316,8 +316,9 @@ const statuses = async () =>
     Object.fromEntries(
         (await savedReceipts()).map(({ transactionId, status }) => [transactionId, status])
     );
-const cursor = (poll = "app-store") =>
-    new PgUnitOfWork(database).run(({ receipts }) => receipts.voidCursor(poll));
+const cursor = async (poll = "app-store") =>
+    (await new PgUnitOfWork(database).run(({ receipts }) => receipts.voidCursor(poll)))?.through ??
+    null;
 const refundCountOf = async ({ accountId }: Player) =>
     (await new PgUnitOfWork(database).run(({ accounts }) => accounts.findById(accountId)))
         ?.refundCount;

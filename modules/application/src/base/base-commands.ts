@@ -1,4 +1,5 @@
 import {
+    latestDate,
     RetryWork,
     type Clock,
     type Base,
@@ -42,6 +43,9 @@ type AdditionalBaseIds =
     | ((repositories: Repositories, baseId: string) => Promise<ReadonlyArray<string>>);
 type CommandLocks = { lockAlso: AdditionalBaseIds };
 
+/** A command's base under its locks, and the moments that the bases it holds are saved up to. */
+type LockedBase = { base: Base | null; savedTo: Iterable<Date> };
+
 /**
  * Runs player commands on a base: each one locks the base, settles it, applies the change
  * and saves it in the one unit of work of a player's action.
@@ -59,6 +63,11 @@ export class BaseCommandRunner {
      * The row lock serialises concurrent commands on one base, so a second build request sees
      * the first one's queue and gets QUEUE_BUSY. `now` is read after the lock so time never runs
      * backwards relative to the write we waited for.
+     *
+     * A command with `locks` involves other bases, so its `now` is the latest of the clock and the
+     * moments that the bases it holds are saved up to: a server whose clock is ahead may have saved
+     * one later than this one's now. So nothing it sends arrives at a base before what is saved
+     * there.
      *
      * Throws `NOT_FOUND` for a base the account doesn't own, and whatever `command` throws.
      */
@@ -137,7 +146,7 @@ export class BaseCommandRunner {
             const { id } = requireOwnedBase(await bases.findIdentity(baseId), accountId);
             const initial = await alliances.allianceOf(id);
             const allianceId = initial && (await alliances.lockById(initial)) ? initial : null;
-            const base = await this.lockAndLoad(repositories, id, locks);
+            const locked = await this.lockAndLoad(repositories, id, locks);
             if ((await alliances.allianceOf(id)) !== allianceId) {
                 throw new RetryWork();
             }
@@ -145,7 +154,7 @@ export class BaseCommandRunner {
             return this.execute(
                 repositories,
                 accountId,
-                base,
+                locked,
                 this.returningView((settled, now) =>
                     command(settled, now, repositories, allianceId)
                 )
@@ -153,7 +162,10 @@ export class BaseCommandRunner {
         });
     }
 
-    /** Runs a command in the caller's transaction, after it has locked all affected bases. */
+    /**
+     * Runs a command in the caller's transaction, after it has locked all affected bases. Its `now`
+     * is the clock's: the caller knows what the bases it locked are saved up to.
+     */
     async runLocked(
         repositories: ActionRepositories,
         accountId: string,
@@ -163,7 +175,7 @@ export class BaseCommandRunner {
         return this.execute(
             repositories,
             accountId,
-            await repositories.bases.findById(baseId),
+            { base: await repositories.bases.findById(baseId), savedTo: [] },
             this.returningView(command)
         );
     }
@@ -189,11 +201,11 @@ export class BaseCommandRunner {
     private async execute<Result>(
         repositories: ActionRepositories,
         accountId: string,
-        found: Base | null,
+        { base: found, savedTo }: LockedBase,
         command: ResultCommand<Result>
     ): Promise<Result> {
         const base = requireOwnedBase(found, accountId);
-        const now = this.clock.now();
+        const now = latestDate(this.clock.now(), ...savedTo);
 
         const settled = await settleBase(this.pack, repositories, base, now);
         const { base: changed, result } = await command(settled, now, repositories);
@@ -205,16 +217,20 @@ export class BaseCommandRunner {
         return result;
     }
 
-    private async lockAndLoad(repositories: Repositories, baseId: string, locks?: CommandLocks) {
+    private async lockAndLoad(
+        repositories: Repositories,
+        baseId: string,
+        locks?: CommandLocks
+    ): Promise<LockedBase> {
         const { bases } = repositories;
         if (!locks) {
-            return bases.findByIdForUpdate(baseId);
+            return { base: await bases.findByIdForUpdate(baseId), savedTo: [] };
         }
 
         const { lockAlso } = locks;
         const additionalIds =
             typeof lockAlso === "function" ? await lockAlso(repositories, baseId) : lockAlso;
-        await bases.lockByIds([baseId, ...additionalIds]);
-        return bases.findById(baseId);
+        const settledTo = await bases.lockByIds([baseId, ...additionalIds]);
+        return { base: await bases.findById(baseId), savedTo: settledTo.values() };
     }
 }

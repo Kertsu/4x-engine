@@ -1,14 +1,10 @@
 import type { Transfer, TransferPageQuery, TransferRepository } from "@4x-engine/core";
-import { and, desc, eq, getTableColumns, gt, lt, lte, or } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt, lt, or } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { transfers } from "../schema.js";
 
 const { lazyArrivesAt: _lazyArrivesAt, ...shipment } = getTableColumns(transfers);
-
-function inFlightAt(now: Date) {
-    return and(lte(transfers.sentAt, now), gt(transfers.arrivesAt, now));
-}
 
 export class PgTransferRepository implements TransferRepository {
     constructor(private readonly db: Executor) {}
@@ -21,7 +17,7 @@ export class PgTransferRepository implements TransferRepository {
         return this.db
             .select(shipment)
             .from(transfers)
-            .where(and(eq(transfers.fromBaseId, baseId), inFlightAt(now)));
+            .where(and(eq(transfers.fromBaseId, baseId), gt(transfers.arrivesAt, now)));
     }
 
     listInFlight(
@@ -41,7 +37,7 @@ export class PgTransferRepository implements TransferRepository {
             .where(
                 and(
                     or(eq(transfers.fromBaseId, baseId), eq(transfers.toBaseId, baseId)),
-                    inFlightAt(now),
+                    gt(transfers.arrivesAt, now),
                     older
                 )
             )

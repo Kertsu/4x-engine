@@ -5,6 +5,7 @@ import {
     addSeconds,
     CommonErrors,
     definitionOf,
+    freezesAt,
     frozenClaimEndsAt,
     isFreezeDue,
     MS_PER_SECOND,
@@ -29,11 +30,7 @@ import {
 } from "@4x-engine/core";
 
 import { settleBase } from "../base/base-settlement.js";
-import type {
-    PendingRefund,
-    ReceiptRefundService,
-    RefundPass,
-} from "../receipt/receipt-refund-service.js";
+import type { ReceiptRefundService, RefundPass } from "../receipt/receipt-refund-service.js";
 import { windowsIn } from "./event-windows.js";
 
 /** Before any window: where the first freeze looks from. */
@@ -79,7 +76,7 @@ export type FreezePass = {
     skippedBases: Array<{ windowId: string; baseIds: Array<string> }>;
     /** Windows whose freeze failed, with why. They are tried again by the next pass. */
     failedWindows: Array<{ windowId: string; error: unknown }>;
-    /** Why refunds couldn't be reconciled before a window that scores receipts, if they couldn't. */
+    /** Why a window that scores receipts waits for refunds, if one does for a store. */
     reconcileError?: unknown;
     /** Whether this pass looked for every window with points, not only those after the cursor. */
     swept: boolean;
@@ -100,11 +97,8 @@ export type FreezeOptions = {
     sweep?: boolean;
 };
 
-/**
- * How refunds were reconciled in this pass: done, or the error that stopped it, and the refunds
- * that wait for an arrival (see ReceiptRefundService.reconcile).
- */
-type Receipts = { reconciled: boolean; error: unknown; pending: Array<PendingRefund> };
+/** The pass of refunds that this pass goes by, once there was one, or the error that stopped it. */
+type Receipts = { refunds?: RefundPass; error?: unknown };
 
 /**
  * A due window that a season can't close on yet, and the refunds it waits for, if that is why: by
@@ -152,9 +146,10 @@ type WindowFreeze =
  *
  * Exactly one transaction freezes a window, under the window's lock, which a refund of points in
  * it takes too. A window waits while a base fails to settle, at most SETTLE_PATIENCE_SECONDS from
- * its first failure on any server; a window that scores receipts waits until refunds are
- * reconciled, also for a refund of points in it that waits for an arrival of its base, however
- * long that takes; and a window whose template is missing from the pack waits for it.
+ * its first failure on any server; a window that scores receipts waits until every store's refunds
+ * were read through the time it was due, and for a refund of points in it that waits for an arrival
+ * of its base, however long that takes; and a window whose template is missing from the pack waits
+ * for it.
  */
 export class EventFreezeService {
     /** When this server last swept (see UNFROZEN_SWEEP_MS), by its clock. */
@@ -197,7 +192,7 @@ export class EventFreezeService {
         }
 
         const pass: FreezePass = { ...emptyPass(), swept: sweeping, missingTemplates };
-        const receipts = refundState(refunds);
+        const receipts: Receipts = { refunds };
         // Where the next pass has to look from: the earliest window this one leaves unfrozen.
         let frozenThrough = upTo;
         const unfrozenIds = new Set<string>();
@@ -240,9 +235,6 @@ export class EventFreezeService {
                 await events.advanceFrozenThrough(frozenThrough);
             });
         }
-        if (receipts.error !== undefined) {
-            pass.reconcileError = receipts.error;
-        }
 
         return pass;
     }
@@ -264,7 +256,7 @@ export class EventFreezeService {
             )
         );
         const pass: FreezePass = { ...emptyPass(), swept: false, missingTemplates: [] };
-        const receipts = refundState();
+        const receipts: Receipts = {};
 
         const unfrozen: Array<BlockedWindow> = [];
         // A window that doesn't run is never frozen, and nothing waits for it.
@@ -320,8 +312,8 @@ export class EventFreezeService {
 
     /**
      * Settles the bases whose work may still score in the window, then freezes it, unless a base
-     * that failed hasn't run out of patience yet, or refunds can't be reconciled for a window that
-     * scores receipts, or one of points in it waits for an arrival.
+     * that failed hasn't run out of patience yet, or the window scores receipts and a store's
+     * refunds weren't read through the time it was due, or one of points in it waits for an arrival.
      */
     private async freezeWindow(
         window: EventWindow,
@@ -377,27 +369,48 @@ export class EventFreezeService {
         }
 
         if (scoresReceipts(template)) {
-            if (!receipts.reconciled) {
-                if (receipts.error !== undefined) {
-                    return { frozen: false };
-                }
+            if (!receipts.refunds && receipts.error === undefined) {
                 try {
-                    Object.assign(receipts, refundState(await this.refunds.reconcile(signal)));
+                    receipts.refunds = await this.refunds.reconcile(signal);
                 } catch (error) {
                     if (signal?.aborted && error === signal.reason) {
                         throw error;
                     }
                     receipts.error = error;
                 }
-                if (!receipts.reconciled) {
-                    return { frozen: false };
-                }
             }
+            const { refunds } = receipts;
+            if (!refunds) {
+                pass.reconcileError = receipts.error;
+                return { frozen: false };
+            }
+
+            // Every store must have been read through the time the window was due, by this pass or
+            // an earlier one: a store that is always slow never answers in time. Nobody paid in a
+            // store's test environment, so no ranking waits for it.
+            const dueAt = freezesAt(this.pack, window, this.delayMs);
+            const unread = refunds.polls.filter(
+                ({ isSandbox, readThrough }) =>
+                    !isSandbox && !(dueAt && readThrough && dueAt <= readThrough)
+            );
+            if (unread.length > 0) {
+                // One without an error was only asked too early, and the next pass asks again.
+                const names = unread
+                    .filter(({ error }) => error !== undefined)
+                    .map(({ name }) => name);
+                if (names.length > 0) {
+                    pass.reconcileError = new Error(`no refunds of ${names.join(", ")}`);
+                }
+                return { frozen: false };
+            }
+
             // One left for later, because an arrival of its base is pending: a player's goods come
             // first, so the window waits for it however long that takes.
             const waits = new Map(
-                receipts.pending
-                    .filter(({ windowIds }) => windowIds.includes(window.id))
+                refunds.pending
+                    .filter(
+                        ({ isSandbox, windowIds }) => !isSandbox && windowIds.includes(window.id)
+                    )
                     .map(({ baseId, error }) => [baseId, error])
             );
             if (waits.size > 0) {
@@ -822,22 +835,4 @@ export function requireFrozen(unfrozen: Array<BlockedWindow>): void {
             : []),
     ];
     throw CommonErrors.CONFLICT(reasons.join("; "));
-}
-
-/** Whether windows that score receipts may freeze after this pass of refunds, or why not. */
-function refundState(refunds?: RefundPass): Receipts {
-    if (!refunds) {
-        return { reconciled: false, error: undefined, pending: [] };
-    }
-    // Nobody paid in a store's test environment, so no ranking waits for it.
-    const failed = refunds.failedPolls.filter(({ isSandbox }) => !isSandbox);
-    const pending = refunds.pending.filter(({ isSandbox }) => !isSandbox);
-
-    return failed.length === 0
-        ? { reconciled: true, error: undefined, pending }
-        : {
-              reconciled: false,
-              error: new Error(`no refunds of ${failed.map(({ name }) => name).join(", ")}`),
-              pending,
-          };
 }

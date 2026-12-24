@@ -21,6 +21,8 @@ export class FakeNotificationAdapter implements NotificationAdapter {
     readonly started: Array<FakeSend> = [];
     /** How many of the next sends fail. */
     failures = 0;
+    /** Which messages fail, besides those. */
+    fails: (message: NotificationMessage) => boolean = () => false;
     deadTokens: Array<string> = [];
     private held: Promise<void> | null = null;
     private release: (() => void) | null = null;
@@ -33,6 +35,9 @@ export class FakeNotificationAdapter implements NotificationAdapter {
         const send = { message, targets };
         this.started.push(send);
         await this.held;
+        if (this.fails(message)) {
+            throw new Error("the push service refuses the message");
+        }
         if (this.failures > 0) {
             this.failures -= 1;
             throw new Error("the push service is down");

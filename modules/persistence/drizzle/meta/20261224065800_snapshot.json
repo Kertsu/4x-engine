@@ -1,6 +1,6 @@
 {
-  "id": "444ab20c-e194-4c92-bd90-35d18895a8e6",
-  "prevId": "3ee3cb89-a0cb-4be5-817b-7bbd003ac751",
+  "id": "c1eb312d-49e6-4bd3-8117-289f3c315319",
+  "prevId": "13bcc0b2-4e31-437b-b4f3-2101d220a24b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4280,6 +4280,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "overtaken_claim_id": {
+          "name": "overtaken_claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "finished_at": {
           "name": "finished_at",
           "type": "timestamp with time zone",
@@ -5122,6 +5128,26 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "answers": {
+          "name": "answers",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "read_through": {
+          "name": "read_through",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "left_transaction_ids": {
+          "name": "left_transaction_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
         }
       },
       "indexes": {},
@@ -6148,22 +6174,16 @@
           "primaryKey": false,
           "notNull": true
         },
-        "lands_at": {
-          "name": "lands_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
         "arrives_at": {
           "name": "arrives_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {
-        "transfers_from_lands_at_idx": {
-          "name": "transfers_from_lands_at_idx",
+        "transfers_from_arrives_at_idx": {
+          "name": "transfers_from_arrives_at_idx",
           "columns": [
             {
               "expression": "from_base_id",
@@ -6172,7 +6192,7 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -6183,8 +6203,8 @@
           "method": "btree",
           "with": {}
         },
-        "transfers_to_lands_at_idx": {
-          "name": "transfers_to_lands_at_idx",
+        "transfers_to_arrives_at_idx": {
+          "name": "transfers_to_arrives_at_idx",
           "columns": [
             {
               "expression": "to_base_id",
@@ -6193,7 +6213,22 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfers_arrives_at_idx": {
+          "name": "transfers_arrives_at_idx",
+          "columns": [
+            {
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
