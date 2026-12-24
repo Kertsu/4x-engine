@@ -18,7 +18,7 @@ import type { ArrivalContext, ArrivalKind } from "../arrival/arrival-kinds.js";
  * target then is saved by now, and what was ended instead has left nothing there.
  *
  * The scout's row stays, as the scout is out until `returnsAt`. That its arrival is gone from the
- * list is what says that it has landed.
+ * list is what says that it has landed. A landing publishes `scout.landed`.
  */
 export const scoutArrivals: ArrivalKind = {
     kind: SCOUT_ARRIVAL_KIND,
@@ -38,6 +38,14 @@ export const scoutArrivals: ArrivalKind = {
         if (!landed) {
             return [];
         }
+
+        const { id: scoutId, senderBaseId, targetBaseId, arrivesAt } = scout;
+        repositories.domainEvents.publish("scout.landed", {
+            scoutId,
+            senderBaseId,
+            targetBaseId,
+            arrivesAt,
+        });
         return [recordScoutResult(pack, sender, scout, landed.result), landed.base];
     },
     async end(context) {

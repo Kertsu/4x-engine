@@ -19,7 +19,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 | Trigger             | Pushed when                                                           |
 | ------------------- | --------------------------------------------------------------------- |
 | `attack.incoming`   | a march sets out to [attack](#attacks) the base.                      |
-| `scout.incoming`    | a scout is on its way to the base.                                    |
+| `scout.incoming`    | a [scout](#scouts) reaches the base, not before.                      |
 | `rally.incoming`    | a rally is on its way to the base.                                    |
 | `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
 | `march.returned`    | a march is home again.                                                |
@@ -37,7 +37,7 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `attack.incoming`, `job.done`, `alliance.invite`, `alliance.request` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes `attack.incoming`, `scout.incoming`, `job.done`, `alliance.invite`, `alliance.request` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
 
 ### Attacks
 
@@ -48,6 +48,14 @@ So far the engine pushes `attack.incoming`, `job.done`, `alliance.invite`, `alli
 - Nothing else stops an attack on its way. One whose sender's account is [deleted](accounts.md#when-it-is-carried-out) or banned still arrives, and so does one that finds an ally or a shield, so their pushes stay. So does the push of one whose landing [ends safely](../arrivals.md#failures): the target saw it coming until then.
 - "At once" is by the clock of the server that sends the march, also when the march itself [starts later](time.md#servers-whose-clocks-differ), after what another server saved. `arrivesAt` is always the one the game shows.
 - The marches of a rally ask for none: a rally has a trigger of its own.
+
+### Scouts
+
+`scout.incoming` goes to the owner of the base that is scouted, never to the sender, once the scout has [landed](scouting.md#landing-and-intel): it is asked for in the transaction that saves the target's `base.scouted` report, and due at once. Its `data` is `{ senderBaseId, arrivesAt }`, and its key `scout:<scout id>:incoming`.
+
+- A scout on its way is never shown to its target, so nothing asks for a push before, and none tells when the scout set out.
+- It goes out whenever the report does, also when an alliance or a shield keeps the scout from seeing anything. A scout that is recalled, or whose landing [ends safely](../arrivals.md#failures), has neither.
+- One that lands late, as after an outage, is pushed late too. `arrivesAt` is when the scout was there.
 
 ### Jobs
 
@@ -127,7 +135,7 @@ Both routes change something for a player, so each takes an [`Idempotency-Key`](
 
 A push is written where the change that causes it is saved, in the same transaction: the action publishes a [domain event](../architecture.md#domain-events), and the notifications listener turns it into a row of `notification_intents`. So a push exists exactly when its change was saved, and an action that fails leaves none. Action code never knows about pushes.
 
-Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
+Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack or a scout, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
 
 **Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. There is no real adapter yet (FCM comes with #133), so for now no server sends pushes.
 
@@ -146,7 +154,7 @@ What one action asks of pushes is written at once, after all its events, in asce
 
 ### Sources
 
-Each of the engine's triggers has **sources**: for one domain event, a source says which pushes of its trigger to ask for or take back (`NotificationSources` in `notification-listeners.ts`, by trigger and then by event). A source reads what it needs and writes nothing. Several triggers may have a source for the same event.
+Each of the engine's triggers has **sources**: for one domain event, a source says which pushes of its trigger to ask for or take back (`NotificationSources` in `notification-listeners.ts`, by trigger and then by event). A source reads what it needs and writes nothing. Several triggers may have a source for the same event. A source never asks early for something its player can't see yet: a push holds [when it was asked for](#sending) (`createdAt`), which would tell them, so it waits for the event that shows it.
 
 **A trigger that is off costs an action no query.** A server listens only for the sources of the triggers its pack enables, and for none without an adapter, so the others are never asked and nothing is read or written for them. A new trigger has to do nothing for that. A push written before a pack turned its trigger off therefore stays as it was written, and is [skipped](#sending) when it is due. If a later pack turns the trigger on again before that, the push goes out as it was written, also when what it is about has moved or ended meanwhile; and what began while the trigger was off has no push until something changes it.
 

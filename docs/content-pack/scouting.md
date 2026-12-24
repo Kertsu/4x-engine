@@ -16,7 +16,7 @@ Sending and recalling lock both bases. A send adds the scout and its landing on 
 
 ## Landing and intel
 
-An unrecalled scout lands once, on time, as an [arrival](../arrivals.md) that lists the sender and the target: both are settled to `arrivesAt`, the scout reads the target, and the intel, both reports and the sender's fact are saved in one transaction, however late that is. At landing, an alliance-mate or a shield blocks all intel. Recall skips the landing and both reports, so the target never knows.
+An unrecalled scout lands once, on time, as an [arrival](../arrivals.md) that lists the sender and the target: both are settled to `arrivesAt`, the scout reads the target, and the intel, both reports and the sender's fact are saved in one transaction, however late that is. At landing, an alliance-mate or a shield blocks all intel. The target is also pushed [`scout.incoming`](notifications.md#scouts) then, if the pack turns that on. Recall skips the landing, both reports and the push, so the target never knows.
 
 The scout sees the target after everything else that is due at `arrivesAt`: the target's own timers, reinforcements, attacks, transfers and event rewards. What was [ended](../arrivals.md#failures) instead of landing then has left nothing to see: no goods, no troops and no fight. Scouts landing together do not affect one another.
 

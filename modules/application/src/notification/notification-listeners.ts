@@ -13,6 +13,7 @@ import { allianceRequestSources } from "./alliance-request-sources.js";
 import { attackIncomingSources } from "./attack-incoming-sources.js";
 import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
+import { scoutIncomingSource } from "./scout-incoming-source.js";
 
 /** What a source asks for: a push of the trigger it is a source of, or the end of a key's. */
 export type SourceChange =
@@ -49,6 +50,7 @@ export type NotificationSourceFailure = (error: unknown, type: DomainEventType) 
 /** The engine's triggers. The others come one by one (#132). */
 export const NOTIFICATION_SOURCES: NotificationSources = {
     "attack.incoming": attackIncomingSources,
+    "scout.incoming": { "scout.landed": scoutIncomingSource },
     "job.done": { "job.scheduled": jobDoneSource },
     "alliance.invite": allianceInviteSources,
     "alliance.request": allianceRequestSources,
@@ -137,6 +139,7 @@ export function listenForNotifications(
             "base.founded": () => listen("base.founded", ofTrigger["base.founded"]),
             "march.dispatched": () => listen("march.dispatched", ofTrigger["march.dispatched"]),
             "march.recalled": () => listen("march.recalled", ofTrigger["march.recalled"]),
+            "scout.landed": () => listen("scout.landed", ofTrigger["scout.landed"]),
             "job.scheduled": () => listen("job.scheduled", ofTrigger["job.scheduled"]),
             "alliance.invite-sent": () =>
                 listen("alliance.invite-sent", ofTrigger["alliance.invite-sent"]),
