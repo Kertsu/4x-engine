@@ -32,8 +32,10 @@ import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 
 import { cryptoRandom, loadContentPack } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { FakeReceiptProvider } from "../src/receipt/fake-receipt-provider.js";
+import { GooglePlayReceiptProvider } from "../src/receipt/google-play-receipt-provider.js";
 import { addArrival, testArrival } from "./arrival-kinds.js";
 import { copyFixturePack, unbootedPack } from "./content-packs.js";
+import { startGooglePlayStub } from "./google-play-stub.js";
 import { createApp, TEST_AUTH } from "./test-app.js";
 import { connectForTest, startPostgres, WAIT } from "./test-database.js";
 
@@ -1090,6 +1092,111 @@ it("keeps a window waiting while an answer that wasn't used is here", async () =
     });
 });
 
+/**
+ * A server with an answer that tells of a refund and wasn't used, for `reason`, before another
+ * server used an earlier one. The store fails since, and a window with its points is due.
+ */
+async function overtakenAnswer(reason: string) {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(dueAt, 2);
+    await server.refunds.reconcile();
+    if (reason === "failed to be applied") {
+        vi.spyOn(unitOfWork, "runAlone").mockRejectedValueOnce(new Error("busy"));
+    } else {
+        now = addSeconds(now, 601);
+    }
+    const refund = { transactionId: "order", voidedAt: addSeconds(dueAt, 1) };
+    answers[0].resolve([refund]);
+    await handled();
+    await server.refunds.useLateAnswers().catch(() => {});
+    // Another server had asked just before the refund, and uses that answer only now.
+    await moveCursor("slow", dueAt);
+    server.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+
+    return { server, refund };
+}
+
+it.each(["took over ten minutes", "failed to be applied"])(
+    "keeps a window waiting for a refund in an overtaken answer that %s",
+    async (reason) => {
+        const { server } = await overtakenAnswer(reason);
+        const other = startServer();
+        other.slow.answer = server.slow.answer;
+
+        for (const { maintenance } of [server, other]) {
+            expect(await maintenance.run(MARGIN_MS)).toMatchObject({
+                frozenWindows: 0,
+                waitingWindows: 1,
+            });
+        }
+    }
+);
+
+it.each(["applied", "reversed", "no longer listed"])(
+    "waits no longer for a refund in an overtaken answer once it is %s",
+    async (end) => {
+        const { server, refund } = await overtakenAnswer("took over ten minutes");
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ waitingWindows: 1 });
+
+        const listed = {
+            applied: [refund],
+            reversed: [{ transactionId: "order", reversedAt: now }],
+            "no longer listed": [],
+        }[end]!;
+        server.slow.answer = async () => listed;
+
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            refundedReceipts: end === "applied" ? 1 : 0,
+            frozenWindows: 1,
+            waitingWindows: 0,
+        });
+        const cursor = await new PgUnitOfWork(database).run(({ receipts }) =>
+            receipts.voidCursor("slow")
+        );
+        expect(cursor?.leftTransactionIds).toEqual([]);
+    }
+);
+
+it("keeps a window waiting for a refund that is told while an overtaken answer is noted", async () => {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(dueAt, 2);
+    await server.refunds.reconcile();
+    now = addSeconds(now, 601);
+    answers[0].resolve([{ transactionId: "unknown", voidedAt: dueAt }]);
+    await handled();
+    // Too old to count alone, so the store is asked what it told since, and is slow again.
+    await server.refunds.reconcile();
+    await moveCursor("slow", dueAt);
+    const refund = { transactionId: "order", voidedAt: now };
+
+    // The second answer comes while the pass looks which refunds of the first are missing.
+    const run = unitOfWork.run.bind(unitOfWork);
+    vi.spyOn(unitOfWork, "run")
+        .mockImplementationOnce((work) => run(work))
+        .mockImplementationOnce(async (work) => {
+            answers[1].resolve([refund]);
+            await handled();
+            return run(work);
+        });
+    server.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    await server.refunds.reconcile();
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+    });
+});
+
 it("freezes no window by an answer to a question from before it was due", async () => {
     const server = startServer();
     const { buy } = await player(server);
@@ -1287,3 +1394,55 @@ it("uses a late answer to an operator's pass by itself, and stops while a store 
     await handled();
     expect(await database.$count(schema.unmatchedReceiptVoids)).toBe(1);
 }, 120_000);
+
+it("takes back a purchase that Play saw refunded while the server's clock was ahead", async () => {
+    /** How far Play's clock is behind the server's. */
+    const behindSeconds = 5;
+    let buyer: string | undefined;
+    const seenAt = new Map<string, Date>();
+    const play = await startGooglePlayStub(({ url }) => {
+        if (url.pathname === "/token") {
+            return { body: { access_token: "token", expires_in: 3600 } };
+        }
+        if (url.pathname.endsWith("/voidedpurchases")) {
+            const from = Number(url.searchParams.get("startTime") ?? 0);
+            const voidedPurchases = [...seenAt]
+                .filter(([, at]) => at.getTime() >= from)
+                .map(([orderId, at]) => ({ orderId, voidedTimeMillis: String(at.getTime()) }));
+            return { body: { voidedPurchases } };
+        }
+        return {
+            body: {
+                orderId: url.pathname.split("/").at(-1),
+                purchaseState: 0,
+                obfuscatedExternalAccountId: buyer,
+            },
+        };
+    });
+    onTestFinished(() => play.close());
+    const provider = new GooglePlayReceiptProvider(play.config, { now: () => now });
+    const server = startServer({ receiptProviders: new Map([["google-play", provider]]) });
+    const { accountId, baseId } = await player(server);
+    buyer = accountId;
+    await server.receipts.grant(accountId, baseId, {
+        provider: "google-play",
+        receipt: { productId: "pack", purchaseToken: "order" },
+    });
+    now = addSeconds(start, 60);
+    const askedAt = now;
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 0 });
+    expect(await cursorOf("google-play")).toEqual(askedAt);
+
+    now = addSeconds(now, 1);
+    seenAt.set("order", addSeconds(now, -behindSeconds));
+    now = addSeconds(now, 60);
+
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 1, pending: [] });
+    expect(await statuses()).toEqual({ "google-play": "voided" });
+    expect(await cursorOf("google-play")).toEqual(now);
+
+    // It is listed again, and changes nothing.
+    now = addSeconds(now, 60);
+    expect(await server.refunds.reconcile()).toMatchObject({ refundedReceipts: 0, pending: [] });
+    expect(await database.select().from(schema.accounts)).toMatchObject([{ refundCount: 1 }]);
+});

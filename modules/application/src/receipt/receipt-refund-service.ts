@@ -138,10 +138,19 @@ export class ReceiptRefundService {
      */
     async reconcile(signal?: AbortSignal): Promise<RefundPass> {
         const questions: Array<Promise<RefundOutcome>> = [];
-        for (const { name, list } of this.sources) {
+        for (const source of this.sources) {
+            const { name, list } = source;
             signal?.throwIfAborted();
             const cursor = await this.unitOfWork.run(({ receipts }) => receipts.voidCursor(name));
-            questions.push(this.readings.of(name).read(cursor, this.clock.now(), list));
+            const reading = this.readings.of(name);
+            let overtaken = reading.overtakenBy(cursor);
+            // Another answer may come while one is noted.
+            while (overtaken) {
+                await this.noteMissing(source, refundsIn(overtaken), signal);
+                reading.drop(overtaken);
+                overtaken = reading.overtakenBy(cursor);
+            }
+            questions.push(reading.read(cursor, this.clock.now(), list));
         }
         const patienceMs = this.options.patienceMs ?? DEFAULT_PATIENCE_MS;
         const outcomes = await settledWithin(questions, patienceMs, signal);
@@ -284,11 +293,9 @@ export class ReceiptRefundService {
             return applied;
         }
 
-        const listed = answer.voids.filter(
-            (entry): entry is VoidedReceipt =>
-                "voidedAt" in entry && entry.voidedAt <= answer.through
-        );
-        const refunds = (await this.unknownAmong(source.provider, listed, signal)).toSorted(
+        const refunds = (
+            await this.unknownAmong(source.provider, refundsIn(answer), signal)
+        ).toSorted(
             (left, right) =>
                 left.voidedAt.getTime() - right.voidedAt.getTime() ||
                 left.transactionId.localeCompare(right.transactionId)
@@ -545,6 +552,13 @@ function toPending(receipt: Receipt, isSandbox: boolean, error: ArrivalPending):
         windowIds: receipt.eventPoints.map(({ windowId }) => windowId),
         error,
     };
+}
+
+/** The refunds the answer tells of, up to when the store was asked. */
+function refundsIn({ voids, through }: RefundAnswer): Array<VoidedReceipt> {
+    return (voids ?? []).filter(
+        (entry): entry is VoidedReceipt => "voidedAt" in entry && entry.voidedAt <= through
+    );
 }
 
 /** The store's paid purchases, and its test ones when they have to be asked for by themselves. */
