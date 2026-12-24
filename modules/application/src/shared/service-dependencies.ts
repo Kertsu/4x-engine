@@ -4,6 +4,7 @@ import {
     type Clock,
     type ContentPack,
     type IdentityProvider,
+    type NotificationAdapter,
     type PackIdentity,
     type RandomSource,
     type LiveRelay,
@@ -13,6 +14,10 @@ import {
 
 import type { ArrivalKind } from "../arrival/arrival-kinds.js";
 import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type {
+    NotificationSourceFailure,
+    NotificationSources,
+} from "../notification/notification-listeners.js";
 import type { RefundPollOptions } from "../receipt/receipt-refund-service.js";
 import type { AuthSettings } from "../session/auth-settings.js";
 
@@ -40,6 +45,14 @@ export type ServiceDependencies = {
     receiptProviders?: ReadonlyMap<string, ReceiptProvider>;
     /** Who hears how the stores' refunds were read, and how long a pass waits for them. */
     refundPolls?: RefundPollOptions;
+    /** Sends pushes. Without one, nothing is written to the outbox and nothing is sent. */
+    notificationAdapter?: NotificationAdapter;
+    /** See DispatcherOptions.savesOn. */
+    notificationSavesOn?: UnitOfWork;
+    /** What events ask for pushes; the engine's triggers unless a test gives its own. */
+    notificationSources?: NotificationSources;
+    /** Reports a notification source that threw; by default nobody hears of it. */
+    onNotificationSourceFailure?: NotificationSourceFailure;
     /** The ways players sign in, each under its name, such as "guest". None by default. */
     identityProviders?: ReadonlyMap<string, IdentityProvider>;
     /** Carries live updates to the sockets of every server; none when live updates are off. */

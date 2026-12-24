@@ -257,16 +257,19 @@ export class PgBaseRepository implements BaseRepository {
             .onConflictDoNothing();
     }
 
-    async lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void> {
+    async lockByIds(
+        ids: ReadonlyArray<string>,
+        wait?: LockWait
+    ): Promise<ReadonlyMap<string, Date>> {
         if (ids.length === 0) {
-            return;
+            return new Map();
         }
 
         const required = await scoutLockIds(this.db, ids);
         const { bases } = schema;
-        await withLockWait(this.db, wait, () =>
+        const rows = await withLockWait(this.db, wait, () =>
             this.db
-                .select({ id: bases.id })
+                .select({ id: bases.id, settledTo: bases.resourcesAt })
                 .from(bases)
                 // One parameter however many there are: a statement takes 65,535 at most.
                 .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
@@ -278,6 +281,8 @@ export class PgBaseRepository implements BaseRepository {
         if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
             throw new RetryWork();
         }
+
+        return new Map(rows.map(({ id, settledTo }) => [id, settledTo]));
     }
 
     async lockForPost(id: string): Promise<void> {
@@ -965,18 +970,24 @@ export class PgBaseRepository implements BaseRepository {
             });
     }
 
-    /** Stores the result of each attack this base's settle has landed; set once, never changed. */
+    /**
+     * Stores the result of each attack this base's settle has landed; set once, never changed.
+     * Throws `RetryWork` when one of them is gone: its march was recalled after the base was
+     * loaded, so the base was settled as if a march had landed that turned around. An attack that
+     * has its result already isn't gone, as when a unit of work saves the same base twice.
+     */
     private async saveLandedAttacks(base: Base) {
+        const { baseAttacks } = schema;
         for (const attack of landedAttacks(base)) {
-            await this.db
-                .update(schema.baseAttacks)
-                .set({ result: attack.result })
-                .where(
-                    and(
-                        eq(schema.baseAttacks.marchId, attack.marchId),
-                        isNull(schema.baseAttacks.result)
-                    )
-                );
+            const result = JSON.stringify(attack.result);
+            const saved = await this.db
+                .update(baseAttacks)
+                .set({ result: sql`coalesce(${baseAttacks.result}, ${result}::jsonb)` })
+                .where(eq(baseAttacks.marchId, attack.marchId))
+                .returning({ id: baseAttacks.marchId });
+            if (saved.length === 0) {
+                throw new RetryWork();
+            }
         }
     }
 

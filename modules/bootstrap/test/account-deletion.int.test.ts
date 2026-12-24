@@ -58,6 +58,10 @@ beforeAll(async () => {
         JSON.stringify({ world: {}, alliance: {}, direct: {} })
     );
     await writeFile(
+        join(contentPackDir, "notifications.json"),
+        JSON.stringify({ triggers: { "job.done": {} } })
+    );
+    await writeFile(
         join(contentPackDir, "products.json"),
         JSON.stringify([{ id: "starter.pack", reward: { resources: { alpha: 100 } } }])
     );
@@ -526,6 +530,22 @@ async function waitingPlayer(app: FastifyInstance, subject: string) {
     return device(app, subject);
 }
 
+const registerPhone = (app: FastifyInstance, player: Device, deviceId: string) =>
+    app.inject({
+        method: "PUT",
+        url: `/accounts/me/devices/${deviceId}`,
+        headers: player.headers,
+        payload: { platform: "ios", token: `token-of-${deviceId}` },
+    });
+
+const turnOffJobPushes = (app: FastifyInstance, player: Device, baseId: string) =>
+    app.inject({
+        method: "PUT",
+        url: `/bases/${baseId}/notification-settings`,
+        headers: player.headers,
+        payload: { disabled: ["job.done"] },
+    });
+
 const fallbackName = (baseId: string) => `Base-${baseId.slice(0, 8)}`;
 
 describe("carrying a deletion out", () => {
@@ -594,6 +614,28 @@ describe("carrying a deletion out", () => {
             sessionIds: [waiting.refreshToken.split(".")[0]],
             reason: "deletion",
         });
+    });
+
+    it("deletes the push devices and the notification settings, and nobody else's", async () => {
+        const app = await startApp();
+        const player = await waitingPlayer(app, "player");
+        const other = await device(app, "other");
+        const baseIds = [await found(app, player), await found(app, other)];
+        for (const [index, owner] of [player, other].entries()) {
+            expect((await registerPhone(app, owner, `phone-${index}`)).statusCode).toBe(200);
+            const settings = await turnOffJobPushes(app, owner, baseIds[index]);
+            expect(settings.statusCode, settings.body).toBe(200);
+        }
+
+        now = DUE;
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+
+        expect(await database.select().from(schema.notificationDevices)).toMatchObject([
+            { accountId: other.accountId },
+        ]);
+        expect(await database.select().from(schema.notificationSettings)).toMatchObject([
+            { baseId: baseIds[1] },
+        ]);
     });
 
     it("keeps the receipts and the account's row", async () => {
@@ -718,6 +760,7 @@ describe("the direct threads of a deleted account's base", () => {
                 profile: expect.objectContaining({ baseId, name: fallbackName(baseId) }),
                 lastSeq: 2,
                 lastMessage: expect.objectContaining({ authorBaseId: otherId }),
+                unread: 1,
             },
         ]);
     });
@@ -855,10 +898,16 @@ describe("the direct threads of a deleted account's base", () => {
     });
 });
 
-const mark = (app: FastifyInstance, player: Device, baseId: string, seq: number) =>
+const mark = (
+    app: FastifyInstance,
+    player: Device,
+    baseId: string,
+    seq: number,
+    kind: "world" | `direct/${string}` = "world"
+) =>
     app.inject({
         method: "POST",
-        url: `/bases/${baseId}/chat/world/read`,
+        url: `/bases/${baseId}/chat/${kind}/read`,
         headers: player.headers,
         payload: { seq },
     });
@@ -900,6 +949,30 @@ describe("what a deleted account's bases have read in chat", () => {
 
         expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
         expect(await markedBases()).toEqual([otherId]);
+    });
+
+    it("goes in its direct threads too, where the other's stays until the thread goes", async () => {
+        const app = await startApp();
+        const [player, other] = [await device(app, "player"), await device(app, "other")];
+        const [baseId, otherId] = [await found(app, player), await found(app, other)];
+        expect((await post(app, player, baseId, `direct/${otherId}`)).statusCode).toBe(201);
+        expect((await post(app, other, otherId, `direct/${baseId}`)).statusCode).toBe(201);
+        expect((await mark(app, player, baseId, 2, `direct/${otherId}`)).statusCode).toBe(200);
+        expect((await mark(app, other, otherId, 1, `direct/${baseId}`)).statusCode).toBe(200);
+        await askToDelete(app, player.headers);
+        now = DUE;
+
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([otherId]);
+        const again = await device(app, "other");
+        const read = await mark(app, again, otherId, 1, `direct/${baseId}`);
+        expect(read.json()).toMatchObject({ lastSeq: 2, unread: 0 });
+
+        await database.execute(`update accounts set deletion_requested_at = created_at,
+            deletes_at = created_at where id = '${again.accountId}'`);
+        expect(await deleteDue(app)).toEqual({ deletedAccounts: 1, failedAccountDeletions: 0 });
+        expect(await markedBases()).toEqual([]);
+        expect(await threadsLeft()).toEqual([]);
     });
 
     it("goes also when a mark is in progress, or waits for the deletion", async () => {
@@ -1616,6 +1689,28 @@ describe("at the same moment as the pass, on two servers", () => {
         now = new Date(DUE.getTime() + 60_000);
         expect((await post(other, again, posterId, "world")).statusCode).toBe(201);
         expect(await kept()).toEqual([{ seq: 3 }]);
+    });
+
+    it("a device and settings that wait for the pass are refused, and saved nowhere", async () => {
+        const recorder = recordingBus();
+        const [one, other] = [await startApp({ domainEvents: recorder.bus }), await startApp()];
+        const waiting = await waitingPlayer(other, "player");
+        const baseId = await found(other, waiting);
+        now = DUE;
+        const held = recorder.hold();
+
+        const passing = deleteDue(one);
+        await held.inside;
+        const registering = registerPhone(other, waiting, "phone");
+        const setting = turnOffJobPushes(other, waiting, baseId);
+        await expectSessions(database, "wait_event_type = 'Lock'", 2);
+        held.release();
+
+        await passing;
+        expect((await registering).json()).toMatchObject(revokedByDeletion);
+        expect((await setting).json()).toMatchObject(revokedByDeletion);
+        expect(await database.select().from(schema.notificationDevices)).toEqual([]);
+        expect(await database.select().from(schema.notificationSettings)).toEqual([]);
     });
 
     it("a founding that waits for the pass founds nothing", async () => {

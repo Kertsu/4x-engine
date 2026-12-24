@@ -4,7 +4,9 @@ import {
     CommonErrors,
     getMarch,
     joinRally,
+    rallyChangeTime,
     rallyMemberships,
+    rallyParticipantsAt,
     recallRally,
     requireRallyStart,
     startBaseRally,
@@ -114,10 +116,12 @@ export class RallyService {
             accountId,
             baseId,
             rallyId,
-            async (base, rally, now, repositories) => {
+            async (base, rally, { now, settledTo, repositories }) => {
                 const allianceId = await repositories.alliances.allianceOf(baseId);
                 const marchId = randomUUID();
-                const joined = joinRally(this.pack, base, rally, marchId, army, allianceId, now);
+                const gathered = rallyParticipantsAt(rally, [], now);
+                const at = rallyChangeTime(rally, gathered, settledTo, now);
+                const joined = joinRally(this.pack, base, rally, marchId, army, allianceId, at);
 
                 await repositories.rallies.addJoin(rally.id, joined.join);
                 publishMarchDispatched(
@@ -136,9 +140,11 @@ export class RallyService {
             accountId,
             baseId,
             rallyId,
-            async (base, rally, now, repositories) => {
+            async (base, rally, { now, settledTo, repositories }) => {
                 const memberships = await rallyMemberships(settleSourcesOf(repositories), [rally]);
-                recallRally(rally, baseId, memberships, now);
+                const landing = rallyParticipantsAt(rally, memberships, rally.arrivesAt);
+                const at = rallyChangeTime(rally, landing, settledTo, now);
+                recallRally(rally, baseId, memberships, at);
 
                 await repositories.rallies.recall(rally.id, baseId, now);
                 return settleBase(this.pack, repositories, base, now);
@@ -154,8 +160,12 @@ export class RallyService {
         change: (
             base: Base,
             rally: Rally,
-            now: Date,
-            repositories: ActionRepositories
+            context: {
+                now: Date;
+                /** The moment each base of the rally has been saved up to. */
+                settledTo: ReadonlyMap<string, Date>;
+                repositories: ActionRepositories;
+            }
         ) => Promise<Base>
     ): Promise<BaseView> {
         return this.actions.runForBase(accountId, baseId, async (repositories) => {
@@ -165,11 +175,11 @@ export class RallyService {
             await alliances.lockById(allianceId);
 
             const planned = await getRally(repositories, rallyId);
-            await bases.lockByIds([baseId, ...rallyReplayBaseIds(planned)]);
+            const settledTo = await bases.lockByIds([baseId, ...rallyReplayBaseIds(planned)]);
             const rally = await getRally(repositories, rallyId);
 
             return this.commands.runLocked(repositories, accountId, baseId, (base, now) =>
-                change(base, rally, now, repositories)
+                change(base, rally, { now, settledTo, repositories })
             );
         });
     }

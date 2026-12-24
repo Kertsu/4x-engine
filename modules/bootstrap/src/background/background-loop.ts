@@ -23,8 +23,8 @@ export type LoopPass = (stopping: AbortSignal) => Promise<void>;
  * server's shutdown. The timer is unref'd, so it never holds the process open.
  *
  * Give its pass the `background` services, which share one database connection (see oneAtATime). A
- * loop that can't wait behind maintenance has a lane of its own, as the arrivals worker does (see
- * "Connections" in docs/conventions.md).
+ * loop of short steps that can't wait behind maintenance uses the prompt lane, as arrivals and push
+ * notifications do (see "Connections" in docs/conventions.md).
  */
 export function startLoop(
     log: FastifyBaseLogger,

@@ -9,6 +9,7 @@ import {
 } from "@4x-engine/persistence";
 import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
+import { delayLiveMessages } from "./late-live-messages.js";
 import {
     connectForTest,
     expectSessions,
@@ -38,6 +39,7 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
 });

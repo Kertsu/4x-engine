@@ -1,0 +1,420 @@
+import { createHash } from "node:crypto";
+
+import {
+    MS_PER_SECOND,
+    type ClaimedNotification,
+    type DeviceRegistrationVersion,
+    type NotificationClaim,
+    type NotificationData,
+    type NotificationDevice,
+    type NotificationIntent,
+    type NotificationOutcome,
+    type NotificationRepository,
+    type RegisteredNotificationTarget,
+    type NotificationTrigger,
+} from "@4x-engine/core";
+import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from "drizzle-orm";
+
+import type { Executor } from "../config/database.js";
+import { withoutValues } from "../error/without-values.js";
+import {
+    notificationDevices,
+    notificationIntents,
+    notificationSettings,
+    sessions,
+} from "../schema.js";
+
+/** A claimed row as the claim returns it, with the settings of its base. */
+type ClaimedRow = {
+    id: string;
+    source_key: string;
+    trigger: NotificationTrigger;
+    account_id: string;
+    base_id: string;
+    world_id: string;
+    data: NotificationData;
+    due_at: Date | string;
+    attempts: number;
+    claim_id: string;
+    last_sent_at: Date | string | null;
+    created_at: Date | string;
+    disabled: Array<string> | null;
+};
+
+/**
+ * How long saving outcomes waits for rows an action holds: an action holds them for the rest of
+ * its transaction, which is short, and the save holds up the prompt lane meanwhile.
+ */
+const ROW_WAIT_MS = MS_PER_SECOND;
+
+/** A limit of at most ROW_WAIT_MS: never a longer one than the ordinary, nor none (0). */
+function shortWait(ordinaryMs: number): number {
+    return ordinaryMs === 0 ? ROW_WAIT_MS : Math.min(ordinaryMs, ROW_WAIT_MS);
+}
+
+/** Sets the limits on one lock and one query for the rest of the transaction. */
+function limitsOf(lockMs: number, queryMs: number): SQL {
+    return sql.raw(
+        `set local lock_timeout = ${Math.round(lockMs)}; set local statement_timeout = ${Math.round(queryMs)}`
+    );
+}
+
+/**
+ * When the key's last push was sent, as a change of the key at `at` sees it: one a dispatcher is
+ * sending under a lease that hasn't ended counts as sent at `at`, since it goes out all the same.
+ */
+function lastSentAt(at: Date): SQL {
+    return sql`case when ${notificationIntents.status} = 'sending' and ${notificationIntents.dueAt} > ${at}
+        then ${at}::timestamptz else ${notificationIntents.lastSentAt} end`;
+}
+
+/** A time of a raw query: pg gives a Date, but nothing in the type says so. */
+function dateOf(value: Date | string): Date {
+    return value instanceof Date ? value : new Date(value);
+}
+
+/** SHA-256 of a device token, in hex, as the unique key holds it. */
+function hashOf(token: string): string {
+    return createHash("sha256").update(token).digest("hex");
+}
+
+/** Runs a query that holds a device token; an error it throws holds none of its values. */
+async function hidingValues<Result>(query: () => Promise<Result>): Promise<Result> {
+    try {
+        return await query();
+    } catch (error) {
+        throw withoutValues(error);
+    }
+}
+
+export class PgNotificationRepository implements NotificationRepository {
+    constructor(private readonly db: Executor) {}
+
+    async schedule(intent: NotificationIntent): Promise<void> {
+        const { id, trigger, accountId, baseId, worldId, data, dueAt, createdAt } = intent;
+        const waiting = {
+            status: "pending" as const,
+            attempts: 0,
+            claimId: null,
+            finishedAt: null,
+        };
+        await this.db
+            .insert(notificationIntents)
+            .values({ ...intent, ...waiting })
+            .onConflictDoUpdate({
+                target: notificationIntents.sourceKey,
+                set: {
+                    id,
+                    trigger,
+                    accountId,
+                    baseId,
+                    worldId,
+                    data,
+                    dueAt,
+                    createdAt,
+                    ...waiting,
+                    lastSentAt: lastSentAt(createdAt),
+                },
+            });
+    }
+
+    async cancel(sourceKey: string, at: Date): Promise<void> {
+        const ofKey = eq(notificationIntents.sourceKey, sourceKey);
+        // Without a condition on the last push: a claim in progress changes it, and the update has
+        // to wait for that claim to see it.
+        const [ended] = await this.db
+            .update(notificationIntents)
+            .set({
+                status: "skipped",
+                claimId: null,
+                finishedAt: at,
+                lastSentAt: lastSentAt(at),
+            })
+            .where(and(ofKey, inArray(notificationIntents.status, ["pending", "sending"])))
+            .returning({ lastSentAt: notificationIntents.lastSentAt });
+        // A key that was sent, or is being sent, stays: its last push still holds back the next.
+        if (ended && ended.lastSentAt === null) {
+            await this.db.delete(notificationIntents).where(ofKey);
+        }
+    }
+
+    async claimDue({
+        now,
+        claimId,
+        leaseUntil,
+        limit,
+    }: NotificationClaim): Promise<Array<ClaimedNotification>> {
+        const { rows } = await this.db.execute<ClaimedRow>(sql`
+            with due as (
+                select id from ${notificationIntents}
+                where status in ('pending', 'sending') and due_at <= ${now}
+                order by due_at, id
+                limit ${limit}
+                for update skip locked
+            )
+            update ${notificationIntents} as intent
+            set status = 'sending', claim_id = ${claimId}, due_at = ${leaseUntil},
+                attempts = intent.attempts + 1
+            from due
+            where intent.id = due.id
+            returning intent.id, intent.source_key, intent.trigger, intent.account_id,
+                intent.base_id, intent.world_id, intent.data, intent.due_at, intent.attempts,
+                intent.claim_id, intent.last_sent_at, intent.created_at,
+                (select disabled from ${notificationSettings} settings
+                 where settings.base_id = intent.base_id) as disabled
+        `);
+
+        return rows.map((row) => ({
+            id: row.id,
+            sourceKey: row.source_key,
+            trigger: row.trigger,
+            accountId: row.account_id,
+            baseId: row.base_id,
+            worldId: row.world_id,
+            data: row.data,
+            dueAt: dateOf(row.due_at),
+            attempts: row.attempts,
+            claimId: row.claim_id,
+            lastSentAt: row.last_sent_at === null ? null : dateOf(row.last_sent_at),
+            createdAt: dateOf(row.created_at),
+            disabled: row.disabled ?? [],
+        }));
+    }
+
+    async listTargets(
+        accountIds: ReadonlyArray<string>,
+        refreshedAfter: Date
+    ): Promise<Array<RegisteredNotificationTarget>> {
+        if (accountIds.length === 0) {
+            return [];
+        }
+
+        return hidingValues(() =>
+            this.db
+                .select({
+                    accountId: notificationDevices.accountId,
+                    deviceId: notificationDevices.deviceId,
+                    platform: notificationDevices.platform,
+                    token: notificationDevices.token,
+                    // A new registration writes a new row version even at the same clock instant.
+                    registrationVersion: sql<string>`${notificationDevices}.xmin::text`,
+                })
+                .from(notificationDevices)
+                .innerJoin(sessions, eq(sessions.id, notificationDevices.sessionId))
+                .where(
+                    and(
+                        inArray(notificationDevices.accountId, [...accountIds]),
+                        sql`${sessions.revokedAt} is null`,
+                        sql`${sessions.lastRefreshedAt} > ${refreshedAfter}`
+                    )
+                )
+                .orderBy(notificationDevices.accountId, notificationDevices.deviceId)
+        );
+    }
+
+    async finish(
+        outcomes: ReadonlyArray<NotificationOutcome>,
+        { waitForHeld }: { waitForHeld: boolean }
+    ): Promise<Array<NotificationOutcome>> {
+        if (outcomes.length === 0) {
+            return [];
+        }
+
+        const ids = outcomes.map(({ id }) => id);
+        let locked: Set<string>;
+        if (waitForHeld) {
+            // Waits a moment for the rows that an action holds, all in one query and in the order
+            // of the keys that actions take them in, so this never deadlocks with them.
+            const ordinary = await this.limits();
+            await this.db.execute(
+                limitsOf(shortWait(ordinary.lockMs), shortWait(ordinary.queryMs))
+            );
+            await this.db.execute(sql`
+                select id from ${notificationIntents}
+                where id in ${ids}
+                order by source_key collate "C"
+                for update
+            `);
+            await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
+            locked = new Set(ids);
+        } else {
+            const { rows } = await this.db.execute<{ id: string }>(sql`
+                select id from ${notificationIntents}
+                where id in ${ids}
+                for update skip locked
+            `);
+            locked = new Set(rows.map(({ id }) => id));
+        }
+
+        for (const outcome of outcomes.filter(({ id }) => locked.has(id))) {
+            const change =
+                outcome.kind === "retry"
+                    ? sql`status = 'pending', due_at = ${outcome.dueAt}, claim_id = null,
+                        attempts = attempts - ${outcome.released ? 1 : 0}`
+                    : sql`status = ${outcome.kind}, claim_id = null,
+                        finished_at = ${outcome.at}${
+                            outcome.kind === "sent" ? sql`, last_sent_at = ${outcome.at}` : sql``
+                        }`;
+            // A claim that another replaced, or a key changed or taken back meanwhile, matches no
+            // row.
+            await this.db.execute(sql`
+                update ${notificationIntents} set ${change}
+                where id = ${outcome.id} and claim_id = ${outcome.claimId}
+            `);
+        }
+
+        return outcomes.filter(({ id }) => !locked.has(id));
+    }
+
+    /** The transaction's limits on one lock and one query, in milliseconds; 0 for none. */
+    private async limits(): Promise<{ lockMs: number; queryMs: number }> {
+        const { rows } = await this.db.execute<{ lockMs: string; queryMs: string }>(sql`
+            select extract(epoch from current_setting('lock_timeout')::interval) * 1000 as "lockMs",
+                extract(epoch from current_setting('statement_timeout')::interval) * 1000 as "queryMs"
+        `);
+        return { lockMs: Number(rows[0].lockMs), queryMs: Number(rows[0].queryMs) };
+    }
+
+    async deleteDeadRegistrations(
+        registrations: ReadonlyArray<DeviceRegistrationVersion>
+    ): Promise<number> {
+        if (registrations.length === 0) {
+            return 0;
+        }
+
+        const ordinary = await this.limits();
+        await this.db.execute(limitsOf(shortWait(ordinary.lockMs), shortWait(ordinary.queryMs)));
+        const values = registrations.map(
+            ({ accountId, deviceId, registrationVersion }) =>
+                sql`(${accountId}::uuid, ${deviceId}::text, ${registrationVersion}::text)`
+        );
+        const { rows } = await this.db.execute<{ device_id: string }>(sql`
+            with free as (
+                select device.account_id, device.device_id
+                from ${notificationDevices} device
+                join (values ${sql.join(values, sql`, `)}) as dead(account_id, device_id, version)
+                  on device.account_id = dead.account_id and device.device_id = dead.device_id
+                 and device.xmin::text = dead.version
+                for update of device skip locked
+            )
+            delete from ${notificationDevices} as device
+            using free
+            where device.account_id = free.account_id and device.device_id = free.device_id
+            returning device.device_id
+        `);
+        await this.db.execute(limitsOf(ordinary.lockMs, ordinary.queryMs));
+        return rows.length;
+    }
+
+    async prune(finishedBefore: Date, dueBefore: Date, limit: number): Promise<number> {
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            delete from ${notificationIntents} where id in (
+                select id from ${notificationIntents}
+                where finished_at < ${finishedBefore}
+                    or (status in ('pending', 'sending') and due_at < ${dueBefore})
+                limit ${limit}
+                for update skip locked
+            )
+            returning id
+        `);
+
+        return rows.length;
+    }
+
+    async findDisabledTriggers(baseId: string): Promise<ReadonlyArray<string>> {
+        const [row] = await this.db
+            .select({ disabled: notificationSettings.disabled })
+            .from(notificationSettings)
+            .where(eq(notificationSettings.baseId, baseId));
+
+        return row?.disabled ?? [];
+    }
+
+    async saveDisabledTriggers(
+        baseId: string,
+        disabled: ReadonlyArray<string>,
+        at: Date
+    ): Promise<void> {
+        await this.db
+            .insert(notificationSettings)
+            .values({ baseId, disabled: [...disabled], updatedAt: at })
+            .onConflictDoUpdate({
+                target: notificationSettings.baseId,
+                set: { disabled: [...disabled], updatedAt: at },
+            });
+    }
+
+    async registerDevice(device: NotificationDevice, keep: number): Promise<void> {
+        const tokenHash = hashOf(device.token);
+        const { accountId, deviceId } = device;
+
+        await hidingValues(async () => {
+            // The account's device of this id with another token goes first, so the token's row,
+            // wherever it is, can become this device.
+            await this.db
+                .delete(notificationDevices)
+                .where(
+                    and(
+                        eq(notificationDevices.accountId, accountId),
+                        eq(notificationDevices.deviceId, deviceId),
+                        ne(notificationDevices.tokenHash, tokenHash)
+                    )
+                );
+            await this.db
+                .insert(notificationDevices)
+                .values({ ...device, tokenHash })
+                .onConflictDoUpdate({
+                    target: notificationDevices.tokenHash,
+                    set: { ...device, tokenHash },
+                });
+        });
+
+        const kept = this.db
+            .select({ deviceId: notificationDevices.deviceId })
+            .from(notificationDevices)
+            .where(eq(notificationDevices.accountId, accountId))
+            .orderBy(desc(notificationDevices.registeredAt), desc(notificationDevices.deviceId))
+            .limit(keep);
+        await this.db
+            .delete(notificationDevices)
+            .where(
+                and(
+                    eq(notificationDevices.accountId, accountId),
+                    notInArray(notificationDevices.deviceId, kept)
+                )
+            );
+    }
+
+    async deleteDevice(accountId: string, deviceId: string): Promise<boolean> {
+        const deleted = await this.db
+            .delete(notificationDevices)
+            .where(
+                and(
+                    eq(notificationDevices.accountId, accountId),
+                    eq(notificationDevices.deviceId, deviceId)
+                )
+            )
+            .returning({ deviceId: notificationDevices.deviceId });
+
+        return deleted.length > 0;
+    }
+
+    async deleteByBases(baseIds: ReadonlyArray<string>): Promise<void> {
+        const ids = [...baseIds];
+        await this.db.delete(notificationSettings).where(inArray(notificationSettings.baseId, ids));
+
+        // In the order that actions take the rows in, so this never deadlocks with one.
+        const pushes = await this.db
+            .select({ id: notificationIntents.id })
+            .from(notificationIntents)
+            .where(inArray(notificationIntents.baseId, ids))
+            .orderBy(sql`${notificationIntents.sourceKey} collate "C"`)
+            .for("update");
+        await this.db.delete(notificationIntents).where(
+            inArray(
+                notificationIntents.id,
+                pushes.map(({ id }) => id)
+            )
+        );
+    }
+}

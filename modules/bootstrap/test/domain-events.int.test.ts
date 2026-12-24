@@ -251,6 +251,80 @@ describe("a listener", () => {
     });
 });
 
+describe("before-commit work", () => {
+    it("runs in the transaction once every listener of every event has run", async () => {
+        const { bus, act } = startServer();
+        const calls: Array<string> = [];
+        bus.listen("march.dispatched", ({ payload }, { beforeCommit }) => {
+            calls.push(`listener ${payload.marchId}`);
+            beforeCommit(() => void calls.push(`asked by ${payload.marchId}`));
+        });
+        bus.listen("march.dispatched", ({ payload }, { repositories, beforeCommit }) => {
+            calls.push(`second ${payload.marchId}`);
+            beforeCommit(async () => {
+                calls.push(`write ${payload.marchId}`);
+                await writeAccount(repositories, payload.marchId);
+            });
+        });
+
+        await act(publishing("a", "b"));
+
+        expect(calls).toEqual([
+            "listener a",
+            "second a",
+            "listener b",
+            "second b",
+            "asked by a",
+            "write a",
+            "asked by b",
+            "write b",
+        ]);
+        expect(await accountNames()).toEqual(["a", "b"]);
+    });
+
+    it("that throws fails the action, with every write of its listeners", async () => {
+        const { bus, act } = startServer();
+        bus.listen("march.dispatched", async ({ payload }, { repositories, beforeCommit }) => {
+            await writeAccount(repositories, payload.marchId);
+            beforeCommit(() => {
+                throw new Error("before the commit");
+            });
+        });
+
+        await expect(act(publishing("lost"))).rejects.toThrow("before the commit");
+
+        expect(await accountNames()).toEqual([]);
+        expect(await actionKeyCount()).toBe(0);
+    });
+
+    it("may ask for more before-commit work and for after-commit work", async () => {
+        const { bus, act } = startServer();
+        const calls: Array<string> = [];
+        bus.listen("march.dispatched", (_event, { beforeCommit, afterCommit }) =>
+            beforeCommit(() => {
+                calls.push("first");
+                beforeCommit(() => void calls.push("asked meanwhile"));
+                afterCommit(() => void calls.push("after the commit"));
+            })
+        );
+
+        await act(publishing("march"));
+        await bus.idle();
+
+        expect(calls).toEqual(["first", "asked meanwhile", "after the commit"]);
+    });
+
+    it("can't be asked for once the transaction is done", async () => {
+        const { bus, act } = startServer();
+        let later: ((work: () => void) => void) | undefined;
+        bus.listen("march.dispatched", (_event, { beforeCommit }) => void (later = beforeCommit));
+
+        await act(publishing("march"));
+
+        expect(() => later?.(() => {})).toThrow("while the listener runs");
+    });
+});
+
 describe("a unit of work that runs again", () => {
     it("delivers each event of the try that commits, once", async () => {
         const { bus, act } = startServer();
@@ -288,6 +362,30 @@ describe("a unit of work that runs again", () => {
 
         expect(await accountNames()).toEqual(["march 2"]);
         expect(afterCommit.mock.calls).toEqual([[2]]);
+    });
+});
+
+describe("before-commit work of a try that runs again", () => {
+    it("is dropped with its writes, and that of the try that commits runs once", async () => {
+        const { bus, act } = startServer();
+        const calls: Array<string> = [];
+        let tries = 0;
+        bus.listen("march.dispatched", ({ payload }, { repositories, beforeCommit }) => {
+            tries += 1;
+            const name = `${payload.marchId} ${tries}`;
+            beforeCommit(async () => {
+                calls.push(name);
+                await writeAccount(repositories, name);
+                if (tries === 1) {
+                    throw new RetryWork();
+                }
+            });
+        });
+
+        await act(publishing("march"));
+
+        expect(calls).toEqual(["march 1", "march 2"]);
+        expect(await accountNames()).toEqual(["march 2"]);
     });
 });
 
@@ -411,11 +509,12 @@ describe("after-commit work never runs when the transaction doesn't commit", () 
         await slowDownAccounts(database);
         const { bus, act, afterCommit } = listening("commit 60");
 
-        const lost = act(publishing("march"));
+        // Before the session ends: it may fail before the test goes on.
+        const lost = expect(act(publishing("march"))).rejects.toThrow();
         await expectSessions(database, "wait_event = 'PgSleep'", 1);
         await terminateSessions(database, "wait_event = 'PgSleep'");
 
-        await expect(lost).rejects.toThrow();
+        await lost;
         await bus.idle();
         expect(afterCommit).not.toHaveBeenCalled();
     });

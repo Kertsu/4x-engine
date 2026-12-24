@@ -161,6 +161,88 @@ it("exits with 1 after the time limit when a request is stuck", async () => {
     await unlock();
 }, 120_000);
 
+/** Fills the map, so that `GET /map` answers with 10 MB: more than the system buffers for it. */
+const MAP_BASES = 40_000;
+
+/** Asks for the full map of a new account's world, and reads only what the test lets it. */
+async function askForLargeMap(url: string) {
+    const agent = keepAliveAgent();
+    const { accessToken } = JSON.parse((await send(agent, url, "/accounts")).body);
+    await send(agent, url, "/bases", accessToken);
+    const [{ id: worldId }] = await database.select().from(schema.worlds);
+    await database.execute(`
+        create table copies as
+            select i, gen_random_uuid() as id from generate_series(1, ${MAP_BASES}) i;
+        insert into accounts (id, created_at) select id, now() from copies;
+        insert into bases (id, account_id, name, home_world_id, map_world_id, resources,
+                resources_at, buildings, x, y, version)
+            select copies.id, copies.id, 'copy ' || i, home_world_id, map_world_id, resources,
+                resources_at, buildings, -i, -1, version
+            from bases, copies;
+    `);
+
+    const socket = openSocket({ host: "127.0.0.1", port: Number(new URL(url).port) });
+    onTestFinished(() => void socket.destroy());
+    socket.on("error", () => {});
+    const chunks: Array<Buffer> = [];
+    const started = new Promise<void>((resolve) =>
+        socket.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+            // It takes the next piece only when it is told to.
+            socket.pause();
+            resolve();
+        })
+    );
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.write(textOf(`GET /map?worldId=${worldId}`, `authorization: Bearer ${accessToken}`));
+    await started;
+
+    return {
+        /** Reads all there is, a piece every few milliseconds, until the server closes. */
+        readSlowly: async () => {
+            const timer = setInterval(() => socket.resume(), 5);
+            await closed;
+            clearInterval(timer);
+        },
+        /** How much of the body arrived, and how long the server said it is. */
+        body: () => {
+            const text = Buffer.concat(chunks);
+            const start = text.indexOf("\r\n\r\n") + 4;
+            const length = /content-length: (\d+)/i.exec(text.toString("latin1", 0, start))?.[1];
+
+            return { received: text.length - start, length: Number(length) };
+        },
+    };
+}
+
+it("sends the whole of a large answer that a slow client is still reading", async () => {
+    const server = spawnServer(databaseUrl);
+    const url = await server.listening();
+    const map = await askForLargeMap(url);
+
+    server.child.kill("SIGTERM");
+    await vi.waitUntil(() => server.output().includes("shutting down"), WAIT);
+    await map.readSlowly();
+
+    const { received, length } = map.body();
+    expect(length).toBeGreaterThan(MAP_BASES * 100);
+    expect(received).toBe(length);
+    expect(await server.exited).toBe(0);
+    expect(server.output()).toContain("shutdown complete");
+}, 120_000);
+
+it("exits with 1 after the time limit when a client doesn't read its answer", async () => {
+    const server = spawnServer(databaseUrl, { SHUTDOWN_TIMEOUT_SECONDS: "2" });
+    const map = await askForLargeMap(await server.listening());
+
+    server.child.kill("SIGTERM");
+
+    expect(await server.exited).toBe(1);
+    expect(server.output()).toContain("exiting anyway");
+    const { received, length } = map.body();
+    expect(received).toBeLessThan(length);
+}, 120_000);
+
 it("stops a maintenance pass after the step in progress", async () => {
     const server = spawnServer(databaseUrl, { ...PATIENT, PRUNE_INTERVAL_MINUTES: "0.02" });
     const url = await server.listening();

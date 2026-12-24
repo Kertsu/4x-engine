@@ -4,6 +4,7 @@ import type {
     ChatMessage,
     ChatThread,
     ContentPack,
+    DirectUnread,
 } from "@4x-engine/core";
 
 import type { ProfileView } from "../profile/profile-view.js";
@@ -41,15 +42,20 @@ export type ChatChannelSummary = { channel: ChatChannel; lastSeq: number; unread
 export type ChatSummary = {
     world: ChatChannelSummary | null;
     alliance: ChatChannelSummary | null;
+    direct: DirectUnread | null;
     mutedUntil: string | null;
 };
 
-/** A direct thread in a base's list: the other base as it is now, and the newest message. */
+/**
+ * A direct thread in a base's list: the other base as it is now, the newest message, and how many
+ * kept messages of the other base it hasn't read, 100 at most.
+ */
 export type ChatThreadView = {
     otherBaseId: string;
     profile: ProfileView;
     lastSeq: number;
     lastMessage: { text: string; authorBaseId: string; postedAt: string };
+    unread: number;
 };
 
 /** `next` is the cursor of the next page, or null on the last one. */
@@ -61,12 +67,13 @@ export function toChatThreadCursor({ lastPostedAt, otherBaseId }: ChatThread): s
 }
 
 export function toChatThreadView(thread: ChatThread, profile: ProfileView): ChatThreadView {
-    const { otherBaseId, lastSeq, lastMessage } = thread;
+    const { otherBaseId, lastSeq, lastMessage, unread } = thread;
     return {
         otherBaseId,
         profile,
         lastSeq,
         lastMessage: { ...lastMessage, postedAt: lastMessage.postedAt.toISOString() },
+        unread,
     };
 }
 

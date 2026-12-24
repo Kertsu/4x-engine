@@ -691,15 +691,36 @@
     {
       "idx": 98,
       "version": "7",
-      "when": 1798071733020,
-      "tag": "20261224002213_transfers_on_time",
+      "when": 1798072805940,
+      "tag": "20261224004005_notification_devices",
       "breakpoints": true
     },
     {
       "idx": 99,
       "version": "7",
-      "when": 1798072696249,
-      "tag": "20261224003816_reinforcements_on_time",
+      "when": 1798072828243,
+      "tag": "20261224004028_notification_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798073633172,
+      "tag": "20261224005353_chat_unread_direct",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798092538031,
+      "tag": "20261224060858_transfers_on_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1798092539975,
+      "tag": "20261224060859_reinforcements_on_time",
       "breakpoints": true
     }
   ]

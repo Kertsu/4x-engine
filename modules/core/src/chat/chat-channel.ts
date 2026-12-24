@@ -16,7 +16,10 @@ export type ChatSettings = NonNullable<ChatPack[ChatKind]>;
 export type ChatChannel =
     | { kind: "world"; worldId: string }
     | { kind: "alliance"; allianceId: string }
-    | { kind: "direct"; baseIds: [string, string] };
+    | DirectChannel;
+
+/** The channel of a direct thread. */
+export type DirectChannel = { kind: "direct"; baseIds: [string, string] };
 
 /**
  * How a base names a channel of its own: its world's, its alliance's, or its direct thread with
@@ -34,7 +37,7 @@ export const CHAT_PAGE_SIZE = 50;
 export const CHAT_THREADS_PAGE_SIZE = 50;
 
 /** The one direct thread of two bases, whichever of them asks. Takes ids as they are stored. */
-export function directChannel(baseId: string, otherBaseId: string): ChatChannel {
+export function directChannel(baseId: string, otherBaseId: string): DirectChannel {
     return {
         kind: "direct",
         baseIds: baseId < otherBaseId ? [baseId, otherBaseId] : [otherBaseId, baseId],

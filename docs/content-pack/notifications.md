@@ -1,0 +1,133 @@
+# Notifications
+
+The engine can push a short message to a player's phone when something happens to one of their bases, such as an attack on its way. It never talks to phones itself: it records what to push, and an adapter sends it. A push is never game state: one that is lost changes nothing in the game.
+
+## notifications.json
+
+Optional `notifications.json` says what a game pushes. Without it, or for a trigger it doesn't list, the engine pushes nothing.
+
+```json
+{
+    "triggers": {
+        "attack.incoming": { "playerCanDisable": false },
+        "job.done": {},
+        "transfer.received": { "collapseSeconds": 300 }
+    }
+}
+```
+
+| Trigger             | Pushed when                                    |
+| ------------------- | ---------------------------------------------- |
+| `attack.incoming`   | a march is on its way to attack the base.      |
+| `scout.incoming`    | a scout is on its way to the base.             |
+| `rally.incoming`    | a rally is on its way to the base.             |
+| `job.done`          | a building, training or research job finishes. |
+| `march.returned`    | a march is home again.                         |
+| `transfer.received` | resources sent to the base arrive.             |
+| `alliance.invite`   | an alliance invites the base.                  |
+| `alliance.request`  | a base asks to join the base's alliance.       |
+| `alliance.joined`   | the base joins an alliance.                    |
+
+Each trigger takes these settings, both optional:
+
+| Setting            | Meaning                                                                                                                                                                | Default |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `collapseSeconds`  | After a push, the next of the same [key](#keys-and-collapsing) within this many seconds waits for the window's end, and goes then with the newest data. At most 86400. | 0       |
+| `playerCanDisable` | Whether a player may [turn it off](#settings-of-a-base) for a base.                                                                                                    | true    |
+
+A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
+
+The engine writes no trigger yet: the actions that cause them will (#132). This file, the settings, the devices, the outbox and the dispatcher are ready for them.
+
+## Settings of a base
+
+A player chooses per base what it gets pushed, since an account can have a base in several [worlds](worlds.md).
+
+`GET /bases/:id/notification-settings` answers `{ triggers }`: every trigger the pack enables, in the order of the table above, each as `{ trigger, enabled, playerCanDisable }`.
+
+`PUT /bases/:id/notification-settings` with `{ disabled: [...] }` turns off the triggers listed and every other one on, and answers as `GET` does. A trigger the pack doesn't enable, or doesn't let players turn off, gets 400 `NOTIFICATION_NOT_DISABLABLE`, and a name the engine doesn't know 400 `BAD_REQUEST`; nothing changes then. A base without settings gets everything the pack enables. Settings are kept when the pack changes: a trigger a player turned off comes back while the pack doesn't let players turn it off, and is off again when it does.
+
+## Devices
+
+`PUT /accounts/me/devices/:deviceId` with `{ platform, token }` registers the device the request comes from, and answers `{ deviceId, platform, registeredAt }`:
+
+- `deviceId` is the client's own name for the device, chosen once per install: 1 to 64 letters, digits, `.`, `_` and `-`. It is unique within the account; another account may use the same.
+- `platform` is `android`, `ios` or `web`.
+- `token` is what the push service knows the app on the device by: 1 to 4096 printable ASCII characters, without spaces.
+
+**A token is a secret.** Whoever has it can push to that phone. The server sends it to the adapter, and nowhere else: no answer, no error and no log line holds it, also not when the query that saves it fails, and the database keeps its SHA-256 for the unique key. A request with a token that doesn't fit is refused with 400 `BAD_REQUEST`, and the message doesn't repeat it.
+
+Rules:
+
+- **A device belongs to a session.** It gets the account's pushes while the session that registered it lasts. When the session [ends](accounts.md#ending-sessions) (logout, signed out everywhere, signed in elsewhere, a spent refresh token, a [ban](accounts.md#bans), a [deletion](accounts.md#deleting-an-account) that was asked for) or expires, the device gets nothing more, and it goes with its session when [maintenance](pruning.md#sessions) deletes that. A registration whose session ends while it waits is refused with `SESSION_REVOKED` and takes no token. So a client registers its device again after every sign-in: the device then belongs to the new session.
+- **A token belongs to one device.** Registering a token that another device had, of this account or another, takes it from that device. So when a phone signs in to another account, the old account's pushes stop reaching it.
+- Registering a device again replaces its platform and token.
+- **An account has at most 10 devices** (`MAX_DEVICES_PER_ACCOUNT`). Registering another forgets the one registered longest ago, which most likely is a phone the player no longer has. Registering a device again counts as new.
+- `DELETE /accounts/me/devices/:deviceId` forgets the device (204). It answers the same for a device the account doesn't have.
+
+Both routes change something for a player, so each takes an [`Idempotency-Key`](../getting-started.md#sending-a-request-twice), as do `PUT` settings: a repeat gets the first answer and changes nothing, also when another request changed the settings or device in between. Each counts towards the account's [budget](rate-limits.md) of writes, and `GET` settings towards its reads. A device's registrations take turns: each locks the account's row, as a new [session](accounts.md#one-device-at-a-time) does. When an account's [deletion is carried out](accounts.md#when-it-is-carried-out), its devices, the settings of its bases and the pushes about them go with it.
+
+## The outbox
+
+A push is written where the change that causes it is saved, in the same transaction: the action publishes a [domain event](../architecture.md#domain-events), and the notifications listener turns it into a row of `notification_intents`. So a push exists exactly when its change was saved, and an action that fails leaves none. Action code never knows about pushes.
+
+Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for a warning, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
+
+**Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. There is no real adapter yet (FCM comes with #133), so for now no server sends pushes.
+
+### Keys and collapsing
+
+Every push has a **source key** that names what it is about, such as `march:<id>:incoming`. A key has one row, the newest push asked for it:
+
+- Asking for a push of a key replaces the one of that key that isn't sent yet: a job sped up moves its push to the new end, and a second transfer to a base can replace the first one's push.
+- Taking back a key (a recall, a cancel) drops its push if it isn't sent. The key still remembers its last push, so asking for it again within `collapseSeconds` of that push waits as before.
+- A push that the pack doesn't enable, or that the base's player turned off, takes back the push of its key, as it stands for the newest state.
+- **Collapsing keeps the newest.** After a push of a key was sent, the next one of that key that is due within `collapseSeconds` waits until the window ends, and goes then with the newest data its key has: however often the key changes meanwhile, that makes one push. A key taken back meanwhile sends nothing. So the trigger chooses what collapses by its key: a key per march warns once per march, with its latest arrival time, a key per base once per base and window. A push a dispatcher is sending when its key changes, or is taken back, counts as sent at that moment, since it goes out all the same: the new version waits for the window too.
+
+**A deleted account** gets no push: carrying out its [deletion](accounts.md#when-it-is-carried-out) deletes the pushes about its bases, and one asked for later, as when someone attacks a base it left behind, isn't written. One that an action writes at that same moment finds no device when it is due, and is skipped.
+
+What one action asks of pushes is written at once, after all its events, in ascending order of the keys' UTF-8 bytes (Postgres' `"C"` collation). Two actions that change the same key take turns on its row, and two that change several in any order never deadlock.
+
+### Sources
+
+The engine's triggers (#132) are **sources**: for one domain event, a source says which pushes to ask for or take back (`NotificationSources` in `notification-listeners.ts`). A source reads what it needs and writes nothing.
+
+**A push never fails a player's action.** A source that throws is logged (without the values of any query) and its event asks for no push; the action and the pushes of its other events go on. One exception: when one of the source's queries failed, Postgres has given up on the transaction, and nothing may go on in it. Then the action fails with that query's error, as with any failed query: `SERVER_BUSY` on a time limit, so the client sends it again. The same goes for a source that loads a base with an overdue [arrival](../arrivals.md#catch-up): that arrival is processed, and the action runs again from the start, its sources too. While it can't be processed, the action fails with `ARRIVAL_PENDING`. A source therefore never catches the error of a read, and keeps its reads few and simple: they run inside the player's action.
+
+## Sending
+
+A dispatcher sends what is due through the adapter, as a data-only message that the client puts into words: `{ id, type, baseId, worldId, data, createdAt }`, `type` being the trigger, `id` the same for every try of one push, so a client can drop a second copy, and `createdAt` when this version of its key was asked for, so that of two pushes of one key that arrive out of order, the client keeps the later. It goes to every device of the push's account whose session lasts, and a push for an account without one is skipped.
+
+Each pass claims up to 50 due pushes in one short transaction, sends them side by side with no transaction or connection open, and saves their outcomes in another, until nothing is due (at most 20 claims a pass). Claims pass over rows that another dispatcher or an action holds (`FOR UPDATE SKIP LOCKED`), so two dispatchers, on one server or several, never claim the same push. A claim holds its pushes for a **lease** of 2 minutes: a push that is still claimed then is due again, and the next claim takes it. Each claim counts as an attempt.
+
+- **A send that fails** is tried again after 30 seconds, then 60, 120 and so on, at most an hour apart. After 5 attempts it is dropped (`failed`). A lost push changes nothing in the game.
+- **A send that takes 10 seconds counts as failed**, whatever the adapter does: the dispatcher stops waiting, and aborts the adapter's signal. What that send does later, succeed or fail, changes nothing.
+- **A token the push service says is dead** is forgotten with its device, in a short transaction of its own after the outcomes are saved: when that fails, no push is sent again. It passes over a device that another transaction holds, or that was registered again since the send chose it. A later send reports a token that is still dead again.
+- **A key that changes while its push is being sent** wins: the push in flight goes out all the same, since a send can't be taken back, but its outcome no longer counts. A key taken back meanwhile is never sent again; a key moved is sent again at its new time.
+- **Settings and the pack are read again when a push is sent**, so a trigger turned off, or no longer enabled, after it was written isn't sent.
+
+Pushes are sent at least once, and a few cases can send one twice:
+
+| What happens                                                                                                         | Result                                                                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The server dies after its claim, before it sends                                                                     | Sent once, by the next claim after the lease. The claim counted as an attempt.                                                                                                                                                                                 |
+| The server dies after it sends, before it saves the outcome                                                          | **Sent twice**: the next claim after the lease sends it again.                                                                                                                                                                                                 |
+| A send fails after it reached a phone: it took longer than 10 seconds, or reached only some of the account's devices | **Sent twice** to the devices it reached: the whole push counts as failed, and is tried again.                                                                                                                                                                 |
+| Actions hold the rows of some pushes while their outcomes are saved                                                  | The other pushes of the batch are saved first, then the save waits for those rows, about a second for all of them together. When that isn't enough it gives up (`SERVER_BUSY`), and the next claim after the lease **sends each of them twice**, and no other. |
+| The save of the outcome fails: the connection is lost, or it hits a [time limit](../getting-started.md#setup)        | As if the server died after the send: **sent twice** after the lease. Maintenance that holds the work lock alone doesn't hold a save up: the dispatcher takes no work lock.                                                                                    |
+| A server's clock is ahead of another's by more than the lease                                                        | **Sent twice**: it finds the other's claim ended, and claims the push again. It also sends what is due within that much early. Keep servers' clocks within seconds of each other (#248).                                                                       |
+| The server stops cleanly in the middle of a pass                                                                     | Sent once. Sends in progress finish and their outcomes are saved; what was claimed and not sent is given back, due at once, without counting an attempt. The same when its pack is [outdated](../getting-started.md#outdated-server).                          |
+
+Nothing is lost silently: a push that is never sent ends as `failed` or `skipped`, or [maintenance](pruning.md#notifications) deletes it once it is due longer than the margin ago.
+
+### The loop and the route
+
+A server with an adapter runs the dispatcher every `NOTIFICATIONS_POLL_SECONDS` (default 2; 0 turns the loop off on that server). Its claims, saves and dead-device cleanup use the **prompt lane**, the connection that [arrivals](../arrivals.md#connections) use too, never the one where maintenance may take minutes (see [conventions](../conventions.md)). The lane runs one unit at a time, in turn, and each of its loops waits for its own unit before it starts the next, so each unit of the arrivals worker waits for at most one of the dispatcher's, and the other way round. A unit of the dispatcher is short: a claim and dead-device cleanup pass over locked rows, a save waits for its rows about a second at most, and none takes the work lock. The sends hold no connection, so nobody waits for them. A unit of arrivals takes milliseconds as a rule, but one that is too slow may take its whole transaction limit, so beside a kind of arrival that always is, a push may go out up to 40 seconds late, and later when more than one batch is due.
+
+The lease of 2 minutes covers the sends (10 seconds) and the save. That is one unit, and a second one for rows an action holds, and each may wait for one unit of arrivals: 40 seconds at most with the default limits (5 for a connection, `DATABASE_TRANSACTION_TIMEOUT_SECONDS`, 30, for its transaction, and 5 for a database that doesn't answer). With a transaction limit above 40 seconds the save may come after the lease, and another server may send the batch again. A boot logs the loops it started, and whether notifications are on.
+
+`POST /maintenance/notifications` runs one pass at once and answers its counts: `{ sent, skipped, postponed, retried, failed, released, deadDevices }` (`postponed`: waiting for its key's collapse window). It exists only on a server with an adapter and a `MAINTENANCE_TOKEN`, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise). It counts as a request, with a connection of its own; it may run while the loop runs, on that server or another, as the claims never overlap.
+
+## What is kept
+
+A push stays until [maintenance](pruning.md#notifications) deletes it.

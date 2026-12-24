@@ -18,9 +18,11 @@ export async function readChatSummary(
         return own ? findChannelSummary(repositories, base.id, own, settings) : null;
     };
 
+    const direct = pack.chat?.direct;
     return {
         world: await summaryOf("world"),
         alliance: await summaryOf("alliance"),
+        direct: direct ? await repositories.chat.findDirectUnread(base.id, direct) : null,
         mutedUntil: null,
     };
 }
