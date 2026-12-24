@@ -627,6 +627,19 @@ export function requirePermission(
     }
 }
 
+/** The members who may approve and reject requests to join: the leader, and ranks that may. */
+export function approverIds(pack: ContentPack, alliance: Alliance): Array<string> {
+    const approving = new Set<string | null>(
+        pack.base.allianceRanks
+            .filter(({ permissions }) => permissions.includes("approveRequests"))
+            .map(({ id }) => id)
+    );
+
+    return alliance.members
+        .filter(({ baseId, rankId }) => baseId === alliance.leaderBaseId || approving.has(rankId))
+        .map(({ baseId }) => baseId);
+}
+
 /**
  * Where a member stands: the leader above every rank, then ranks by their place in the pack. A
  * rank the pack no longer lists counts as the lowest.

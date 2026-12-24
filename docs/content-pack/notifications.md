@@ -25,7 +25,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 | `march.returned`    | a march is home again.                                                |
 | `transfer.received` | resources sent to the base arrive.                                    |
 | `alliance.invite`   | an [alliance](#alliances) invites the base.                           |
-| `alliance.request`  | a base asks to join the base's alliance.                              |
+| `alliance.request`  | a base asks to [join](#alliances) the base's alliance.                |
 | `alliance.joined`   | an alliance approves the base's request to [join](#alliances).        |
 
 Each trigger takes these settings, both optional:
@@ -37,7 +37,7 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `attack.incoming`, `job.done`, `alliance.invite` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes `attack.incoming`, `job.done`, `alliance.invite`, `alliance.request` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
 
 ### Attacks
 
@@ -74,18 +74,26 @@ As each job has a key of its own, `collapseSeconds` never makes one push of two 
 
 ### Alliances
 
-| Trigger           | Goes to                  | Due     | `data`                                | Key                                       |
-| ----------------- | ------------------------ | ------- | ------------------------------------- | ----------------------------------------- |
-| `alliance.invite` | the base that is invited | at once | `{ allianceId, byBaseId, expiresAt }` | `alliance:<alliance id>:invite:<base id>` |
-| `alliance.joined` | the base that was let in | at once | `{ allianceId }`                      | `alliance:<alliance id>:joined:<base id>` |
-
-**A join.** Only a base that somebody else let in gets the push, when a member [approves its request](alliances.md#joining). One that joins an open alliance, accepts an invite or founds an alliance did so itself. The push doesn't say who approved, as the game doesn't tell the base. If the base leaves, is kicked or the alliance disbands before the push is sent, it is taken back.
+| Trigger            | Goes to                        | Due     | `data`                                | Key                                                           |
+| ------------------ | ------------------------------ | ------- | ------------------------------------- | ------------------------------------------------------------- |
+| `alliance.invite`  | the base that is invited       | at once | `{ allianceId, byBaseId, expiresAt }` | `alliance:<alliance id>:invite:<base id>`                     |
+| `alliance.request` | each member who may approve it | at once | `{ allianceId, requesterBaseId }`     | `alliance:<alliance id>:request:<member's base id>:<base id>` |
+| `alliance.joined`  | the base that was let in       | at once | `{ allianceId }`                      | `alliance:<alliance id>:joined:<base id>`                     |
 
 **An invite.** The push says what the base's list of [invites](alliances.md#invites) does: `byBaseId` is the member who sent it.
 
 - A new invite in place of one that waits asks for a push again, as it may name another rank and has another end. With `collapseSeconds`, inviting a base again and again, also after a revoke, makes one push per window.
 - Whatever ends the invite takes back a push that isn't sent yet: the base declines it, joins or founds an alliance, or its account is deleted; the alliance revokes it or disbands. It stays when only its sender leaves, as the invite does.
 - Nobody writes anything when an invite expires, so the push says until when it counts, and is [skipped](#sending) from then on. So one that waited for its window's end, or for a server to run again, never tells of an invite that is gone.
+
+**A request.** The push says what the alliance's list of requests does. It goes to the members who may [approve it](alliances.md#ranks-and-titles) when the base asks: the leader, and those whose rank has `approveRequests`, each with a key of their own.
+
+- Whatever ends the request takes back the pushes that aren't sent yet: the base cancels it, asks another alliance, joins or founds one, or its account is deleted; a member approves or rejects it; the alliance closes or disbands.
+- A member who may no longer approve, by a new rank, by handing over the lead or by leaving in any way, loses theirs. One who comes to have a say while a request waits gets no push of it; the list shows it.
+- Asking the same alliance again while the request waits pushes nothing: it tells the members nothing new. A request that was cancelled and sent again is a new one, so set `collapseSeconds` if a base shouldn't be able to push the same members again and again that way.
+- A new pack that takes `approveRequests` from a rank takes no push back. It was due at once, so mostly it is sent already.
+
+**A join.** Only a base that somebody else let in gets the push, when a member [approves its request](alliances.md#joining). One that joins an open alliance, accepts an invite or founds an alliance did so itself. The push doesn't say who approved, as the game doesn't tell the base. If the base leaves, is kicked or the alliance disbands before the push is sent, it is taken back.
 
 ## Settings of a base
 

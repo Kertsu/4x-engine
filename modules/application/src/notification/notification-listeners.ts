@@ -9,6 +9,7 @@ import type { DomainEventBus, ListenerContext } from "../domain-event/domain-eve
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
 import { allianceInviteSources } from "./alliance-invite-sources.js";
 import { allianceJoinedSources } from "./alliance-joined-sources.js";
+import { allianceRequestSources } from "./alliance-request-sources.js";
 import { attackIncomingSources } from "./attack-incoming-sources.js";
 import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
@@ -50,6 +51,7 @@ export const NOTIFICATION_SOURCES: NotificationSources = {
     "attack.incoming": attackIncomingSources,
     "job.done": { "job.scheduled": jobDoneSource },
     "alliance.invite": allianceInviteSources,
+    "alliance.request": allianceRequestSources,
     "alliance.joined": allianceJoinedSources,
 };
 
@@ -140,6 +142,14 @@ export function listenForNotifications(
                 listen("alliance.invite-sent", ofTrigger["alliance.invite-sent"]),
             "alliance.invite-ended": () =>
                 listen("alliance.invite-ended", ofTrigger["alliance.invite-ended"]),
+            "alliance.request-sent": () =>
+                listen("alliance.request-sent", ofTrigger["alliance.request-sent"]),
+            "alliance.request-ended": () =>
+                listen("alliance.request-ended", ofTrigger["alliance.request-ended"]),
+            "alliance.requests-dropped": () =>
+                listen("alliance.requests-dropped", ofTrigger["alliance.requests-dropped"]),
+            "alliance.approver-lost": () =>
+                listen("alliance.approver-lost", ofTrigger["alliance.approver-lost"]),
             "alliance.member-joined": () =>
                 listen("alliance.member-joined", ofTrigger["alliance.member-joined"]),
             "alliance.member-left": () =>

@@ -269,10 +269,10 @@ export class PgAllianceRepository implements AllianceRepository {
         return dropped;
     }
 
-    async remove(id: string, at: Date): Promise<void> {
+    async remove(id: string, at: Date): Promise<Array<string>> {
         await this.keepTagThrough(id, at);
         await this.endStints(id, at);
-        await this.deleteRequestsTo(id);
+        const requesterIds = await this.deleteRequestsTo(id);
         const roles = schema.allianceRoleStints;
         await this.db
             .update(roles)
@@ -280,15 +280,25 @@ export class PgAllianceRepository implements AllianceRepository {
             .where(and(eq(roles.allianceId, id), isNull(roles.endedAt)));
         // Its announcements and invites go with it (on delete cascade).
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
+
+        return requesterIds;
     }
 
-    async saveRequest(request: JoinRequest): Promise<void> {
-        const { allianceId, requestedAt } = request;
+    async saveRequest(request: JoinRequest): Promise<string | null> {
+        const { baseId, allianceId, requestedAt } = request;
+        const requests = schema.allianceJoinRequests;
 
-        await this.db.insert(schema.allianceJoinRequests).values(request).onConflictDoUpdate({
-            target: schema.allianceJoinRequests.baseId,
-            set: { allianceId, requestedAt },
-        });
+        // What a statement returns is read as it was before the statement.
+        const replaced = sql<string | null>`(
+            select old.alliance_id from alliance_join_requests old where old.base_id = ${baseId}
+        )`;
+        const [saved] = await this.db
+            .insert(requests)
+            .values(request)
+            .onConflictDoUpdate({ target: requests.baseId, set: { allianceId, requestedAt } })
+            .returning({ replaced });
+
+        return saved.replaced;
     }
 
     async findRequest(baseId: string): Promise<JoinRequest | null> {
@@ -310,14 +320,14 @@ export class PgAllianceRepository implements AllianceRepository {
             .orderBy(asc(requests.requestedAt), asc(requests.baseId));
     }
 
-    async deleteRequest(baseId: string): Promise<boolean> {
+    async deleteRequest(baseId: string): Promise<string | null> {
         const requests = schema.allianceJoinRequests;
-        const removed = await this.db
+        const [removed] = await this.db
             .delete(requests)
             .where(eq(requests.baseId, baseId))
-            .returning({ baseId: requests.baseId });
+            .returning({ allianceId: requests.allianceId });
 
-        return removed.length > 0;
+        return removed?.allianceId ?? null;
     }
 
     async deleteRequestsTo(allianceId: string): Promise<Array<string>> {
@@ -572,7 +582,7 @@ export class PgAllianceRepository implements AllianceRepository {
         members: Array<AllianceMember>
     ): Promise<DroppedByJoin> {
         if (members.length === 0) {
-            return { droppedInvitesOf: [] };
+            return { droppedRequestTo: null, droppedInvitesOf: [] };
         }
 
         try {
@@ -588,13 +598,19 @@ export class PgAllianceRepository implements AllianceRepository {
 
         const { allianceJoinRequests: requests, allianceInvites: invites } = schema;
         const memberIds = members.map((member) => member.baseId);
-        await this.db.delete(requests).where(inArray(requests.baseId, memberIds));
+        const [request] = await this.db
+            .delete(requests)
+            .where(inArray(requests.baseId, memberIds))
+            .returning({ allianceId: requests.allianceId });
         const invitedBy = await this.db
             .delete(invites)
             .where(inArray(invites.baseId, memberIds))
             .returning({ allianceId: invites.allianceId });
 
-        return { droppedInvitesOf: invitedBy.map((invite) => invite.allianceId) };
+        return {
+            droppedRequestTo: request?.allianceId ?? null,
+            droppedInvitesOf: invitedBy.map((invite) => invite.allianceId),
+        };
     }
 
     /** Ends the alliance's open stints at `at`, except those of the bases in `keepBaseIds`. */

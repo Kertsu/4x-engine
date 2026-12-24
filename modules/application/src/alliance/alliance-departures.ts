@@ -1,7 +1,9 @@
 import {
+    approverIds,
     membershipChangeTime,
     RetryWork,
     type Alliance,
+    type ContentPack,
     type MembershipChange,
     type Repositories,
 } from "@4x-engine/core";
@@ -86,6 +88,7 @@ export async function planDeparture(
  * membershipChangeTime).
  */
 export async function completeDeparture(
+    pack: ContentPack,
     repositories: PublishingRepositories,
     { alliance, remaining, departedIds, change, invitedIds, reinforcementIds }: Departure,
     settledTo: ReadonlyMap<string, Date>,
@@ -118,11 +121,13 @@ export async function completeDeparture(
             });
         }
     } else {
-        await alliances.remove(alliance.id, at);
+        const requesterIds = await alliances.remove(alliance.id, at);
         repositories.domainEvents.publish("alliance.disbanded", {
             allianceId: alliance.id,
             at,
             memberIds: departedIds,
+            approverIds: approverIds(pack, alliance),
+            requesterIds,
             invitedBaseIds: invitedIds,
         });
     }

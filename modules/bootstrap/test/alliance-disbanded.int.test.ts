@@ -109,6 +109,8 @@ const gone = (allianceId: string, ...memberIds: Array<string>) => ({
     allianceId,
     at: expect.any(Date),
     memberIds,
+    approverIds: [memberIds[0]],
+    requesterIds: [],
     invitedBaseIds: [],
 });
 

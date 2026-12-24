@@ -20,6 +20,8 @@ export type CurrentAlliance = AllianceCounts & { baseId: string; allianceId: str
 
 /** What went with the stint that a founding or a join started: what else the base waited for. */
 export type DroppedByJoin = {
+    /** The alliance the base had asked to join, null for none. */
+    droppedRequestTo: string | null;
     /** The alliances whose invites the base had, also expired ones. */
     droppedInvitesOf: Array<string>;
 };
@@ -68,15 +70,21 @@ export type AllianceRepository = {
      * stints it started: one at most, as bases join one by one.
      */
     update(alliance: Alliance, at: Date): Promise<DroppedByJoin>;
-    /** Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance. */
-    remove(id: string, at: Date): Promise<void>;
-    /** Saves the base's request, replacing any it had. */
-    saveRequest(request: JoinRequest): Promise<void>;
+    /**
+     * Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance.
+     * Returns the bases that had asked to join it.
+     */
+    remove(id: string, at: Date): Promise<Array<string>>;
+    /**
+     * Saves the base's request in place of any it had; returns the alliance that one asked, null
+     * for none. The caller holds the base's lock.
+     */
+    saveRequest(request: JoinRequest): Promise<string | null>;
     findRequest(baseId: string): Promise<JoinRequest | null>;
     /** Requests to join the alliance, oldest first. */
     requestsTo(allianceId: string): Promise<Array<JoinRequest>>;
-    /** Deletes the base's request; returns whether it had one. */
-    deleteRequest(baseId: string): Promise<boolean>;
+    /** Deletes the base's request; returns the alliance it asked, null when it had none. */
+    deleteRequest(baseId: string): Promise<string | null>;
     /** Deletes every request to join the alliance; returns the bases that had asked. */
     deleteRequestsTo(allianceId: string): Promise<Array<string>>;
     /** The bases in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */

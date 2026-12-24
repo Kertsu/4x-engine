@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
     AllianceErrors,
+    approverIds,
     changeAllianceIdentity,
     changeJoinSettings,
     chargeIdentityChange,
@@ -156,7 +157,9 @@ export class AllianceService {
     }
 
     /**
-     * Asks to join an alliance, replacing the base's earlier request if it has one.
+     * Asks to join an alliance, replacing the base's earlier request if it has one. Publishes
+     * `alliance.request-sent`, and `alliance.request-ended` for an earlier one to another alliance;
+     * neither when the base had asked this one already.
      *
      * Throws `UNKNOWN_ALLIANCE`, `ALREADY_IN_ALLIANCE` for a base in one, `WRONG_WORLD` for an
      * alliance of another world, `ALLIANCE_CLOSED` for one that takes no requests, and
@@ -180,20 +183,41 @@ export class AllianceService {
             await this.requireCooldownOver(repositories, ownedId, now);
 
             const request = { baseId: ownedId, allianceId, requestedAt: now };
-            await repositories.alliances.saveRequest(request);
+            const replacedId = await repositories.alliances.saveRequest(request);
+            if (replacedId !== allianceId) {
+                if (replacedId) {
+                    repositories.domainEvents.publish("alliance.request-ended", {
+                        allianceId: replacedId,
+                        baseId: ownedId,
+                    });
+                }
+                repositories.domainEvents.publish("alliance.request-sent", {
+                    allianceId,
+                    baseId: ownedId,
+                    approverIds: approverIds(this.pack, alliance),
+                });
+            }
 
             return toJoinRequestView(request);
         });
     }
 
-    /** Withdraws the base's request. Throws `UNKNOWN_REQUEST` if it has none. */
+    /**
+     * Withdraws the base's request. Publishes `alliance.request-ended`. Throws `UNKNOWN_REQUEST`
+     * if it has none.
+     */
     cancelRequest(accountId: string, baseId: string): Promise<MembershipView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             await repositories.bases.lockByIds([ownedId]);
-            if (!(await repositories.alliances.deleteRequest(ownedId))) {
+            const askedId = await repositories.alliances.deleteRequest(ownedId);
+            if (!askedId) {
                 throw AllianceErrors.UNKNOWN_REQUEST();
             }
+            repositories.domainEvents.publish("alliance.request-ended", {
+                allianceId: askedId,
+                baseId: ownedId,
+            });
 
             const allianceId = await repositories.alliances.allianceOf(ownedId);
             const alliance = allianceId ? await repositories.alliances.findById(allianceId) : null;
@@ -256,6 +280,7 @@ export class AllianceService {
 
     /**
      * A member with `approveRequests` turns down a base's request; returns the requests left.
+     * Publishes `alliance.request-ended`.
      *
      * Throws `NOT_IN_ALLIANCE`, `NOT_PERMITTED` and `UNKNOWN_REQUEST`.
      */
@@ -272,6 +297,10 @@ export class AllianceService {
             requireRequestTo(this.pack, alliance, ownedId, request);
 
             await repositories.alliances.deleteRequest(requesterBaseId);
+            repositories.domainEvents.publish("alliance.request-ended", {
+                allianceId: alliance.id,
+                baseId: requesterBaseId,
+            });
 
             return { requests: await this.requestViews(repositories, alliance.id) };
         });
@@ -383,8 +412,8 @@ export class AllianceService {
     /**
      * The leader, or a rank with `editJoinSettings`, changes who may join. Unchanged values are a
      * no-op. Closing the alliance drops the requests to join it, with a report to each base that
-     * had asked; those bases are neither locked, settled nor saved. Opening it admits nobody: the
-     * requests stay.
+     * had asked; those bases are neither locked, settled nor saved. Publishes
+     * `alliance.requests-dropped` then. Opening it admits nobody: the requests stay.
      *
      * Throws `NOT_IN_ALLIANCE` and `NOT_PERMITTED`.
      */
@@ -414,6 +443,11 @@ export class AllianceService {
                 });
                 const droppedIds = await alliances.deleteRequestsTo(alliance.id);
                 await reports.add(droppedIds.map((id) => ({ baseId: id, report })));
+                repositories.domainEvents.publish("alliance.requests-dropped", {
+                    allianceId: alliance.id,
+                    requesterIds: droppedIds,
+                    approverIds: approverIds(this.pack, alliance),
+                });
             }
 
             return this.allianceView(repositories, changed);
@@ -511,11 +545,14 @@ export class AllianceService {
         const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
         const settledTo = await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
 
-        await completeDeparture(repositories, departure, settledTo, this.clock.now());
+        await completeDeparture(this.pack, repositories, departure, settledTo, this.clock.now());
         return remaining;
     }
 
-    /** Applies `change` to the base's locked alliance and saves it. */
+    /**
+     * Applies `change` to the base's locked alliance and saves it. Publishes
+     * `alliance.approver-lost` for each member who may no longer approve requests.
+     */
     private changeAlliance(
         accountId: string,
         baseId: string,
@@ -529,6 +566,16 @@ export class AllianceService {
             const changed = change(alliance, ownedId);
             const now = this.clock.now();
             await repositories.alliances.update(changed, now);
+
+            const approving = new Set(approverIds(this.pack, changed));
+            for (const id of approverIds(this.pack, alliance)) {
+                if (!approving.has(id)) {
+                    repositories.domainEvents.publish("alliance.approver-lost", {
+                        allianceId: alliance.id,
+                        baseId: id,
+                    });
+                }
+            }
 
             return this.allianceView(repositories, changed);
         });
