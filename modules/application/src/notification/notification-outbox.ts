@@ -8,6 +8,7 @@ import {
     type NotificationChange,
     type NotificationSchedule,
     type Repositories,
+    type SourceKeyRange,
 } from "@4x-engine/core";
 
 /**
@@ -29,14 +30,29 @@ export class NotificationOutbox {
      * A push the pack doesn't enable, or the base's player turned off, takes back the one of its
      * key, as it stands for the newest state; so does one for a base that doesn't exist, or whose
      * account was deleted.
+     *
+     * Forgets the pushes about `deletedBaseIds`, the bases of an account that is being deleted, in
+     * the same pass, each when its key's turn comes; also on a server without an adapter, since
+     * another may have had one.
      */
-    async apply(repositories: Repositories, changes: ReadonlyArray<NotificationChange>) {
-        if (!this.sends) {
-            return;
-        }
+    async apply(
+        repositories: Repositories,
+        changes: ReadonlyArray<NotificationChange>,
+        deletedBaseIds: ReadonlyArray<string> = []
+    ) {
+        const last = new Map(
+            (this.sends ? changes : []).map((change) => [sourceKeyOf(change), change])
+        );
+        const forget = async (range: SourceKeyRange) => {
+            if (deletedBaseIds.length > 0) {
+                await repositories.notifications.deleteByBases(deletedBaseIds, range);
+            }
+        };
 
-        const last = new Map(changes.map((change) => [sourceKeyOf(change), change]));
+        let from: string | null = null;
         for (const key of [...last.keys()].toSorted(byBytes)) {
+            await forget({ from, before: key });
+            from = key;
             const change = last.get(key);
             if (change && "schedule" in change) {
                 await this.schedule(repositories, change.schedule);
@@ -44,6 +60,8 @@ export class NotificationOutbox {
                 await repositories.notifications.cancel(key, this.clock.now());
             }
         }
+        // With the last key itself, which its change may have left on a deleted base.
+        await forget({ from, before: null });
     }
 
     private async schedule(

@@ -13,6 +13,7 @@ import {
     type RegisteredNotificationTarget,
     type NotificationTrigger,
     RetryWork,
+    type SourceKeyRange,
 } from "@4x-engine/core";
 import { and, desc, eq, inArray, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
@@ -423,17 +424,34 @@ export class PgNotificationRepository implements NotificationRepository {
         return deleted.length > 0;
     }
 
-    async deleteByBases(baseIds: ReadonlyArray<string>): Promise<void> {
-        const ids = [...baseIds];
-        await this.db.delete(notificationSettings).where(inArray(notificationSettings.baseId, ids));
+    async deleteSettings(baseIds: ReadonlyArray<string>): Promise<void> {
+        await this.db
+            .delete(notificationSettings)
+            .where(inArray(notificationSettings.baseId, [...baseIds]));
+    }
 
+    async deleteByBases(
+        baseIds: ReadonlyArray<string>,
+        { from, before }: SourceKeyRange
+    ): Promise<void> {
+        const key = sql`${notificationIntents.sourceKey} collate "C"`;
         // In the order that actions take the rows in, so this never deadlocks with one.
         const pushes = await this.db
             .select({ id: notificationIntents.id })
             .from(notificationIntents)
-            .where(inArray(notificationIntents.baseId, ids))
-            .orderBy(sql`${notificationIntents.sourceKey} collate "C"`)
+            .where(
+                and(
+                    inArray(notificationIntents.baseId, [...baseIds]),
+                    from === null ? undefined : sql`${key} >= ${from}`,
+                    before === null ? undefined : sql`${key} < ${before}`
+                )
+            )
+            .orderBy(key)
             .for("update");
+        if (pushes.length === 0) {
+            return;
+        }
+
         await this.db.delete(notificationIntents).where(
             inArray(
                 notificationIntents.id,

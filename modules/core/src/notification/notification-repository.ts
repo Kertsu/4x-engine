@@ -25,6 +25,9 @@ export type DeviceRegistrationVersion = {
 
 export type RegisteredNotificationTarget = NotificationTarget & DeviceRegistrationVersion;
 
+/** Source keys by their UTF-8 bytes: from `from` on, and before `before`; null for no end. */
+export type SourceKeyRange = { from: string | null; before: string | null };
+
 export type NotificationRepository = {
     /**
      * Saves the push in place of the one of the same source key, whatever became of that: one not
@@ -91,10 +94,15 @@ export type NotificationRepository = {
     /** Forgets the account's device. Returns whether it had one of that id. */
     deleteDevice(accountId: string, deviceId: string): Promise<boolean>;
     /**
-     * Forgets what the bases' player set, and the pushes about the bases, whatever became of them,
-     * when their account is deleted. One a dispatcher has claimed may still go out. The caller
-     * holds the bases' locks, so settings being saved for one are committed, or wait for the
-     * caller. Waits for the pushes that another unit of work changes, in the order of their keys.
+     * Forgets what the bases' player set, when their account is deleted. The caller holds the
+     * bases' locks, so settings being saved for one are committed, or wait for the caller.
      */
-    deleteByBases(baseIds: ReadonlyArray<string>): Promise<void>;
+    deleteSettings(baseIds: ReadonlyArray<string>): Promise<void>;
+    /**
+     * Forgets the pushes about the bases whose source keys are in `range`, whatever became of them.
+     * One a dispatcher has claimed may still go out. Waits for those that another unit of work
+     * changes, in the order of their keys, so give the ranges of one unit of work in that order,
+     * and its `schedule` and `cancel` in between.
+     */
+    deleteByBases(baseIds: ReadonlyArray<string>, range: SourceKeyRange): Promise<void>;
 };

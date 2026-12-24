@@ -1,6 +1,6 @@
 import type { NotificationChange, Repositories } from "@4x-engine/core";
 
-import type { DomainEventBus } from "../domain-event/domain-event-bus.js";
+import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
 
@@ -19,6 +19,9 @@ export type NotificationSource<Type extends DomainEventType> = (
 /** The events that ask for pushes, each with what it asks for. */
 export type NotificationSources = { [Type in DomainEventType]?: NotificationSource<Type> };
 
+/** What the events of one try ask of the outbox. */
+type PendingChanges = { changes: Array<NotificationChange>; deletedBaseIds: Array<string> };
+
 /** Reports a source that threw, with the type of its event. A lost push changes no game. */
 export type NotificationSourceFailure = (error: unknown, type: DomainEventType) => void;
 
@@ -31,8 +34,9 @@ export const NOTIFICATION_SOURCES: NotificationSources = {};
 /**
  * Listens to the events of `sources` and writes what they ask for into the outbox, in the action's
  * transaction. What all the events of one action ask for is written at once, before the commit,
- * so the rows of the outbox are locked in one order (see NotificationOutbox.apply). A source that
- * throws is reported to `onSourceFailure`, and only its event's pushes are lost.
+ * so the rows of the outbox are locked in one order (see NotificationOutbox.apply); with it go the
+ * pushes about the bases of an account that is deleted. A source that throws is reported to
+ * `onSourceFailure`, and only its event's pushes are lost.
  */
 export function listenForNotifications(
     domainEvents: DomainEventBus,
@@ -40,7 +44,26 @@ export function listenForNotifications(
     sources: NotificationSources = NOTIFICATION_SOURCES,
     onSourceFailure: NotificationSourceFailure = () => {}
 ): void {
-    const pending = new WeakMap<Repositories, Array<NotificationChange>>();
+    const pending = new WeakMap<Repositories, PendingChanges>();
+    /** What the try's events ask for so far, which is applied once all of them were heard. */
+    const pendingOf = ({ repositories, beforeCommit }: ListenerContext): PendingChanges => {
+        const known = pending.get(repositories);
+        if (known) {
+            return known;
+        }
+
+        const started: PendingChanges = { changes: [], deletedBaseIds: [] };
+        pending.set(repositories, started);
+        beforeCommit(async () => {
+            pending.delete(repositories);
+            await outbox.apply(repositories, started.changes, started.deletedBaseIds);
+        });
+        return started;
+    };
+
+    domainEvents.listen("account.deleted", ({ payload }, context) => {
+        pendingOf(context).deletedBaseIds.push(...payload.baseIds);
+    });
 
     const listen = <Type extends DomainEventType>(
         type: Type,
@@ -49,8 +72,8 @@ export function listenForNotifications(
         if (!source) {
             return;
         }
-        domainEvents.listen(type, async (event, { repositories, beforeCommit }) => {
-            const watched = watchingQueries(repositories);
+        domainEvents.listen(type, async (event, context) => {
+            const watched = watchingQueries(context.repositories);
             let changes: ReadonlyArray<NotificationChange>;
             try {
                 changes = await source(event, watched.repositories);
@@ -61,21 +84,9 @@ export function listenForNotifications(
                 onSourceFailure(error, type);
                 return;
             }
-            if (changes.length === 0) {
-                return;
+            if (changes.length > 0) {
+                pendingOf(context).changes.push(...changes);
             }
-
-            const collected = pending.get(repositories);
-            if (collected) {
-                collected.push(...changes);
-                return;
-            }
-            pending.set(repositories, [...changes]);
-            beforeCommit(async () => {
-                const all = pending.get(repositories) ?? [];
-                pending.delete(repositories);
-                await outbox.apply(repositories, all);
-            });
         });
     };
 
@@ -94,6 +105,7 @@ export function listenForNotifications(
         "alliance.disbanded": () => listen("alliance.disbanded", sources["alliance.disbanded"]),
         "account.sessions-revoked": () =>
             listen("account.sessions-revoked", sources["account.sessions-revoked"]),
+        "account.deleted": () => listen("account.deleted", sources["account.deleted"]),
         "alliance.announcement-posted": () =>
             listen("alliance.announcement-posted", sources["alliance.announcement-posted"]),
     };
