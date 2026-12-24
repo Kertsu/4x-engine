@@ -26,6 +26,7 @@ import { WebSocket, type RawData } from "ws";
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { copyFixturePack } from "./content-packs.js";
+import { delayLiveMessages } from "./late-live-messages.js";
 import { createApp } from "./test-app.js";
 import {
     connectForTest,
@@ -61,6 +62,7 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
 });

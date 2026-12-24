@@ -27,6 +27,7 @@ import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack } from "./content-packs.js";
+import { delayLiveMessages } from "./late-live-messages.js";
 import { expectRowLockWaiters } from "./postgres-locks.js";
 import { createApp } from "./test-app.js";
 import {
@@ -77,6 +78,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
     aheadMs = 0;
@@ -196,7 +198,13 @@ async function act(
     });
 }
 
-/** `leader` founds an alliance on `server`, and every one of `members` joins it there. */
+/**
+ * `leader` founds an alliance on `server`, and every one of `members` joins it there.
+ *
+ * What a server with live updates publishes of that may come late, also to a socket that opens
+ * only after it. So a test that counts messages or reads, or looks at the next message of a type,
+ * does it on a server without live updates, which publishes nothing.
+ */
 async function alliance(server: Server, leader: Player, ...members: Array<Player>) {
     const founded = await act(server, leader, "POST", "/alliance", {
         name: `live-${crypto.randomUUID().slice(0, 8)}`,
@@ -302,6 +310,10 @@ const ofType =
     (message: Message): boolean =>
         message.type === type;
 
+/** One item of a feed by its place there: one of before the socket opened may still come late. */
+const ofCursor = (type: string, cursor: number) => (message: Message) =>
+    message.type === type && "cursor" in message && message.cursor === cursor;
+
 /** A courier as the client gets it: the HTTP item as its data, never an audience. */
 const courier = (allianceId: string, type: string, cursor: string | number, data: unknown) => ({
     topic: allianceTopic(allianceId),
@@ -341,10 +353,7 @@ describe("following an alliance", () => {
         await admit(one, leader, kicked, allianceId);
         await kickedSocket.next(ofType("alliance"));
         // Its own join may come before it follows the alliance, or after; the next one comes.
-        await joinerSocket.next(
-            (message) =>
-                message.type === "member.joined" && "cursor" in message && message.cursor === 3
-        );
+        await joinerSocket.next(ofCursor("member.joined", 3));
 
         expect((await act(one, joiner, "POST", "/alliance/leave")).statusCode).toBe(200);
         expect(await joinerSocket.next(ofType("alliance"))).toEqual({
@@ -424,9 +433,8 @@ describe("following an alliance", () => {
                 feedCursor: { members: 2, announcements: null, rallies: 0 },
             },
         });
-        expect(await leaderSocket.next(ofType("member.joined"))).toMatchObject({
+        expect(await leaderSocket.next(ofCursor("member.joined", 2))).toMatchObject({
             topic: allianceTopic(allianceId),
-            cursor: 2,
             data: { baseId: joiner.baseId },
         });
     });
@@ -489,7 +497,7 @@ describe("the feed", () => {
             alliance: { members: Array<AllianceMemberView> };
         }>().alliance.members;
         const joined = courier(allianceId, "member.joined", 2, roster[1]);
-        expect(await leaderSocket.next(ofType("member.joined"))).toEqual(joined);
+        expect(await leaderSocket.next(ofCursor("member.joined", 2))).toEqual(joined);
         // Its own join may come before it follows the alliance; it follows it.
         await memberSocket.next(ofType("alliance"));
 
@@ -667,7 +675,8 @@ describe("the feed", () => {
         for (let index = 0; index < 5; index += 1) {
             members.push(await player(servers[0].app));
         }
-        const allianceId = await alliance(servers[0], leader, ...members.slice(1));
+        const quiet = await startServer({ live: false });
+        const allianceId = await alliance(quiet, leader, ...members.slice(1));
         const sockets = [];
         for (const [index, member] of members.entries()) {
             sockets.push(await connectLive(servers[index % 3], member));
@@ -802,11 +811,12 @@ describe("beside a server of the version before", () => {
     });
 
     it("counts a rally it started in the cursor of the rallies", async () => {
+        const quiet = await startServer({ live: false });
         const server = await startServer();
         const leader = await player(server.app);
         const target = await player(server.app);
-        const allianceId = await alliance(server, leader);
-        await startRally(server, leader, target);
+        const allianceId = await alliance(quiet, leader);
+        await startRally(quiet, leader, target);
         const socket = await connectLive(server, leader);
         expect(socket.hello.alliance).toMatchObject({ feedCursor: { rallies: 1 } });
 
@@ -828,12 +838,13 @@ describe("beside a server of the version before", () => {
     });
 
     it("gives the members of an alliance it disbanded nothing more", async () => {
+        const quiet = await startServer({ live: false });
         const server = await startServer();
         const relay = await startRelay();
         const leader = await player(server.app);
         const member = await player(server.app);
         const other = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const memberSocket = await connectLive(server, member);
         const otherSocket = await connectLive(server, other);
         await announce(server, leader, "before");
@@ -886,13 +897,14 @@ describe("the membership version", () => {
             accountDeletionGraceDays: 0,
             maintenanceToken: "maintenance",
         });
+        const quiet = await startServer({ live: false });
         const leader = await player(server.app);
         const [leaves, kicked, deleted] = [
             await player(server.app),
             await player(server.app),
             await player(server.app),
         ];
-        const allianceId = await alliance(server, leader);
+        const allianceId = await alliance(quiet, leader);
         expect(await versionOf(allianceId)).toBe(1);
         const messages = hearAlliance(await startRelay(), allianceId);
 
@@ -977,10 +989,11 @@ describe("the membership version", () => {
 
     it("counts two changes at once, one of them the old way", async () => {
         const server = await startServer();
+        const quiet = await startServer({ live: false });
         const leader = await player(server.app);
         const removed = await player(server.app);
         const joiner = await player(server.app);
-        const allianceId = await alliance(server, leader, removed);
+        const allianceId = await alliance(quiet, leader, removed);
         const requested = await act(server, joiner, "POST", "/alliance/request", { allianceId });
         expect(requested.statusCode).toBe(200);
         const messages = hearAlliance(await startRelay(), allianceId);
@@ -1075,7 +1088,7 @@ describe("when reads fail or are slow", () => {
         }
         const [leader] = members;
         const joiner = await player(server.app);
-        const allianceId = await alliance(server, leader, ...members.slice(1));
+        const allianceId = await alliance(quiet, leader, ...members.slice(1));
         const sockets = [];
         for (const who of [...members, joiner]) {
             sockets.push(await connectLive(server, who));
@@ -1143,11 +1156,12 @@ describe("when reads fail or are slow", () => {
     });
 
     it("sends resync for every message it drops, at most one every 3 seconds", async () => {
+        const quiet = await startServer({ live: false });
         const server = await startServer();
         const relay = await startRelay();
         const leader = await player(server.app);
         const member = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const socket = await connectLive(server, member);
         vi.spyOn(LiveService.prototype, "rosterOf").mockRejectedValue(new Error("unreadable"));
         onTestFinished(() => vi.restoreAllMocks());
@@ -1177,11 +1191,12 @@ describe("when reads fail or are slow", () => {
             databasePoolSize: 3,
             databaseLimits: { connectionMs: 1000, lockMs: 10_000 },
         });
+        const quiet = await startServer({ live: false });
         const relay = await startRelay();
         const leaders = [];
         for (let index = 0; index < 6; index += 1) {
             const leader = await player(server.app);
-            const allianceId = await alliance(server, leader);
+            const allianceId = await alliance(quiet, leader);
             leaders.push({ leader, allianceId, socket: await connectLive(server, leader) });
         }
 
@@ -1445,7 +1460,7 @@ describe("when a base moves while its server reads", () => {
         const server = await startServer();
         const leader = await player(server.app);
         const member = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const read = heldRead((ids: ReadonlyArray<string>) => ownReads().alliancesOf(ids));
         vi.spyOn(LiveService.prototype, "alliancesOf").mockImplementationOnce(read.answer);
 
@@ -1471,7 +1486,7 @@ describe("when a base moves while its server reads", () => {
         const relay = await startRelay();
         const leader = await player(server.app);
         const member = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const sockets = [await connectLive(server, leader), await connectLive(server, member)];
         await relay.publish(allianceTopic(allianceId), rang(1));
         await Promise.all(sockets.map(({ next }) => next(ofType("test.rang"))));
@@ -1523,16 +1538,17 @@ describe("when a base moves while its server reads", () => {
  */
 async function connectingWithHeldHello({ joined }: { joined: boolean }) {
     const [server, other] = [await startServer(), await startServer()];
+    const quiet = await startServer({ live: false });
     const leader = await player(other.app);
     const member = await player(other.app);
-    const allianceId = await alliance(other, leader, ...(joined ? [member] : []));
+    const allianceId = await alliance(quiet, leader, ...(joined ? [member] : []));
     const open = await connectLive(server, member);
     const hello = heldRead((baseId: string) => ownReads().hello(baseId));
     vi.spyOn(LiveService.prototype, "hello").mockImplementationOnce(hello.answer);
     const connecting = await openLive(server, member);
     await hello.taken;
 
-    return { server, other, leader, member, allianceId, open, connecting, hello };
+    return { server, other, quiet, leader, member, allianceId, open, connecting, hello };
 }
 
 /** The leader kicks a member, who may join again at once. */
@@ -1545,8 +1561,7 @@ async function kickMember(server: Server, leader: Player, { baseId }: Player): P
 
 describe("a socket that connects", () => {
     it("reads its hello again when messages were missed meanwhile, such as of its join", async () => {
-        const quiet = await startServer({ live: false });
-        const { leader, member, allianceId, open, connecting, hello } =
+        const { quiet, leader, member, allianceId, open, connecting, hello } =
             await connectingWithHeldHello({ joined: false });
 
         // Only the gap tells the server of the join, which the hello it is reading doesn't know.
@@ -1625,11 +1640,12 @@ describe("a socket that connects", () => {
     });
 
     it("gets one resync after a slow hello, and the next one 3 seconds later", async () => {
+        const quiet = await startServer({ live: false });
         const server = await startServer({ databaseLimits: { lockMs: 30_000 } });
         const relay = await startRelay();
         const leader = await player(server.app);
         const member = await player(server.app);
-        const allianceId = await alliance(server, leader, member);
+        const allianceId = await alliance(quiet, leader, member);
         const early = await connectLive(server, leader);
 
         // The hello reads the inbox.
@@ -1660,18 +1676,19 @@ describe("when sessions end", () => {
     it("takes the session's sockets off the feed, and leaves the base's other session on it", async () => {
         const config = { identityFake: true, maxSessionsPerAccount: 2 };
         const [server, other] = [await startServer(config), await startServer(config)];
+        const quiet = await startServer({ live: false });
         const relay = await startRelay();
         const leader = await player(other.app);
         const phone = await player(other.app, await signIn(other.app, "player"));
         const tablet = { ...phone, ...(await signIn(other.app, "player")) };
-        const allianceId = await alliance(other, leader, phone);
+        const allianceId = await alliance(quiet, leader, phone);
         const phoneSocket = await connectLive(server, phone);
         const tabletSockets = [
             await connectLive(server, tablet),
             await connectLive(server, tablet),
         ];
         const outsider = await player(other.app);
-        const outsiderAllianceId = await alliance(other, outsider);
+        const outsiderAllianceId = await alliance(quiet, outsider);
         const outsiderSocket = await connectLive(server, outsider);
 
         await logOut(other, phone);
@@ -1774,11 +1791,12 @@ it("ends its reads without a word once its pack is outdated", async () => {
         databaseLimits: { lockMs: 30_000 },
         logger: serverLogger({ write: (line: string) => void log.push(JSON.parse(line)) }),
     });
+    const quiet = await startServer({ live: false });
     const relay = await startRelay();
     const players = [await player(server.app), await player(server.app), await player(server.app)];
     const allianceIds = [];
     for (const leader of players) {
-        allianceIds.push(await alliance(server, leader));
+        allianceIds.push(await alliance(quiet, leader));
     }
     const sockets = [];
     for (const leader of players) {
@@ -1824,12 +1842,13 @@ it("ends its reads without a word once its pack is outdated", async () => {
 
 it("stops after the read in progress, without those that wait for their turn", async () => {
     const server = await startServer({ databaseLimits: { lockMs: 30_000 } });
+    const quiet = await startServer({ live: false });
     const relay = await startRelay();
     const sockets = [];
     const allianceIds = [];
     for (let index = 0; index < 3; index += 1) {
         const leader = await player(server.app);
-        allianceIds.push(await alliance(server, leader));
+        allianceIds.push(await alliance(quiet, leader));
         sockets.push(await connectLive(server, leader));
     }
     const rosterReads = vi.spyOn(LiveService.prototype, "rosterOf");

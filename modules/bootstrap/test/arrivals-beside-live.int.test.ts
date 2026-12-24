@@ -15,6 +15,7 @@ import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { addArrival, testArrival, testKind } from "./arrival-kinds.js";
 import { fixturePack } from "./content-packs.js";
+import { delayLiveMessages } from "./late-live-messages.js";
 import { createApp } from "./test-app.js";
 import {
     connectForTest,
@@ -46,6 +47,7 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     const url = new URL(databaseUrl);
     url.searchParams.set("application_name", TEST);
