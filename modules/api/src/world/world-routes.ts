@@ -2,12 +2,11 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
 import { EventId } from "../event/event-routes.js";
+import { WorldIdSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** The longest name an operator may give a world. */
 const MAX_WORLD_NAME_LENGTH = 100;
-
-const WorldId = z.uuid();
 
 const MatchParams = z.object({ matchId: z.uuid() });
 
@@ -36,12 +35,12 @@ const OpenWorldRequest = z
 
 const CreateMatchRequest = z.object({
     formatId: z.string().min(1),
-    worldIds: z.array(WorldId),
+    worldIds: z.array(WorldIdSchema),
     windowIds: z.array(EventId),
 });
 
 const CreateSeasonRequest = z.object({
-    tiers: z.array(z.array(WorldId)),
+    tiers: z.array(z.array(WorldIdSchema)),
     promote: z.number().int().nonnegative(),
     demote: z.number().int().nonnegative(),
     matchIds: z.array(z.uuid()),
