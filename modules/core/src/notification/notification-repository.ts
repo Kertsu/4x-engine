@@ -1,0 +1,97 @@
+import type { NotificationTarget } from "./notification-adapter.js";
+import type { NotificationDevice } from "./notification-device.js";
+import type {
+    ClaimedNotification,
+    NotificationIntent,
+    NotificationOutcome,
+} from "./notification.js";
+
+/** What a dispatcher claims: the due pushes, and the time and id of its claim. */
+export type NotificationClaim = {
+    now: Date;
+    claimId: string;
+    /** Until when the claim holds: a push not sent by then is due again. */
+    leaseUntil: Date;
+    limit: number;
+};
+
+/** The exact registration that was selected, without the device token. */
+export type DeviceRegistrationVersion = {
+    accountId: string;
+    deviceId: string;
+    /** An opaque value that changes when a device is registered again. */
+    registrationVersion: string;
+};
+
+export type RegisteredNotificationTarget = NotificationTarget & DeviceRegistrationVersion;
+
+export type NotificationRepository = {
+    /**
+     * Saves the push in place of the one of the same source key, whatever became of that: one not
+     * sent yet is never sent, and one a dispatcher has claimed is sent all the same, but its
+     * outcome no longer counts; under a lease that hasn't ended at its `createdAt`, it counts as
+     * sent then, for collapsing. The time of the key's last push stays. Waits for another unit of
+     * work that changed the key, so give the keys of one unit of work in a fixed order.
+     */
+    schedule(intent: NotificationIntent): Promise<void>;
+    /**
+     * Takes back the push of the key that isn't sent yet. One a dispatcher has claimed is sent all
+     * the same, but its outcome no longer counts, so it isn't sent again. A key that was sent
+     * before, or is being sent under a lease that hasn't ended at `at`, keeps the time of that
+     * push, so asking for it again collapses as before.
+     */
+    cancel(sourceKey: string, at: Date): Promise<void>;
+    /**
+     * Claims up to `limit` pushes due at `now`, also those whose earlier claim's lease has run
+     * out, earliest due first, and passes over those another unit of work holds: each is due
+     * again at `leaseUntil`, and counts one more attempt.
+     */
+    claimDue(claim: NotificationClaim): Promise<Array<ClaimedNotification>>;
+    /**
+     * The devices of these accounts that get pushes: those whose session isn't revoked and was
+     * refreshed after `refreshedAfter`. With their tokens, for the adapter alone.
+     */
+    listTargets(
+        accountIds: ReadonlyArray<string>,
+        refreshedAfter: Date
+    ): Promise<Array<RegisteredNotificationTarget>>;
+    /**
+     * Saves what became of claimed pushes, and returns those it didn't save because another unit
+     * of work holds their rows. With `waitForHeld`, it waits about a second for those instead,
+     * and throws `SERVER_BUSY` after that, so save the others first. Passes over a push whose
+     * claim another replaced, or whose key was changed or taken back meanwhile.
+     */
+    finish(
+        outcomes: ReadonlyArray<NotificationOutcome>,
+        options: { waitForHeld: boolean }
+    ): Promise<Array<NotificationOutcome>>;
+    /** Forgets unchanged registrations without waiting for held rows. Returns how many. */
+    deleteDeadRegistrations(
+        registrations: ReadonlyArray<DeviceRegistrationVersion>
+    ): Promise<number>;
+    /**
+     * Deletes at most `limit` pushes that ended (sent, skipped, failed) before `finishedBefore`,
+     * or were due before `dueBefore` and never ended. Returns how many.
+     */
+    prune(finishedBefore: Date, dueBefore: Date, limit: number): Promise<number>;
+    /** The triggers a player turned off for the base; empty when they never changed any. */
+    findDisabledTriggers(baseId: string): Promise<ReadonlyArray<string>>;
+    /** Replaces the triggers turned off for the base. */
+    saveDisabledTriggers(baseId: string, disabled: ReadonlyArray<string>, at: Date): Promise<void>;
+    /**
+     * Saves the device in place of the account's device of the same id. A token belongs to one
+     * device: the device that had it before, of this account or another, is forgotten. Then
+     * forgets the account's devices past `keep`, those registered longest ago first. The caller
+     * holds the account's lock (`accounts.lockForSessions`), so the account's devices take turns.
+     */
+    registerDevice(device: NotificationDevice, keep: number): Promise<void>;
+    /** Forgets the account's device. Returns whether it had one of that id. */
+    deleteDevice(accountId: string, deviceId: string): Promise<boolean>;
+    /**
+     * Forgets what the bases' player set, and the pushes about the bases, whatever became of them,
+     * when their account is deleted. One a dispatcher has claimed may still go out. The caller
+     * holds the bases' locks, so settings being saved for one are committed, or wait for the
+     * caller. Waits for the pushes that another unit of work changes, in the order of their keys.
+     */
+    deleteByBases(baseIds: ReadonlyArray<string>): Promise<void>;
+};

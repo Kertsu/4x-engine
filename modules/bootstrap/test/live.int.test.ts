@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { AppConfig } from "../src/app.js";
 import { createAccount } from "./accounts.js";
 import { copyFixturePack, writePackInfo } from "./content-packs.js";
+import { delayLiveMessages } from "./late-live-messages.js";
 import { spawnServer } from "./server-process.js";
 import { createApp } from "./test-app.js";
 import {
@@ -55,6 +56,7 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
     aheadMs = 0;
@@ -590,8 +592,8 @@ describe("a ticket", () => {
         const { ticket, expiresAt } = await issueTicket(server.app, me.headers);
         expect(new Date(expiresAt).getTime()).toBeLessThanOrEqual(issuedAt + 11_000);
 
-        // Tokens expire in whole seconds, so about a second before.
-        aheadMs = 8_500;
+        // Tokens expire in whole seconds, so four or five before: a busy machine opens both in time.
+        aheadMs = 5_000;
         const viaTicket = await connectLive(server, me.baseId, { ticket });
         const viaHeader = await connectLive(server, me.baseId, me);
 

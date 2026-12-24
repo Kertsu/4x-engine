@@ -89,3 +89,7 @@ Before it prunes, the pass carries out every [account deletion](accounts.md#when
 ## Ended arrivals
 
 The pass deletes an [arrival that was ended safely](../arrivals.md#failures) instead of applied, after failing too often or by an operator, 30 days after it ended (`ENDED_ARRIVAL_DAYS`) by the server's clock; the margin doesn't apply. `endedArrivals` in the result counts them. Only operators read them, so this step doesn't take the lock exclusively and never gives up. Arrivals still on the list are never pruned: they go when they are applied or ended.
+
+## Notifications
+
+The pass deletes a [push](notifications.md) once it was sent, skipped or failed more than the margin ago, and at least a day ago, since a sent push keeps the next one of its key from being sent for up to a day (`collapseSeconds`). It also deletes a push that was due as long ago (the margin, and at least a day) and never ended: no server sent it then, and it is too late now. So a margin of 0 never deletes a push that is about to be sent. `notifications` in the result counts them. No replay reads a push, so this step doesn't take the lock exclusively and never gives up. It deletes up to 1,000 at a time, each batch in a transaction of its own, and leaves one that a dispatcher or an action holds for the next pass.

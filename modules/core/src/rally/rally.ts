@@ -115,6 +115,26 @@ function outAt({ startedAt, recalledAt }: RallyDeployment, at: Date): boolean {
     return !recalledAt || (at < recalledAt && startedAt < recalledAt);
 }
 
+/**
+ * `now` for a change of the rally, or its landing if that has been saved for one of its
+ * `participants` or its target and is later: a server whose clock is ahead saves it a little
+ * early. The bases that weren't saved must end the same way, so from then on the rally has landed
+ * for everybody. `settledTo` holds the moment each of its bases has been saved up to.
+ */
+export function rallyChangeTime(
+    { target, arrivesAt }: Rally,
+    participants: ReadonlyArray<RallyDeployment>,
+    settledTo: ReadonlyMap<string, Date>,
+    now: Date
+): Date {
+    const landed = [
+        ...participants.map(({ baseId }) => baseId),
+        ...("baseId" in target ? [target.baseId] : []),
+    ].some((baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt);
+
+    return landed && arrivesAt > now ? arrivesAt : now;
+}
+
 /** The turn and return of one deployment that never reaches the target, if known at `now`. */
 export function rallyTurnaround(
     pack: ContentPack,

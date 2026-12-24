@@ -115,10 +115,11 @@ export class ArrivalGuard {
                         };
                     case "lockByIds":
                         return async (...[ids, wait]: Parameters<BaseRepository["lockByIds"]>) => {
-                            await target.lockByIds(ids, wait);
+                            const settledTo = await target.lockByIds(ids, wait);
                             for (const id of ids) {
                                 this.first.delete(id);
                             }
+                            return settledTo;
                         };
                     case "update":
                         return async (...[base, options]: Parameters<BaseRepository["update"]>) => {

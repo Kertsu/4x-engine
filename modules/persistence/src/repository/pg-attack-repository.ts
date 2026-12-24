@@ -23,8 +23,14 @@ export class PgAttackRepository implements AttackRepository {
         });
     }
 
-    async remove(marchId: string): Promise<void> {
-        await this.db.delete(schema.baseAttacks).where(eq(schema.baseAttacks.marchId, marchId));
+    async remove(marchId: string): Promise<boolean> {
+        const { baseAttacks: attacks } = schema;
+        const removed = await this.db
+            .delete(attacks)
+            .where(and(eq(attacks.marchId, marchId), isNull(attacks.result)))
+            .returning({ id: attacks.marchId });
+
+        return removed.length > 0;
     }
 
     async prune(before: Date): Promise<number> {

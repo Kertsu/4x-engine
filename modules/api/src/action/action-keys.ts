@@ -36,6 +36,10 @@ const ROUTES_WITHOUT_KEY = new Map([
         "POST /bases/:baseId/chat/:kind/read",
         "a mark only moves forward, so a second copy finds it there and changes nothing",
     ],
+    [
+        "POST /bases/:baseId/chat/direct/:otherBaseId/read",
+        "a mark only moves forward, so a second copy finds it there and changes nothing",
+    ],
     ["POST /live/ticket", "a second ticket changes nothing, and the unused one expires"],
 ]);
 

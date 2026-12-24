@@ -27,6 +27,7 @@ const FILE_KINDS = [
     "vip",
     "signIn",
     "chat",
+    "notifications",
     "map",
     "matches",
 ] as const satisfies ReadonlyArray<Kind>;

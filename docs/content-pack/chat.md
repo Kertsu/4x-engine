@@ -72,15 +72,15 @@ The live delivery over WebSocket (#186) sends the same messages with the same `s
 
 ## Unread
 
-The server keeps how far each base has read its world's and its alliance's channel: one seq, its mark. Marks for direct threads come with #453.
+The server keeps how far each base has read each of its channels: one seq, its mark. The two bases of a direct thread have one each.
 
-`POST /bases/:id/chat/:kind/read` with `{ seq }`, `kind` being `world` or `alliance`, marks every message up to `seq` as read and answers `{ channel, lastSeq, unread }`. A client sends the highest seq it has shown.
+`POST /bases/:id/chat/:kind/read`, `kind` being `world` or `alliance`, or `…/chat/direct/:otherBaseId/read`, with `{ seq }`, marks every message up to `seq` as read and answers `{ channel, lastSeq, unread }`. A client sends the highest seq it has shown.
 
 - **`unread`** is how many messages the base would still be shown above its mark: among the newest `keep`, without its own and without removed ones, and at most 100. So 100 means 100 or more. A message of the base's own never marks the others before it as read.
 - **A mark only moves forward**, and at most to the newest message. A lower `seq` changes nothing and a higher one marks what is there, so the next message is unread. Of two marks at once, also on two servers, the higher one stays.
 - **No `Idempotency-Key`:** sent twice, or late, a mark changes nothing more, so the route takes none, and saves none for each of the many marks a client sends. The answer to a repeat is how things stand then.
 - **A new member starts at the moment it joins**, also when it was in the alliance before: what is there by then is read, and it can still read it. A new base starts in its world's channel at its founding. The join and the founding set the mark to the channel's newest seq in their own transaction, so no clock counts.
-- **Without a mark everything counts.** That is so for a base that was there before the channel's first message, and for one from before the server kept marks, until its first mark.
+- **Without a mark everything counts.** That is so in every direct thread until the base's first mark there, for a base that was there before the channel's first message, and for one from before the server kept marks. A mark in a direct thread that has no message yet makes nothing.
 - Reading messages doesn't mark them, since a client may load what it doesn't show.
 
 ### The summary
@@ -95,21 +95,22 @@ The server keeps how far each base has read its world's and its alliance's chann
         "lastSeq": 87,
         "unread": 3
     },
+    "direct": { "unreadThreads": 2, "unread": 14 },
     "mutedUntil": null
 }
 ```
 
-A kind is null when the pack doesn't open it, and `alliance` also while the base is in none; without `chat.json` all are. `mutedUntil` is always null until operators can mute a base (#158), and direct threads join with #453. When a `channel` is another than before, such as after a change of alliance, the client drops what it had of the old one.
+A kind is null when the pack doesn't open it, and `alliance` also while the base is in none; without `chat.json` all are. `direct` says in how many direct threads the base has unread messages, and how many those are together, both at most 100; the [list](#the-list-of-direct-threads) says which. `mutedUntil` is always null until operators can mute a base (#158). When a `channel` is another than before, such as after a change of alliance, the client drops what it had of the old one.
 
-A client may ask for it often: it locks and writes nothing. It reads at most the 100 newest unread messages, and none when all are read. Only messages that don't count, such as the base's own, make it read on, up to `keep`. So a client that has shown everything before its own post marks that post as read too.
+A client may ask for it often: it locks and writes nothing. It reads at most the 100 newest unread messages of a channel, and none when all are read. Only messages that don't count, such as the base's own, make it read on, up to `keep`. So a client that has shown everything before its own post marks that post as read too. For the direct threads it reads at most 100 with unread messages and 100 of those messages, also for a base with thousands of threads, all read or all unread.
 
 ### Marks
 
-The route that marks answers `NOT_ENABLED` and `NOT_IN_ALLIANCE` as reading does. A base that is kicked before the answer marks nothing. A mark goes with its channel, and with the [deletion](accounts.md#when-it-is-carried-out) of its base's account; one of an alliance that the base left stays until then, and moves up when the base comes back.
+The routes that mark answer `NOT_ENABLED`, `NOT_IN_ALLIANCE`, `UNKNOWN_BASE` and `INVALID_RECIPIENT` as reading does. A base that is kicked before the answer marks nothing. A mark goes with its channel, and with the [deletion](accounts.md#when-it-is-carried-out) of its base's account; one of an alliance that the base left stays until then, and moves up when the base comes back. In a thread with a deleted account, the other base still marks.
 
 ## The list of direct threads
 
-`GET /bases/:id/chat/direct?after=<cursor>` answers `{ threads, next }`: the base's direct threads, the one with the newest message first, at most 50 on a page. Each is `{ otherBaseId, profile, lastSeq, lastMessage }`. `profile` is the other base as it is now, unlike the `author` of a message, and `lastMessage` is `{ text, authorBaseId, postedAt }`. `next` is what to send as `after` for the following page, or null on the last one. Listing makes nothing, and a base that never wrote or got a direct message has no threads.
+`GET /bases/:id/chat/direct?after=<cursor>` answers `{ threads, next }`: the base's direct threads, the one with the newest message first, at most 50 on a page. Each is `{ otherBaseId, profile, lastSeq, lastMessage, unread }`. `profile` is the other base as it is now, unlike the `author` of a message, `lastMessage` is `{ text, authorBaseId, postedAt }`, and `unread` is the count that a [mark](#unread) in the thread answers. `next` is what to send as `after` for the following page, or null on the last one. Listing makes nothing, and a base that never wrote or got a direct message has no threads.
 
 Threads are ordered by the time of their newest message, and at the same time by the other base's id, so no two share a place. The cursor names a place in that order, `<time>/<other base id>`, not a page number or a thread: it works on when the thread it came from has moved.
 
@@ -132,6 +133,6 @@ A post locks its poster's base, then the channel, and saves its message last. Th
 
 The second for the base counts whatever holds it, also when no channel hangs. A save takes milliseconds, but one that waits for something itself, such as an attack or a disband that waits for another base, holds the base meanwhile. A post that comes during that gets `503 SERVER_BUSY` after a second, though the save goes through. The player's message isn't posted then, and nothing of it is saved: the client shows it as not sent yet, waits for the `Retry-After` of the answer, and sends it again with the same key, which posts it once.
 
-A mark of what a base has [read](#unread) holds up no post, save or kick, and waits for none: it locks neither the base nor the alliance, only the base's own mark, and its account for key share, which only the account's deletion waits for. From the date of that deletion on, a base marks nothing any more, so marks can't hold the deletion up either. Only a base's first mark in a channel also locks the channel, for key share, which no post waits for. A disband waits for every mark in progress there, first or not, since it deletes the channel with its marks.
+A mark of what a base has [read](#unread) holds up no post, save or kick, and waits for none: it locks neither the base nor the alliance, only the base's own mark, and its account for key share, which only the account's deletion waits for. From the date of that deletion on, a base marks nothing any more, so marks can't hold the deletion up either. Only a base's first mark in a channel also locks the channel, for key share, which no post waits for. A mark in a direct thread ends by noting on the messages it covers that their recipient has read them, which takes them out of an index of unread messages. It passes over a message that something else holds, so it waits for none; the counts go by the mark, so they are right all the same. A post leaves a message that a mark holds to the next post, as it does for a deletion. The deletion of the other account waits for such a mark, since it gives the messages the fallback name. A disband waits for every mark in progress there, first or not, since it deletes the channel with its marks. The deletion of an account waits for a first mark in the direct threads of its bases, which it locks.
 
 See [the lock order](../conventions.md).

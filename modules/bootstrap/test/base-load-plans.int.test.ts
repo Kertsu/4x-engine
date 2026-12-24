@@ -119,7 +119,8 @@ beforeAll(async () => {
 
 afterAll(() => postgres?.stop());
 
-it("loads a base without reading a table in full", async () => {
+/** A busy base among many others, and the plans of what a connection to its database runs. */
+async function recordPlans() {
     const databaseUrl = await postgres.createDatabase();
     const setup = connectForTest(databaseUrl);
     await runMigrations(setup);
@@ -128,7 +129,11 @@ it("loads a base without reading a table in full", async () => {
     await insertFillerRows(setup);
     await sendPlansAsNotices(setup);
 
-    const { database, plans } = connectRecordingPlans(databaseUrl);
+    return { ...connectRecordingPlans(databaseUrl), base };
+}
+
+it("loads a base without reading a table in full", async () => {
+    const { database, plans, base } = await recordPlans();
     const unitOfWork = new PgUnitOfWork(database);
     const { bases } = createServices({
         pack: loadContentPack(contentPackDir),
@@ -153,6 +158,26 @@ it("loads a base without reading a table in full", async () => {
         .map((node) => node["Relation Name"] ?? node["Index Name"]);
     expect(nodes.map((node) => node["Index Name"])).toEqual(expect.arrayContaining(READ_BY_TIME));
     expect(new Set(readInFull)).toEqual(new Set(READ_IN_FULL));
+}, 120_000);
+
+it("finds what a membership change alters without reading a table in full", async () => {
+    const { database, plans, base } = await recordPlans();
+
+    const replaying = await new PgUnitOfWork(database).run(async ({ alliances, rallies }) =>
+        rallies.basesReplaying({
+            allianceId: await alliances.allianceOf(base.id),
+            baseIds: [base.id],
+            after: savedAt,
+        })
+    );
+
+    // Its enemy's and its own attack, and the rally of its ally.
+    expect(replaying).toHaveLength(3);
+    const nodes = plans.flatMap(nodesOf);
+    expect(nodes.map((node) => node["Relation Name"])).toEqual(
+        expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
+    );
+    expect(nodes.filter(readsInFull)).toEqual([]);
 }, 120_000);
 
 /**

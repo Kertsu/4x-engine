@@ -18,7 +18,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PlayerActions } from "../action/player-actions.js";
-import { admissionLockIds, admitBase, requireNoAlliance } from "../alliance/alliance-admissions.js";
+import { admitBase, lockForAdmission, requireNoAlliance } from "../alliance/alliance-admissions.js";
 import { lockAllianceOf } from "../alliance/alliance-lock.js";
 import type { AllianceView } from "../alliance/alliance-view.js";
 import { readAlliance } from "../alliance/read-alliance.js";
@@ -182,26 +182,23 @@ export class AllianceInviteService {
      */
     acceptInvite(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
-            const { alliances, allianceInvites, bases, rallies } = repositories;
+            const { alliances, allianceInvites } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await alliances.findByIdForUpdate(allianceId);
             if (!alliance) {
                 throw AllianceInviteErrors.UNKNOWN_INVITE("no such alliance");
             }
-            await bases.lockByIds(
-                await admissionLockIds(rallies, alliance, ownedId, this.clock.now())
-            );
+            const joinedAt = await lockForAdmission(repositories, this.clock, alliance, ownedId);
 
-            const now = this.clock.now();
             await requireNoAlliance(alliances, ownedId);
             const invite = await allianceInvites.find(alliance.id, ownedId);
-            requirePending(invite, now);
+            requirePending(invite, this.clock.now());
 
             const joined = await admitBase(
                 this.pack,
                 repositories,
                 { alliance, baseId: ownedId, joinedBy: "invite", rankId: invite.rankId },
-                now
+                joinedAt
             );
 
             return readAlliance(this.pack, repositories, joined);

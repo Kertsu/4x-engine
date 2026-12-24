@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -12,6 +13,7 @@ import {
 import type { LiveEnvelope, LiveMessage, LiveRelay, SessionRevokeReason } from "@4x-engine/core";
 import {
     encodeLiveMessage,
+    LIVE_CHANNEL,
     LIVE_RELAY_APPLICATION_NAME,
     MAX_LIVE_PAYLOAD_BYTES,
     PgLiveRelay,
@@ -23,6 +25,8 @@ import { WebSocket, type RawData } from "ws";
 
 import type { AppConfig } from "../src/app.js";
 import { serverLogger } from "../src/log/server-logger.js";
+import { copyFixturePack } from "./content-packs.js";
+import { delayLiveMessages } from "./late-live-messages.js";
 import { createApp } from "./test-app.js";
 import {
     connectForTest,
@@ -58,6 +62,7 @@ beforeAll(async () => {
 afterAll(() => postgres?.stop());
 
 beforeEach(async () => {
+    delayLiveMessages();
     databaseUrl = await postgres.createDatabase();
     database = connectForTest(databaseUrl);
 });
@@ -584,6 +589,32 @@ describe("a relay that missed messages", () => {
         });
 
         expect(checkWarnings()).toEqual(["couldn't check the sessions of the live sockets"]);
+    });
+
+    it("says nothing of a check that still waited when its pack became outdated", async () => {
+        const { one, clients, checkWarnings } = await serversWithSockets(1, {
+            pruneIntervalMs: 20,
+            packActiveCheckMs: 20,
+            databaseLimits: { lockMs: 30_000 },
+        });
+        const newPack = await copyFixturePack();
+        onTestFinished(() => rm(newPack, { recursive: true, force: true }));
+
+        await database.transaction(async (transaction) => {
+            // A step of maintenance waits for it, and the check behind that step.
+            await transaction.execute("lock table spawn_arrivals in access exclusive mode");
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            await database.execute(`select pg_notify('${LIVE_CHANNEL}', '{"missed":true}')`);
+            await vi.waitUntil(
+                () => clients[0].messages.some(({ type }) => type === "resync"),
+                WAIT
+            );
+            await startServer({ contentPackDir: newPack });
+            expect(await closeOf(clients[0])).toMatchObject({ code: 1012 });
+        });
+        await one.app.close();
+
+        expect(checkWarnings()).toEqual([]);
     });
 });
 

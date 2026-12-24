@@ -7,7 +7,11 @@ import type { AttackResult, IncomingAttack } from "./incoming-attack.js";
  */
 export type AttackRepository = {
     add(defenderBaseId: string, attack: IncomingAttack): Promise<void>;
-    remove(marchId: string): Promise<void>;
+    /**
+     * Removes a solo attack that hasn't landed. Returns false, and removes nothing, once the
+     * defender has saved its landing. Waits for a save of the defender that is storing it.
+     */
+    remove(marchId: string): Promise<boolean>;
     /**
      * Deletes attacks before `before` whose result the defender and every participant have saved
      * (or no longer keep), including the attack's rally and joins; returns the attack count.

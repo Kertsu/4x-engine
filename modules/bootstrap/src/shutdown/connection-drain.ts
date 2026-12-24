@@ -13,6 +13,9 @@ import type { FastifyInstance } from "fastify";
  *
  * It stops listening first. Fastify itself does so only after every `preClose` hook, and one of
  * them may take long, so a connection made meanwhile would come too late to be closed here.
+ *
+ * An answer counts as in progress until its last byte has left for the system, however slowly the
+ * client reads it. So only the time limit of the shutdown ends the wait for one that doesn't.
  */
 export function drainConnections(app: FastifyInstance) {
     const inProgress = new Set<ServerResponse>();
@@ -34,8 +37,11 @@ export function drainConnections(app: FastifyInstance) {
 
     app.addHook("preClose", async () => {
         closing = true;
-        // Only that: an HTTP server's own `close` also cuts off answers that are still being sent.
-        // Fastify calls it later, and still waits there for the last connection.
+        // An HTTP server's own `close`, which Fastify calls later, first closes the connections that
+        // Node takes for idle: also one whose answer is written but still being sent, which would
+        // be cut off. The idle ones are closed here, after the last answer.
+        app.server.closeIdleConnections = () => {};
+        // Only the net server's part of it: this stops listening, and Fastify still waits later.
         Server.prototype.close.call(app.server);
         for (const response of inProgress) {
             if (!response.headersSent) {

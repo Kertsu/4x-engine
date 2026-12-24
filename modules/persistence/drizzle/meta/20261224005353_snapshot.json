@@ -1,6 +1,6 @@
 {
-  "id": "e684baa0-6916-4d47-b3a2-218fac430531",
-  "prevId": "a93893f6-0a78-4098-bc69-9f52ead116b8",
+  "id": "3ee3cb89-a0cb-4be5-817b-7bbd003ac751",
+  "prevId": "cd9ed31e-c78b-4c85-b316-7e34e2a071f1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2291,9 +2291,54 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "recipient_base_id": {
+          "name": "recipient_base_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "case when starts_with(channel_key, 'direct:') then\n                case split_part(channel_key, ':', 2) when author_base_id::text\n                    then split_part(channel_key, ':', 3) else split_part(channel_key, ':', 2)\n                end::uuid end",
+            "type": "stored"
+          }
+        },
+        "read_by_recipient": {
+          "name": "read_by_recipient",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
+        "chat_messages_unread_direct_idx": {
+          "name": "chat_messages_unread_direct_idx",
+          "columns": [
+            {
+              "expression": "recipient_base_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "author_base_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"chat_messages\".\"recipient_base_id\" is not null and not \"chat_messages\".\"read_by_recipient\" and \"chat_messages\".\"removed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "chat_messages_author_base_id_idx": {
           "name": "chat_messages_author_base_id_idx",
           "columns": [
@@ -4044,6 +4089,313 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.notification_devices": {
+      "name": "notification_devices",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "registered_at": {
+          "name": "registered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "notification_devices_session_id_idx": {
+          "name": "notification_devices_session_id_idx",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notification_devices_account_id_accounts_id_fk": {
+          "name": "notification_devices_account_id_accounts_id_fk",
+          "tableFrom": "notification_devices",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_devices_session_id_sessions_id_fk": {
+          "name": "notification_devices_session_id_sessions_id_fk",
+          "tableFrom": "notification_devices",
+          "tableTo": "sessions",
+          "columnsFrom": [
+            "session_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_devices_account_id_device_id_pk": {
+          "name": "notification_devices_account_id_device_id_pk",
+          "columns": [
+            "account_id",
+            "device_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "notification_devices_token_hash_key": {
+          "name": "notification_devices_token_hash_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notification_intents": {
+      "name": "notification_intents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "source_key": {
+          "name": "source_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "trigger": {
+          "name": "trigger",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_id": {
+          "name": "base_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "world_id": {
+          "name": "world_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "data": {
+          "name": "data",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "claim_id": {
+          "name": "claim_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_sent_at": {
+          "name": "last_sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "notification_intents_due_at_idx": {
+          "name": "notification_intents_due_at_idx",
+          "columns": [
+            {
+              "expression": "due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notification_intents\".\"status\" in ('pending', 'sending')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notification_intents_finished_at_idx": {
+          "name": "notification_intents_finished_at_idx",
+          "columns": [
+            {
+              "expression": "finished_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notification_intents\".\"finished_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "notification_intents_source_key_key": {
+          "name": "notification_intents_source_key_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "source_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "notification_intents_status_check": {
+          "name": "notification_intents_status_check",
+          "value": "\"notification_intents\".\"status\" in ('pending', 'sending', 'sent', 'skipped', 'failed')"
+        },
+        "notification_intents_finished_check": {
+          "name": "notification_intents_finished_check",
+          "value": "(\"notification_intents\".\"finished_at\" is null) = (\"notification_intents\".\"status\" in ('pending', 'sending'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.notification_settings": {
+      "name": "notification_settings",
+      "schema": "",
+      "columns": {
+        "base_id": {
+          "name": "base_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "disabled": {
+          "name": "disabled",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_settings_base_id_bases_id_fk": {
+          "name": "notification_settings_base_id_bases_id_fk",
+          "tableFrom": "notification_settings",
+          "tableTo": "bases",
+          "columnsFrom": [
+            "base_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.pack_versions": {
       "name": "pack_versions",
       "schema": "",
@@ -5026,12 +5378,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "arrived": {
-          "name": "arrived",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
         "returned": {
           "name": "returned",
           "type": "boolean",
@@ -5802,22 +6148,16 @@
           "primaryKey": false,
           "notNull": true
         },
-        "lands_at": {
-          "name": "lands_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
         "arrives_at": {
           "name": "arrives_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {
-        "transfers_from_lands_at_idx": {
-          "name": "transfers_from_lands_at_idx",
+        "transfers_from_arrives_at_idx": {
+          "name": "transfers_from_arrives_at_idx",
           "columns": [
             {
               "expression": "from_base_id",
@@ -5826,7 +6166,7 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5837,8 +6177,8 @@
           "method": "btree",
           "with": {}
         },
-        "transfers_to_lands_at_idx": {
-          "name": "transfers_to_lands_at_idx",
+        "transfers_to_arrives_at_idx": {
+          "name": "transfers_to_arrives_at_idx",
           "columns": [
             {
               "expression": "to_base_id",
@@ -5847,7 +6187,22 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfers_arrives_at_idx": {
+          "name": "transfers_arrives_at_idx",
+          "columns": [
+            {
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

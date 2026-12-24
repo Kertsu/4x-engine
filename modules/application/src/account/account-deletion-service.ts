@@ -195,10 +195,11 @@ export class AccountDeletionService {
      * crash leaves all of it for the next pass. Each of its bases leaves its alliance by the rules
      * of a player's leave, loses its request to join one and the invites it has, and gets its
      * fallback name, as an operator's reset gives it, in its chat messages too, and loses the
-     * names it had before. Then its sessions end (`deletion`) and go, with its identities and its
-     * action keys. Last, the direct threads of its bases go whose other account is deleted too, and
-     * the marks of what its bases have read in chat.
-     * The bases stay on their maps. Returns whether it deleted the account.
+     * names it had before and its notification settings and pushes. Then its sessions end
+     * (`deletion`) and go, with their push devices, its identities and its action keys. Last, the
+     * direct threads of its bases go whose other account is deleted too, and the marks of what its
+     * bases have read in chat. The bases stay on their maps. Returns whether it deleted the
+     * account.
      *
      * It takes the locks in their order: the alliances of its bases, by id, then its bases and
      * those the departures need, then their fallback names by world number, the account (also
@@ -259,7 +260,10 @@ export class AccountDeletionService {
         const { accounts, alliances, allianceInvites, bases, chat } = repositories;
         const baseIds = [...baseWorlds.keys()];
         const { membership, departures } = await this.planDepartures(repositories, baseIds);
-        await bases.lockByIds([...baseIds, ...departures.flatMap(({ lockIds }) => lockIds)]);
+        const settledTo = await bases.lockByIds([
+            ...baseIds,
+            ...departures.flatMap(({ lockIds }) => lockIds),
+        ]);
         // Every change of a base's alliance locks the base: what it is now, it stays.
         for (const baseId of baseIds) {
             if ((await alliances.allianceOf(baseId)) !== (membership.get(baseId) ?? null)) {
@@ -285,7 +289,7 @@ export class AccountDeletionService {
         }
 
         for (const departure of departures) {
-            await completeDeparture(repositories, departure, now);
+            await completeDeparture(repositories, departure, settledTo, now);
         }
         await allianceInvites.deleteOfBases(baseIds);
         const names = new Map<string, string>();
@@ -311,14 +315,16 @@ export class AccountDeletionService {
         }
         await bases.forgetProfileHistory(baseIds);
 
+        await repositories.notifications.deleteByBases(baseIds);
+
         // Through the one way sessions end, so their devices and live connections hear of it.
         await this.sessions.revokeSessions(repositories, {
             accountId,
             sessionIds: "all",
             reason: "deletion",
         });
+        // The push devices they registered go with them (on delete cascade).
         await repositories.sessions.deleteAll(accountId);
-        // Push devices (#131) go here, with the sessions.
         await repositories.identities.removeAll(accountId);
         await repositories.actionKeys.deleteByAccount(accountId);
         await accounts.markDeleted(accountId, now);
