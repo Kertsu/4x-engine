@@ -276,4 +276,5 @@ export * from "./alliance-browser/alliance-browser-repository.js";
 export * from "./chat/chat-channel.js";
 export * from "./chat/chat-errors.js";
 export * from "./chat/chat-message.js";
+export * from "./chat/chat-read.js";
 export * from "./chat/chat-repository.js";

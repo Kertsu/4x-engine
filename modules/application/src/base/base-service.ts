@@ -136,6 +136,12 @@ export class BaseService {
                     },
                 ]);
 
+                repositories.domainEvents.publish("base.founded", {
+                    baseId: id,
+                    homeWorldId: world.id,
+                    at: base.resourcesAt,
+                });
+
                 // A new base has won nothing yet.
                 return { answer: toBaseView(this.pack, base, 0), saved: { baseId: id } };
             },

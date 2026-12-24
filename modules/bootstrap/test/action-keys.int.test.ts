@@ -797,6 +797,7 @@ const ROUTES_WITHOUT_KEY = [
     "POST /accounts/me/deletion",
     "DELETE /accounts/me/deletion",
     "POST /bases/:baseId/receipts",
+    "POST /bases/:baseId/chat/:kind/read",
     "POST /admin/accounts/:accountId/ban",
     "DELETE /admin/accounts/:accountId/ban",
     "POST /admin/accounts/:accountId/deletion",
