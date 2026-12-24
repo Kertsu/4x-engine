@@ -8,6 +8,7 @@ import type {
 import type { DomainEventBus, ListenerContext } from "../domain-event/domain-event-bus.js";
 import type { DomainEvent, DomainEventType } from "../domain-event/domain-events.js";
 import { allianceInviteSources } from "./alliance-invite-sources.js";
+import { allianceJoinedSources } from "./alliance-joined-sources.js";
 import { attackIncomingSources } from "./attack-incoming-sources.js";
 import { jobDoneSource } from "./job-done-source.js";
 import type { NotificationOutbox } from "./notification-outbox.js";
@@ -49,6 +50,7 @@ export const NOTIFICATION_SOURCES: NotificationSources = {
     "attack.incoming": attackIncomingSources,
     "job.done": { "job.scheduled": jobDoneSource },
     "alliance.invite": allianceInviteSources,
+    "alliance.joined": allianceJoinedSources,
 };
 
 type NotificationListenerOptions = {

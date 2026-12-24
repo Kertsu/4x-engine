@@ -23,7 +23,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 120_000 });
 
 const START = new Date("2026-01-01T00:00:00Z");
 const INVITE_SECONDS = 3600;
-const TRIGGERS = { "alliance.invite": {} };
+const TRIGGERS = { "alliance.invite": {}, "alliance.joined": {} };
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 /** With the triggers, ranks that may and may not decide, and no cooldown for joining. */
@@ -254,8 +254,11 @@ const INVITE_ENDS: Array<InviteEnd> = [
     },
 ];
 
-const invitePushes = async () =>
-    (await waiting()).filter(({ trigger }) => trigger === "alliance.invite");
+const pushesOf = async (wanted: string) =>
+    (await waiting()).filter(({ trigger }) => trigger === wanted);
+
+const invitePushes = () => pushesOf("alliance.invite");
+const joinPushes = () => pushesOf("alliance.joined");
 
 describe("a push of an invite", () => {
     it("goes to the invited base alone, at once, and says what its list of invites does", async () => {
@@ -355,5 +358,66 @@ describe("a push of an invite", () => {
 
         now = later(collapseSeconds);
         expect(await server.dispatch()).toMatchObject({ sent: 0, skipped: 1 });
+    });
+});
+
+const joinPush = (joined: Player, allianceId: string) => ({
+    trigger: "alliance.joined",
+    baseId: joined.id,
+    dueAt: now,
+    data: { allianceId },
+});
+
+describe("a push of a join", () => {
+    it("goes to a base whose request a member approved, and says what it sees", async () => {
+        const server = startServer();
+        const [leader, member, asker] = await players(server, 3);
+        const allianceId = await allianceOf(leader, member);
+        await server.dispatch();
+        const before = server.sent().length;
+
+        await must(asker, "/request", { allianceId });
+        expect(await joinPushes()).toEqual([]);
+        await must(leader, "/approve", { baseId: asker.id });
+
+        expect(await joinPushes()).toEqual([joinPush(asker, allianceId)]);
+        await server.dispatch();
+        const sent = server.sent().slice(before);
+        expect(sent.filter(({ type }) => type === "alliance.joined")).toMatchObject([
+            { baseId: asker.id, data: { allianceId } },
+        ]);
+        expect((await asker.get()).json()).toMatchObject({ alliance: { id: allianceId } });
+    });
+
+    it("isn't asked for by a base that comes in by itself", async () => {
+        const server = startServer();
+        const [founder, joiner, invited] = await players(server, 3);
+        const allianceId = await allianceOf(founder);
+        await setPolicy(founder, "open");
+        await invite(founder, invited);
+
+        // Also when it had asked, and then didn't wait for the answer.
+        await must(joiner, "/request", { allianceId });
+        await must(joiner, "/join", { allianceId });
+        await must(invited, "/request", { allianceId });
+        await must(invited, "/invites/accept", { allianceId });
+
+        expect(await joinPushes()).toEqual([]);
+    });
+
+    it.each<{ way: string; end: (joined: Player, leader: Player) => Promise<unknown> }>([
+        { way: "leaves", end: (joined) => must(joined, "/leave") },
+        { way: "is kicked", end: (joined, leader) => must(leader, "/kick", { baseId: joined.id }) },
+        { way: "loses it to a disband", end: (_joined, leader) => must(leader, "/disband") },
+    ])("is taken back when the base $way", async ({ end }) => {
+        const server = startServer();
+        const [leader, joined, otherLeader, other] = await players(server, 4);
+        await allianceOf(leader, joined);
+        const otherId = await allianceOf(otherLeader, other);
+        expect(await joinPushes()).toHaveLength(2);
+
+        await end(joined, leader);
+
+        expect(await joinPushes()).toEqual([joinPush(other, otherId)]);
     });
 });

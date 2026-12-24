@@ -116,6 +116,7 @@ export class AllianceService {
             repositories.domainEvents.publish("alliance.member-joined", {
                 allianceId: alliance.id,
                 baseId: ownedId,
+                joinedBy: "founding",
                 at: now,
                 ...dropped,
             });

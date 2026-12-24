@@ -122,6 +122,7 @@ export async function completeDeparture(
         repositories.domainEvents.publish("alliance.disbanded", {
             allianceId: alliance.id,
             at,
+            memberIds: departedIds,
             invitedBaseIds: invitedIds,
         });
     }

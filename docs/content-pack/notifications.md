@@ -26,7 +26,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 | `transfer.received` | resources sent to the base arrive.                                    |
 | `alliance.invite`   | an [alliance](#alliances) invites the base.                           |
 | `alliance.request`  | a base asks to join the base's alliance.                              |
-| `alliance.joined`   | the base joins an alliance.                                           |
+| `alliance.joined`   | an alliance approves the base's request to [join](#alliances).        |
 
 Each trigger takes these settings, both optional:
 
@@ -37,7 +37,7 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `attack.incoming`, `job.done` and `alliance.invite`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes `attack.incoming`, `job.done`, `alliance.invite` and `alliance.joined`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
 
 ### Attacks
 
@@ -77,6 +77,9 @@ As each job has a key of its own, `collapseSeconds` never makes one push of two 
 | Trigger           | Goes to                  | Due     | `data`                                | Key                                       |
 | ----------------- | ------------------------ | ------- | ------------------------------------- | ----------------------------------------- |
 | `alliance.invite` | the base that is invited | at once | `{ allianceId, byBaseId, expiresAt }` | `alliance:<alliance id>:invite:<base id>` |
+| `alliance.joined` | the base that was let in | at once | `{ allianceId }`                      | `alliance:<alliance id>:joined:<base id>` |
+
+**A join.** Only a base that somebody else let in gets the push, when a member [approves its request](alliances.md#joining). One that joins an open alliance, accepts an invite or founds an alliance did so itself. The push doesn't say who approved, as the game doesn't tell the base. If the base leaves, is kicked or the alliance disbands before the push is sent, it is taken back.
 
 **An invite.** The push says what the base's list of [invites](alliances.md#invites) does: `byBaseId` is the member who sent it.
 

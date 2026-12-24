@@ -91,6 +91,7 @@ export async function admitBase(
     domainEvents.publish("alliance.member-joined", {
         allianceId: alliance.id,
         baseId,
+        joinedBy,
         at: now,
         ...dropped,
     });

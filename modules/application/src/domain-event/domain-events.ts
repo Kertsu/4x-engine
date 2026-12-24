@@ -1,4 +1,4 @@
-import type { SessionRevokeReason } from "@4x-engine/core";
+import type { JoinedBy, SessionRevokeReason } from "@4x-engine/core";
 
 /**
  * Every domain event, by type, with its payload. An action publishes them on the bus (see
@@ -143,6 +143,8 @@ export type AllianceInviteEnded = {
 export type AllianceMemberJoined = {
     allianceId: string;
     baseId: string;
+    /** How it came in. Only by `request` did somebody else let it in, and not it itself. */
+    joinedBy: JoinedBy | "founding";
     /** When its stint started. */
     at: Date;
     /** The alliances whose invites of the base went with its join, also expired ones. */
@@ -181,6 +183,8 @@ export type AllianceDisbanded = {
     allianceId: string;
     /** When every stint ended. */
     at: Date;
+    /** Its last members. */
+    memberIds: ReadonlyArray<string>;
     /** The bases whose invites went with it, also expired ones. */
     invitedBaseIds: ReadonlyArray<string>;
 };
