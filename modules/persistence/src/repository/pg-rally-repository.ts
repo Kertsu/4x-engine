@@ -114,30 +114,35 @@ export class PgRallyRepository implements RallyRepository {
         // A rally, its attack and its leader's march have one id. A leader's come from its marches,
         // which are indexed by base; a joiner's march has an id of its own.
         const { rows } = await this.db.execute<{ id: string }>(sql`
-            with affected as materialized (
-                select march_id as id from ${baseAttacks}
-                where defender_base_id = ${changing} and rally_id is not null
-                    and arrives_at > ${time}
-                union
-                select id from ${marches}
-                where base_id = ${changing} and target_base_id is not null and rally_id = id
-                    and arrives_at > ${time}
-                union
-                select id from ${rallies}
+            with landing as materialized (
+                select ${rallies}.id, leader_base_id, defender_base_id from ${rallies}
+                join ${baseAttacks} on march_id = ${rallies}.id
+                where launched and ${rallies}.id in (
+                    select march_id from ${baseAttacks}
+                    where defender_base_id = ${changing} and rally_id is not null
+                        and arrives_at > ${time}
+                    union
+                    select id from ${marches}
+                    where base_id = ${changing} and target_base_id is not null and rally_id = id
+                        and arrives_at > ${time}
+                )
+            )
+            select leader_base_id as id from landing
+            union
+            select defender_base_id from landing
+            union
+            select base_id from ${rallyJoins} join landing on rally_id = landing.id where launched
+            union
+            select changed.id from unnest(${sql.param([...baseIds])}::uuid[]) as changed(id)
+            where exists (
+                select from ${rallies}
                 where alliance_id = ${allianceId}::uuid and arrives_at > ${time}
-                    and launch_at > ${time}
-                    and (leader_base_id = ${changing} or exists (
+                    and launched is not null and launch_at > ${time}
+                    and (leader_base_id = changed.id or exists (
                         select from ${rallyJoins}
-                        where rally_id = ${rallies}.id and base_id = ${changing}
+                        where rally_id = ${rallies}.id and base_id = changed.id
                     ))
             )
-            select attacker_base_id as id from ${baseAttacks} join affected on march_id = affected.id
-            union
-            select defender_base_id from ${baseAttacks} join affected on march_id = affected.id
-            union
-            select leader_base_id from ${rallies} join affected using (id)
-            union
-            select base_id from ${rallyJoins} join affected on rally_id = affected.id
         `);
         return rows.map(({ id }) => id);
     }

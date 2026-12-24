@@ -24,9 +24,9 @@ A launch that keeps failing, or that an operator cancels, [ends safely](../arriv
 
 ### Locks and clocks
 
-Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. Membership changes lock those same bases when they can affect a rally on its way: one of the alliance that hasn't launched and has the changing base in it, or one of any alliance whose leader or target the changing base is. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
+Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. A membership change locks the bases of a rally on its way only when that has launched and the changing base is its leader or its target: whether those two are allied counts at the landing, which everybody in the roster still works out ([#493](https://github.com/Kertsu/4x-engine/issues/493)). Before that, the changing base's own lock is enough, as the launch takes it too. A joiner who leaves locks nobody else. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
-With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall, and for the locks of a membership change. Troops recalled before their start are home at once.
+With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall. Troops recalled before their start are home at once.
 
 A server whose clock is ahead also launches a rally a little early. From then on it has launched for everybody: a join is `RALLY_NOT_GATHERING`, a joiner's recall `MARCH_NOT_RECALLABLE`, the leader's recall counts from `launchAt`, and a base that leaves or joins the rally's alliance does so after the launch. So has a rally that still gathers once a base that such a server has saved past `launchAt` asks to join it: that base would come to the launch too late, so the launch is processed first.
 

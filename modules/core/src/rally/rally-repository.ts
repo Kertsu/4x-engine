@@ -31,12 +31,17 @@ export type RallyRepository = {
      */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     /**
-     * The bases whose settle works out something that a membership change can alter, those that
-     * change among them only if they are involved themselves: who is in a rally of the alliance
-     * that hasn't launched, and whether the two sides are allied when a rally of any alliance lands
-     * at a base. For each, its leader, its joiners and its target. An attack by a march alone isn't
-     * among them: its landing judges that once and saves every side. Whoever adds to them locks one
-     * of the changing bases, or the alliance.
+     * The bases whose settle works out something that a membership change can alter: whether the
+     * two sides are allied when a rally that has launched, of any alliance, lands at a base. For
+     * each such rally with a changing base as its leader or its target, everybody in its roster and
+     * the target. Whatever an arrival judges, such as who sets out at a launch or an attack by a
+     * march alone, isn't among them: that is judged once and saves every side.
+     *
+     * Also each changing base that a server whose clock is ahead has launched a rally of the
+     * alliance with, or without, before `after` reached the launch: the change comes after that.
+     *
+     * Whoever adds to them locks one of the changing bases: a launch lists its leader, its joiners
+     * and its target.
      */
     basesReplaying(change: MembershipChange): Promise<Array<string>>;
     earliestLaunch(): Promise<Date | null>;

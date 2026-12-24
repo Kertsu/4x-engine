@@ -170,8 +170,8 @@ it("finds what a membership change alters without reading a table in full", asyn
         })
     );
 
-    // The rallies of its enemy, of its own and of its ally.
-    expect(replaying).toHaveLength(3);
+    // Its own rally on its enemy, and that one's on it, but not its ally's, which it only joined.
+    expect(replaying).toHaveLength(2);
     const nodes = plans.flatMap(nodesOf);
     expect(nodes.map((node) => node["Relation Name"])).toEqual(
         expect.arrayContaining(["base_attacks", "marches", "rallies", "rally_joins"])
