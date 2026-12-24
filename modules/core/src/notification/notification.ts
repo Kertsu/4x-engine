@@ -99,7 +99,7 @@ export function requireDisablable(pack: ContentPack, disabled: ReadonlyArray<Not
 export type NotificationData = Readonly<Record<string, string | number | boolean | null>>;
 
 /**
- * A push that a change asks for: to the owner of `baseId`, about that base, at `deliverAt` (now
+ * A push that a change asks for: to the owner of `baseId`, about that base, at `deliverAt` (`now`
  * for a warning, the end for a job). It takes the place of the push of the same `sourceKey` that
  * isn't sent yet, so a later change moves or drops it by the same key.
  */
@@ -108,7 +108,8 @@ export type NotificationSchedule = {
     sourceKey: string;
     trigger: NotificationTrigger;
     baseId: string;
-    deliverAt: Date;
+    /** `now` is due at once by the server's clock: an action's own `now` may be later than that. */
+    deliverAt: Date | "now";
     data: NotificationData;
 };
 

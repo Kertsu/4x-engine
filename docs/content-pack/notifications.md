@@ -18,7 +18,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 
 | Trigger             | Pushed when                                                           |
 | ------------------- | --------------------------------------------------------------------- |
-| `attack.incoming`   | a march is on its way to attack the base.                             |
+| `attack.incoming`   | a march sets out to [attack](#attacks) the base.                      |
 | `scout.incoming`    | a scout is on its way to the base.                                    |
 | `rally.incoming`    | a rally is on its way to the base.                                    |
 | `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
@@ -37,7 +37,17 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `job.done` alone. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes `attack.incoming` and `job.done`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+
+### Attacks
+
+`attack.incoming` goes to the owner of the base that is the target, never to the sender, at once when the march sets out. Its `data` is `{ attackerBaseId, arrivesAt }`, and its key `march:<march id>:incoming`.
+
+- The attack is in the target's base view as `incoming` from the moment it is sent. The army is in neither.
+- A recall takes back a push that isn't sent yet. Mostly it went out within seconds of the attack: then the recall only takes the attack out of the base view, and nothing more is pushed.
+- Nothing else stops an attack on its way. One whose sender's account is [deleted](accounts.md#when-it-is-carried-out) or banned still arrives, and so does one that finds an ally or a shield, so their pushes stay. So does the push of one whose landing [ends safely](../arrivals.md#failures): the target saw it coming until then.
+- "At once" is by the clock of the server that sends the march, also when the march itself [starts later](time.md#servers-whose-clocks-differ), after what another server saved. `arrivesAt` is always the one the game shows.
+- The marches of a rally ask for none: a rally has a trigger of its own.
 
 ### Jobs
 
@@ -94,7 +104,7 @@ Both routes change something for a player, so each takes an [`Idempotency-Key`](
 
 A push is written where the change that causes it is saved, in the same transaction: the action publishes a [domain event](../architecture.md#domain-events), and the notifications listener turns it into a row of `notification_intents`. So a push exists exactly when its change was saved, and an action that fails leaves none. Action code never knows about pushes.
 
-Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for a warning, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
+Each row says whose push it is (the account that owns the base when it is written), which base and world it is about (the base's home world, as a device can have a base in several), its trigger, its data and when it is due: now for an attack, the time something ends for a job. What a push holds is only what its player can already see in the game, such as the attacker's base and when it arrives; never army sizes.
 
 **Without an adapter, nothing is written.** A server that can't send pushes would only pile them up, so with no adapter configured the listener writes nothing, and there is no loop and no `POST /maintenance/notifications`. Give every server the same adapter: a server without one writes no push for the actions it carries out. There is no real adapter yet (FCM comes with #133), so for now no server sends pushes.
 

@@ -13,7 +13,7 @@ export function publishMarchDispatched(
         marchId: march.id,
         baseId,
         worldId: march.worldId,
-        target: targetOf(march),
+        target: marchTargetOf(march),
         // A rally has the id of its leader's march.
         rally: march.rally
             ? {
@@ -27,7 +27,8 @@ export function publishMarchDispatched(
     });
 }
 
-function targetOf(march: March): MarchDispatched["target"] {
+/** What the march goes to, as the events about it name it. */
+export function marchTargetOf(march: March): MarchDispatched["target"] {
     if (march.targetBaseId) {
         return { baseId: march.targetBaseId };
     }

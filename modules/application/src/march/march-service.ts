@@ -25,6 +25,7 @@ import { settleSourcesOf } from "../base/base-settlement.js";
 import type { BaseView } from "../base/base-view.js";
 import { getBaseAttackTarget } from "./base-attack-target.js";
 import { publishMarchDispatched } from "./march-dispatched.js";
+import { publishMarchRecalled } from "./march-recalled.js";
 
 /** A march goes to a spawn, gathers at a node or attacks another base. */
 export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: string };
@@ -32,7 +33,7 @@ export type MarchTarget = { spawnId: string } | { nodeId: string } | { baseId: s
 /**
  * Responsible for sending marches out and calling them back. Every march's arrival is recorded
  * in the same unit of work that sends it, before it can happen, so every later replay sees it.
- * Each march sent publishes `march.dispatched`.
+ * Each march sent publishes `march.dispatched`, and each one called back `march.recalled`.
  *
  * Every operation throws `NOT_FOUND` for a base the account doesn't own, and what its core rule
  * throws.
@@ -98,6 +99,7 @@ export class MarchService {
                 );
 
                 await this.forgetArrival(repositories, march, now);
+                publishMarchRecalled(repositories.domainEvents, base.id, march!);
 
                 return recalled;
             },
