@@ -10,7 +10,7 @@ A rally walks on its leader's [world's map](worlds.md#maps), and every participa
 
 Before launch, a joiner can recall their troops, and the leader can cancel the whole rally. A joiner walks back the way they came, or from the leader if already there. The leader's troops are still home. After launch and before arrival, only the leader can recall the whole rally. The leader reverses the travelled leg; joiners walk straight home from the rally's position at recall. A recalled or cancelled rally never fights.
 
-Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. Membership changes lock those same bases when they can affect one of the alliance's outbound rallies. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
+Rally writes lock the alliance first, then the affected bases in id order: the leader, the joiners, and the defender for a base rally. Membership changes lock those same bases when they can affect a rally on its way: one of the alliance that hasn't launched and has the changing base in it, or one of any alliance whose leader or target the changing base is. Writes take effect at the clock time after locking. Concurrent joins cannot both claim the last space.
 
 With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall, and for the locks of a membership change. Troops recalled before their start are home at once.
 

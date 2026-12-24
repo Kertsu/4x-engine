@@ -16,7 +16,7 @@ import {
 } from "@4x-engine/core";
 
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
-import { membershipRallyBaseIds } from "../rally/rally-locks.js";
+import { lockedReplaying } from "../rally/rally-locks.js";
 
 /** A base that comes into a locked alliance, once whoever may decide it has let it in. */
 export type Admission = {
@@ -38,19 +38,24 @@ export async function requireNoAlliance(
 }
 
 /**
- * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, those
- * of the outbound rallies that replay it, and `alsoLock`. The caller holds the alliance's lock.
+ * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, the
+ * bases that replay a rally or an attack which its join can alter, whichever alliance that belongs
+ * to, and `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded.
  * Returns when the join counts from (see membershipChangeTime).
+ *
+ * Throws `RetryWork` when another such rally or attack was sent while the locks were taken.
  */
 export async function lockForAdmission(
     { rallies, bases }: Pick<Repositories, "rallies" | "bases">,
     clock: Clock,
-    alliance: Alliance,
+    alliance: Alliance | null,
     baseId: string,
     alsoLock: ReadonlyArray<string> = []
 ): Promise<Date> {
-    const replayingIds = await membershipRallyBaseIds(rallies, alliance.id, [baseId], clock.now());
-    const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...replayingIds]);
+    const change = { allianceId: alliance?.id ?? null, baseIds: [baseId], after: clock.now() };
+    const plannedIds = await rallies.basesReplaying(change);
+    const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...plannedIds]);
+    const replayingIds = await lockedReplaying(rallies, change, settledTo);
 
     return membershipChangeTime(clock.now(), settledTo, replayingIds);
 }

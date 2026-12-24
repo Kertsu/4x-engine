@@ -102,9 +102,8 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const owned = await this.ownedBase(repositories, accountId, baseId);
             const ownedId = owned.id;
-            await repositories.bases.lockByIds([ownedId]);
+            const now = await lockForAdmission(repositories, this.clock, null, ownedId);
             await requireNoAlliance(repositories.alliances, ownedId);
-            const now = this.clock.now();
             await this.requireCooldownOver(repositories, ownedId, now);
 
             const alliance = createAlliance(
