@@ -1092,6 +1092,111 @@ it("keeps a window waiting while an answer that wasn't used is here", async () =
     });
 });
 
+/**
+ * A server with an answer that tells of a refund and wasn't used, for `reason`, before another
+ * server used an earlier one. The store fails since, and a window with its points is due.
+ */
+async function overtakenAnswer(reason: string) {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(dueAt, 2);
+    await server.refunds.reconcile();
+    if (reason === "failed to be applied") {
+        vi.spyOn(unitOfWork, "runAlone").mockRejectedValueOnce(new Error("busy"));
+    } else {
+        now = addSeconds(now, 601);
+    }
+    const refund = { transactionId: "order", voidedAt: addSeconds(dueAt, 1) };
+    answers[0].resolve([refund]);
+    await handled();
+    await server.refunds.useLateAnswers().catch(() => {});
+    // Another server had asked just before the refund, and uses that answer only now.
+    await moveCursor("slow", dueAt);
+    server.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+
+    return { server, refund };
+}
+
+it.each(["took over ten minutes", "failed to be applied"])(
+    "keeps a window waiting for a refund in an overtaken answer that %s",
+    async (reason) => {
+        const { server } = await overtakenAnswer(reason);
+        const other = startServer();
+        other.slow.answer = server.slow.answer;
+
+        for (const { maintenance } of [server, other]) {
+            expect(await maintenance.run(MARGIN_MS)).toMatchObject({
+                frozenWindows: 0,
+                waitingWindows: 1,
+            });
+        }
+    }
+);
+
+it.each(["applied", "reversed", "no longer listed"])(
+    "waits no longer for a refund in an overtaken answer once it is %s",
+    async (end) => {
+        const { server, refund } = await overtakenAnswer("took over ten minutes");
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({ waitingWindows: 1 });
+
+        const listed = {
+            applied: [refund],
+            reversed: [{ transactionId: "order", reversedAt: now }],
+            "no longer listed": [],
+        }[end]!;
+        server.slow.answer = async () => listed;
+
+        expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+            refundedReceipts: end === "applied" ? 1 : 0,
+            frozenWindows: 1,
+            waitingWindows: 0,
+        });
+        const cursor = await new PgUnitOfWork(database).run(({ receipts }) =>
+            receipts.voidCursor("slow")
+        );
+        expect(cursor?.leftTransactionIds).toEqual([]);
+    }
+);
+
+it("keeps a window waiting for a refund that is told while an overtaken answer is noted", async () => {
+    const unitOfWork = new PgUnitOfWork(connectForTest(databaseUrl));
+    const server = startServer({ unitOfWork });
+    const answers = answerByHand(server.slow);
+    const { buy } = await player(server);
+    const dueAt = await spendingWindow();
+    await buy("slow", "order");
+    now = addSeconds(dueAt, 2);
+    await server.refunds.reconcile();
+    now = addSeconds(now, 601);
+    answers[0].resolve([{ transactionId: "unknown", voidedAt: dueAt }]);
+    await handled();
+    // Too old to count alone, so the store is asked what it told since, and is slow again.
+    await server.refunds.reconcile();
+    await moveCursor("slow", dueAt);
+    const refund = { transactionId: "order", voidedAt: now };
+
+    // The second answer comes while the pass looks which refunds of the first are missing.
+    const run = unitOfWork.run.bind(unitOfWork);
+    vi.spyOn(unitOfWork, "run")
+        .mockImplementationOnce((work) => run(work))
+        .mockImplementationOnce(async (work) => {
+            answers[1].resolve([refund]);
+            await handled();
+            return run(work);
+        });
+    server.slow.answer = () => Promise.reject(new Error("HTTP 500"));
+    await server.refunds.reconcile();
+
+    expect(await server.maintenance.run(MARGIN_MS)).toMatchObject({
+        frozenWindows: 0,
+        waitingWindows: 1,
+    });
+});
+
 it("freezes no window by an answer to a question from before it was due", async () => {
     const server = startServer();
     const { buy } = await player(server);
