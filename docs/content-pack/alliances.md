@@ -44,7 +44,7 @@ A base below it gets `REQUIREMENTS_NOT_MET` (409). The base is settled first, so
 - **Members decide for themselves.** An approval and an [invite](#invites) don't look at the requirements.
 - **Requests that wait stay** when `minPower` is raised, and can still be approved. Asking the same alliance again is a new request, and is checked. One that is refused leaves the request the base has, to whichever alliance.
 - **A member stays**, whatever its power does later.
-- **A server of the version before**, running beside a new one during a deploy, doesn't know the requirements: it lets in a base, and takes its request, as the join policy alone says, leaves `requirements` out of its answers, and refuses to set them (400). It keeps what a new server has set.
+- **A server of the version before**, running beside a new one during a deploy, doesn't know the requirements: it lets in a base, and takes its request, as the join policy alone says, leaves `requirements` out of its answers and `joinPolicy` out of the browser, and refuses to set them (400). It keeps what a new server has set.
 
 ## Invites
 
@@ -120,7 +120,7 @@ Each alliance stores how many members it has. Every change to an alliance counts
 
 ## Browser
 
-A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, current member count, `allianceSize`, whether it is full, its [power](power.md#an-alliances-power), and its leader's live [public profile](profiles.md), without a [VIP level](vip.md#public-level). It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
+A player who looks for an alliance can list and search those of its base's [world](#worlds), in every pack and whether the base is in an alliance or not. The list shows each alliance's name, tag, description, [join policy](#joining), [requirements](#requirements), current member count, `allianceSize`, whether it is full, its [power](power.md#an-alliances-power), and its leader's live [public profile](profiles.md), without a [VIP level](vip.md#public-level). Closed alliances are listed too, and so are those whose requirements the base doesn't meet. It doesn't list the members; read the alliance itself for those. Reading the list takes no locks.
 
 The alliances with the most power come first. Among equals, those with room come before full ones, then those with the most members, then the newest. In a pack that gives no power all are equal, so only the rest of the order counts. A search finds a part of a name or tag. It is trimmed, may have up to 50 characters (`INVALID_QUERY`, 400), and an empty one finds every alliance. The alliance whose tag is exactly the search comes first, also when it is full or weak. Case is ignored by the rule that keeps [names](#identity) and [tags](#tags) unique, which lowers one letter to one letter in any script: `ÉLAN` finds `Élan`, but `elan` doesn't, nor does `strasse` find `Straße`. `%`, `_` and `\` stand for themselves.
 

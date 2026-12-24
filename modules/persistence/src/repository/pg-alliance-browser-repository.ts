@@ -49,6 +49,8 @@ export class PgAllianceBrowserRepository implements AllianceBrowserRepository {
                 tag: alliances.tag,
                 description: alliances.description,
                 leaderBaseId: alliances.leaderBaseId,
+                joinPolicy: alliances.joinPolicy,
+                requirements: { minPower: alliances.minPower },
                 createdAt: alliances.createdAt,
                 memberCount,
                 power,

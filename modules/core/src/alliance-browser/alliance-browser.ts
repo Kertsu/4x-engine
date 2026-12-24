@@ -7,7 +7,14 @@ export const MAX_ALLIANCE_SEARCH_LENGTH = 50;
 /** An alliance as the browser lists it, with how many members it has now. */
 export type AllianceListing = Pick<
     Alliance,
-    "id" | "name" | "tag" | "description" | "leaderBaseId" | "createdAt"
+    | "id"
+    | "name"
+    | "tag"
+    | "description"
+    | "leaderBaseId"
+    | "joinPolicy"
+    | "requirements"
+    | "createdAt"
 > & {
     memberCount: number;
     /**
