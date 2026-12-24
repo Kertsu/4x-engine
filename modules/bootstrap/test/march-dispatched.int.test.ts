@@ -7,6 +7,7 @@ import {
     type ListenerContext,
     type MarchDispatched,
     type MarchRecalled,
+    type RallyRecalled,
 } from "@4x-engine/application";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
@@ -33,6 +34,8 @@ const bus = new DomainEventBus((error) => afterCommitFailures.push(error));
 bus.listen("march.dispatched", (event, context) => listener(event, context));
 let recallListener: (event: DomainEvent<"march.recalled">) => void;
 bus.listen("march.recalled", (event) => recallListener(event));
+let rallyListener: (event: DomainEvent<"rally.recalled">) => void;
+bus.listen("rally.recalled", (event) => rallyListener(event));
 
 beforeAll(async () => {
     postgres = await startPostgres();
@@ -70,6 +73,7 @@ afterAll(async () => {
 beforeEach(() => {
     listener = () => {};
     recallListener = () => {};
+    rallyListener = () => {};
     afterCommitFailures = [];
 });
 
@@ -185,6 +189,32 @@ it("publishes march.recalled once for every march called back", async () => {
     }
 
     expect(events).toEqual(expectedEvents);
+});
+
+it("publishes rally.recalled once for a rally its leader calls off, not for a joiner", async () => {
+    const [leader, joiner, defender] = [await player(), await player(), await player()];
+    await allies(leader, joiner);
+    const events: Array<RallyRecalled> = [];
+    rallyListener = ({ payload }) => void events.push(payload);
+    const army = { "unit-a": 1 };
+    const expectedEvents: Array<RallyRecalled> = [];
+
+    for (const target of [{ spawnId: "spawn-1" }, { baseId: defender.id }]) {
+        const sent = await post(leader, "/rallies", { ...target, army, waitSeconds });
+        const { id } = sentMarch(sent.json());
+        expect((await post(joiner, `/rallies/${id}/join`, { army })).statusCode).toBe(201);
+        const turned = await post(joiner, `/rallies/${id}/recall`, {});
+        expect(turned.statusCode, turned.body).toBe(200);
+        expect(events).toEqual(expectedEvents);
+
+        const key = crypto.randomUUID();
+        for (const status of [200, 200]) {
+            const recalled = await post(leader, `/rallies/${id}/recall`, {}, key);
+            expect(recalled.statusCode, recalled.body).toBe(status);
+        }
+        expectedEvents.push({ rallyId: id, target });
+        expect(events).toEqual(expectedEvents);
+    }
 });
 
 it("publishes nothing for a march that isn't sent, or for a repeat", async () => {

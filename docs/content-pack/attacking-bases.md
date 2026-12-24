@@ -26,7 +26,7 @@ So before the deploy, let no more be sent: a pack with `"shield": 1` in the `gra
 
 A [rally](rallies.md) can target a base. Starting uses the same ally and shield checks as a solo attack. Starting or joining a base rally ends the sender's shield perks and [beginner protection](#beginner-protection). The target cannot join its own attack. At arrival the leader and target are checked again for alliance and the target for a shield; an invalid landing is `no-target` for all participants.
 
-The defender sees one incoming rally from start, with a live gathering roster and a fixed launch roster; a cancellation or recall removes it from view. Army sizes are hidden. A rally that lands files one `base.attacked` report with the participant base ids. A cancelled rally files no defender report.
+The defender sees one incoming rally from start, with a live gathering roster and a fixed launch roster; a cancellation or recall removes it from view. A game can [push](notifications.md#rallies) its launch to the defender. Army sizes are hidden. A rally that lands files one `base.attacked` report with the participant base ids. A cancelled rally files no defender report.
 
 On a win, plunder uses the combined carrying capacity of all surviving attackers, using each owner's snapshotted role load bonus. For each resource, divide the amount taken by the owners' shares of capacity and round down, giving the remainder to the leader. Each participant gets their own result and loot in `march.fought` when they return, and their own storage and hospital caps apply.
 

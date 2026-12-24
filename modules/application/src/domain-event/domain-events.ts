@@ -14,6 +14,7 @@ export type DomainEvents = {
     "march.dispatched": MarchDispatched;
     "march.recalled": MarchRecalled;
     "scout.landed": ScoutLanded;
+    "rally.recalled": RallyRecalled;
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
@@ -70,9 +71,9 @@ export type MarchDispatched = {
 
 /**
  * A march was called back: on its way, so that it never arrives, or from the node it gathered at.
- * Published by `POST /bases/:id/marches/:marchId/recall`. No event for the marches of a rally that
- * is recalled, nor for one that turns around because its landing ended safely (docs/arrivals.md).
- * The marches of a deleted account go on.
+ * Published by `POST /bases/:id/marches/:marchId/recall`. Not for the marches of a rally
+ * (`rally.recalled` for the whole of it), nor for one that turns around because its landing ended
+ * safely (docs/arrivals.md). The marches of a deleted account go on.
  */
 export type MarchRecalled = {
     marchId: string;
@@ -94,6 +95,18 @@ export type ScoutLanded = {
     targetBaseId: string;
     /** When it was there, however late the landing was processed. */
     arrivesAt: Date;
+};
+
+/**
+ * A leader called a rally off before its launch, or back after it, so that it never arrives.
+ * Published by `POST /bases/:id/rallies/:rallyId/recall`, while its bases are locked. No event when
+ * one that joined it turns back alone, nor for a rally that doesn't launch because its leader isn't
+ * in the alliance then: that follows from `alliance.member-left`, `alliance.disbanded` and
+ * `alliance.member-joined`.
+ */
+export type RallyRecalled = {
+    rallyId: string;
+    target: { spawnId: string } | { baseId: string };
 };
 
 /**
