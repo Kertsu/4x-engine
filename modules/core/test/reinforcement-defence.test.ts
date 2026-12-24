@@ -14,7 +14,6 @@ import {
     startBaseRally,
     startReinforcement,
     type Army,
-    type AttackResult,
     type Base,
     type Membership,
     type Rally,
@@ -50,24 +49,13 @@ const at = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
 /** Bases without their deployments, and the shared deployment rows, as Postgres holds them. */
 let world: Map<string, Base>;
 let rows: Map<string, Reinforcement>;
-let stored: Map<string, AttackResult>;
 let rallies: Map<string, Rally>;
 /** The leaders of `rallies`, each in an alliance of its own. */
 let stints: Array<Membership>;
 const sources: SettleSources = {
-    base: async (id) => get(id),
     spawnArrivals: async () => [],
     rallies: async (ids) => ids.flatMap((id) => rallies.get(id) ?? []),
     nodeArrivals: async () => [],
-    attackResult: async (id) => stored.get(id) ?? null,
-    hostFights: async (ids) =>
-        new Map(
-            ids.map((id) => {
-                const { defences, hostBaseId } = rows.get(id)!;
-                const incoming = world.get(hostBaseId)!.incoming.filter(({ result }) => !result);
-                return [id, { defences, unsavedAt: incoming.map(({ arrivesAt }) => arrivesAt) }];
-            })
-        ),
     memberships: async (baseIds) => stints.filter(({ baseId }) => baseIds.includes(baseId)),
     eventSchedules: async () => [],
     alliancePoints: async () => [],
@@ -129,9 +117,6 @@ function attacked(host: Base) {
 
 /** Saves like Postgres: hosts write defences and wipe-outs, senders their returns. */
 function save(saved: Base) {
-    for (const landed of saved.incoming.filter((incoming) => incoming.result)) {
-        stored.set(landed.marchId, landed.result!);
-    }
     for (const row of saved.reinforcements) {
         const current = rows.get(row.id) ?? row;
         if (row.hostBaseId === saved.id) {
@@ -145,11 +130,7 @@ function save(saved: Base) {
             rows.set(row.id, { ...current, returned: row.returned });
         }
     }
-    world.set(saved.id, {
-        ...saved,
-        reinforcements: [],
-        incoming: saved.incoming.filter((incoming) => !incoming.result),
-    });
+    world.set(saved.id, { ...saved, reinforcements: [] });
 }
 
 async function reinforce(from: string, to: string, army: Army, seconds: number) {
@@ -189,7 +170,6 @@ function fought(row: Reinforcement) {
 beforeEach(() => {
     world = new Map();
     rows = new Map();
-    stored = new Map();
     rallies = new Map();
     stints = [];
 });
@@ -296,25 +276,29 @@ it("leaves out deployments still travelling or recalled before the landing", asy
     expect((await read("late", 200)).reports).toEqual([]);
 });
 
+/** What the target reports of an attack that lands in a settle of its own, without the list. */
+async function landedOn(targetId: string, attackId: string, seconds: number) {
+    const target = await settleWith(pack, sources, get(targetId)!, at(seconds), {
+        landing: attackId,
+    });
+    return target.reports[0].payload;
+}
+
 it("counts troops only once their arrival is processed, or due at the very instant", async () => {
     base("host", 0, { "unit-a": 5 });
     base("ally", 6, { "unit-a": 20 });
     base("raider", -6, { "unit-a": 8 });
     await reinforce("ally", "host", { "unit-a": 20 }, 0);
     await attack("raider", "host", { "unit-a": 8 }, 0);
-    // A settle on its own, without the list: nothing has processed the arrival.
-    const settledAt = (seconds: number) =>
-        settleWith(pack, sources, get("host")!, at(seconds), { landing: ["raider>host"] });
 
-    const together = await settledAt(60);
-    expect(together.reinforcements[0]).toMatchObject({ arrived: false });
-    expect(together.reports[0].payload).toHaveProperty("allyLosses.ally");
+    // A settle on its own, without the list: nothing has processed the arrival.
+    expect(await landedOn("host", "raider>host", 60)).toHaveProperty("allyLosses.ally");
 
     // Overdue: a base is never settled past it, and a settle doesn't station them by itself.
     rows.set("ally>host", { ...rows.get("ally>host")!, arrivesAt: at(59) });
-    expect((await settledAt(60)).reports[0].payload).not.toHaveProperty("allyLosses");
+    expect(await landedOn("host", "raider>host", 60)).not.toHaveProperty("allyLosses");
     rows.set("ally>host", { ...rows.get("ally>host")!, arrived: true });
-    expect((await settledAt(60)).reports[0].payload).toHaveProperty("allyLosses.ally");
+    expect(await landedOn("host", "raider>host", 60)).toHaveProperty("allyLosses.ally");
 });
 
 it("settles two bases reinforcing each other while both are attacked", async () => {
@@ -363,28 +347,6 @@ async function circle() {
     return ids;
 }
 
-/** How often a settle of the base at `seconds` loads another one. */
-async function loadsOf(id: string, seconds: number) {
-    let loads = 0;
-    const counting: SettleSources = {
-        ...sources,
-        base: (baseId) => {
-            loads += 1;
-            return sources.base(baseId);
-        },
-    };
-    // Once the list has processed what arrived by then.
-    await read(id, seconds);
-    const settled = await settleWith(pack, counting, get(id)!, at(seconds));
-    return { loads, settled };
-}
-
-it("settles bases that garrison each other without their hosts, however long it was", async () => {
-    await circle();
-
-    expect((await loadsOf("east", 12 * 3600)).loads).toBe(0);
-});
-
 /** Sends a rally of `leaderId` alone, a new base in an alliance of its own. Returns its landing. */
 function rallyOn(targetId: string, leaderId: string, army: Army, seconds: number): Date {
     const leader = base(leaderId, 40, army);
@@ -403,44 +365,38 @@ function rallyOn(targetId: string, leaderId: string, army: Army, seconds: number
     return rally.arrivesAt;
 }
 
-it("loads a host once for each rally that landed there and isn't saved", async () => {
+it("tells allies who garrison each other of every rally that landed, long ago", async () => {
     const ids = await circle();
     const perHost = 8;
     for (let index = 0; index < 3 * perHost; index++) {
         rallyOn(ids[index % 3], `leader-${index}`, { "unit-a": 2 }, 200 + index * 100);
     }
 
-    const { loads, settled } = await loadsOf("east", 12 * 3600);
+    const settled = await read("east", 12 * 3600);
 
-    // Many ways lead from one of them to another, and there are far more ways than rallies.
-    expect(loads).toBeLessThanOrEqual(3 * perHost);
     expect(settled.reports.filter(({ type }) => type === "garrison.fought")).toHaveLength(
         2 * perHost
     );
 });
 
-it("finds a fight that the host saves while the sender is settled", async () => {
+it("ends a deployment that falls in a rally's landing for both sides at once", async () => {
     base("host", 0);
     base("ally", 6, { "unit-a": 1 });
     await reinforce("ally", "host", { "unit-a": 1 }, 0);
     await read("host", 60);
     const landsAt = rallyOn("host", "leader", { "unit-a": 50 }, 100);
-    // Its save comes after the question which rallies aren't saved, and before the host is loaded.
-    const racing: SettleSources = {
-        ...sources,
-        base: async (id) => {
-            save(await settleWith(pack, sources, get(id)!, landsAt));
-            return get(id);
-        },
-    };
 
-    const settled = await settleWith(pack, racing, get("ally")!, landsAt);
+    await read("host", 600);
 
     // They all fell, so the host doesn't hold them any more.
     expect(get("host")!.reinforcements).toEqual([]);
-    expect(settled.reports).toMatchObject([
-        { type: "garrison.fought", payload: { winner: "attacker", lost: { "unit-a": 1 } } },
-    ]);
+    expect(get("ally")!).toMatchObject({
+        resourcesAt: landsAt,
+        reinforcements: [{ recall: { at: landsAt } }],
+        reports: [
+            { type: "garrison.fought", payload: { winner: "attacker", lost: { "unit-a": 1 } } },
+        ],
+    });
 });
 
 it.each([false, true])(

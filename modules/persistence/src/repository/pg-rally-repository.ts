@@ -2,7 +2,7 @@ import type { MembershipChange, Rally, RallyDeployment, RallyRepository } from "
 import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
-import { baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
+import { arrivals, baseAttacks, marches, rallies, rallyJoins } from "../schema.js";
 
 type RallyRow = typeof rallies.$inferSelect;
 
@@ -106,6 +106,33 @@ export class PgRallyRepository implements RallyRepository {
             .where(and(eq(rallies.allianceId, allianceId), gt(rallies.arrivesAt, now)))
             .orderBy(asc(rallies.launchAt), asc(rallies.id));
         return this.withJoins(rows);
+    }
+
+    async pruneOnBases(before: Date): Promise<number> {
+        const { rows } = await this.db.execute<{ id: string }>(sql`
+            select id from ${rallies}
+            where arrives_at < ${before.toISOString()}::timestamptz
+                and target->>'baseId' is not null
+                and not exists (
+                    select from ${arrivals} where ${arrivals.id} in (${rallies.id}, launch_id)
+                )
+                and not exists (
+                    select from ${marches} where ${marches.id} = ${rallies.id} and result is null
+                )
+                and not exists (
+                    select from ${rallyJoins} join ${marches} on ${marches.id} = march_id
+                    where ${rallyJoins.rallyId} = ${rallies.id} and result is null
+                )
+        `);
+        const ids = rows.map(({ id }) => id);
+        if (ids.length === 0) {
+            return 0;
+        }
+
+        // Left by a server from before landings were on the list, which called such a rally off.
+        await this.db.delete(baseAttacks).where(inArray(baseAttacks.rallyId, ids));
+        await this.db.delete(rallies).where(inArray(rallies.id, ids));
+        return ids.length;
     }
 
     async basesReplaying({ allianceId, baseIds, after }: MembershipChange): Promise<Array<string>> {

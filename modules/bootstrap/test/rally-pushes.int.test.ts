@@ -524,6 +524,21 @@ describe("a push of a rally that has launched", () => {
         expect(await target.reports("base.attacked")).toEqual([]);
     });
 
+    it("is taken back when its landing is ended before it is sent", async () => {
+        const { server, target, rally } = await gathering();
+        now = new Date(rally.launchAt);
+        // Its request launches the rally.
+        expect(await incomingOf(server, target)).toMatchObject([{ rallyId: rally.id }]);
+        expect(await intentCount()).toBe(1);
+        now = new Date(rally.arrivesAt);
+
+        await server.services.arrivals.cancel(rally.id);
+
+        expect(await intentCount()).toBe(0);
+        expect(await server.dispatch()).toMatchObject({ sent: 0 });
+        expect(await target.reports("base.attacked")).toEqual([]);
+    });
+
     it("that was sent is followed by none after a recall", async () => {
         const { server, leader, rally } = await gathering();
         now = addSeconds(new Date(rally.launchAt), 1);

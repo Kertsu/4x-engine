@@ -426,19 +426,12 @@ export class PgBaseRepository implements BaseRepository {
 
     async staleIds(before: Date): Promise<Array<string>> {
         const marches = schema.marches;
-        const attacks = schema.baseAttacks;
         const { bases, reinforcements } = schema;
 
         const rows = await this.db
             .select({ id: marches.baseId })
             .from(marches)
             .where(and(isNull(marches.result), lt(marches.arrivesAt, before)))
-            .union(
-                this.db
-                    .select({ id: attacks.defenderBaseId })
-                    .from(attacks)
-                    .where(and(isNull(attacks.result), lt(attacks.arrivesAt, before)))
-            )
             .union(
                 this.db
                     .select({ id: reinforcements.senderBaseId })
@@ -957,7 +950,6 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     private async saveChildren(base: Base, replaceEventClaimsIn: ReadonlySet<string> = new Set()) {
-        await this.saveLandedAttacks(base);
         await this.saveReinforcements(base);
         await this.saveMarches(base);
         await new PgReportRepository(this.db).add(
@@ -991,23 +983,9 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Stores the result of each rally's attack this base's settle has landed; set once, never
-     * changed. A march's own attack is taken away by the arrival that lands it.
-     */
-    private async saveLandedAttacks(base: Base) {
-        const { baseAttacks } = schema;
-        for (const attack of base.incoming.filter(({ result }) => result)) {
-            await this.db
-                .update(baseAttacks)
-                .set({ result: attack.result })
-                .where(and(eq(baseAttacks.marchId, attack.marchId), isNull(baseAttacks.result)));
-        }
-    }
-
-    /**
      * The host stores each deployment's fights, and a wipe-out as its end unless it was recalled
-     * earlier; the sender stores its returns. Only the host writes the end: a sender that wrote it
-     * first would make the host's own replay of that landing see the troops already gone.
+     * earlier; the sender stores its returns. A landing saves both sides, and only the host's save
+     * writes the row for it.
      */
     private async saveReinforcements(base: Base): Promise<void> {
         const { reinforcements } = schema;

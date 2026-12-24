@@ -190,7 +190,7 @@ it("finds who is in a march's attack without reading a table in full", async () 
         ({ hostBaseId }) => hostBaseId === base.id
     )!;
     const incoming = (await database.select().from(schema.baseAttacks)).find(
-        ({ defenderBaseId, scheduled }) => defenderBaseId === base.id && scheduled
+        ({ defenderBaseId, rallyId }) => defenderBaseId === base.id && !rallyId
     )!;
     plans.length = 0;
 
@@ -199,8 +199,6 @@ it("finds who is in a march's attack without reading a table in full", async () 
         expect(await attacks.defendingAllyIds(marchId)).toEqual([stationed.senderBaseId]);
         expect(await attacks.targetIds(attackerBaseId, marchId)).toEqual([]);
         expect(await reinforcements.hostsOf([stationed.senderBaseId])).toEqual([base.id]);
-        const fights = await reinforcements.fightsOf([stationed.id]);
-        expect(fights.get(stationed.id)).toEqual({ defences: [], unsavedAt: [after(600)] });
     });
 
     const nodes = plans.flatMap(nodesOf);
@@ -416,6 +414,7 @@ async function insertTravel(
             defenderBaseId: enemy.id,
             attackerBaseId: base.id,
             arrivesAt,
+            scheduled: true,
         },
         {
             marchId: enemyRallyId,
@@ -423,6 +422,7 @@ async function insertTravel(
             defenderBaseId: base.id,
             attackerBaseId: enemy.id,
             arrivesAt,
+            scheduled: true,
         },
         {
             ...arrival,

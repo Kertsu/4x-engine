@@ -157,10 +157,8 @@ describe("hospitals", () => {
         const b = base(pack, "b", 6, { "unit-a": 4 });
         world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 4 }, defends: true }, t0));
         const src = {
-            base: async (id: string) => world.get(id) ?? null,
             spawnArrivals: async () => [],
             rallies: async () => [],
-            attackResult: async () => null,
             memberships: async () => [],
             eventSchedules: async () => [],
         };
@@ -175,7 +173,7 @@ describe("hospitals", () => {
         world.set("b", { ...world.get("b")!, incoming: [attackOf(pack, sent, sent.marches[0])] });
 
         const landed = await settleWith(pack, src, world.get("b")!, at(60), {
-            landing: ["m1"],
+            landing: "m1",
         });
         const lost = fought(landed.incoming[0].result).defenderLosses["unit-a"];
         expect(lost).toBeGreaterThan(1);

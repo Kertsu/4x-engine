@@ -4,21 +4,18 @@ import {
     type Base,
     type ContentPack,
     type Repositories,
-    type SettleOptions,
+    type SettleInputs,
     type SettleSources,
 } from "@4x-engine/core";
 
 import { snapshotReportProfiles } from "../report/report-profiles.js";
 
-/** Where settleWith reads other bases' state: the repositories of the current unit of work. */
+/** Where settleWith reads what bases share: the repositories of the current unit of work. */
 export function settleSourcesOf(repositories: Repositories): SettleSources {
     return {
-        base: (id) => repositories.bases.findById(id),
         spawnArrivals: (upTo, points) => repositories.spawns.arrivals(upTo, points),
         rallies: (ids) => repositories.rallies.findByIds(ids),
         nodeArrivals: (upTo, points) => repositories.nodes.arrivals(upTo, points),
-        attackResult: (rallyId) => repositories.attacks.result(rallyId),
-        hostFights: (ids) => repositories.reinforcements.fightsOf(ids),
         memberships: (baseIds) => repositories.alliances.memberships(baseIds),
         eventSchedules: (worldId) => repositories.events.schedules(worldId),
         savedWindows: (ids) => repositories.events.savedWindows(ids),
@@ -27,15 +24,15 @@ export function settleSourcesOf(repositories: Repositories): SettleSources {
 }
 
 /**
- * Settles a base to `now`. Its unresolved marches' outcomes depend on other bases: arrivals
- * at the same spawns, and the state of bases its rallies attack (see settleWith).
+ * Settles a base to `now`. The outcomes of its marches at spawns and nodes depend on who else
+ * reached those (see settleWith).
  */
 export async function settleBase(
     pack: ContentPack,
     repositories: Repositories,
     base: Base,
     now: Date,
-    options: Omit<SettleOptions, "scope"> = {}
+    options: Pick<SettleInputs, "landing"> = {}
 ): Promise<Base> {
     const settled = await settleWith(pack, settleSourcesOf(repositories), base, now, options);
     return snapshotReportProfiles(pack, repositories, settled);

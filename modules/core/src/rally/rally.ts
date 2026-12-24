@@ -139,22 +139,20 @@ function outAt({ startedAt, recalledAt }: RallyDeployment, at: Date): boolean {
 
 /**
  * `now` for a change of the rally, or later if a server whose clock is ahead has gone on with it:
- * its launch, if that is processed, or its landing, once that has been saved for one of its roster
- * or its target. The bases that weren't saved must end the same way, so from then on the rally has
- * launched, or landed, for everybody. `settledTo` holds the moment each of its bases has been
- * saved up to.
+ * its launch, if that is processed, or its landing, once that has been saved for one of its roster:
+ * at a base it is for all of them at once, and at a spawn the others must end the same way. So from
+ * then on the rally has launched, or landed, for everybody. `settledTo` holds the moment each of
+ * its bases has been saved up to.
  */
 export function rallyChangeTime(
-    { target, launchAt, arrivesAt, roster }: Rally,
+    { launchAt, arrivesAt, roster }: Rally,
     settledTo: ReadonlyMap<string, Date>,
     now: Date
 ): Date {
     if (!roster) {
         return now;
     }
-    const landed = [...roster, ...("baseId" in target ? [target.baseId] : [])].some(
-        (baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt
-    );
+    const landed = roster.some((baseId) => (settledTo.get(baseId) ?? now) >= arrivesAt);
 
     return latestDate(now, landed ? arrivesAt : launchAt);
 }

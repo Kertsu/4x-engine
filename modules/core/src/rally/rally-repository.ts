@@ -31,6 +31,12 @@ export type RallyRepository = {
      */
     outbound(allianceId: string, now: Date): Promise<Array<Rally>>;
     /**
+     * Deletes the rallies on bases that were to land before `before`, with their joins, once
+     * nothing of them is on the list and everyone in them has saved a result (or no longer keeps
+     * the march); returns how many. One on a spawn goes with its arrival there.
+     */
+    pruneOnBases(before: Date): Promise<number>;
+    /**
      * The bases whose settle works out something that a membership change can alter: whether the
      * two sides are allied when a rally that has launched, of any alliance, lands at a base. For
      * each such rally with a changing base as its leader or its target, everybody in its roster and

@@ -8,6 +8,7 @@ import {
     launchArrival,
     parseContentPack,
     rallyChangeTime,
+    rallyLandingArrival,
     rallyLaunched,
     rallyStatusAt,
     recallRally,
@@ -289,8 +290,24 @@ describe("spawn rallies", () => {
         const onBase = { ...rally, target: { baseId: "target", position } };
         expect(launchArrival(recallRally(onBase, "joiner", at(10)))).toEqual({
             ...launch,
+            // Not of the kind that a server without landings on the list would process.
+            kind: "base-rally-launch",
             baseIds: ["leader", "target"],
             point: null,
+        });
+    });
+
+    it("puts its landing on a base on the list with those who set out, after the march's id", () => {
+        const { rally } = startSpawnRally(pack, leader(), spawn, army, allianceId, at(0));
+
+        expect(rallyLandingArrival(rally, "target", ["leader", "joiner"])).toEqual({
+            id: "rally",
+            kind: "rally-landing",
+            rank: 50,
+            dueAt: rally.arrivesAt,
+            baseIds: ["joiner", "leader", "target"],
+            point: null,
+            detailId: "rally",
         });
     });
 

@@ -228,6 +228,13 @@ export function getMarch(base: Base, marchId: string): March {
     return base.marches.find((march) => march.id === marchId)!;
 }
 
+/** The base's march with this id, or in the rally with this id, while it has no result. */
+export function unresolvedMarch(base: Pick<Base, "marches">, id: string): March | undefined {
+    return base.marches.find(
+        (march) => (march.id === id || march.rally?.id === id) && !march.result
+    );
+}
+
 /** The base with `march` in place of its march with the same id. */
 export function replaceMarch(base: Base, march: March): Base {
     return {

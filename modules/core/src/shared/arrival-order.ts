@@ -10,7 +10,7 @@ export type Arrival = {
  * Orders arrivals by arrival time, ties by march id, so every reader replays the same arrivals in
  * the same order.
  */
-export function compareArrivals(left: Arrival, right: Arrival): number {
+function compareArrivals(left: Arrival, right: Arrival): number {
     return compareDates(left.arrivesAt, right.arrivesAt) || (left.marchId < right.marchId ? -1 : 1);
 }
 

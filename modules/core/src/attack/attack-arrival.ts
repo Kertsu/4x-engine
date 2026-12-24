@@ -1,6 +1,7 @@
 import { scheduleArrival, type ScheduledArrival } from "../arrival/arrival.js";
-import { replaceMarch, type Base } from "../base/base.js";
+import { replaceMarch, unresolvedMarch, type Base } from "../base/base.js";
 import type { ContentPack } from "../content/content-pack.js";
+import type { March } from "../march/march.js";
 import { fileReport } from "../report/report.js";
 import { attackLanded } from "../settle/march-completions.js";
 import { garrisonFought } from "../settle/reinforcement-returns.js";
@@ -25,31 +26,45 @@ export function attackArrival(
     });
 }
 
+/** How an attack on a base ended, as the bases in it hear of it. */
+export type LandedAttack = {
+    /** The defender with the fight in it (see SettleInputs.landing). */
+    target: Base;
+    result: AttackResult;
+    /** Every base whose march landed: the attacker, or everyone in the rally. */
+    attackerBaseIds: ReadonlyArray<string>;
+};
+
 /**
- * What the landing of a march's attack means for one of the bases in it, settled to the landing.
- * `target` is the defender with the fight in it (see SettleInputs.landing), and `result` how it
- * ended. The defender only drops the attack, the attacker's march gets the result, and an ally's
- * troops there get their fight, with a `garrison.fought` report, unless they have it already.
+ * What the landing of an attack means for one of the bases in it, settled to the landing. The
+ * defender only drops the attack, the march of each attacker gets its result, and an ally's troops
+ * there get their fight, with a `garrison.fought` report, unless they have it already.
  */
 export function attackLandedAt(
     pack: ContentPack,
     base: Base,
-    marchId: string,
-    { target, result }: { target: Base; result: AttackResult }
+    attackId: string,
+    { target, result, attackerBaseIds }: LandedAttack
 ): Base {
     if (base.id === target.id) {
-        return { ...base, incoming: base.incoming.filter((attack) => attack.marchId !== marchId) };
+        return { ...base, incoming: base.incoming.filter(({ marchId }) => marchId !== attackId) };
     }
 
-    const landed = hasUnresolvedMarch(base, marchId)
-        ? attackLanded(pack, base, marchId, attackResultFor(result, base.id))
+    const march = unresolvedMarch(base, attackId);
+    const landed = march
+        ? attackLanded(
+              pack,
+              withRoster(base, march, attackerBaseIds),
+              march.id,
+              attackResultFor(result, base.id)
+          )
         : base;
     return target.reinforcements
         .filter((row) => row.senderBaseId === base.id)
         .reduce((ally, hosted) => {
-            const fight = hosted.defences.find((defence) => defence.attackId === marchId);
+            const fight = hosted.defences.find((defence) => defence.attackId === attackId);
             const own = ally.reinforcements.find((row) => row.id === hosted.id);
-            if (!fight || !own || own.defences.some((defence) => defence.attackId === marchId)) {
+            if (!fight || !own || own.defences.some((defence) => defence.attackId === attackId)) {
                 return ally;
             }
             const reinforcements = ally.reinforcements.map((row) => (row === own ? hosted : row));
@@ -57,12 +72,21 @@ export function attackLandedAt(
         }, landed);
 }
 
+/** The march of a rally notes who landed with it, whom the report of its return names. */
+function withRoster(base: Base, march: March, attackerBaseIds: ReadonlyArray<string>): Base {
+    return march.rally
+        ? replaceMarch(base, {
+              ...march,
+              rally: { ...march.rally, participantBaseIds: [...attackerBaseIds] },
+          })
+        : base;
+}
+
 /**
  * Sends a march that can't land home from the target at `arrivesAt`, with every unit it left with
  * and nothing else. It is there at `returnsAt`, as after a fight.
  */
-export function turnAttackBack(attacker: Base, marchId: string): Base {
-    const march = attacker.marches.find(({ id }) => id === marchId)!;
+export function turnAttackBack(attacker: Base, march: March): Base {
     return replaceMarch(attacker, { ...march, result: { outcome: "recalled" } });
 }
 
@@ -82,9 +106,4 @@ export function reportAttackReturned(
         payload: { marchId, attackerBaseId, targetBaseId },
     });
     return { ...base, reports };
-}
-
-/** Whether the base has the march, and it has no result yet. */
-export function hasUnresolvedMarch(base: Pick<Base, "marches">, marchId: string): boolean {
-    return base.marches.some((march) => march.id === marchId && !march.result);
 }

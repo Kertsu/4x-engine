@@ -211,7 +211,6 @@ describe("alliances", () => {
         const limits = {
             horizon: at(1000),
             earliestNodeArrival: null,
-            earliestPendingAttack: null,
             earliestWaitingArrival: null,
             frozenThrough: at(5000),
         };
@@ -229,7 +228,6 @@ describe("alliances", () => {
                 membershipPruneBefore(pack, at(2000), {
                     ...limits,
                     earliestNodeArrival: at(800),
-                    earliestPendingAttack: at(900),
                 })
             ).toEqual(at(800));
             expect(

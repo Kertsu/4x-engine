@@ -262,7 +262,7 @@ const saveBase = (owner: Player) =>
 const getBase = async (owner: Player) =>
     (await app.inject({ method: "GET", url: owner.url, headers: owner.headers })).json();
 
-it("shows one private base rally roster and retains the landing until every march can replay it", async () => {
+it("shows one private base rally roster and keeps the rally until pruning", async () => {
     const leader = await player();
     const joiner = await player();
     const defender = await player();
@@ -320,6 +320,10 @@ it("shows one private base rally roster and retains the landing until every marc
     expect((await getBase(defender)).incoming).toEqual([{ ...gathering, phase: "marching" }]);
 
     timestamp = Date.parse(arrivesAt);
+    // Its landing is on the list, so nothing takes it away yet.
+    const pruneNow = () =>
+        transactions.runAlone(({ rallies }) => rallies.pruneOnBases(new Date(timestamp + 1)));
+    expect(await pruneNow()).toBe(0);
     expect((await getBase(joiner)).marches[0].result).toMatchObject({
         outcome: "fought",
         loot: { alpha: 100 },
@@ -340,10 +344,8 @@ it("shows one private base rally roster and retains the landing until every marc
             },
         },
     ]);
-    expect((await saveBase(leader)).statusCode).toBe(200);
 
     advance(25 * 3600);
-    expect(await transactions.runAlone(({ attacks }) => attacks.prune(clock.now()))).toBe(0);
     expect((await prune()).json().baseAttacks).toBe(1);
     const profiles = { ...participants, [defender.id]: await identity(defender) };
     expect(await reports(joiner)).toMatchObject([
@@ -352,8 +354,7 @@ it("shows one private base rally roster and retains the landing until every marc
     expect(await reports(leader)).toMatchObject([
         { type: "march.fought", payload: { rallyId, reward: { alpha: 200 }, profiles } },
     ]);
-    await transactions.run(async ({ attacks, rallies }) => {
-        expect(await attacks.result(rallyId)).toBeNull();
+    await transactions.run(async ({ rallies }) => {
         expect(await rallies.findByIds([rallyId])).toEqual([]);
     });
     expect(await reports(defender)).toHaveLength(1);
@@ -376,6 +377,8 @@ it("hides a cancelled base rally without landing it or filing a defender report"
     expect((await getBase(defender)).incoming).toEqual([]);
 
     timestamp = Date.parse(arrivesAt) + 25 * 3600 * 1000;
+    // The joiner hasn't saved its way home yet, which it works out from the rally.
+    expect(await transactions.runAlone(({ rallies }) => rallies.pruneOnBases(clock.now()))).toBe(0);
     expect(await reports(defender)).toEqual([]);
     expect(await reports(joiner)).toMatchObject([{ type: "march.recalled", payload: { rallyId } }]);
     expect((await prune()).json().baseAttacks).toBe(1);

@@ -567,11 +567,9 @@ describe("alliance scope", () => {
         let reads = 0;
         const isFinal = () => ++reads > 1;
         const sources: SettleSources = {
-            base: async () => null,
             spawnArrivals: async () => [],
             rallies: async () => [],
             nodeArrivals: async () => [],
-            attackResult: async () => null,
             memberships: async () => [],
             eventSchedules: async () => [],
             savedWindows: async () => (isFinal() ? [frozenWindow] : []),
@@ -797,7 +795,11 @@ describe("combat facts", () => {
                 loot: {},
             };
             const arrived = settle(hunt, sent, sent.marches[0].arrivesAt);
-            const landed = attackLandedAt(hunt, arrived, "m1", { target: defender, result });
+            const landed = attackLandedAt(hunt, arrived, "m1", {
+                target: defender,
+                result,
+                attackerBaseIds: [sent.id],
+            });
             return settle(hunt, landed, at(1000)).events[0].points;
         };
         expect(settled("attacker")).toBe(7);

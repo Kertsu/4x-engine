@@ -441,17 +441,17 @@ describe("beside a rally on the same base", () => {
     const orders = [
         { when: "after the rally", after: 2, first: "rally" },
         { when: "before the rally", after: -2, first: "march" },
-        // Any settle to that instant lands the rally, so it comes first whatever their ids are.
-        { when: "at the same instant as the rally", after: 0, first: "rally" },
+        { when: "at the same instant as the rally", after: 0, first: "lowest id" },
     ] as const;
     const readers = ["host", "ally", "raider", "leader", "joiner", "worker"] as const;
 
     it.each(orders.flatMap((order) => readers.map((reader) => ({ ...order, reader }))))(
         "a march that lands $when has everybody agree, read by the $reader first",
-        async ({ after, first, reader }) => {
+        async ({ after, first: order, reader }) => {
             const bases = await besieged();
             const { host, ally, raider, leader, joiner } = bases;
             const { rally, march } = await rallyAndMarch(bases, after);
+            const first = order === "lowest id" ? (rally.id < march.id ? "rally" : "march") : order;
             state.now = addSeconds(state.now, 200);
 
             if (reader === "worker") {
@@ -708,7 +708,7 @@ describe("beside a server from before attacks were on the list", () => {
             values (gen_random_uuid(), '${host.id}', '${raider.id}', now(), '{}', '[]', 0)
         `);
 
-        await expect(sending).rejects.toMatchObject({ cause: { code: "23514" } });
+        await expect(sending).rejects.toMatchObject({ cause: { code: "23502" } });
     });
 
     it("leaves a march alone that it called back", async () => {

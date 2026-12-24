@@ -4,7 +4,6 @@ import { admitWounded } from "../hospital/hospital.js";
 import {
     reinforcementLost,
     reinforcementSurvivors,
-    withDefence,
     type Reinforcement,
     type ReinforcementDefence,
 } from "../reinforcement/reinforcement.js";
@@ -13,31 +12,10 @@ import { addAmounts } from "../shared/amounts.js";
 import type { Completion } from "./completion.js";
 
 /**
- * The base's own deployments with the defences their hosts landed, by deployment id (see
- * settleWith). Rows without an entry keep the defences they were loaded with.
- */
-export function withResolvedDefences(
-    base: Base,
-    defences: ReadonlyMap<string, Array<ReinforcementDefence>>
-): Base {
-    if (defences.size === 0) {
-        return base;
-    }
-
-    return {
-        ...base,
-        reinforcements: base.reinforcements.map((row) => {
-            const resolved = defences.get(row.id);
-            return resolved && row.senderBaseId === base.id
-                ? resolved.reduce(withDefence, { ...row, defences: [] } as Reinforcement)
-                : row;
-        }),
-    };
-}
-
-/**
  * A `garrison.fought` report, dated at its landing, for each defence of the base's own
- * deployments after `since` and by `now`.
+ * deployments after `since` and by `now`. A landing files it itself and saves the base past it
+ * (see attackLandedAt), so this is only for fights that a server from before rallies landed on the
+ * list has saved for the host and not for the base.
  */
 export function reinforcementDefences(base: Base, since: Date, now: Date): Array<Completion> {
     return base.reinforcements.flatMap((row) =>

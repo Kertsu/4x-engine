@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
     ARRIVAL_KINDS,
     ArrivalGuard,
+    baseLaunchArrivals,
     launchArrivals,
     type ArrivalKind,
 } from "@4x-engine/application";
@@ -79,8 +80,11 @@ const worker = (kinds: ReadonlyArray<ArrivalKind> = ARRIVAL_KINDS) =>
 /** A worker that fails every launch. */
 const failing = () =>
     worker([
-        ...ARRIVAL_KINDS.filter((kind) => kind !== launchArrivals),
-        { ...launchArrivals, apply: () => Promise.reject(new Error("told to fail")) },
+        ...ARRIVAL_KINDS.filter(({ apply }) => apply !== launchArrivals.apply),
+        ...[launchArrivals, baseLaunchArrivals].map((kind) => ({
+            ...kind,
+            apply: () => Promise.reject(new Error("told to fail")),
+        })),
     ]);
 
 const joinRally = (joiner: AttackPlayer, rallyId: string, count = 5, on = app) =>
@@ -133,7 +137,7 @@ async function launches() {
     const { rows } = await state.database.execute<{ id: string; bases: Array<string> }>(`
         select arrivals.id, array_agg(base_id::text order by base_id) as bases
         from arrivals join arrival_bases on arrival_id = arrivals.id
-        where kind = 'rally-launch' group by arrivals.id
+        where kind in ('rally-launch', 'base-rally-launch') group by arrivals.id
     `);
     return rows;
 }
@@ -191,7 +195,7 @@ describe("a launch", () => {
     it.each(["the worker", "a request"])(
         "saves who sets out once, by %s, and nothing changes it any more",
         async (by) => {
-            const { target, leader, joiner, launchAt, arrivesAt } = await rallyOnBase();
+            const { target, leader, joiner, rallyId, launchAt, arrivesAt } = await rallyOnBase();
             state.now = launchAt;
 
             if (by === "the worker") {
@@ -201,7 +205,7 @@ describe("a launch", () => {
             }
 
             expect(await roster()).toEqual(idsOf(leader, joiner));
-            expect(await waitingIds(state)).toEqual([]);
+            expect(await waitingIds(state)).toEqual([rallyId]);
             for (const base of [target, leader, joiner]) {
                 expect(await settledAt(state, base.id)).toEqual(launchAt);
             }
@@ -519,7 +523,8 @@ describe("a launch that can't be processed", () => {
             }
 
             expect(await waitingIds(state)).toEqual([]);
-            expect(await endedArrivals(state)).toMatchObject([{ id, kind: "rally-launch" }]);
+            expect(await endedArrivals(state)).toMatchObject([{ id, kind: "base-rally-launch" }]);
+            expect(await state.database.select().from(schema.baseAttacks)).toEqual([]);
             expect((await target.view()).incoming).toEqual([]);
             state.now = addSeconds(arrivesAt, 1);
             const returned = {
@@ -653,10 +658,16 @@ describe("beside a server from before launches were on the list", () => {
         expect((await other.post("/leave")).statusCode).toBe(200);
 
         const drizzle = fileURLToPath(new URL("../../persistence/drizzle", import.meta.url));
-        const file = (await readdir(drizzle)).find((name) =>
-            name.endsWith("_rally_launches_on_time.sql")
-        )!;
-        const migration = await readFile(join(drizzle, file), "utf8");
+        const files = await readdir(drizzle);
+        const read = (name: string) =>
+            readFile(
+                join(
+                    drizzle,
+                    files.find((file) => file.endsWith(`_${name}.sql`))!
+                ),
+                "utf8"
+            );
+        const migration = await read("rally_launches_on_time");
         const migrate = () =>
             state.database.transaction((migrating) =>
                 migrating.execute(`set local lock_timeout = '10s'; ${migration}`)
@@ -681,6 +692,8 @@ describe("beside a server from before launches were on the list", () => {
             await alliances.memberships([leader.id]);
             await migrate();
         });
+        // The one after it puts their landings on the list.
+        await state.database.execute(await read("rally_landings_on_time"));
 
         const rallies = await state.database.select().from(schema.rallies);
         expect(new Map(rallies.map(({ id, launched }) => [id, launched]))).toEqual(

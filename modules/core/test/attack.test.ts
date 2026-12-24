@@ -64,21 +64,18 @@ const pack = parseContentPack({
 const t0 = new Date("2026-01-01T00:00:00Z");
 const at = (s: number) => new Date(t0.getTime() + s * 1000);
 
-/** Bases by id, and the results defenders have saved, as the repositories hold them. */
+/** Bases by id, as the repositories hold them. */
 let world: Map<string, Base>;
-let stored: Map<string, AttackResult>;
 let rallies: Map<string, Rally>;
 /** Every alliance stint, as the membership table holds it. */
 let history: Array<Membership> = [];
 const src: SettleSources = {
-    base: async (id) => world.get(id) ?? null,
     spawnArrivals: async () => [],
     rallies: async (ids) =>
         ids.flatMap((id) => {
             const rally = rallies.get(id);
             return rally ? [launched(rally, history)] : [];
         }),
-    attackResult: async (id) => stored.get(id) ?? null,
     memberships: async (ids) => history.filter((m) => ids.includes(m.baseId)),
     eventSchedules: async () => [],
 };
@@ -112,12 +109,8 @@ function landing(c: Base): AttackResult {
     return result;
 }
 
-/** Saves a settled base: landed results are stored and drop out of `incoming`, as in Postgres. */
 function save(c: Base) {
-    for (const a of c.incoming.filter((x) => x.result)) {
-        stored.set(a.marchId, a.result!);
-    }
-    world.set(c.id, { ...c, incoming: c.incoming.filter((x) => !x.result) });
+    world.set(c.id, c);
 }
 
 async function attack(from: string, to: string, army: Army, s: number, id = `${from}>${to}`) {
@@ -144,7 +137,6 @@ const sum = (a: Record<string, number>) => Object.values(a).reduce((x, y) => x +
 
 beforeEach(() => {
     world = new Map();
-    stored = new Map();
     rallies = new Map();
     history = [];
 });
@@ -308,7 +300,6 @@ describe("base rally settlement", () => {
 /** a and c attack b's two-unit garrison, both landing at 60. */
 async function twoOnOne() {
     world = new Map();
-    stored = new Map();
     base("a", 0, { "unit-a": 4 });
     const b = base("b", 6, { "unit-a": 2 });
     world.set("b", setFormation(pack, b, 0, { army: { "unit-a": 2 }, defends: true }, t0));
@@ -509,7 +500,6 @@ describe("attacking a base", () => {
         // Reading any base lands both, and saves every side of each.
         await read("c", 60);
         expect([...world.values()].flatMap((c) => c.incoming)).toEqual([]);
-        expect(stored.size).toBe(0);
         const results = ["a", "c"].map((id) => get(id).marches[0].result);
         expect(results.map((result) => fought(result).winner)).toEqual(["attacker", "attacker"]);
 

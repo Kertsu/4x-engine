@@ -125,22 +125,6 @@ it("settles a defender without the attack that is recalled while it is saved", a
     expect((await attacker.get()).marches[0].result).toEqual({ outcome: "recalled" });
 });
 
-it("keeps the first result of a rally when one unit of work saves its target twice", async () => {
-    const [leader, defender] = [await player(5), await player(1)];
-    const { rallyId } = await leader.rally(defender.id);
-
-    await transactions.run(async ({ bases, attacks }) => {
-        const base = (await bases.findByIdForUpdate(defender.id))!;
-        const endedAs = (outcome: "no-target" | "recalled") =>
-            base.incoming.map((attack) => ({ ...attack, result: { outcome } }));
-        await bases.update({ ...base, incoming: endedAs("no-target") });
-        await bases.update({ ...base, incoming: endedAs("recalled"), version: base.version + 1 });
-        expect(await attacks.result(rallyId)).toEqual({ outcome: "no-target" });
-    });
-
-    expect(await defender.get()).toMatchObject({ incoming: [] });
-});
-
 it("doesn't let a march turn around that has taken its loot already", async () => {
     const [attacker, defender] = [await player(5), await player(1)];
     const { marchId, arrivesAt } = await attacker.attack(defender.id);
