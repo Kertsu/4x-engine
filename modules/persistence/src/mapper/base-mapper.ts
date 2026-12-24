@@ -123,12 +123,16 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
             ])
         ),
         dropCounts: row.dropCounts,
-        perks: row.perks.map((perk) => ({
-            itemId: perk.itemId,
-            startedAt: new Date(perk.startedAt),
-            endsAt: new Date(perk.endsAt),
-        })),
+        perks: fromStoredPerks(row.perks),
     };
+}
+
+export function fromStoredPerks(perks: BaseRow["perks"]): Base["perks"] {
+    return perks.map((perk) => ({
+        itemId: perk.itemId,
+        startedAt: new Date(perk.startedAt),
+        endsAt: new Date(perk.endsAt),
+    }));
 }
 
 /**

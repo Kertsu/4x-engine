@@ -5,6 +5,8 @@ import type { AnchorRange } from "../map/viewport.js";
 import type { BaseProfile, ProfileIdentity } from "../profile/base-profile.js";
 import type { World } from "../world/world.js";
 import type { Base } from "./base.js";
+import type { ShieldParts } from "./shield-sources.js";
+import type { ShieldState } from "./shield.js";
 
 export type BasePosition = Tile & { id: string };
 export type ProfileMoment = { baseId: string; at: Date };
@@ -12,6 +14,14 @@ export type ProfileAtMoment = ProfileMoment & {
     current: BaseProfile;
     previous: ProfileIdentity | null;
 };
+
+/** A base as other players see it, with its shield still to be worked out (see isShielded). */
+export type PublicProfile = Pick<Base, "id" | "profile" | "vipPoints"> & {
+    shieldState: ShieldState;
+};
+export type MapBase = PublicProfile &
+    BasePosition &
+    Pick<Base, "homeWorldId"> & { allianceTag: string | null };
 
 /**
  * How long to wait for a lock, when not as long as for any other: once that has passed, the work
@@ -134,18 +144,16 @@ export type BaseRepository = {
     /**
      * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state,
      * VIP points and the tag of each one's alliance now (null in none or in one without a tag),
-     * without loading gameplay state. With `anchors`, only the bases anchored in that range, read
-     * by range on the map's tile index. In order of `x`, then `y`.
+     * and what `shieldParts` asks for to tell whether each is shielded, without loading the rest of
+     * its gameplay state. One statement, however many bases, without a lock. With `anchors`, only
+     * the bases anchored in that range, read by range on the map's tile index. In order of `x`,
+     * then `y`.
      */
     mapBases(
         mapWorldId: string,
+        shieldParts: ShieldParts,
         anchors?: AnchorRange
-    ): Promise<
-        Array<
-            BasePosition &
-                Pick<Base, "homeWorldId" | "profile" | "vipPoints"> & { allianceTag: string | null }
-        >
-    >;
+    ): Promise<Array<MapBase>>;
     /**
      * The earliest arrival of the saved marches without a result that target this spawn or node on
      * its world's map, or null for none: no arrival row there from then on may be pruned, as those

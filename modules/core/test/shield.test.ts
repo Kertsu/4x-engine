@@ -6,6 +6,7 @@ import {
     isShielded,
     parseContentPack,
     settle,
+    shieldSourcesOf,
     startAttack,
     startScout,
     type Base,
@@ -37,6 +38,7 @@ const plain = {
 
 /** One file changed per source; the wall and the warding give their shield at level 2 only. */
 const sources = {
+    base: { base: { ...plain.base, grants: { ...plain.base.grants, shield: 1 } } },
     perk: {
         items: [...plain.items, { id: "ward", effect: { type: "perk", seconds: 60, ...shield } }],
     },
@@ -137,6 +139,41 @@ describe("a base that nobody saved since", () => {
     });
 });
 
+describe("what a pack's shields depend on", () => {
+    const nothing = {
+        role: false,
+        perks: false,
+        beginnerProtection: false,
+        buildingIds: [],
+        researchIds: [],
+    };
+
+    it.each<[Array<Source>, object]>([
+        [[], {}],
+        [["perk"], { perks: true }],
+        [["building"], { buildingIds: ["wall"] }],
+        [["research"], { researchIds: ["warding"] }],
+        [["role"], { role: true }],
+        [["vip"], {}],
+        [["timed"], { beginnerProtection: true }],
+        [["beginner"], { beginnerProtection: true, buildingIds: ["hall"] }],
+        [
+            ["perk", "building", "research", "role", "vip", "beginner"],
+            {
+                perks: true,
+                role: true,
+                beginnerProtection: true,
+                buildingIds: ["wall", "hall"],
+                researchIds: ["warding"],
+            },
+        ],
+        // It always has one, so nothing else matters.
+        [["perk", "building", "research", "role", "vip", "base"], {}],
+    ])("is only what gives or ends one (%j)", (names, parts) => {
+        expect(shieldSourcesOf(packWith(...names)).parts).toEqual({ ...nothing, ...parts });
+    });
+});
+
 /** A small, seeded pseudo-random generator, so a failing run can be repeated by its seed. */
 function randomFrom(seed: number) {
     let state = seed;
@@ -177,13 +214,15 @@ it("answers for a base as it was saved what an attack and a scout find once it i
         };
         const now = at(below(12));
         const target = settle(pack, unsaved, now);
-        const answer = isShielded(pack, unsaved, now);
+        const { pack: narrowed } = shieldSourcesOf(pack);
+        const answer = isShielded(narrowed, unsaved, now);
 
         const sender = { ...base, id: "sender", units: { guard: 1 }, position: { x: 9, y: 9 } };
         const sends = [
             () => startAttack(pack, sender, { id: "march", target }, { guard: 1 }, now),
             () => startScout(pack, sender, { id: "s", target, allied: false, scouts: [] }, now),
         ];
+        expect({ round, answer: isShielded(pack, unsaved, now) }).toEqual({ round, answer });
         for (const send of sends) {
             if (answer) {
                 expect(send).toThrow(expect.objectContaining({ code: "TARGET_SHIELDED" }));

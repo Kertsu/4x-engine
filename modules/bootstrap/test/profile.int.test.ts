@@ -200,6 +200,7 @@ it("shows the current public profile on the base's map marker", async () => {
             motto: null,
             allianceTag: null,
         },
+        shielded: false,
     });
     await allowRename(owner);
     expect(

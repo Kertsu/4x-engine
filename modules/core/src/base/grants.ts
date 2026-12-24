@@ -91,7 +91,8 @@ export function grantsFor(
 /**
  * Grants of a base settled to `now` from every source: the permanent ones, the perks active then,
  * its beginner protection and any extra grants. Every check of a shield (see isShielded), and the
- * owner's view, go through here, so a new source that depends on time is added here once.
+ * owner's view, go through here, so a new source that depends on time is added here once. A source
+ * that can give a shield is added to shieldSourcesOf too, or the map doesn't show it.
  */
 export function grantsAt(
     pack: ContentPack,
