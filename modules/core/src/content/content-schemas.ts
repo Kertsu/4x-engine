@@ -20,6 +20,8 @@ const buildHelpBonusSeconds = z.number().int().positive().optional();
  * run or earned of it keeps working (see `content/retired.ts`). Live content can't depend on it.
  */
 const retired = z.boolean().optional();
+/** What the entry adds to a base's power (see `power/power.ts`); a level's is its whole worth. */
+const power = z.number().nonnegative().default(0);
 /**
  * When a retired entry was retired (see `content/retired-times.ts`). The server sets it once its
  * pack is active; a pack can't, since JSON has no dates.
@@ -256,6 +258,7 @@ export const ResearchLevelSchema = z.object({
     /** Effects that add to the base's while this is the current level. */
     effects,
     buildHelpBonusSeconds,
+    power,
 });
 
 export const ResearchDefSchema = z.object({
@@ -303,6 +306,7 @@ export const BuildingLevelSchema = z.object({
     /** Effects that add to the base's while this is the building's current level. */
     effects,
     buildHelpBonusSeconds,
+    power,
 });
 
 /** Healing costs this percent of a unit's trainCost and trainSeconds unless a pack says otherwise. */
@@ -500,6 +504,7 @@ export const UnitDefSchema = z.object({
             load: z.number().nonnegative().default(0),
         })
         .optional(),
+    power,
     retired,
 });
 

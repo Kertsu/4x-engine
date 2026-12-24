@@ -31,7 +31,7 @@ import type { Reinforcement, ReinforcementDefence } from "../reinforcement/reinf
 import { scoutResultAtArrival, type ScoutResult } from "../scout/scout-landing.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { Scout } from "../scout/scout.js";
-import { addMilliseconds, addSeconds } from "../shared/time.js";
+import { addMilliseconds, addSeconds, latestDate } from "../shared/time.js";
 import { landTransfer } from "../transfer/transfer-landing.js";
 import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
@@ -492,12 +492,15 @@ async function resolveDefences(
     scope: AttackScope,
     replays: Replays
 ): Promise<Map<string, Array<ReinforcementDefence>>> {
+    // A server whose clock is behind settles a base to before its last save. That one knew the
+    // fights until then, and the units that fell in them stay gone.
+    const knownTo = latestDate(now, base.resourcesAt);
     const deployed = base.reinforcements.flatMap((row) => {
         if (row.senderBaseId !== base.id || row.returned) {
             return [];
         }
         const legMs = row.arrivesAt.getTime() - row.startedAt.getTime();
-        const needed = scope === "all" ? now : addMilliseconds(now, -legMs);
+        const needed = scope === "all" ? knownTo : addMilliseconds(now, -legMs);
         const upTo = row.recall && row.recall.at < needed ? row.recall.at : needed;
         return upTo < row.arrivesAt ? [] : [{ row, upTo }];
     });

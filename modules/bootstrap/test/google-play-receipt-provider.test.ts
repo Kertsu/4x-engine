@@ -1,5 +1,6 @@
 import { verify } from "node:crypto";
 
+import { addSeconds, SECONDS_PER_DAY } from "@4x-engine/core";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { GooglePlayReceiptProvider } from "../src/receipt/google-play-receipt-provider.js";
@@ -84,7 +85,7 @@ it.each([
     await expect(provider.verify(receipt, accountId)).resolves.toMatchObject({ environment });
 });
 
-it("reads all void pages from the inclusive startTime, including earlier voids surfaced late", async () => {
+it("reads all void pages from an hour before the cursor, including earlier voids surfaced late", async () => {
     const play = await startGooglePlayStub(({ url }) => {
         if (url.pathname === "/token") {
             return { body: token };
@@ -124,7 +125,7 @@ it("reads all void pages from the inclusive startTime, including earlier voids s
         ["GET", voidsPath, "Bearer stub-access-token"],
     ]);
     expect(Object.fromEntries(play.requests[1].url.searchParams)).toEqual({
-        startTime: "1767139200000",
+        startTime: String(Date.parse("2025-12-30T23:00:00Z")),
     });
     expect(Object.fromEntries(play.requests[2].url.searchParams)).toEqual({ token: "next+/=" });
 });
@@ -221,9 +222,13 @@ it("uses Play's available history when there is no usable cursor", async () => {
 
     await expect(provider.listVoided(null)).resolves.toEqual([]);
     await expect(provider.listVoided(new Date("2025-11-01T00:00:00Z"))).resolves.toEqual([]);
+    // An hour before it, Play shows nothing any more.
+    const oldest = addSeconds(clock.now(), -30 * SECONDS_PER_DAY);
+    await expect(provider.listVoided(addSeconds(oldest, 3600))).resolves.toEqual([]);
+    await expect(provider.listVoided(addSeconds(oldest, 3601))).resolves.toEqual([]);
     expect(
         play.requests.filter(({ method }) => method === "GET").map(({ url }) => url.search)
-    ).toEqual(["", ""]);
+    ).toEqual(["", "", "", `?startTime=${addSeconds(oldest, 1).getTime()}`]);
 });
 
 it("rejects a malformed void page rather than returning partial results", async () => {

@@ -73,17 +73,26 @@ export class RefundReading {
         return this.answer !== undefined;
     }
 
+    /** The unused answer, if another one was used since the store was asked for it. */
+    overtakenBy(cursor: VoidCursor | null): RefundAnswer | undefined {
+        return this.answer && !isSameCursor(this.answer.cursor, cursor) ? this.answer : undefined;
+    }
+
+    /** Forgets an overtaken answer, once the refunds in it are noted. */
+    drop(answer: RefundAnswer): void {
+        if (this.answer === answer) {
+            this.answer = undefined;
+        }
+    }
+
     /**
      * What the store tells since `cursor`, the saved one. Never asks a second question beside one
-     * that isn't answered. An answer that no pass has used is taken if it belongs to this cursor;
-     * once it is old, only together with what the store tells since. Never rejects.
+     * that isn't answered. An answer that no pass has used is taken, once it is old only together
+     * with what the store tells since; an overtaken one has to be dropped before. Never rejects.
      */
     read(cursor: VoidCursor | null, now: Date, list: ListVoids): Promise<RefundOutcome> {
         if (this.question) {
             return this.question;
-        }
-        if (this.answer && !isSameCursor(this.answer.cursor, cursor)) {
-            this.answer = undefined;
         }
         if (this.answer && !isOldAnswer(this.answer, now)) {
             return Promise.resolve({ answer: this.answer });

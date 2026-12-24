@@ -142,6 +142,13 @@ export type Base = {
     events: Array<EventProgress>;
     /** Count points and claimed steps for quests, by quest and period. */
     questProgress: Array<QuestProgress>;
+    /**
+     * The base's power as its last save stored it, which other players see; 0 before the first.
+     * A rule that needs what it is now asks powerOf.
+     */
+    power: number;
+    /** The `resourcesAt` that `power` was worked out for; null while none was. */
+    powerAsOf: Date | null;
     /** The base's alliance stints, so a fact records the alliance it was in at that moment. */
     memberships: Array<Membership>;
     version: number;
@@ -212,6 +219,8 @@ export function foundBase(
         incoming: [],
         events: [],
         questProgress: [],
+        power: 0,
+        powerAsOf: null,
         memberships: [],
         version: 0,
     };

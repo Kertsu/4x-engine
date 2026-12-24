@@ -2,16 +2,17 @@ import type { Allied } from "../alliance/alliance.js";
 import { getMarch, replaceMarch, type Base } from "../base/base.js";
 import { creditResources } from "../base/economy.js";
 import { addItems } from "../base/inventory.js";
+import type { Army } from "../combat/combat.js";
 import type { ContentPack, EncounterLevel } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { replayNode, type NodeArrival, type NodeDefence } from "../gather/node.js";
 import { admitWounded, woundedField } from "../hospital/hospital.js";
 import { levelOf, replaySpawn, type SpawnReplayArrival } from "../map/spawn.js";
 import type { MarchResult } from "../march/march-result.js";
-import { nodeArrivalOf, type March } from "../march/march.js";
+import { marchLosses, nodeArrivalOf, type March } from "../march/march.js";
 import type { RallyReplays } from "../rally/rally.js";
 import { fileReport } from "../report/report.js";
-import { isEmpty, type Amounts } from "../shared/amounts.js";
+import { isEmpty, total, type Amounts } from "../shared/amounts.js";
 import { addMilliseconds } from "../shared/time.js";
 import type { Completion } from "./completion.js";
 
@@ -86,7 +87,7 @@ export function marchReturns(pack: ContentPack, base: Base, marchId: string): Ba
         throw new Error(`march ${march.id} returns without a result`);
     }
 
-    const losses = lossesOf(result);
+    const losses = marchLosses(march);
     const units = { ...base.units };
     for (const [unitId, count] of Object.entries(march.army)) {
         const survivors = count - (losses[unitId] ?? 0);
@@ -161,17 +162,6 @@ function recordGathered(pack: ContentPack, base: Base, march: March, result: Mar
     return recorded;
 }
 
-/** The units a march lost: in its fight, or defending the node it gathered at. */
-function lossesOf(result: MarchResult): Amounts {
-    if (result.outcome === "fought") {
-        return result.attackerLosses;
-    }
-    if (result.outcome === "gathered") {
-        return result.losses;
-    }
-    return {};
-}
-
 function isWin(result: MarchResult): boolean {
     return result.outcome === "fought" && result.winner === "attacker";
 }
@@ -215,18 +205,25 @@ function marchAttacked(base: Base, march: March, defence: NodeDefence): Base {
     return { ...base, reports };
 }
 
-/** The march as it is when nothing is new, so that its row isn't written again. */
-function withReportedAttacks(march: March, defences: Array<NodeDefence>): March {
-    if (defences.length === 0) {
-        return march;
-    }
-
+/**
+ * A gathering march with the fights it reports now and what it has lost on its node. What is empty
+ * is left out, so a march with nothing new stays as it is and its row isn't written again.
+ */
+function withFights(march: March, defences: Array<NodeDefence>, losses: Army): March {
+    const { losses: _, ...gather } = march.gather!;
     const reportedAttackIds = [
-        ...(march.gather!.reportedAttackIds ?? []),
+        ...(gather.reportedAttackIds ?? []),
         ...defences.map((defence) => defence.attackerMarchId),
     ];
 
-    return { ...march, gather: { ...march.gather!, reportedAttackIds } };
+    return {
+        ...march,
+        gather: {
+            ...gather,
+            ...(reportedAttackIds.length > 0 && { reportedAttackIds }),
+            ...(!isEmpty(losses) && { losses }),
+        },
+    };
 }
 
 /**
@@ -272,10 +269,15 @@ export function nodeCompletions(
 
     const visit = state.visits.get(march.id);
     if (!visit) {
-        const departsAt = state.occupant?.marchId === march.id ? state.occupant.departsAt : now;
-        const returnsAt = addMilliseconds(departsAt, legMs);
+        const occupant = state.occupant?.marchId === march.id ? state.occupant : null;
+        const returnsAt = addMilliseconds(occupant?.departsAt ?? now, legMs);
+        // A server whose clock is behind replays the node to before the last save, which may have
+        // known a later fight. Losses only add up, so of the two counts the higher is the later.
+        const saved = marchLosses(march);
+        const replayed = occupant?.losses ?? saved;
+        const losses = now >= base.resourcesAt || total(replayed) > total(saved) ? replayed : saved;
         // Once it has left, its result keeps it from being replayed, so nothing needs noting then.
-        const gathering = withReportedAttacks(march, unreported);
+        const gathering = withFights(march, unreported, losses);
 
         return [
             ...attacked,

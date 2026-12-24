@@ -58,7 +58,8 @@ export type NodeDefence = {
     lost: Amounts;
 };
 
-export type NodeOccupant = { marchId: string; baseId: string; departsAt: Date };
+/** `losses` are the units it lost taking the node and defending it so far. */
+export type NodeOccupant = { marchId: string; baseId: string; departsAt: Date; losses: Army };
 
 export type NodeState = {
     /** Every march that has left the node by `now`, by march id. */
@@ -203,6 +204,7 @@ class NodeReplay {
                 marchId: this.occupant.arrival.marchId,
                 baseId: this.occupant.arrival.baseId,
                 departsAt: new Date(this.departureOf(this.occupant)),
+                losses: this.occupant.losses,
             },
             left: this.left,
             respawnsAt: this.respawnsAt,

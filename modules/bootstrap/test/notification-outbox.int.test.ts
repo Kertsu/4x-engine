@@ -10,6 +10,7 @@ import {
     NotificationDispatcher,
     type MarchDispatched,
     type ArrivalKind,
+    type NotificationSource,
     type NotificationSources,
 } from "@4x-engine/application";
 import { MAX_SEND_ATTEMPTS, retryDelaySeconds, type NotificationTrigger } from "@4x-engine/core";
@@ -53,20 +54,18 @@ const NOTIFICATIONS = {
     },
 };
 
-/** The trigger a test's march stands for, by the start of its id: `job:1` is a job.done. */
-const TRIGGERS: Record<string, NotificationTrigger> = {
-    attack: "attack.incoming",
-    job: "job.done",
-    scout: "scout.incoming",
-};
-
 /**
  * For these tests, a march.dispatched to a base asks for a push to that base, keyed by the march's
- * id, at its arrival. One to anything else takes back the push of its id.
+ * id, at its arrival. One to anything else takes back the push of its id. The start of the id says
+ * which trigger the march stands for: only the source of `prefix` hears `<prefix>:1`.
  */
-const SOURCES: NotificationSources = {
-    "march.dispatched": ({ payload }) => {
+const marchesOf =
+    (prefix: string): NotificationSource<"march.dispatched"> =>
+    ({ payload }) => {
         const { marchId, target, arrivesAt } = payload;
+        if (!marchId.startsWith(`${prefix}:`)) {
+            return [];
+        }
         if (!("baseId" in target)) {
             return [{ cancel: marchId }];
         }
@@ -75,15 +74,28 @@ const SOURCES: NotificationSources = {
             {
                 schedule: {
                     sourceKey: marchId,
-                    trigger: TRIGGERS[marchId.split(":")[0]],
                     baseId: target.baseId,
                     deliverAt: arrivesAt,
                     data: { marchId, fromBaseId: payload.baseId, at: arrivesAt.toISOString() },
                 },
             },
         ];
-    },
-};
+    };
+
+const SOURCES = {
+    "attack.incoming": { "march.dispatched": marchesOf("attack") },
+    "job.done": { "march.dispatched": marchesOf("job") },
+    "scout.incoming": { "march.dispatched": marchesOf("scout") },
+} satisfies NotificationSources;
+
+/** SOURCES, with one more for the sessions that end, under `trigger`. */
+const withSessionSource = (
+    trigger: keyof typeof SOURCES,
+    source: NotificationSource<"account.sessions-revoked">
+): NotificationSources => ({
+    ...SOURCES,
+    [trigger]: { ...SOURCES[trigger], "account.sessions-revoked": source },
+});
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let packDir: string;
@@ -145,6 +157,7 @@ type ServerOptions = {
     pruneMarginMs?: number;
     limits?: Partial<DatabaseLimits>;
     arrivalKinds?: ReadonlyArray<ArrivalKind>;
+    connection?: Connection["db"];
 };
 
 /** A server on the test's database and clock, with services the test can reach. */
@@ -155,6 +168,7 @@ function startServer({
     pruneMarginMs,
     limits = {},
     arrivalKinds,
+    connection = connectForTest(databaseUrl),
 }: ServerOptions = {}) {
     const sourceFailures: Array<{ error: unknown; type: string }> = [];
     const bus = new DomainEventBus(() => {});
@@ -164,7 +178,7 @@ function startServer({
         packIdentity: loaded.version,
         clock: { now: () => now },
         random: cryptoRandom,
-        unitOfWork: new PgUnitOfWork(connectForTest(databaseUrl), {
+        unitOfWork: new PgUnitOfWork(connection, {
             ...DEFAULT_DATABASE_LIMITS,
             ...limits,
         }),
@@ -852,19 +866,16 @@ describe("a deleted account", () => {
     it("loses its pushes also when its own events change some of them, and another base's stay", async () => {
         let other = "";
         const server = startServer({
-            sources: {
-                ...SOURCES,
-                "account.sessions-revoked": ({ payload }) =>
-                    payload.reason === "deletion"
-                        ? [{ cancel: "attack:b" }, ...moved("attack:d", other)]
-                        : [],
-            },
+            sources: withSessionSource("attack.incoming", ({ payload }) =>
+                payload.reason === "deletion"
+                    ? [{ cancel: "attack:b" }, ...moved("attack:d", other)]
+                    : []
+            ),
         });
         const moved = (sourceKey: string, baseId: string) => [
             {
                 schedule: {
                     sourceKey,
-                    trigger: "attack.incoming" as const,
                     baseId,
                     deliverAt: later(60),
                     data: {},
@@ -914,16 +925,13 @@ describe("a deleted account", () => {
         const gate = Promise.withResolvers<void>();
         let baseId = "";
         const server = startServer({
-            sources: {
-                ...SOURCES,
-                "account.sessions-revoked": async ({ payload }) => {
-                    if (payload.reason === "logout") {
-                        inside.resolve();
-                        await gate.promise;
-                    }
-                    return [{ cancel: `job:${baseId}` }];
-                },
-            },
+            sources: withSessionSource("job.done", async ({ payload }) => {
+                if (payload.reason === "logout") {
+                    inside.resolve();
+                    await gate.promise;
+                }
+                return [{ cancel: `job:${baseId}` }];
+            }),
         });
         const target = await player(server.api);
         baseId = target.baseId;
@@ -951,7 +959,7 @@ describe("a deleted account", () => {
 
     it("takes its pushes and those its events ask for in one order", async () => {
         const server = startServer({
-            sources: { ...SOURCES, "account.sessions-revoked": () => [{ cancel: "job:a" }] },
+            sources: withSessionSource("job.done", () => [{ cancel: "job:a" }]),
         });
         const target = await player(server.api);
         const other = await player(server.api);
@@ -1263,13 +1271,104 @@ describe("POST /maintenance/notifications", () => {
     });
 });
 
+/** Asks for pushes of a job, after a read, and counts how often it is asked. */
+function askingSource() {
+    const asked = { times: 0 };
+    const source: NotificationSource<"march.dispatched"> = async (event, repositories) => {
+        asked.times += 1;
+        await repositories.bases.findIdentity(event.payload.baseId);
+        return marchesOf("job")(event, repositories);
+    };
+    return { asked, source };
+}
+
+/** The queries of an action that publishes a job, on a server with these sources. */
+const queriesOf = async (options: ServerOptions) => {
+    const connection = connectForTest(databaseUrl, { poolSize: 1 });
+    const client = await connection.$client.connect();
+    const queries = vi.spyOn(client, "query");
+    client.release();
+    const server = startServer({ ...options, connection });
+    const target = await player(server.api);
+    queries.mockClear();
+    await server.act(march("job:1", target.baseId));
+    return queries.mock.calls.length;
+};
+
+describe("a trigger that is off", () => {
+    it("costs an action no query, though another trigger hears the same event", async () => {
+        const { asked, source } = askingSource();
+        const sources = {
+            "job.done": { "march.dispatched": source },
+            "attack.incoming": SOURCES["attack.incoming"],
+        };
+        const without = await queriesOf({ sources: {} });
+
+        expect(await queriesOf({ sources, pack: await packWith("attack.incoming") })).toBe(without);
+        expect(await queriesOf({ sources, adapter: null })).toBe(without);
+        expect(asked.times).toBe(0);
+        expect(await intents()).toEqual([]);
+
+        expect(await queriesOf({ sources })).toBeGreaterThan(without);
+        expect(asked.times).toBe(1);
+        expect(await intents()).toMatchObject([{ source_key: "job:1" }]);
+    });
+
+    it("leaves what a server whose pack enables it asked for", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        await server.act(march("job:1", target.baseId, 600));
+        const old = startServer({ pack: await packWith("attack.incoming") });
+
+        await old.act(march("job:1", target.baseId, 60));
+
+        expect(await intents()).toMatchObject([{ source_key: "job:1", due_at: later(600) }]);
+    });
+});
+
+/** Asks for a push to the base that sent a march, under a key that starts with `key`. */
+const pushOf =
+    (key: string): NotificationSource<"march.dispatched"> =>
+    ({ payload }) => [
+        {
+            schedule: {
+                sourceKey: `${key}:${payload.marchId}`,
+                baseId: payload.baseId,
+                deliverAt: payload.arrivesAt,
+                data: {},
+            },
+        },
+    ];
+
+it("asks every trigger that hears an event", async () => {
+    const server = startServer({
+        sources: {
+            "attack.incoming": { "march.dispatched": pushOf("a") },
+            "job.done": { "march.dispatched": pushOf("b") },
+        },
+    });
+    const target = await player(server.api);
+
+    await server.act({ ...march("1", null), baseId: target.baseId });
+
+    const { rows } = await database.execute(
+        "select source_key, trigger from notification_intents order by source_key"
+    );
+    expect(rows).toEqual([
+        { source_key: "a:1", trigger: "attack.incoming" },
+        { source_key: "b:1", trigger: "job.done" },
+    ]);
+});
+
 describe("a notification source that throws", () => {
     const failing: NotificationSources = {
-        "march.dispatched": (event, repositories) => {
-            if (event.payload.marchId.startsWith("bug")) {
-                throw new Error("a bug in the source");
-            }
-            return SOURCES["march.dispatched"]?.(event, repositories) ?? [];
+        "job.done": {
+            "march.dispatched": (event, repositories) => {
+                if (event.payload.marchId.startsWith("bug")) {
+                    throw new Error("a bug in the source");
+                }
+                return marchesOf("job")(event, repositories);
+            },
         },
     };
 
@@ -1290,13 +1389,15 @@ describe("a notification source that throws", () => {
     it("fails the action with the error of its query when one failed", async () => {
         const server = startServer({
             sources: {
-                "march.dispatched": async (_event, { bases }) => {
-                    try {
-                        await bases.findIdentity("not a uuid");
-                    } catch {
-                        throw new Error("the source's own error");
-                    }
-                    return [];
+                "job.done": {
+                    "march.dispatched": async (_event, { bases }) => {
+                        try {
+                            await bases.findIdentity("not a uuid");
+                        } catch {
+                            throw new Error("the source's own error");
+                        }
+                        return [];
+                    },
                 },
             },
         });
@@ -1316,13 +1417,15 @@ describe("a source that loads a base with an overdue arrival", () => {
         const server = startServer({
             arrivalKinds: [kind],
             sources: {
-                "march.dispatched": async (event, repositories) => {
-                    const { target } = event.payload;
-                    asked += 1;
-                    if ("baseId" in target) {
-                        await repositories.bases.findById(target.baseId);
-                    }
-                    return SOURCES["march.dispatched"]?.(event, repositories) ?? [];
+                "job.done": {
+                    "march.dispatched": async (event, repositories) => {
+                        const { target } = event.payload;
+                        asked += 1;
+                        if ("baseId" in target) {
+                            await repositories.bases.findById(target.baseId);
+                        }
+                        return marchesOf("job")(event, repositories);
+                    },
                 },
             },
         });
@@ -1342,9 +1445,11 @@ describe("a source that loads a base with an overdue arrival", () => {
 
 describe("a source whose query fails", () => {
     const waiting: NotificationSources = {
-        "march.dispatched": async (_event, { alliances }) => {
-            await alliances.requestsTo(crypto.randomUUID());
-            return [];
+        "job.done": {
+            "march.dispatched": async (_event, { alliances }) => {
+                await alliances.requestsTo(crypto.randomUUID());
+                return [];
+            },
         },
     };
 
@@ -1517,7 +1622,7 @@ describe("a batch", () => {
         const client = await connection.$client.connect();
         const queries = vi.spyOn(client, "query");
         client.release();
-        const queriesOf = async (pushes: number) => {
+        const queriesFor = async (pushes: number) => {
             const keys = Array.from({ length: pushes }, (_, index) => `job:${index}`);
             await server.act(...keys.map((key) => march(key, target.baseId)));
             queries.mockClear();
@@ -1525,10 +1630,10 @@ describe("a batch", () => {
             return queries.mock.calls.length;
         };
 
-        const single = await queriesOf(1);
+        const single = await queriesFor(1);
         expect(single).toBeGreaterThan(0);
         // One less than a full batch, after which the pass would claim again.
-        expect(await queriesOf(NOTIFICATION_BATCH_SIZE - 1)).toBe(single);
+        expect(await queriesFor(NOTIFICATION_BATCH_SIZE - 1)).toBe(single);
     });
 
     it("saves each push's own outcome, and leaves those whose key changed meanwhile", async () => {

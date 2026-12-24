@@ -131,7 +131,9 @@ async function foundAlliance(leader: Player): Promise<string> {
 /** `player`'s profile on every route that shows it to `viewer` through `on`. */
 async function shownTo(viewer: Player, player: Player, allianceId: string, on?: FastifyInstance) {
     const read = async (url: string) => (await viewer.send("GET", url, { on })).json();
-    const profile = await read(`${player.root}/profile`);
+    // Every route shows the same but for `shielded`, which only the profile's own has.
+    const { shielded, ...profile } = await read(`${player.root}/profile`);
+    expect(shielded).toBe(false);
     const { bases } = await read(`/map?worldId=${player.worldId}`);
     const { members } = await read(`/alliances/${allianceId}`);
 
@@ -176,6 +178,7 @@ it("shows no level in a pack without VIP or one that doesn't make it public", as
             frame: null,
             motto: null,
             allianceTag: null,
+            power: 0,
         };
         const shown = {
             ...(await shownTo(viewer, player, allianceId, server)),

@@ -79,6 +79,8 @@ export function toBaseRow(base: Base): BaseRow {
             startedAt: perk.startedAt.toISOString(),
             endsAt: perk.endsAt.toISOString(),
         })),
+        power: base.power,
+        powerAsOf: base.powerAsOf,
     };
 }
 
@@ -123,12 +125,18 @@ export function fromBaseRow(row: BaseRow): Omit<Base, BaseChildren> {
             ])
         ),
         dropCounts: row.dropCounts,
-        perks: row.perks.map((perk) => ({
-            itemId: perk.itemId,
-            startedAt: new Date(perk.startedAt),
-            endsAt: new Date(perk.endsAt),
-        })),
+        perks: fromStoredPerks(row.perks),
+        power: row.power,
+        powerAsOf: row.powerAsOf,
     };
+}
+
+export function fromStoredPerks(perks: BaseRow["perks"]): Base["perks"] {
+    return perks.map((perk) => ({
+        itemId: perk.itemId,
+        startedAt: new Date(perk.startedAt),
+        endsAt: new Date(perk.endsAt),
+    }));
 }
 
 /**

@@ -4,7 +4,7 @@ import { replaceMarch, type Base } from "../base/base.js";
 import { baseEffectPercent } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import { baseModifiers } from "../base/modifiers.js";
-import { endShields } from "../base/shield.js";
+import { endShields, isShielded } from "../base/shield.js";
 import { requireValidArmy } from "../combat/army.js";
 import { CombatErrors } from "../combat/combat-errors.js";
 import type { Army } from "../combat/combat.js";
@@ -121,7 +121,7 @@ export function attackDestination(
     if (march.allied) {
         throw MarchErrors.ALLIED_TARGET("a base can't attack an ally");
     }
-    if (grantsAt(pack, target, now).shield > 0) {
+    if (isShielded(pack, target, now)) {
         throw MarchErrors.TARGET_SHIELDED();
     }
 

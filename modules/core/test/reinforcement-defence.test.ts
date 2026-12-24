@@ -8,6 +8,7 @@ import {
     landReinforcement,
     parseContentPack,
     recallReinforcement,
+    reinforcementSurvivors,
     settleWith,
     startAttack,
     startBaseRally,
@@ -442,3 +443,28 @@ it("finds a fight that the host saves while the sender is settled", async () => 
         { type: "garrison.fought", payload: { winner: "attacker", lost: { "unit-a": 1 } } },
     ]);
 });
+
+it.each([false, true])(
+    "keeps a fight its sender was saved with on a server whose clock is behind (host saved: %s)",
+    async (isHostSaved) => {
+        base("host", 0, { "unit-a": 5 });
+        base("ally", 6, { "unit-a": 20 });
+        base("raider", -6, { "unit-a": 8 });
+        await reinforce("ally", "host", { "unit-a": 20 }, 0);
+        await attack("raider", "host", { "unit-a": 8 }, 10);
+
+        // The fight is at 70; the server ahead saves the sender at 71, the one behind reads it at 69.
+        const saved = await read("ally", 71);
+        const survivors = reinforcementSurvivors(saved.reinforcements[0]);
+        expect(survivors["unit-a"]).toBeLessThan(20);
+        if (isHostSaved) {
+            save(await read("host", 71));
+        }
+        save(saved);
+
+        const behind = await read("ally", 69);
+        expect(reinforcementSurvivors(behind.reinforcements[0])).toEqual(survivors);
+        // Nothing is reported again.
+        expect(behind.reports).toEqual(saved.reports);
+    }
+);

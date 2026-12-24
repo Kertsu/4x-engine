@@ -1827,6 +1827,7 @@ describe("the list of direct threads", () => {
             frame: null,
             motto: null,
             allianceTag: tag,
+            power: 0,
         });
         expect(threads[0].profile.allianceTag).toBeNull();
         expect((await threadsOf(other.threads())).threads).toEqual([

@@ -2,6 +2,7 @@ import { createPrivateKey, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
+    MS_PER_HOUR,
     MS_PER_SECOND,
     ReceiptErrors,
     SECONDS_PER_DAY,
@@ -25,6 +26,12 @@ const PURCHASED = 0;
 /** The `purchaseType` of a purchase by a license tester, who doesn't pay. */
 const TEST_PURCHASE = 0;
 const VOID_HISTORY_MS = 30 * SECONDS_PER_DAY * MS_PER_SECOND;
+/**
+ * How long before the cursor each question starts. The cursor is the time of the server that asked,
+ * whose clock may be ahead of Play's: what Play saw in those seconds lies before it. An hour covers
+ * any difference between the clocks.
+ */
+const OVERLAP_MS = MS_PER_HOUR;
 const TOKEN_REFRESH_MARGIN_MS = 30 * MS_PER_SECOND;
 
 export type GooglePlayConfig = {
@@ -93,12 +100,16 @@ export class GooglePlayReceiptProvider implements ReceiptProvider {
         ).href;
     }
 
-    /** Returns every page, or throws on a failed or invalid poll so its cursor is not advanced. */
+    /**
+     * Every void that Play saw from an hour before `since` until now, or in its whole history.
+     * Returns every page, or throws on a failed or invalid poll so its cursor is not advanced.
+     */
     async listVoided(since: Date | null): Promise<Array<VoidedReceipt>> {
         const url = new URL(`${this.purchasesUrl}/voidedpurchases`);
         const oldestAvailable = this.clock.now().getTime() - VOID_HISTORY_MS;
-        if (since && since.getTime() > oldestAvailable) {
-            url.searchParams.set("startTime", String(since.getTime()));
+        const startTime = since && since.getTime() - OVERLAP_MS;
+        if (startTime !== null && startTime > oldestAvailable) {
+            url.searchParams.set("startTime", String(startTime));
         }
 
         const voids: Array<VoidedReceipt> = [];

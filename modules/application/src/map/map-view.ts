@@ -10,6 +10,8 @@ export type BaseMarker = {
     x: number;
     y: number;
     profile: ProfileView;
+    /** Whether an attack sent now would find the base shielded; see isShielded. */
+    shielded: boolean;
 };
 
 export type SpawnView = {

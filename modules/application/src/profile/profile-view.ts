@@ -2,8 +2,8 @@ import {
     equippedCosmetic,
     profileIdentity,
     publicVip,
-    type Base,
     type ContentPack,
+    type ProfileParts,
 } from "@4x-engine/core";
 
 export type ProfileView = {
@@ -16,12 +16,23 @@ export type ProfileView = {
     allianceTag: string | null;
     /** The base's VIP level now; absent unless the pack makes it public. */
     vipLevel?: number;
+    /** The base's power as its last save stored it; 0 in a pack that gives none. */
+    power: number;
+};
+
+/**
+ * A base's public profile as its own endpoint gives it. `shielded` isn't in ProfileView: rosters,
+ * chat threads and the alliance browser show that one too, and nobody attacks from there.
+ */
+export type PublicProfileView = ProfileView & {
+    /** Whether an attack sent now would find the base shielded; see isShielded. */
+    shielded: boolean;
 };
 
 /** Projects public fields only; removals from the pack cannot leave invalid cosmetics equipped. */
 export function toProfileView(
     pack: ContentPack,
-    { id, profile, vipPoints }: Pick<Base, "id" | "profile" | "vipPoints">,
+    { id, profile, vipPoints, power }: ProfileParts,
     allianceTag: string | null
 ): ProfileView {
     return {
@@ -31,5 +42,6 @@ export function toProfileView(
         motto: pack.profile.mottoMaxLength === undefined ? null : profile.motto,
         allianceTag,
         ...publicVip(pack, { vipPoints }),
+        power,
     };
 }

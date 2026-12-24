@@ -1,6 +1,6 @@
 {
-  "id": "c97754d0-abb7-4f74-a61b-7ece7f0b8ea3",
-  "prevId": "0eb44aa9-28f7-42ef-be6f-39e9869ff7a8",
+  "id": "32058e89-c5e5-4378-8ce4-5fbaa2ca9abb",
+  "prevId": "faf41c4a-49df-4d38-8153-e4128bf56999",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2036,6 +2036,19 @@
         },
         "beginner_protection_forfeited_at": {
           "name": "beginner_protection_forfeited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "power": {
+          "name": "power",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "power_as_of": {
+          "name": "power_as_of",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

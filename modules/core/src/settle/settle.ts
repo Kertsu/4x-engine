@@ -1,8 +1,8 @@
 import { sameBase, type Allied } from "../alliance/alliance.js";
 import type { IncomingAttack } from "../attack/incoming-attack.js";
-import { getMarch, replaceMarch, type Base, type BuildJob } from "../base/base.js";
+import { getMarch, replaceMarch, type Base } from "../base/base.js";
 import { advanceProduction } from "../base/economy.js";
-import { withSlotLevel } from "../building/building-slots.js";
+import { finishedJobs, withFinishedBuild, withFinishedResearch } from "../base/finished-levels.js";
 import type { ContentPack } from "../content/content-pack.js";
 import {
     withScheduledWindows,
@@ -203,14 +203,14 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
 
     const due: Array<Completion> = [];
 
-    for (const build of base.buildQueue.filter((job) => job.endsAt <= now)) {
+    for (const build of finishedJobs(base.buildQueue, now)) {
         due.push({
             at: build.endsAt,
             apply: (current) =>
                 recorded(
                     {
                         ...current,
-                        buildings: withUpgrade(current.buildings, build),
+                        buildings: withFinishedBuild(current.buildings, build),
                         buildQueue: current.buildQueue.filter((job) => job !== build),
                     },
                     build.endsAt,
@@ -220,7 +220,7 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
         });
     }
 
-    for (const training of base.trainingQueue.filter((job) => job.endsAt <= now)) {
+    for (const training of finishedJobs(base.trainingQueue, now)) {
         due.push({
             at: training.endsAt,
             apply: (current) =>
@@ -241,7 +241,7 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
         });
     }
 
-    for (const heal of base.healQueue.filter((job) => job.endsAt <= now)) {
+    for (const heal of finishedJobs(base.healQueue, now)) {
         due.push({
             at: heal.endsAt,
             apply: (current) => ({
@@ -256,17 +256,14 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     }
 
     // Finished research files no report: it shows on the base instead.
-    for (const research of base.researchQueue.filter((job) => job.endsAt <= now)) {
+    for (const research of finishedJobs(base.researchQueue, now)) {
         due.push({
             at: research.endsAt,
             apply: (current) =>
                 recorded(
                     {
                         ...current,
-                        research: {
-                            ...current.research,
-                            [research.researchId]: research.targetLevel,
-                        },
+                        research: withFinishedResearch(current.research, research),
                         researchQueue: current.researchQueue.filter((job) => job !== research),
                     },
                     research.endsAt,
@@ -277,17 +274,6 @@ function jobCompletions(pack: ContentPack, base: Base, now: Date): Array<Complet
     }
 
     return due;
-}
-
-/** `buildings` with the slot `build` upgraded at the level it reached, and the others as they are. */
-function withUpgrade(
-    buildings: Base["buildings"],
-    { buildingId, slot, targetLevel }: BuildJob
-): Base["buildings"] {
-    return {
-        ...buildings,
-        [buildingId]: withSlotLevel(buildings[buildingId] ?? [], slot, targetLevel),
-    };
 }
 
 /** Marches that arrive, leave their node or come home by `now`. */

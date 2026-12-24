@@ -1,5 +1,5 @@
 {
-  "id": "fbe754fe-8211-4f28-8299-c8c5c0cb37a1",
+  "id": "a66ce337-b6f0-42ee-9ff8-8311ab9f87b8",
   "prevId": "c1eb312d-49e6-4bd3-8117-289f3c315319",
   "version": "7",
   "dialect": "postgresql",
@@ -2030,6 +2030,19 @@
         },
         "beginner_protection_forfeited_at": {
           "name": "beginner_protection_forfeited_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "power": {
+          "name": "power",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "power_as_of": {
+          "name": "power_as_of",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -6174,22 +6187,16 @@
           "primaryKey": false,
           "notNull": true
         },
-        "lands_at": {
-          "name": "lands_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
         "arrives_at": {
           "name": "arrives_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {
-        "transfers_from_lands_at_idx": {
-          "name": "transfers_from_lands_at_idx",
+        "transfers_from_arrives_at_idx": {
+          "name": "transfers_from_arrives_at_idx",
           "columns": [
             {
               "expression": "from_base_id",
@@ -6198,7 +6205,7 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -6209,8 +6216,8 @@
           "method": "btree",
           "with": {}
         },
-        "transfers_to_lands_at_idx": {
-          "name": "transfers_to_lands_at_idx",
+        "transfers_to_arrives_at_idx": {
+          "name": "transfers_to_arrives_at_idx",
           "columns": [
             {
               "expression": "to_base_id",
@@ -6219,7 +6226,22 @@
               "nulls": "last"
             },
             {
-              "expression": "lands_at",
+              "expression": "arrives_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfers_arrives_at_idx": {
+          "name": "transfers_arrives_at_idx",
+          "columns": [
+            {
+              "expression": "arrives_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
