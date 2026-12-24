@@ -24,7 +24,7 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 | `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
 | `march.returned`    | a march is home again.                                                |
 | `transfer.received` | resources sent to the base arrive.                                    |
-| `alliance.invite`   | an alliance invites the base.                                         |
+| `alliance.invite`   | an [alliance](#alliances) invites the base.                           |
 | `alliance.request`  | a base asks to join the base's alliance.                              |
 | `alliance.joined`   | the base joins an alliance.                                           |
 
@@ -37,7 +37,7 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-So far the engine pushes `attack.incoming` and `job.done`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+So far the engine pushes `attack.incoming`, `job.done` and `alliance.invite`. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
 
 ### Attacks
 
@@ -71,6 +71,18 @@ The push is written when the job starts, with the key `job:<job id>`. A speed-up
 - When the account is [deleted](accounts.md#when-it-is-carried-out), its pushes go. The job still ends on the base that stays behind, and nobody is told.
 
 As each job has a key of its own, `collapseSeconds` never makes one push of two jobs.
+
+### Alliances
+
+| Trigger           | Goes to                  | Due     | `data`                                | Key                                       |
+| ----------------- | ------------------------ | ------- | ------------------------------------- | ----------------------------------------- |
+| `alliance.invite` | the base that is invited | at once | `{ allianceId, byBaseId, expiresAt }` | `alliance:<alliance id>:invite:<base id>` |
+
+**An invite.** The push says what the base's list of [invites](alliances.md#invites) does: `byBaseId` is the member who sent it.
+
+- A new invite in place of one that waits asks for a push again, as it may name another rank and has another end. With `collapseSeconds`, inviting a base again and again, also after a revoke, makes one push per window.
+- Whatever ends the invite takes back a push that isn't sent yet: the base declines it, joins or founds an alliance, or its account is deleted; the alliance revokes it or disbands. It stays when only its sender leaves, as the invite does.
+- Nobody writes anything when an invite expires, so the push says until when it counts, and is [skipped](#sending) from then on. So one that waited for its window's end, or for a server to run again, never tells of an invite that is gone.
 
 ## Settings of a base
 
@@ -140,6 +152,7 @@ Each pass claims up to 50 due pushes in one short transaction, sends them side b
 - **A token the push service says is dead** is forgotten with its device, in a short transaction of its own after the outcomes are saved: when that fails, no push is sent again. It passes over a device that another transaction holds, or that was registered again since the send chose it. A later send reports a token that is still dead again.
 - **A key that changes while its push is being sent** wins: the push in flight goes out all the same, since a send can't be taken back, but its outcome changes nothing about the new version, with one exception. When the send fails, the push no longer counts as sent, so the new version goes after the retry delay of that send (30 seconds after a first try), or at its own time when that is later, and not at the window's end. A key taken back meanwhile is never sent again; a key moved is sent again at its new time.
 - **Settings are read again when a push is sent**, so a trigger the player turned off after it was written isn't sent.
+- **A push that has expired** isn't sent (`skipped`): one whose `data` has an `expiresAt` that has passed, as an [invite](#alliances)'s has.
 - **A trigger the server's pack doesn't enable** isn't sent either. While that pack is the active one, as after a deploy that turned the trigger off, each pass ends the ones that are due (`skipped`, up to 1,000 a pass). Otherwise a [newer pack](versioning.md#deploying-a-new-pack) is active and may enable the trigger, so the server leaves the push for one that knows it.
 
 A server that another pack has made [outdated](../getting-started.md#outdated-server) notices only within `PACK_ACTIVE_CHECK_SECONDS`. It drops no such push in between: each pass looks for such pushes and asks which pack is active in one query, and doesn't rely on the last check. It does go on until then with the triggers its own pack enables, by that pack's `collapseSeconds`, so a trigger the new pack turns off may still be sent for that long, and one that the player turned off, but only the new pack no longer lets them, is still skipped. An action it still carries out goes by its own pack too: it neither writes nor changes a push of a trigger that only the new pack enables. So when a server of the new pack has written one, and such an action moves or ends what it is about, the push still goes out as it was written.
@@ -165,7 +178,7 @@ A server with an adapter runs the dispatcher every `NOTIFICATIONS_POLL_SECONDS` 
 
 The lease of 2 minutes covers the sends (10 seconds) and the save. That is one unit, and a second one for rows an action holds, and each may wait for one unit of arrivals: 40 seconds at most with the default limits (5 for a connection, `DATABASE_TRANSACTION_TIMEOUT_SECONDS`, 30, for its transaction, and 5 for a database that doesn't answer). With a transaction limit above 40 seconds the save may come after the lease, and another server may send the batch again. A boot logs the loops it started, and whether notifications are on.
 
-`POST /maintenance/notifications` runs one pass at once and answers its counts: `{ sent, skipped, postponed, retried, failed, released, deadDevices }` (`skipped`: turned off, not enabled, or without a device; `postponed`: waiting for its key's collapse window). It exists only on a server with an adapter and a `MAINTENANCE_TOKEN`, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise). It counts as a request, with a connection of its own; it may run while the loop runs, on that server or another, as the claims never overlap.
+`POST /maintenance/notifications` runs one pass at once and answers its counts: `{ sent, skipped, postponed, retried, failed, released, deadDevices }` (`skipped`: turned off, not enabled, expired, or without a device; `postponed`: waiting for its key's collapse window). It exists only on a server with an adapter and a `MAINTENANCE_TOKEN`, and takes `Authorization: Bearer <MAINTENANCE_TOKEN>` (401 otherwise). It counts as a request, with a connection of its own; it may run while the loop runs, on that server or another, as the claims never overlap.
 
 ## What is kept
 

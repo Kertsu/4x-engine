@@ -112,11 +112,12 @@ export class AllianceService {
                 ownedId,
                 now
             );
-            await repositories.alliances.insert(alliance);
+            const dropped = await repositories.alliances.insert(alliance);
             repositories.domainEvents.publish("alliance.member-joined", {
                 allianceId: alliance.id,
                 baseId: ownedId,
                 at: now,
+                ...dropped,
             });
 
             return this.allianceView(repositories, alliance);

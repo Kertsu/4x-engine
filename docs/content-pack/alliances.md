@@ -45,7 +45,7 @@ Both are positive whole numbers; the pack is rejected at load otherwise, or abov
 - **Accepting** joins as [above](#joining). The invite stays when the alliance or the rank is full, or while the base waits out its cooldown (`ALLIANCE_COOLDOWN`, 409). A base has any number of invites, and accepts one.
 - **An invite is the alliance's.** It stays when the member who sent it leaves, is kicked, loses the rank or deletes the account, and any member with `invite` can revoke it, whoever sent it. It goes when it is accepted, declined or revoked, when the base joins or founds any alliance or its account is [deleted](accounts.md#when-it-is-carried-out), and when the alliance disbands. Accepting, declining or revoking one that is gone is `UNKNOWN_INVITE` (404).
 
-A base lists the invites it has, and every member those of the alliance.
+A base lists the invites it has, and every member those of the alliance. A pack can also [push](notifications.md#alliances) an invite to the base's player.
 
 ## Worlds
 

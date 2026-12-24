@@ -122,8 +122,8 @@ export type AllianceInviteSent = {
  * An invite that was waiting is gone without a join. Published by
  * `POST /bases/:id/alliance/invites/decline` and `POST /bases/:id/alliance/sent-invites/revoke`,
  * while the invited base's row is locked. No event for each invite that goes with something else:
- * all those a base has when it joins or founds an alliance or its account is deleted, and all those
- * of an alliance that disbands (`alliance.disbanded`).
+ * all those a base has when it joins or founds an alliance (`alliance.member-joined`) or its
+ * account is deleted, and all those of an alliance that disbands (`alliance.disbanded`).
  */
 export type AllianceInviteEnded = {
     allianceId: string;
@@ -137,12 +137,16 @@ export type AllianceInviteEnded = {
  * A base became a member of an alliance: its founder, or a base that was approved, joined an open
  * one or accepted an invite. Published by `POST /bases/:id/alliance`, and for every other way in by
  * `admitBase`, while the alliance's row is locked and after its membership version rose.
+ *
+ * `droppedInvitesOf` is for the base's own player alone: nobody else sees who else invited it.
  */
 export type AllianceMemberJoined = {
     allianceId: string;
     baseId: string;
     /** When its stint started. */
     at: Date;
+    /** The alliances whose invites of the base went with its join, also expired ones. */
+    droppedInvitesOf: ReadonlyArray<string>;
 };
 
 /**
@@ -177,6 +181,8 @@ export type AllianceDisbanded = {
     allianceId: string;
     /** When every stint ended. */
     at: Date;
+    /** The bases whose invites went with it, also expired ones. */
+    invitedBaseIds: ReadonlyArray<string>;
 };
 
 /**

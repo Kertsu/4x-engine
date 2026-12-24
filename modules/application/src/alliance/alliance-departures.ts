@@ -23,6 +23,8 @@ export type Departure = {
      * invited base.
      */
     lockIds: ReadonlyArray<string>;
+    /** The bases whose invites go with a disband; none otherwise. */
+    invitedIds: ReadonlyArray<string>;
     /** The reinforcements that were active when planned, to be recalled. */
     reinforcementIds: ReadonlySet<string>;
     departedIds: ReadonlyArray<string>;
@@ -58,6 +60,7 @@ export async function planDeparture(
         remaining,
         departedIds,
         change,
+        invitedIds,
         lockIds: [
             ...departedIds,
             ...replayingIds,
@@ -84,7 +87,7 @@ export async function planDeparture(
  */
 export async function completeDeparture(
     repositories: PublishingRepositories,
-    { alliance, remaining, departedIds, change, reinforcementIds }: Departure,
+    { alliance, remaining, departedIds, change, invitedIds, reinforcementIds }: Departure,
     settledTo: ReadonlyMap<string, Date>,
     now: Date
 ): Promise<void> {
@@ -119,6 +122,7 @@ export async function completeDeparture(
         repositories.domainEvents.publish("alliance.disbanded", {
             allianceId: alliance.id,
             at,
+            invitedBaseIds: invitedIds,
         });
     }
 }

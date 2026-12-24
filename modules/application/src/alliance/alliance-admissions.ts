@@ -87,8 +87,13 @@ export async function admitBase(
     }
 
     const joined = joinAlliance(pack, alliance, baseId, now, rankId);
-    await alliances.update(joined, now);
-    domainEvents.publish("alliance.member-joined", { allianceId: alliance.id, baseId, at: now });
+    const dropped = await alliances.update(joined, now);
+    domainEvents.publish("alliance.member-joined", {
+        allianceId: alliance.id,
+        baseId,
+        at: now,
+        ...dropped,
+    });
 
     const report = memberJoinedReport({
         reportId: randomUUID(),
