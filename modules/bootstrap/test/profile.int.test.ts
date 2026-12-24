@@ -159,6 +159,7 @@ it("shows only the public profile to other signed-in players and keeps changes o
         frame: null,
         motto: null,
         allianceTag: null,
+        power: 0,
         shielded: false,
     });
     expect((await get(visitor, "/profile/unlocks")).statusCode).toBe(404);
@@ -200,6 +201,7 @@ it("shows the current public profile on the base's map marker", async () => {
             frame: null,
             motto: null,
             allianceTag: null,
+            power: 0,
         },
         shielded: false,
     });
@@ -214,6 +216,7 @@ it("shows the current public profile on the base's map marker", async () => {
         frame: null,
         motto: "Explore",
         allianceTag: null,
+        power: 0,
     });
 });
 

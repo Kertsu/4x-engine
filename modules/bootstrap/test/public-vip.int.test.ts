@@ -178,6 +178,7 @@ it("shows no level in a pack without VIP or one that doesn't make it public", as
             frame: null,
             motto: null,
             allianceTag: null,
+            power: 0,
         };
         const shown = {
             ...(await shownTo(viewer, player, allianceId, server)),

@@ -30,7 +30,7 @@ import type { Reinforcement, ReinforcementDefence } from "../reinforcement/reinf
 import { scoutResultAtArrival, type ScoutResult } from "../scout/scout-landing.js";
 import type { ScoutRepository } from "../scout/scout-repository.js";
 import type { Scout } from "../scout/scout.js";
-import { addMilliseconds, addSeconds } from "../shared/time.js";
+import { addMilliseconds, addSeconds, latestDate } from "../shared/time.js";
 import type { Transfer } from "../transfer/transfer.js";
 import { settle } from "./settle.js";
 
@@ -137,10 +137,13 @@ async function replay(
         }
     }
 
+    // A server whose clock is behind settles a base to before its last save. That one knew the
+    // fights until then, and the units that fell in them stay gone.
+    const defencesUpTo = scope === "all" ? latestDate(now, base.resourcesAt) : now;
     const reinforcementDefences = new Map<string, Array<ReinforcementDefence>>();
     for (const row of base.reinforcements) {
         if (row.senderBaseId === base.id && !row.returned) {
-            const defences = await resolveDefences(pack, sources, row, now, scope);
+            const defences = await resolveDefences(pack, sources, row, defencesUpTo, scope);
             if (defences) {
                 reinforcementDefences.set(row.id, defences);
             }

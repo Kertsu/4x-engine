@@ -15,8 +15,11 @@ export type ProfileAtMoment = ProfileMoment & {
     previous: ProfileIdentity | null;
 };
 
+/** What a base's public profile is made of; its power is that of its last save. */
+export type ProfileParts = Pick<Base, "id" | "profile" | "vipPoints" | "power">;
+
 /** A base as other players see it, with its shield still to be worked out (see isShielded). */
-export type PublicProfile = Pick<Base, "id" | "profile" | "vipPoints"> & {
+export type PublicProfile = ProfileParts & {
     shieldState: ShieldState;
 };
 export type MapBase = PublicProfile &
@@ -56,20 +59,18 @@ export type BaseRepository = {
      */
     listByAccount(
         accountId: string
-    ): Promise<
-        Array<{ base: Pick<Base, "id" | "profile" | "vipPoints" | "buildings">; world: World }>
-    >;
+    ): Promise<Array<{ base: ProfileParts & Pick<Base, "buildings">; world: World }>>;
     /** Reads profile state, VIP points and the owner without loading gameplay state. */
     findProfile(
         id: string
     ): Promise<Pick<Base, "id" | "accountId" | "profile" | "vipPoints"> | null>;
     /**
-     * What other players see of a base: its profile state and VIP points, and what `shieldParts`
+     * What other players see of a base: its profile state, VIP points and power, and what `shieldParts`
      * asks for to tell whether it is shielded, in one read without a lock.
      */
     findPublicProfile(id: string, shieldParts: ShieldParts): Promise<PublicProfile | null>;
-    /** Profile state and VIP points for a roster, without owners or gameplay state. */
-    profilesByIds(ids: Array<string>): Promise<Array<Pick<Base, "id" | "profile" | "vipPoints">>>;
+    /** Profile state, VIP points and power for a roster, without owners or gameplay state. */
+    profilesByIds(ids: Array<string>): Promise<Array<ProfileParts>>;
     /** Reads the identity in effect for each report time, falling back to current when unchanged. */
     profilesAt(moments: Array<ProfileMoment>): Promise<Array<ProfileAtMoment>>;
     /** Deletes every name and avatar the bases had before, so no report shows them again. */
@@ -148,7 +149,7 @@ export type BaseRepository = {
     positions(mapWorldId: string): Promise<Array<BasePosition>>;
     /**
      * The anchors of the bases on the map of `mapWorldId`, with their home worlds, profile state,
-     * VIP points and the tag of each one's alliance now (null in none or in one without a tag),
+     * VIP points, power and the tag of each one's alliance now (null in none or in one without a tag),
      * and what `shieldParts` asks for to tell whether each is shielded, without loading the rest of
      * its gameplay state. One statement, however many bases, without a lock. With `anchors`, only
      * the bases anchored in that range, read by range on the map's tile index. In order of `x`,

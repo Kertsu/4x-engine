@@ -6,6 +6,7 @@ import {
     profileUnlocks,
     shieldSourcesOf,
     updateBaseProfile,
+    withPower,
     type Clock,
     type ContentPack,
     type ProfileChanges,
@@ -70,7 +71,9 @@ export class ProfileService {
                 const base = updateBaseProfile(this.pack, settled, changes, now);
                 await recordProfileReplacement(this.pack, bases, settled, base, now);
                 const allianceTag = await alliances.currentTag(base.id);
-                return { base, result: toProfileView(this.pack, base, allianceTag) };
+                // With the power that saving it stores.
+                const saved = withPower(this.pack, base);
+                return { base, result: toProfileView(this.pack, saved, allianceTag) };
             }
         );
     }
@@ -100,7 +103,7 @@ export class ProfileService {
                 await repositories.bases.update(base);
                 return toProfileView(
                     this.pack,
-                    base,
+                    withPower(this.pack, base),
                     await repositories.alliances.currentTag(base.id)
                 );
             })

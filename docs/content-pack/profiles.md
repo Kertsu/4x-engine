@@ -38,7 +38,7 @@ Operators can reset a base's name to its [fallback name](#names), suffixed the s
 
 ## Public display
 
-Map base markers and alliance member lists include the same public profile as the profile endpoint: `{ baseId, name, avatar, frame, motto, allianceTag, vipLevel? }`. It reflects current state: `allianceTag` is the live [tag](alliances.md#tags) of the base's alliance, or null for a base in no alliance or in one without a tag (always, in a pack without `allianceTag`). `vipLevel` is the base's live VIP level, in a pack that makes it [public](vip.md#public-level) only; elsewhere the field is absent.
+Map base markers and alliance member lists include the same public profile as the profile endpoint: `{ baseId, name, avatar, frame, motto, allianceTag, vipLevel?, power }`. It reflects current state: `allianceTag` is the live [tag](alliances.md#tags) of the base's alliance, or null for a base in no alliance or in one without a tag (always, in a pack without `allianceTag`). `vipLevel` is the base's live VIP level, in a pack that makes it [public](vip.md#public-level) only; elsewhere the field is absent. `power` is the base's [power](power.md) as its last save stored it, so it can lag behind for a base nobody touches. It is always there, 0 in a pack that gives none.
 
 The answer of `GET /bases/:id/profile` also has `shielded`, true or false: whether an attack sent now would find the base [shielded](attacking-bases.md#shields). A map marker has it beside its `profile`. No other place that shows a profile does: not rosters, chat threads, the alliance browser, `GET /accounts/me/bases`, the answer to a profile change, or reports.
 

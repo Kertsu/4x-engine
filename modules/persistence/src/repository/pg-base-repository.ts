@@ -19,6 +19,8 @@ import {
     type Tile,
     type EventProgress,
     type QuestProgress,
+    type ContentPack,
+    withPower,
 } from "@4x-engine/core";
 import {
     and,
@@ -109,12 +111,14 @@ export class PgBaseRepository implements BaseRepository {
         private readonly db: Executor,
         /** Takes the event snapshots its saves need, when the unit of work ends. */
         private readonly snapshots: PendingSnapshots,
-        private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF)
+        private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF),
+        /** What each save works out the base's power with; without it, a save keeps the last one. */
+        private readonly pack?: ContentPack
     ) {}
 
     async insert(base: Base): Promise<void> {
         try {
-            await this.db.insert(schema.bases).values(toBaseRow(base));
+            await this.db.insert(schema.bases).values(this.rowOf(base));
         } catch (error) {
             const constraint = uniqueViolation(error);
 
@@ -173,6 +177,7 @@ export class PgBaseRepository implements BaseRepository {
                 id: bases.id,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 buildings: bases.buildings,
                 world: worlds,
             })
@@ -181,8 +186,8 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, vipPoints, buildings, world }) => ({
-            base: { id, profile, vipPoints, buildings },
+        return rows.map(({ world, ...base }) => ({
+            base,
             world,
         }));
     }
@@ -212,6 +217,7 @@ export class PgBaseRepository implements BaseRepository {
                 id: bases.id,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 shield: shieldColumns(shieldParts, isBase),
             })
             .from(bases)
@@ -223,7 +229,12 @@ export class PgBaseRepository implements BaseRepository {
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db
-            .select({ id: bases.id, profile: profileColumns, vipPoints: bases.vipPoints })
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+            })
             .from(bases)
             .where(inArray(bases.id, ids));
     }
@@ -368,7 +379,7 @@ export class PgBaseRepository implements BaseRepository {
     async update(base: Base, { replaceEventClaimsIn = [] }: BaseSaveOptions = {}): Promise<void> {
         const updated = await this.db
             .update(schema.bases)
-            .set({ ...toBaseRow(base), version: base.version + 1 })
+            .set({ ...this.rowOf(base), version: base.version + 1 })
             .where(and(eq(schema.bases.id, base.id), eq(schema.bases.version, base.version)))
             .returning({ id: schema.bases.id })
             .catch((error: unknown) => {
@@ -386,6 +397,11 @@ export class PgBaseRepository implements BaseRepository {
         if (base.scoutResults) {
             await saveScoutResults(this.db, base.scoutResults);
         }
+    }
+
+    /** The one way to a row that `insert` and `update` write, so every save stores the power. */
+    private rowOf(base: Base): BaseRow {
+        return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
     async pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null> {
@@ -601,6 +617,7 @@ export class PgBaseRepository implements BaseRepository {
                 y: bases.y,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 allianceTag,
                 shield: shieldColumns(shieldParts, isShown),
             })

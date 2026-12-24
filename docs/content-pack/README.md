@@ -38,6 +38,7 @@ A [retired](versioning.md#retiring-an-entry) resource keeps every base's balance
     "requires": [{ "buildingId": "hall", "level": 2 }],
     "class": "class-b",
     "stats": { "hp": 30, "atk": 6, "def": 50, "speed": 2, "load": 40 },
+    "power": 12,
 }
 ```
 
@@ -57,6 +58,7 @@ A [retired](versioning.md#retiring-an-entry) resource keeps every base's balance
     "effects": [{ "type": "load", "percent": 10 }],
     "buildHelpBonusSeconds": 5,
     "requires": [{ "buildingId": "hall", "level": 3 }],
+    "power": 350,
 }
 ```
 
@@ -78,7 +80,7 @@ A building level's optional `modifiers` use the same [combat](combat.md) fields 
 
 A building level's optional `effects` are the [effects](roles.md) roles and VIP have, from the same fixed set. Like `grants`, only the current finished level counts, and each built copy of a building counts at its own level.
 
-A unit trains in `trainedIn`, of which at least one slot must be at level 1 or higher, and `requires` lists the [requirements](#requirements) that must be met before training can start (`PREREQUISITE_NOT_MET`). Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn` (`TRAINING_CAPACITY_EXCEEDED` above it). The built [slots](building-slots.md) of the building add up their levels' `trainCapacity`, and a built slot whose level has none lifts the limit; unbuilt slots count for nothing, and different buildings never share capacity. The capacity is checked when a job starts, with the slots built by then: a job keeps its count when a slot is built later. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue, however many of its slots are built: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). One instance of a building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. A building may have several instances, each with its own level, in [slots](building-slots.md). `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. Upkeep and housing aren't part of the pack.
+A unit trains in `trainedIn`, of which at least one slot must be at level 1 or higher, and `requires` lists the [requirements](#requirements) that must be met before training can start (`PREREQUISITE_NOT_MET`). Training `count` units deducts `count × trainCost` up front and takes `count × trainSeconds`; every unit arrives at once when the job ends. A building level can set `trainCapacity`, the most units one job may hold when that building is a unit's `trainedIn` (`TRAINING_CAPACITY_EXCEEDED` above it). The built [slots](building-slots.md) of the building add up their levels' `trainCapacity`, and a built slot whose level has none lifts the limit; unbuilt slots count for nothing, and different buildings never share capacity. The capacity is checked when a job starts, with the slots built by then: a job keeps its count when a slot is built later. Training is separate from the build queue, and each building that units are `trainedIn` has its own training queue, however many of its slots are built: it runs up to `trainingQueues` jobs at once (`TRAINING_BUSY` when full), so a busy building must finish its batch before it starts another while other training buildings keep working. The build queue runs up to `buildQueues` jobs (`QUEUE_BUSY`). One instance of a building can't be in the build queue twice at once (`ALREADY_QUEUED`); a unit can train in several jobs. A building may have several instances, each with its own level, in [slots](building-slots.md). `stats` is optional; a unit without it can be trained but can't fight (see [Combat](combat.md)). `stats.load` (default 0) isn't a combat stat: it is how much one unit carries home when it plunders a base. `power`, on a unit or a building level, is what it adds to the base's [power](power.md). Upkeep and housing aren't part of the pack.
 
 A [retired](versioning.md#retiring-an-entry) building can't be built or upgraded (`RETIRED`, 409), in any slot: its instances keep their levels and everything those give, still meet `requires`, and an upgrade already queued finishes. A retired unit can't be trained (`RETIRED`); units already trained fight, march and heal as before, and a job already training finishes.
 
