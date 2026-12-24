@@ -246,6 +246,9 @@ async function alliancePower(viewer: Player, allianceId: string) {
     const views = [
         await read(viewer, `/alliances/${allianceId}`),
         (await read(viewer, `/bases/${viewer.id}/alliance`)).alliance,
+        (await read(viewer, `/bases/${viewer.id}/alliances`)).alliances.find(
+            ({ id }: { id: string }) => id === allianceId
+        ),
     ];
     const powers = new Set(views.map(({ power }) => power));
     expect(powers.size).toBe(1);

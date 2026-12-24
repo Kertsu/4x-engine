@@ -34,7 +34,7 @@ Every save of a base works its power out anew and stores it on the base's row (`
 
 ## An alliance's power
 
-An alliance's `power` is the sum of its current members' power, each as that base's last save stored it. The alliance itself (`GET /alliances/:id`, a base's own alliance, and the answer to a change of the alliance) shows it. It is always there, and 0 in a pack that gives none.
+An alliance's `power` is the sum of its current members' power, each as that base's last save stored it. The alliance itself (`GET /alliances/:id`, a base's own alliance, and the answer to a change of the alliance) shows it, and so does the [browser](alliances.md#browser), which lists the strongest first. It is always there, and 0 in a pack that gives none.
 
 It is worked out on every read and stored nowhere, so it follows a save of a member, a join, a leave and a kick at once, and lags only as far as its members do. The database adds the decimals up exactly: 0.1 and 0.2 make 0.3, and an alliance's `power` is what the `profile.power` of its `members` in the same answer add up to. A sum above 9,007,199,254,740,991 is shown as the nearest number a client's JSON can hold.
 

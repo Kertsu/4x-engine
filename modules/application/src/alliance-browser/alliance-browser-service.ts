@@ -69,7 +69,15 @@ export class AllianceBrowserService {
                         toProfileView(this.pack, leader, listing.tag)
                     );
                 }),
-                next: last && listings.length > page.length ? { ...last, search } : null,
+                next:
+                    last && listings.length > page.length
+                        ? {
+                              ...last,
+                              // Pages that began without power in their order go on without it.
+                              power: after?.power === null ? null : last.power,
+                              search,
+                          }
+                        : null,
             };
         });
     }

@@ -13,8 +13,9 @@ export type AllianceBrowserQuery = {
 /** Reads alliances for players who look for one to join. Takes no locks. */
 export type AllianceBrowserRepository = {
     /**
-     * The world's alliances after the cursor: one whose tag is the search first, then those with
-     * room before full ones, then most members, newest and lowest id.
+     * The world's alliances after the cursor: one whose tag is the search first, then most power,
+     * then those with room before full ones, then most members, newest and lowest id. After a
+     * cursor without power, the order is the same without it.
      */
     list(query: AllianceBrowserQuery): Promise<Array<AllianceListing>>;
 };
