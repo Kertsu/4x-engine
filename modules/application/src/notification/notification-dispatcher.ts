@@ -5,6 +5,7 @@ import {
     addSeconds,
     collapsedUntil,
     enabledNotificationTriggers,
+    isNotificationExpired,
     MAX_SEND_ATTEMPTS,
     MS_PER_SECOND,
     retryDelaySeconds,
@@ -63,7 +64,7 @@ export type DispatcherOptions = {
 /** What one pass did, by outcome. */
 export type DispatchCounts = {
     sent: number;
-    /** Not sent: turned off or not enabled, or without a device to send to. */
+    /** Not sent: turned off or not enabled, expired, or without a device to send to. */
     skipped: number;
     /** Sent within `collapseSeconds` of its key's last push: due again when that window ends. */
     postponed: number;
@@ -209,7 +210,11 @@ export class NotificationDispatcher {
         const claim = { sourceKey, claimId, lastSentAt };
         const now = this.clock.now();
         const own = targets.filter(({ accountId }) => accountId === push.accountId);
-        if (!wantsNotification(this.pack, trigger, push.disabled) || own.length === 0) {
+        if (
+            !wantsNotification(this.pack, trigger, push.disabled) ||
+            isNotificationExpired(data, now) ||
+            own.length === 0
+        ) {
             const outcome = { ...claim, kind: "skipped", at: now } as const;
             return { outcome, count: "skipped", deadRegistrations: [] };
         }

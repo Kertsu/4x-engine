@@ -24,9 +24,9 @@ An alliance's `joinPolicy` says who may join it. A new alliance starts with `req
 
 Under any policy, a base that has an [invite](#invites) can accept it.
 
-Joining at once an alliance that isn't open is `ALLIANCE_NOT_OPEN` (409). The leader, or a member whose rank has `editJoinSettings`, changes the policy (`NOT_PERMITTED`, 409, for anyone else); setting the one it has changes nothing. Closing an alliance drops every request to join it, and each base that had asked gets an unread `alliance.requestDropped` report, `{ allianceId }`. Opening one lets nobody in by itself: the requests stay, to be approved or rejected, and a base that waits can join.
+Joining at once an alliance that isn't open is `ALLIANCE_NOT_OPEN` (409). The leader, or a member whose rank has `editJoinSettings`, changes the policy (`NOT_PERMITTED`, 409, for anyone else); setting the one it has changes nothing. Closing an alliance drops every request to join it, and each base that had asked gets an unread `alliance.requestDropped` report, `{ allianceId }`. A pack can also [push](notifications.md#alliances) a request to the members who may approve it. Opening one lets nobody in by itself: the requests stay, to be approved or rejected, and a base that waits can join.
 
-However a base comes in, the same holds: it starts at the lowest rank, or at the one its invite names, needs a free place there and in the alliance (`RANK_FULL` and `ALLIANCE_FULL`, 409), and loses its request and all invites it has. Every member, the new one included, gets an unread `alliance.memberJoined` report, `{ allianceId, baseId, joinedBy }`, where `joinedBy` is `request`, `open` or `invite`. An inbox has one per base that joined: the next join of that base, into any alliance and by any way in, takes the place of the one before, as the newest and unread. It shows at most 10 of them: the next base's takes the place of the oldest. So joining and leaving again and again pushes no other report out, whether one base does it or many (see [Report inbox](map-encounters-marches.md#report-inbox)). The bases that only get a report are not settled or saved.
+However a base comes in, the same holds: it starts at the lowest rank, or at the one its invite names, needs a free place there and in the alliance (`RANK_FULL` and `ALLIANCE_FULL`, 409), and loses its request and all invites it has. Every member, the new one included, gets an unread `alliance.memberJoined` report, `{ allianceId, baseId, joinedBy }`, where `joinedBy` is `request`, `open` or `invite`. An inbox has one per base that joined: the next join of that base, into any alliance and by any way in, takes the place of the one before, as the newest and unread. It shows at most 10 of them: the next base's takes the place of the oldest. So joining and leaving again and again pushes no other report out, whether one base does it or many (see [Report inbox](map-encounters-marches.md#report-inbox)). The bases that only get a report are not settled or saved. A pack can also [push](notifications.md#alliances) an approval to the player of the base that was let in.
 
 ## Invites
 
@@ -45,7 +45,7 @@ Both are positive whole numbers; the pack is rejected at load otherwise, or abov
 - **Accepting** joins as [above](#joining). The invite stays when the alliance or the rank is full, or while the base waits out its cooldown (`ALLIANCE_COOLDOWN`, 409). A base has any number of invites, and accepts one.
 - **An invite is the alliance's.** It stays when the member who sent it leaves, is kicked, loses the rank or deletes the account, and any member with `invite` can revoke it, whoever sent it. It goes when it is accepted, declined or revoked, when the base joins or founds any alliance or its account is [deleted](accounts.md#when-it-is-carried-out), and when the alliance disbands. Accepting, declining or revoking one that is gone is `UNKNOWN_INVITE` (404).
 
-A base lists the invites it has, and every member those of the alliance.
+A base lists the invites it has, and every member those of the alliance. A pack can also [push](notifications.md#alliances) an invite to the base's player.
 
 ## Worlds
 

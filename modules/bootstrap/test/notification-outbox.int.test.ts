@@ -635,14 +635,17 @@ describe("collapsing", () => {
     it("never deadlocks two actions that change the same keys in opposite orders", async () => {
         const server = startServer();
         const target = await player(server.api);
-        // The first insert of "attack:a" waits, holding its row, until the test lets it go.
+        // The first action waits before it writes "attack:b", holding the row of "attack:a", until
+        // the test lets it go. The second doesn't, or it would wait here and not for a row.
         await database.execute(`
             create function hold_intent() returns trigger language plpgsql as $$ begin
-                perform pg_advisory_xact_lock_shared(7, 7);
+                if pg_try_advisory_xact_lock(8, 8) then
+                    perform pg_advisory_xact_lock_shared(7, 7);
+                end if;
                 return new;
             end $$;
-            create trigger hold_intent after insert on notification_intents
-                for each row when (new.source_key = 'attack:a') execute function hold_intent();
+            create trigger hold_intent before insert on notification_intents
+                for each row when (new.source_key = 'attack:b') execute function hold_intent();
         `);
         const holder = connectForTest(databaseUrl, { poolSize: 1 });
 
@@ -666,6 +669,31 @@ describe("collapsing", () => {
             "attack:a",
             "attack:b",
         ]);
+    });
+
+    it("takes back several keys in one order too", async () => {
+        const server = startServer();
+        const target = await player(server.api);
+        // Written in the other order, which is the one a query without an order finds them in.
+        await server.act(march("attack:b", target.baseId));
+        await server.act(march("attack:a", target.baseId));
+        const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+        const takingBack = await holder.transaction(async (transaction) => {
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'attack:a' for update"
+            );
+            const action = server.act(march("attack:b", null), march("attack:a", null));
+            await expectSessions(database, "wait_event_type = 'Lock'", 1);
+            // It waits for the first key and holds no later one.
+            await transaction.execute(
+                "select * from notification_intents where source_key = 'attack:b' for update nowait"
+            );
+            return [action];
+        });
+
+        expect(await Promise.all(takingBack)).toEqual(["done"]);
+        expect(await intents()).toEqual([]);
     });
 });
 
@@ -1294,6 +1322,45 @@ const queriesOf = async (options: ServerOptions) => {
     await server.act(march("job:1", target.baseId));
     return queries.mock.calls.length;
 };
+
+it("writes and takes back many pushes with the queries of a few", async () => {
+    const connection = connectForTest(databaseUrl, { poolSize: 1 });
+    const client = await connection.$client.connect();
+    const queries = vi.spyOn(client, "query");
+    client.release();
+    const server = startServer({ connection });
+    const targets = [await player(server.api), await player(server.api)];
+    const count = async (pushes: number, to: (index: number) => string | null) => {
+        const marches = Array.from({ length: pushes }, (_, index) =>
+            march(`job:${index}`, to(index))
+        );
+        queries.mockClear();
+        await server.act(...marches);
+        return queries.mock.calls.length;
+    };
+    const toBoth = (index: number) => targets[index % 2].baseId;
+
+    const few = { written: await count(2, toBoth), takenBack: await count(2, () => null) };
+    expect(await intents()).toEqual([]);
+    const written = await count(500, toBoth);
+    expect(await intents()).toHaveLength(500);
+
+    expect({ written, takenBack: await count(500, () => null) }).toEqual(few);
+    expect(await intents()).toEqual([]);
+});
+
+it("takes back more pushes at once than a call may have arguments", async () => {
+    const cancels = Array.from({ length: 150_000 }, (_, index) => ({ cancel: `attack:${index}` }));
+    const source: NotificationSource<"march.dispatched"> = (event, repositories) =>
+        "baseId" in event.payload.target ? marchesOf("attack")(event, repositories) : cancels;
+    const server = startServer({ sources: { "attack.incoming": { "march.dispatched": source } } });
+    await server.act(march("attack:1", (await player(server.api)).baseId));
+    expect(await intents()).toHaveLength(1);
+
+    await server.act(march("attack:1", null));
+
+    expect(await intents()).toEqual([]);
+});
 
 describe("a trigger that is off", () => {
     it("costs an action no query, though another trigger hears the same event", async () => {

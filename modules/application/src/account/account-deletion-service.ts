@@ -289,12 +289,18 @@ export class AccountDeletionService {
         }
 
         for (const departure of departures) {
-            await completeDeparture(repositories, departure, settledTo, now);
+            await completeDeparture(this.pack, repositories, departure, settledTo, now);
         }
         await allianceInvites.deleteOfBases(baseIds);
         const names = new Map<string, string>();
         for (const baseId of baseIds) {
-            await alliances.deleteRequest(baseId);
+            const askedId = await alliances.deleteRequest(baseId);
+            if (askedId) {
+                repositories.domainEvents.publish("alliance.request-ended", {
+                    allianceId: askedId,
+                    baseId,
+                });
+            }
             const base = await settleBase(
                 this.pack,
                 repositories,

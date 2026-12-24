@@ -11,17 +11,20 @@ import {
     type NotificationDevice,
     type NotificationIntent,
     type NotificationOutcome,
+    type NotificationRecipient,
     type NotificationRepository,
     type RegisteredNotificationTarget,
     type NotificationTrigger,
     RetryWork,
     type SourceKeyRange,
 } from "@4x-engine/core";
-import { and, desc, eq, inArray, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import type { Executor } from "../config/database.js";
 import { withoutValues } from "../error/without-values.js";
 import {
+    accounts,
+    bases,
     notificationDevices,
     notificationIntents,
     notificationSettings,
@@ -68,15 +71,25 @@ function limitsOf(lockMs: number, queryMs: number): SQL {
  * When the key's last push was sent, as a change of the key at `at` sees it: one a dispatcher is
  * sending under a lease that hasn't ended counts as sent at `at`, since it goes out all the same.
  */
-function lastSentAt(at: Date): SQL {
+function lastSentAt(at: Date | SQL): SQL {
     return sql`case when ${notificationIntents.status} = 'sending' and ${notificationIntents.dueAt} > ${at}
         then ${at}::timestamptz else ${notificationIntents.lastSentAt} end`;
 }
 
 /** The claim that `lastSentAt` counts as sent, or the one it counted before. */
-function overtakenClaimId(at: Date): SQL {
+function overtakenClaimId(at: Date | SQL): SQL {
     return sql`case when ${notificationIntents.status} = 'sending' and ${notificationIntents.dueAt} > ${at}
         then ${notificationIntents.claimId} else ${notificationIntents.overtakenClaimId} end`;
+}
+
+/** The rows of these keys. One parameter, however many they are. */
+function inKeys(sourceKeys: ReadonlyArray<string>): SQL {
+    return sql`${notificationIntents.sourceKey} = any(${sql.param([...sourceKeys])}::text[])`;
+}
+
+/** The rows of these keys whose push waits, or is being sent. */
+function isUnsent(sourceKeys: ReadonlyArray<string>): SQL | undefined {
+    return and(inKeys(sourceKeys), inArray(notificationIntents.status, ["pending", "sending"]));
 }
 
 /**
@@ -119,27 +132,43 @@ async function hidingValues<Result>(query: () => Promise<Result>): Promise<Resul
 export class PgNotificationRepository implements NotificationRepository {
     constructor(private readonly db: Executor) {}
 
-    async schedule(intent: NotificationIntent): Promise<void> {
-        const { id, trigger, accountId, baseId, worldId, data, dueAt, createdAt } = intent;
+    async listRecipients(baseIds: ReadonlyArray<string>): Promise<Array<NotificationRecipient>> {
+        const rows = await this.db
+            .select({
+                baseId: bases.id,
+                accountId: bases.accountId,
+                worldId: bases.homeWorldId,
+                disabled: notificationSettings.disabled,
+            })
+            .from(bases)
+            .innerJoin(accounts, eq(accounts.id, bases.accountId))
+            .leftJoin(notificationSettings, eq(notificationSettings.baseId, bases.id))
+            .where(and(inArray(bases.id, [...baseIds]), isNull(accounts.deletedAt)));
+
+        return rows.map((row) => ({ ...row, disabled: row.disabled ?? [] }));
+    }
+
+    async schedule(intents: ReadonlyArray<NotificationIntent>): Promise<void> {
         const waiting = {
             status: "pending" as const,
             attempts: 0,
             claimId: null,
             finishedAt: null,
         };
+        const createdAt = sql`excluded.created_at`;
         await this.db
             .insert(notificationIntents)
-            .values({ ...intent, ...waiting })
+            .values(intents.map((intent) => ({ ...intent, ...waiting })))
             .onConflictDoUpdate({
                 target: notificationIntents.sourceKey,
                 set: {
-                    id,
-                    trigger,
-                    accountId,
-                    baseId,
-                    worldId,
-                    data,
-                    dueAt,
+                    id: sql`excluded.id`,
+                    trigger: sql`excluded.trigger`,
+                    accountId: sql`excluded.account_id`,
+                    baseId: sql`excluded.base_id`,
+                    worldId: sql`excluded.world_id`,
+                    data: sql`excluded.data`,
+                    dueAt: sql`excluded.due_at`,
                     createdAt,
                     ...waiting,
                     lastSentAt: lastSentAt(createdAt),
@@ -148,11 +177,20 @@ export class PgNotificationRepository implements NotificationRepository {
             });
     }
 
-    async cancel(sourceKey: string, at: Date): Promise<void> {
-        const ofKey = eq(notificationIntents.sourceKey, sourceKey);
-        // Without a condition on the last push: a claim in progress changes it, and the update has
-        // to wait for that claim to see it.
-        const [ended] = await this.db
+    async takeBack(
+        sourceKeys: ReadonlyArray<string>,
+        at: Date,
+        forget?: { baseIds: ReadonlyArray<string>; range: SourceKeyRange }
+    ): Promise<void> {
+        const keys = forget ? await this.forgetAndHold(sourceKeys, forget) : sourceKeys;
+        // One row needs no order. Without a condition on the last push: a claim in progress changes
+        // it, and the lock or the update has to wait for that claim to see it.
+        const held = keys.length > 1 && !forget ? await this.hold(isUnsent(keys)) : keys;
+        if (held.length === 0) {
+            return;
+        }
+
+        const ended = await this.db
             .update(notificationIntents)
             .set({
                 status: "skipped",
@@ -161,11 +199,64 @@ export class PgNotificationRepository implements NotificationRepository {
                 lastSentAt: lastSentAt(at),
                 overtakenClaimId: overtakenClaimId(at),
             })
-            .where(and(ofKey, inArray(notificationIntents.status, ["pending", "sending"])))
-            .returning({ lastSentAt: notificationIntents.lastSentAt });
+            .where(isUnsent(held))
+            .returning({
+                sourceKey: notificationIntents.sourceKey,
+                lastSentAt: notificationIntents.lastSentAt,
+            });
         // A key that was sent, or is being sent, stays: its last push still holds back the next.
-        if (ended && ended.lastSentAt === null) {
-            await this.db.delete(notificationIntents).where(ofKey);
+        await this.deleteKeys(
+            ended.filter((row) => row.lastSentAt === null).map(({ sourceKey }) => sourceKey)
+        );
+    }
+
+    /**
+     * Forgets the pushes about the bases of `forget`, and returns which of the keys are left to
+     * take back, all of them locked.
+     */
+    private async forgetAndHold(
+        sourceKeys: ReadonlyArray<string>,
+        {
+            baseIds,
+            range: { from, before },
+        }: { baseIds: ReadonlyArray<string>; range: SourceKeyRange }
+    ): Promise<Array<string>> {
+        const { baseId, sourceKey } = notificationIntents;
+        const key = sql`${sourceKey} collate "C"`;
+        const ofBases = and(
+            inArray(baseId, [...baseIds]),
+            from === null ? undefined : sql`${key} >= ${from}`,
+            before === null ? undefined : sql`${key} < ${before}`
+        );
+        const held = await this.hold(or(ofBases, isUnsent(sourceKeys)));
+        const deleted = await this.db
+            .delete(notificationIntents)
+            .where(and(inKeys(held), inArray(baseId, [...baseIds])))
+            .returning({ sourceKey });
+
+        const gone = new Set(deleted.map((row) => row.sourceKey));
+        return held.filter((heldKey) => !gone.has(heldKey));
+    }
+
+    /**
+     * Locks the pushes that match, in the order that everyone takes several of them in, so that
+     * this never deadlocks with another; returns their keys.
+     */
+    private async hold(condition: SQL | undefined): Promise<Array<string>> {
+        const { sourceKey } = notificationIntents;
+        const rows = await this.db
+            .select({ sourceKey })
+            .from(notificationIntents)
+            .where(condition)
+            .orderBy(sql`${sourceKey} collate "C"`)
+            .for("update");
+
+        return rows.map((row) => row.sourceKey);
+    }
+
+    private async deleteKeys(sourceKeys: ReadonlyArray<string>): Promise<void> {
+        if (sourceKeys.length > 0) {
+            await this.db.delete(notificationIntents).where(inKeys(sourceKeys));
         }
     }
 
@@ -526,35 +617,5 @@ export class PgNotificationRepository implements NotificationRepository {
         await this.db
             .delete(notificationSettings)
             .where(inArray(notificationSettings.baseId, [...baseIds]));
-    }
-
-    async deleteByBases(
-        baseIds: ReadonlyArray<string>,
-        { from, before }: SourceKeyRange
-    ): Promise<void> {
-        const key = sql`${notificationIntents.sourceKey} collate "C"`;
-        // In the order that actions take the rows in, so this never deadlocks with one.
-        const pushes = await this.db
-            .select({ id: notificationIntents.id })
-            .from(notificationIntents)
-            .where(
-                and(
-                    inArray(notificationIntents.baseId, [...baseIds]),
-                    from === null ? undefined : sql`${key} >= ${from}`,
-                    before === null ? undefined : sql`${key} < ${before}`
-                )
-            )
-            .orderBy(key)
-            .for("update");
-        if (pushes.length === 0) {
-            return;
-        }
-
-        await this.db.delete(notificationIntents).where(
-            inArray(
-                notificationIntents.id,
-                pushes.map(({ id }) => id)
-            )
-        );
     }
 }

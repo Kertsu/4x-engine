@@ -18,6 +18,14 @@ export type AllianceRoster = AllianceCounts & { baseIds: Array<string> };
 /** The alliance a base is in now, with that alliance's counts. */
 export type CurrentAlliance = AllianceCounts & { baseId: string; allianceId: string };
 
+/** What went with the stint that a founding or a join started: what else the base waited for. */
+export type DroppedByJoin = {
+    /** The alliance the base had asked to join, null for none. */
+    droppedRequestTo: string | null;
+    /** The alliances whose invites the base had, also expired ones. */
+    droppedInvitesOf: Array<string>;
+};
+
 /**
  * Alliances, their membership history and the requests to join them. A base is a member of at
  * most one alliance at a time; every stint is kept with its dates (see Membership) until pruned.
@@ -28,8 +36,9 @@ export type AllianceRepository = {
     /**
      * Fails with ALREADY_IN_ALLIANCE if a member is already in another alliance, and with
      * NAME_TAKEN or TAG_TAKEN if an alliance of the same world has the name or tag, ignoring case.
+     * Returns what went with the founder's stint.
      */
-    insert(alliance: Alliance): Promise<void>;
+    insert(alliance: Alliance): Promise<DroppedByJoin>;
     findById(id: string): Promise<Alliance | null>;
     /** Locks the alliance and its open role stints until the surrounding transaction ends. */
     findByIdForUpdate(id: string): Promise<Alliance | null>;
@@ -57,18 +66,25 @@ export type AllianceRepository = {
      * Saves the name, tag (keeping the replaced one through `at`), leader, description, join
      * policy, members and their ranks: a stint ends at `at` for each member no longer listed, and
      * starts at its `joinedAt` for each new one; either raises the membership version by one, as
-     * the founder's stint of insert does. Same failures as insert.
+     * the founder's stint of insert does. Same failures as insert. Returns what went with the
+     * stints it started: one at most, as bases join one by one.
      */
-    update(alliance: Alliance, at: Date): Promise<void>;
-    /** Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance. */
-    remove(id: string, at: Date): Promise<void>;
-    /** Saves the base's request, replacing any it had. */
-    saveRequest(request: JoinRequest): Promise<void>;
+    update(alliance: Alliance, at: Date): Promise<DroppedByJoin>;
+    /**
+     * Disbands: ends every stint at `at`, keeps its tag through `at`, and deletes the alliance.
+     * Returns the bases that had asked to join it.
+     */
+    remove(id: string, at: Date): Promise<Array<string>>;
+    /**
+     * Saves the base's request in place of any it had; returns the alliance that one asked, null
+     * for none. The caller holds the base's lock.
+     */
+    saveRequest(request: JoinRequest): Promise<string | null>;
     findRequest(baseId: string): Promise<JoinRequest | null>;
     /** Requests to join the alliance, oldest first. */
     requestsTo(allianceId: string): Promise<Array<JoinRequest>>;
-    /** Deletes the base's request; returns whether it had one. */
-    deleteRequest(baseId: string): Promise<boolean>;
+    /** Deletes the base's request; returns the alliance it asked, null when it had none. */
+    deleteRequest(baseId: string): Promise<string | null>;
     /** Deletes every request to join the alliance; returns the bases that had asked. */
     deleteRequestsTo(allianceId: string): Promise<Array<string>>;
     /** The bases in each of `allianceIds` at `at` (see allianceAt), from the stints kept. */

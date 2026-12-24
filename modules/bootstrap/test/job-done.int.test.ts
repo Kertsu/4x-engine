@@ -443,11 +443,11 @@ describe("job.done when it is off", () => {
         expect(await queriesOf({ pack })).toEqual(without);
         expect(await intentCount()).toBe(0);
 
-        // Whose base it is, what its player turned off, whether the account is deleted, the push.
+        // Who gets it, and whether they turned it off; the push.
         expect(await queriesOf({})).toEqual({
-            build: without.build + 4,
-            speedup: without.speedup + 4,
-            help: without.help + 4,
+            build: without.build + 2,
+            speedup: without.speedup + 2,
+            help: without.help + 2,
         });
         expect(await intentCount()).toBe(1);
         expect(without.build).toBeGreaterThan(0);

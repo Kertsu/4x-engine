@@ -447,11 +447,11 @@ const queriesOf = async (options: ServerOptions) => {
 };
 
 /**
- * With a push. A send: whose base it is, what its player turned off, whether the account is
- * deleted, the push. A recall: the push ended, and its row deleted as none was sent.
+ * With a push. A send: who gets it, and whether they turned it off; the push. A recall: the push
+ * ended, and its row deleted as none was sent.
  */
 const more = ({ send: sends, recall: recalls }: { send: number; recall: number }) => ({
-    send: sends + 4,
+    send: sends + 2,
     recall: recalls + 2,
 });
 

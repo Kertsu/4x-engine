@@ -105,6 +105,15 @@ async function allianceOf(
     return id;
 }
 
+const gone = (allianceId: string, ...memberIds: Array<string>) => ({
+    allianceId,
+    at: expect.any(Date),
+    memberIds,
+    approverIds: [memberIds[0]],
+    requesterIds: [],
+    invitedBaseIds: [],
+});
+
 it("tells listeners when the leader disbands, once the alliance is gone", async () => {
     const [leader, member] = [await player(), await player()];
     const allianceId = await allianceOf(leader, member);
@@ -113,7 +122,7 @@ it("tells listeners when the leader disbands, once the alliance is gone", async 
     expect(heard).toEqual([]);
     expect((await leader.post("/disband")).statusCode).toBe(200);
 
-    expect(heard).toEqual([{ payload: { allianceId, at: expect.any(Date) }, found: false }]);
+    expect(heard).toEqual([{ payload: gone(allianceId, leader.id, member.id), found: false }]);
 });
 
 it("tells listeners when the last member leaves, and not before", async () => {
@@ -125,5 +134,5 @@ it("tells listeners when the last member leaves, and not before", async () => {
     expect(heard).toEqual([]);
     expect((await leader.post("/leave")).statusCode).toBe(200);
 
-    expect(heard).toEqual([{ payload: { allianceId, at: expect.any(Date) }, found: false }]);
+    expect(heard).toEqual([{ payload: gone(allianceId, leader.id), found: false }]);
 });

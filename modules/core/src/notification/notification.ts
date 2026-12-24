@@ -95,8 +95,16 @@ export function requireDisablable(pack: ContentPack, disabled: ReadonlyArray<Not
     }
 }
 
-/** What a push says besides its trigger, base and world: ids, coordinates, times as ISO text. */
+/**
+ * What a push says besides its trigger, base and world: ids, coordinates, times as ISO text. From
+ * its `expiresAt` on, if it has one, it isn't sent any more (see isNotificationExpired).
+ */
 export type NotificationData = Readonly<Record<string, string | number | boolean | null>>;
+
+/** Whether what the push tells of has ended by `now`, by the `expiresAt` of its data. */
+export function isNotificationExpired({ expiresAt }: NotificationData, now: Date): boolean {
+    return typeof expiresAt === "string" && new Date(expiresAt) <= now;
+}
 
 /**
  * A push that a change asks for: to the owner of `baseId`, about that base, at `deliverAt` (`now`

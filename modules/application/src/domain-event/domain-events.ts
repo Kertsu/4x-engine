@@ -1,4 +1,4 @@
-import type { SessionRevokeReason } from "@4x-engine/core";
+import type { JoinedBy, SessionRevokeReason } from "@4x-engine/core";
 
 /**
  * Every domain event, by type, with its payload. An action publishes them on the bus (see
@@ -16,6 +16,10 @@ export type DomainEvents = {
     "job.scheduled": JobScheduled;
     "alliance.invite-sent": AllianceInviteSent;
     "alliance.invite-ended": AllianceInviteEnded;
+    "alliance.request-sent": AllianceRequestSent;
+    "alliance.request-ended": AllianceRequestEnded;
+    "alliance.requests-dropped": AllianceRequestsDropped;
+    "alliance.approver-lost": AllianceApproverLost;
     "alliance.member-joined": AllianceMemberJoined;
     "alliance.member-left": AllianceMemberLeft;
     "alliance.disbanded": AllianceDisbanded;
@@ -122,8 +126,8 @@ export type AllianceInviteSent = {
  * An invite that was waiting is gone without a join. Published by
  * `POST /bases/:id/alliance/invites/decline` and `POST /bases/:id/alliance/sent-invites/revoke`,
  * while the invited base's row is locked. No event for each invite that goes with something else:
- * all those a base has when it joins or founds an alliance or its account is deleted, and all those
- * of an alliance that disbands (`alliance.disbanded`).
+ * all those a base has when it joins or founds an alliance (`alliance.member-joined`) or its
+ * account is deleted, and all those of an alliance that disbands (`alliance.disbanded`).
  */
 export type AllianceInviteEnded = {
     allianceId: string;
@@ -134,15 +138,77 @@ export type AllianceInviteEnded = {
 };
 
 /**
+ * A base asked to join an alliance. Published by `POST /bases/:id/alliance/request`, while the rows
+ * of the alliance and of the base are locked. Not when the base asks the same alliance again while
+ * its request waits: that changes only when it asked.
+ */
+export type AllianceRequestSent = {
+    allianceId: string;
+    /** The base that asks. */
+    baseId: string;
+    /** The members who may approve it: the leader, and those whose rank has `approveRequests`. */
+    approverIds: ReadonlyArray<string>;
+};
+
+/**
+ * A request that was waiting is gone, without the base joining. Published by
+ * `DELETE /bases/:id/alliance/request`, `POST /bases/:id/alliance/reject`,
+ * `POST /bases/:id/alliance/request` for the request to another alliance that the new one replaces,
+ * and the maintenance pass that carries out the deletion of the base's account, while the base's
+ * row is locked; only a rejection locks the alliance's too. No event for one that goes when the
+ * base joins or founds an alliance (`alliance.member-joined`), nor for those of an alliance that
+ * closes (`alliance.requests-dropped`) or disbands (`alliance.disbanded`).
+ */
+export type AllianceRequestEnded = {
+    allianceId: string;
+    /** The base that had asked. */
+    baseId: string;
+};
+
+/**
+ * An alliance closed, and every request to join it is gone. Published by
+ * `PATCH /bases/:id/alliance/join-settings`, while the alliance's row is locked. The bases that had
+ * asked are not.
+ */
+export type AllianceRequestsDropped = {
+    allianceId: string;
+    /** The bases that had asked. */
+    requesterIds: ReadonlyArray<string>;
+    /** The members who could approve them. */
+    approverIds: ReadonlyArray<string>;
+};
+
+/**
+ * A member who stays may no longer approve requests to join: the leader gave it another rank, or
+ * handed over the lead and took a rank without `approveRequests`. Published by
+ * `POST /bases/:id/alliance/rank` and `POST /bases/:id/alliance/leader`, while the alliance's row
+ * is locked. One that leaves is in `alliance.member-left`.
+ */
+export type AllianceApproverLost = {
+    allianceId: string;
+    /** The member. */
+    baseId: string;
+};
+
+/**
  * A base became a member of an alliance: its founder, or a base that was approved, joined an open
  * one or accepted an invite. Published by `POST /bases/:id/alliance`, and for every other way in by
  * `admitBase`, while the alliance's row is locked and after its membership version rose.
+ *
+ * `droppedRequestTo` and `droppedInvitesOf` are for the base's own player alone: its new alliance
+ * can't see whom else it had asked, or who else had invited it.
  */
 export type AllianceMemberJoined = {
     allianceId: string;
     baseId: string;
+    /** How it came in. Only by `request` did somebody else let it in, and not it itself. */
+    joinedBy: JoinedBy | "founding";
     /** When its stint started. */
     at: Date;
+    /** The alliance its request had asked, this one or another, null for none: the request went. */
+    droppedRequestTo: string | null;
+    /** The alliances whose invites of the base went with its join, also expired ones. */
+    droppedInvitesOf: ReadonlyArray<string>;
 };
 
 /**
@@ -177,6 +243,14 @@ export type AllianceDisbanded = {
     allianceId: string;
     /** When every stint ended. */
     at: Date;
+    /** Its last members. */
+    memberIds: ReadonlyArray<string>;
+    /** Those of them who could approve requests to join it. */
+    approverIds: ReadonlyArray<string>;
+    /** The bases whose requests to join it went with it. */
+    requesterIds: ReadonlyArray<string>;
+    /** The bases whose invites went with it, also expired ones. */
+    invitedBaseIds: ReadonlyArray<string>;
 };
 
 /**
