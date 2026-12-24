@@ -55,6 +55,7 @@ async function startApp(): Promise<FastifyInstance> {
         contentPackDir: packDir,
         authSecret: "test",
         clock: { now: () => now },
+        adminToken: "admin",
     });
     onTestFinished(() => app.close());
 
@@ -87,6 +88,9 @@ const holdDeviceDeletes = () =>
         create trigger hold_device before delete on notification_devices
             for each row execute function hold_device();
     `);
+
+const refresh = (app: FastifyInstance, refreshToken: string) =>
+    app.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken } });
 
 const withToken = (token: string) => ({ platform: "android", token });
 
@@ -397,6 +401,70 @@ describe("a device", () => {
         ]);
         expect(await devices()).toMatchObject([{ account_id: second.accountId, token: TOKEN }]);
     });
+
+    it.each([
+        {
+            by: "a refresh with a spent token",
+            reason: "refresh-reuse",
+            end: (app: FastifyInstance, { refreshToken }: TestAccount) =>
+                refresh(app, refreshToken),
+        },
+        {
+            by: "a logout",
+            reason: "logout",
+            end: (app: FastifyInstance, { headers }: TestAccount) =>
+                app.inject({ method: "POST", url: "/auth/logout", headers }),
+        },
+        {
+            by: "a ban",
+            reason: "ban",
+            end: (app: FastifyInstance, { accountId }: TestAccount) =>
+                app.inject({
+                    method: "POST",
+                    url: `/admin/accounts/${accountId}/ban`,
+                    headers: { authorization: "Bearer admin", "x-admin-actor": "operator" },
+                    payload: { reasonCode: "spam", until: null },
+                }),
+        },
+    ])(
+        "that waits for $by, which ends its session, is refused and takes no token",
+        async ({ reason, end }) => {
+            const app = await startApp();
+            const other = await createAccount(app);
+            const caller = await createAccount(app);
+            await register(app, other, "phone");
+            // Used twice, so that the caller's first token is spent and no retry of the last.
+            const second = await refresh(app, caller.refreshToken);
+            await refresh(app, second.json<{ refreshToken: string }>().refreshToken);
+            // What ends the session holds it until the test lets it go.
+            await database.execute(`
+                create function hold_session() returns trigger language plpgsql as $$ begin
+                    perform pg_advisory_xact_lock_shared(7, 7);
+                    return new;
+                end $$;
+                create trigger hold_session after update on sessions
+                    for each row execute function hold_session();
+            `);
+            const holder = connectForTest(databaseUrl, { poolSize: 1 });
+
+            const [ending, registering] = await holder.transaction(async (transaction) => {
+                await transaction.execute("select pg_advisory_xact_lock(7, 7)");
+                const ended = end(app, caller);
+                await expectSessions(database, "wait_event_type = 'Lock'", 1);
+                const registration = register(app, caller, "phone");
+                await expectSessions(database, "wait_event_type = 'Lock'", 2);
+                return [ended, registration];
+            });
+
+            await ending;
+            const { rows } = await database.execute(
+                `select revoke_reason from sessions where account_id = '${caller.accountId}'`
+            );
+            expect(rows).toEqual([{ revoke_reason: reason }]);
+            expect((await registering).json()).toMatchObject({ error: "SESSION_REVOKED", reason });
+            expect(await devices()).toMatchObject([{ account_id: other.accountId, token: TOKEN }]);
+        }
+    );
 
     it("keeps its account when two accounts swap the tokens of devices of the same id", async () => {
         const app = await startApp();

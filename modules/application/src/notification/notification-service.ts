@@ -64,8 +64,9 @@ export class NotificationService {
      * also one of another account, is this device's from now on. Past MAX_DEVICES_PER_ACCOUNT, the
      * account forgets the device registered longest ago.
      *
-     * Throws `SESSION_REVOKED` when the caller's session ended while this waited for the account, as
-     * by a ban or the account's deletion: such a request takes no other device's token.
+     * Throws `SESSION_REVOKED` when the caller's session ended while this waited for it or its
+     * account, as by a logout, a ban or the account's deletion: such a request takes no other
+     * device's token.
      */
     registerDevice(
         { accountId, sessionId }: VerifiedAccess,
@@ -75,10 +76,11 @@ export class NotificationService {
         return this.actions.run<DeviceView, DeviceView>(
             async ({ accounts, sessions, notifications }) => {
                 await accounts.lockForSessions(accountId);
-                // A deletion of the account deletes its sessions too.
-                const session = await sessions.findById(sessionId);
-                if (!session || session.revokedAt) {
-                    throw new SessionRevoked(session?.revokeReason ?? "deletion");
+                // Locked, as a logout or a refresh ends it without the account's lock. A deletion of
+                // the account deletes its sessions too.
+                const locked = await sessions.lockForRefresh(sessionId);
+                if (!locked || locked.session.revokedAt) {
+                    throw new SessionRevoked(locked?.session.revokeReason ?? "deletion");
                 }
 
                 const registeredAt = this.clock.now();
