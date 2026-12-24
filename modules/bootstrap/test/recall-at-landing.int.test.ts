@@ -58,6 +58,8 @@ async function player(units: number) {
     return {
         id,
         get: async () => (await request("GET", "")).json(),
+        /** As it was last saved. */
+        stored: async () => (await transactions.run(({ bases }) => bases.findById(id)))!,
         /** Settles the base and saves it. */
         save: () => request("PUT", "/formations/0", { army: {}, defends: false }),
         recall: (marchId: string) => request("POST", `/marches/${marchId}/recall`),
@@ -127,4 +129,61 @@ it("saves a base twice in one unit of work with the attack that landed", async (
     });
 
     expect(await defender.get()).toMatchObject({ incoming: [] });
+});
+
+it("doesn't let a march turn around that has taken its loot already", async () => {
+    const [attacker, defender] = [await player(5), await player(1)];
+    const { marchId, arrivesAt } = await attacker.attack(defender.id);
+    const stored = async () => {
+        const bases = [await attacker.stored(), await defender.stored()];
+        return bases.reduce((sum, { resources }) => sum + resources.beta, 0);
+    };
+    const before = await stored();
+
+    timestamp = arrivesAt + 1;
+    expect((await defender.save()).statusCode).toBe(200);
+    expect(await stored()).toBeLessThan(before);
+    // On a server whose clock is behind, the march is still on its way.
+    timestamp = arrivesAt - 1;
+    const recalled = await attacker.recall(marchId);
+    expect(recalled.statusCode).toBe(409);
+    expect(recalled.json().error).toBe("MARCH_NOT_RECALLABLE");
+
+    timestamp = arrivesAt + 3_600_000;
+    expect((await attacker.save()).statusCode).toBe(200);
+    expect(await stored()).toBe(before);
+    const [{ payload }] = await defender.reports();
+    expect(payload.result.outcome).toBe("fought");
+    expect((await attacker.get()).marches[0].result).toEqual(payload.result);
+});
+
+it("refuses a recall that waits for the save of its landing", async () => {
+    const [attacker, defender] = [await player(5), await player(1)];
+    const { marchId, arrivesAt } = await attacker.attack(defender.id);
+
+    let saving: ReturnType<typeof defender.save> | undefined;
+    let recalling: ReturnType<typeof attacker.recall> | undefined;
+    await database.db.transaction(async (holder) => {
+        // It has stored the result, and waits to file the report.
+        await holder.execute("lock table reports in share mode");
+        timestamp = arrivesAt;
+        saving = (async () => defender.save())();
+        await expectSessions(
+            database.db,
+            `wait_event_type = 'Lock' and query like 'insert into "reports"%'`,
+            1
+        );
+        timestamp = arrivesAt - 1;
+        recalling = (async () => attacker.recall(marchId))();
+        await expectSessions(
+            database.db,
+            `wait_event_type = 'Lock' and query like 'delete from "base_attacks"%'`,
+            1
+        );
+    });
+
+    expect((await saving)?.statusCode).toBe(200);
+    expect((await recalling)?.json().error).toBe("MARCH_NOT_RECALLABLE");
+    timestamp = arrivesAt;
+    expect((await attacker.get()).marches[0].result.outcome).toBe("fought");
 });

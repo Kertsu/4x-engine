@@ -260,7 +260,10 @@ export class AccountDeletionService {
         const { accounts, alliances, allianceInvites, bases, chat } = repositories;
         const baseIds = [...baseWorlds.keys()];
         const { membership, departures } = await this.planDepartures(repositories, baseIds);
-        await bases.lockByIds([...baseIds, ...departures.flatMap(({ lockIds }) => lockIds)]);
+        const settledTo = await bases.lockByIds([
+            ...baseIds,
+            ...departures.flatMap(({ lockIds }) => lockIds),
+        ]);
         // Every change of a base's alliance locks the base: what it is now, it stays.
         for (const baseId of baseIds) {
             if ((await alliances.allianceOf(baseId)) !== (membership.get(baseId) ?? null)) {
@@ -286,7 +289,7 @@ export class AccountDeletionService {
         }
 
         for (const departure of departures) {
-            await completeDeparture(repositories, departure, now);
+            await completeDeparture(repositories, departure, settledTo, now);
         }
         await allianceInvites.deleteOfBases(baseIds);
         const names = new Map<string, string>();

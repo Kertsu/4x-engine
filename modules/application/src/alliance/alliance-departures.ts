@@ -1,4 +1,10 @@
-import { recallReinforcement, RetryWork, type Alliance, type Repositories } from "@4x-engine/core";
+import {
+    membershipChangeTime,
+    recallReinforcement,
+    RetryWork,
+    type Alliance,
+    type Repositories,
+} from "@4x-engine/core";
 
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
 import { membershipRallyBaseIds } from "../rally/rally-locks.js";
@@ -13,6 +19,8 @@ export type Departure = {
     /** The departing bases, the outbound rallies that replay them, a new leader, both ends of
      * every reinforcement sent by or to a departing base, and for a disband every invited base. */
     lockIds: ReadonlyArray<string>;
+    /** Those of them that work out a rally or a fight with a departing base. */
+    replayingIds: ReadonlyArray<string>;
     /** The reinforcements that were active when planned, to be recalled. */
     reinforcementIds: ReadonlySet<string>;
     departedIds: ReadonlyArray<string>;
@@ -36,8 +44,12 @@ export async function planDeparture(
     const departedIds = alliance.members
         .map((member) => member.baseId)
         .filter((id) => !kept.has(id));
-    const replayIds = await membershipRallyBaseIds(rallies, alliance.id, departedIds, now);
+    const rallyIds = await membershipRallyBaseIds(rallies, alliance.id, departedIds, now);
     const planned = await reinforcements.activeInvolving(departedIds);
+    const replayingIds = [
+        ...rallyIds,
+        ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
+    ];
     // The alliance's lock keeps new invites out, so these are all that go with it.
     const invitedIds = remaining ? [] : await allianceInvites.invitedBaseIds(alliance.id);
 
@@ -45,13 +57,13 @@ export async function planDeparture(
         alliance,
         remaining,
         departedIds,
+        replayingIds,
         lockIds: [
             ...departedIds,
-            ...replayIds,
+            ...replayingIds,
             ...(remaining && remaining.leaderBaseId !== alliance.leaderBaseId
                 ? [remaining.leaderBaseId]
                 : []),
-            ...planned.flatMap(({ senderBaseId, hostBaseId }) => [senderBaseId, hostBaseId]),
             ...invitedIds,
         ],
         reinforcementIds: new Set(planned.map(({ id }) => id)),
@@ -64,12 +76,17 @@ export async function planDeparture(
  * `alliance.member-left` for each member who left, or removes it and publishes
  * `alliance.disbanded`. Throws `RetryWork` when a send or recall changed those reinforcements
  * while the locks were taken.
+ *
+ * `settledTo` is what `lockByIds` returned for its bases: the change is dated after what has been
+ * saved for `replayingIds` (see membershipChangeTime).
  */
 export async function completeDeparture(
     repositories: PublishingRepositories,
-    { alliance, remaining, departedIds, reinforcementIds }: Departure,
+    { alliance, remaining, departedIds, replayingIds, reinforcementIds }: Departure,
+    settledTo: ReadonlyMap<string, Date>,
     now: Date
 ): Promise<void> {
+    const at = membershipChangeTime(now, settledTo, replayingIds);
     const { reinforcements, alliances } = repositories;
     const active = await reinforcements.activeInvolving([...departedIds]);
     if (
@@ -80,22 +97,22 @@ export async function completeDeparture(
     }
 
     for (const row of active) {
-        await reinforcements.recall(recallReinforcement(row, now));
+        await reinforcements.recall(recallReinforcement(row, at));
     }
     if (remaining) {
-        await alliances.update(remaining, now);
+        await alliances.update(remaining, at);
         for (const departedId of departedIds) {
             repositories.domainEvents.publish("alliance.member-left", {
                 allianceId: alliance.id,
                 baseId: departedId,
-                at: now,
+                at,
             });
         }
     } else {
-        await alliances.remove(alliance.id, now);
+        await alliances.remove(alliance.id, at);
         repositories.domainEvents.publish("alliance.disbanded", {
             allianceId: alliance.id,
-            at: now,
+            at,
         });
     }
 }

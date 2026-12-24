@@ -32,7 +32,7 @@ import {
 
 import type { ActionRepositories, PlayerActions } from "../action/player-actions.js";
 import { requireOwnedBase, settleBase } from "../base/base-settlement.js";
-import { admissionLockIds, admitBase, requireNoAlliance } from "./alliance-admissions.js";
+import { admitBase, lockForAdmission, requireNoAlliance } from "./alliance-admissions.js";
 import { completeDeparture, planDeparture } from "./alliance-departures.js";
 import { lockAllianceOf } from "./alliance-lock.js";
 import {
@@ -46,7 +46,9 @@ import { readAlliance } from "./read-alliance.js";
 
 /**
  * Responsible for alliances: founding, open joins, requests to join, leaving and kicking.
- * Membership changes are dated `now`, so replays of earlier arrivals keep the alliances they saw.
+ * Membership changes are dated `now`, or later when a server whose clock is ahead has saved a base
+ * they matter to (see membershipChangeTime), so replays of earlier arrivals keep the alliances
+ * they saw.
  *
  * Every operation on a base throws `NOT_FOUND` for a base the account doesn't own.
  */
@@ -131,15 +133,13 @@ export class AllianceService {
      */
     joinOpenAlliance(accountId: string, baseId: string, allianceId: string): Promise<AllianceView> {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
-            const { alliances, bases, rallies } = repositories;
+            const { alliances } = repositories;
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await alliances.findByIdForUpdate(allianceId);
             if (!alliance) {
                 throw AllianceErrors.UNKNOWN_ALLIANCE();
             }
-            await bases.lockByIds(
-                await admissionLockIds(rallies, alliance, ownedId, this.clock.now())
-            );
+            const joinedAt = await lockForAdmission(repositories, this.clock, alliance, ownedId);
             await requireNoAlliance(alliances, ownedId);
             requireOpen(alliance);
 
@@ -147,7 +147,7 @@ export class AllianceService {
                 this.pack,
                 repositories,
                 { alliance, baseId: ownedId, joinedBy: "open" },
-                this.clock.now()
+                joinedAt
             );
 
             return this.allianceView(repositories, joined);
@@ -232,13 +232,13 @@ export class AllianceService {
         return this.actions.runForResult(accountId, baseId, async (repositories) => {
             const ownedId = await this.ownedBaseId(repositories, accountId, baseId);
             const alliance = await lockAllianceOf(repositories, ownedId);
-            const lockIds = await admissionLockIds(
-                repositories.rallies,
+            const joinedAt = await lockForAdmission(
+                repositories,
+                this.clock,
                 alliance,
                 requesterBaseId,
-                this.clock.now()
+                [ownedId]
             );
-            await repositories.bases.lockByIds([ownedId, ...lockIds]);
             const request = await repositories.alliances.findRequest(requesterBaseId);
             requireRequestTo(this.pack, alliance, ownedId, request);
 
@@ -246,7 +246,7 @@ export class AllianceService {
                 this.pack,
                 repositories,
                 { alliance, baseId: requesterBaseId, joinedBy: "request" },
-                this.clock.now()
+                joinedAt
             );
 
             return this.allianceView(repositories, joined);
@@ -508,9 +508,9 @@ export class AllianceService {
         const alliance = await lockAllianceOf(repositories, ownedId);
         const remaining = change(alliance);
         const departure = await planDeparture(repositories, alliance, remaining, this.clock.now());
-        await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
+        const settledTo = await repositories.bases.lockByIds([ownedId, ...departure.lockIds]);
 
-        await completeDeparture(repositories, departure, this.clock.now());
+        await completeDeparture(repositories, departure, settledTo, this.clock.now());
         return remaining;
     }
 

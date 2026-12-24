@@ -65,9 +65,11 @@ export type BaseRepository = {
     findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null>;
     /**
      * Locks these rows and unresolved scout dependencies in ascending id order, without loading
-     * them. With `wait`, gives up on them after its time instead of the ordinary limit.
+     * them. With `wait`, gives up on them after its time instead of the ordinary limit. Returns
+     * the moment each locked base has been saved up to (`resourcesAt`), by id: a server whose
+     * clock is ahead may have saved it later than this one's now.
      */
-    lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void>;
+    lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<ReadonlyMap<string, Date>>;
     /**
      * Locks the reinforcements that saving these bases will write, all in ascending id order. Work
      * that saves several bases of one world calls it before its first save: another base may be the

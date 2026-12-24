@@ -253,16 +253,19 @@ export class PgBaseRepository implements BaseRepository {
             .onConflictDoNothing();
     }
 
-    async lockByIds(ids: ReadonlyArray<string>, wait?: LockWait): Promise<void> {
+    async lockByIds(
+        ids: ReadonlyArray<string>,
+        wait?: LockWait
+    ): Promise<ReadonlyMap<string, Date>> {
         if (ids.length === 0) {
-            return;
+            return new Map();
         }
 
         const required = await scoutLockIds(this.db, ids);
         const { bases } = schema;
-        await withLockWait(this.db, wait, () =>
+        const rows = await withLockWait(this.db, wait, () =>
             this.db
-                .select({ id: bases.id })
+                .select({ id: bases.id, settledTo: bases.resourcesAt })
                 .from(bases)
                 // One parameter however many there are: a statement takes 65,535 at most.
                 .where(sql`${bases.id} = any(${sql.param(required)}::uuid[])`)
@@ -274,6 +277,8 @@ export class PgBaseRepository implements BaseRepository {
         if ((await scoutLockIds(this.db, ids)).some((id) => !locked.has(id))) {
             throw new RetryWork();
         }
+
+        return new Map(rows.map(({ id, settledTo }) => [id, settledTo]));
     }
 
     async lockForPost(id: string): Promise<void> {

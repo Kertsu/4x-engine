@@ -14,6 +14,8 @@ Rally writes lock the alliance first, then the affected bases in id order: the l
 
 With several servers, a rally or a join may start a little later than another server's clock says it is. It counts there from the moment it is saved, as it stands at its start: in the list and in the defender's view, for the capacity and for a recall, and for the locks of a membership change. Troops recalled before their start are home at once.
 
+A server whose clock is ahead also saves a landing a little early. From the first participant or target that is saved past it, the rally has landed for everybody, whatever another server's clock says: a recall is `MARCH_NOT_RECALLABLE` and a join `RALLY_NOT_GATHERING`, and a base that joins or leaves an alliance [does so after the landing](alliances.md#when-a-change-counts). The base's last settle (`resourcesAt`) shows it, read with the locks above. Until then a recall counts by the server's own clock, however far ahead a base was saved. This covers neither what the target itself still does by a slower clock, such as changing its garrison, nor what an ally stationed there was told of the fight.
+
 ## Fight and return
 
 Every participant fights with their own [stacks and snapshotted modifiers](combat.md#rally-combat) and receives the leader's rallying bonuses. Building, research, role and perk modifiers are snapshotted at rally start for the leader and at join for each joiner, not at launch. Each participant returns straight home from the target with their own survivors and losses. At their own return, the base admits wounded with its own hospital rules and files `march.fought`.

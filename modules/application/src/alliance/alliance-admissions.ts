@@ -3,14 +3,16 @@ import { randomUUID } from "node:crypto";
 import {
     AllianceErrors,
     joinAlliance,
+    membershipChangeTime,
     memberJoinedReport,
     requireCooldownOver,
     requireSameWorld,
     type Alliance,
     type AllianceRepository,
+    type Clock,
     type ContentPack,
     type JoinedBy,
-    type RallyRepository,
+    type Repositories,
 } from "@4x-engine/core";
 
 import type { PublishingRepositories } from "../domain-event/domain-event-bus.js";
@@ -36,17 +38,21 @@ export async function requireNoAlliance(
 }
 
 /**
- * The bases an admission needs locked: the one that joins, and those of the outbound rallies that
- * replay it. The caller holds the alliance's lock, and locks these with its own bases, in one
- * `lockByIds`, before `admitBase`.
+ * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, those
+ * of the outbound rallies that replay it, and `alsoLock`. The caller holds the alliance's lock.
+ * Returns when the join counts from (see membershipChangeTime).
  */
-export async function admissionLockIds(
-    rallies: RallyRepository,
+export async function lockForAdmission(
+    { rallies, bases }: Pick<Repositories, "rallies" | "bases">,
+    clock: Clock,
     alliance: Alliance,
     baseId: string,
-    now: Date
-): Promise<Array<string>> {
-    return [baseId, ...(await membershipRallyBaseIds(rallies, alliance.id, [baseId], now))];
+    alsoLock: ReadonlyArray<string> = []
+): Promise<Date> {
+    const replayingIds = await membershipRallyBaseIds(rallies, alliance.id, [baseId], clock.now());
+    const settledTo = await bases.lockByIds([baseId, ...alsoLock, ...replayingIds]);
+
+    return membershipChangeTime(clock.now(), settledTo, replayingIds);
 }
 
 /**
@@ -54,8 +60,8 @@ export async function admissionLockIds(
  * it was let in, so whatever has to happen at a join happens here. It checks that the base may be
  * a member, starts its stint, which drops its request to join and the invites it has, publishes
  * `alliance.member-joined`, and files a report to every member, the new one included, in place of
- * the one about that base's join before. The caller holds the locks of `admissionLockIds` and has
- * checked its own way in.
+ * the one about that base's join before. The caller has taken the locks with `lockForAdmission`,
+ * which returns `now`, and has checked its own way in.
  *
  * An approval needs no cooldown check: the base can't have left an alliance while its request
  * waited, since joining or founding one drops the request.
