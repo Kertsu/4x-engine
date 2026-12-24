@@ -2,14 +2,14 @@ import { toAllianceAnnouncementCursor } from "@4x-engine/application";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 const ListAnnouncementsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, UuidSchema]))
         .optional(),
 });
 

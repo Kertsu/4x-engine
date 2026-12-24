@@ -1,5 +1,6 @@
 import {
     AllianceErrors,
+    latestDate,
     type Alliance,
     type AllianceMember,
     type AllianceRepository,
@@ -51,6 +52,8 @@ function rethrowIdentityConflict(error: unknown): never {
 }
 type RoleStintRow = typeof schema.allianceRoleStints.$inferSelect;
 type RoleSeat = Pick<RoleStintRow, "baseId" | "kind" | "roleId">;
+/** What a change of seats has to know of a stint: an open one, or one that ends after it. */
+type SeatStint = RoleSeat & Pick<RoleStintRow, "id" | "allianceId" | "startedAt" | "endedAt">;
 
 /**
  * Alliances, with members as the open rows of alliance_memberships. A membership row is never
@@ -264,7 +267,7 @@ export class PgAllianceRepository implements AllianceRepository {
             alliance.members.filter((member) => !formerMemberIds.has(member.baseId))
         );
         await this.saveMemberCount(alliance.id);
-        await this.saveRoles(alliance, at, await this.activeRoleStints(alliance.id));
+        await this.saveRoles(alliance, at, await this.seatStints(alliance, at));
 
         return dropped;
     }
@@ -276,7 +279,8 @@ export class PgAllianceRepository implements AllianceRepository {
         const roles = schema.allianceRoleStints;
         await this.db
             .update(roles)
-            .set({ endedAt: at })
+            // As in saveRoles: a seat that a server ahead gave may begin later than the disband.
+            .set({ endedAt: sql`greatest(${at.toISOString()}::timestamptz, ${roles.startedAt})` })
             .where(and(eq(roles.allianceId, id), isNull(roles.endedAt)));
         // Its announcements and invites go with it (on delete cascade).
         await this.db.delete(schema.alliances).where(eq(schema.alliances.id, id));
@@ -512,12 +516,12 @@ export class PgAllianceRepository implements AllianceRepository {
             .onConflictDoNothing();
     }
 
-    /** Changes only the seats that moved, so one seat never restarts another's clock. */
-    private async saveRoles(
-        alliance: Alliance,
-        at: Date,
-        active: Array<RoleSeat & { id: string }>
-    ) {
+    /**
+     * Changes only the seats that moved, so one seat never restarts another's clock. `stints` is
+     * what seatStints returned. All that ends and begins has one moment, `at` or a later one (see
+     * seatChangeTime).
+     */
+    private async saveRoles(alliance: Alliance, at: Date, stints: ReadonlyArray<SeatStint>) {
         const roles = schema.allianceRoleStints;
         const desired: Array<RoleSeat> = [];
         for (const { baseId, rankId, titleId } of alliance.members) {
@@ -530,15 +534,17 @@ export class PgAllianceRepository implements AllianceRepository {
         }
 
         const seatKey = ({ baseId, kind, roleId }: RoleSeat) => `${baseId}:${kind}:${roleId}`;
+        const active = stints.filter(({ endedAt }) => endedAt === null);
         const desiredKeys = new Set(desired.map(seatKey));
         const activeKeys = new Set(active.map(seatKey));
         const ended = active.filter((stint) => !desiredKeys.has(seatKey(stint)));
         const started = desired.filter((seat) => !activeKeys.has(seatKey(seat)));
+        const changedAt = seatChangeTime(at, alliance, { ended, started }, stints);
 
         if (ended.length > 0) {
             await this.db
                 .update(roles)
-                .set({ endedAt: at })
+                .set({ endedAt: changedAt })
                 .where(
                     inArray(
                         roles.id,
@@ -547,24 +553,51 @@ export class PgAllianceRepository implements AllianceRepository {
                 );
         }
         if (started.length > 0) {
-            await this.db
-                .insert(roles)
-                .values(
-                    started.map((seat) => ({ ...seat, allianceId: alliance.id, startedAt: at }))
-                );
+            await this.db.insert(roles).values(
+                started.map((seat) => ({
+                    ...seat,
+                    allianceId: alliance.id,
+                    startedAt: changedAt,
+                }))
+            );
         }
+    }
+
+    /**
+     * The alliance's open role stints, and those that end after `at`, of the alliance and of its
+     * members, also in an alliance they left: only a server whose clock is ahead leaves such ones.
+     */
+    private seatStints({ id, members }: Alliance, at: Date): Promise<Array<SeatStint>> {
+        const roles = schema.allianceRoleStints;
+        const memberIds = members.map((member) => member.baseId);
+
+        return this.db
+            .select({
+                id: roles.id,
+                allianceId: roles.allianceId,
+                baseId: roles.baseId,
+                kind: roles.kind,
+                roleId: roles.roleId,
+                startedAt: roles.startedAt,
+                endedAt: roles.endedAt,
+            })
+            .from(roles)
+            .where(
+                or(
+                    and(eq(roles.allianceId, id), isNull(roles.endedAt)),
+                    and(
+                        gt(roles.endedAt, at),
+                        or(eq(roles.allianceId, id), inArray(roles.baseId, memberIds))
+                    )
+                )
+            );
     }
 
     /** Uses the same lock order as roleStints when an alliance is about to change seats. */
     private activeRoleStints(allianceId: string) {
         const roles = schema.allianceRoleStints;
         return this.db
-            .select({
-                id: roles.id,
-                baseId: roles.baseId,
-                kind: roles.kind,
-                roleId: roles.roleId,
-            })
+            .select({ id: roles.id })
             .from(roles)
             .where(and(eq(roles.allianceId, allianceId), isNull(roles.endedAt)))
             .orderBy(asc(roles.id));
@@ -628,4 +661,32 @@ export class PgAllianceRepository implements AllianceRepository {
                 )
             );
     }
+}
+
+/**
+ * When a change of seats made at `at` counts from: not before a seat that ends began, nor before a
+ * base that gets one joined, had its last one of that kind, or before the holder before it lost the
+ * seat. A server whose clock is ahead may have dated each of those later than `at`.
+ */
+function seatChangeTime(
+    at: Date,
+    { id, members }: Alliance,
+    { ended, started }: { ended: ReadonlyArray<SeatStint>; started: ReadonlyArray<RoleSeat> },
+    stints: ReadonlyArray<SeatStint>
+): Date {
+    const startingIds = new Set(started.map(({ baseId }) => baseId));
+    const joins = members.filter(({ baseId }) => startingIds.has(baseId));
+    const isBefore = (stint: SeatStint) =>
+        started.some(
+            ({ baseId, kind, roleId }) =>
+                stint.kind === kind &&
+                (stint.baseId === baseId || (stint.allianceId === id && stint.roleId === roleId))
+        );
+
+    return latestDate(
+        at,
+        ...ended.map(({ startedAt }) => startedAt),
+        ...joins.map(({ joinedAt }) => joinedAt),
+        ...stints.flatMap((stint) => (stint.endedAt && isBefore(stint) ? [stint.endedAt] : []))
+    );
 }

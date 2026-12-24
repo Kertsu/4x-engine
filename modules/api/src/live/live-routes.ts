@@ -5,6 +5,7 @@ import type { FastifyRequest } from "fastify";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
+import { UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 import type { LiveAllianceReads } from "./live-alliances.js";
 import { LiveCloseCodes } from "./live-close-codes.js";
@@ -18,7 +19,7 @@ import { ASK_FOR_WEBSOCKET, LIVE_PATH } from "./live-upgrades.js";
 /** The client has nothing to say on the socket, so the largest message it may send is tiny. */
 const MAX_CLIENT_MESSAGE_BYTES = 1024;
 
-const LiveQuery = z.object({ baseId: z.uuid() });
+const LiveQuery = z.object({ baseId: UuidSchema });
 
 export type LiveOptions = LiveConnectionLimits & {
     /** Carries live messages between the servers. */

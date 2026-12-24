@@ -1,13 +1,13 @@
 import { z } from "zod";
 
-import { BaseParams, IdSchema } from "../shared/requests.js";
+import { BaseParams, UuidOrTextSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Most report ids one request may mark read. */
 const MAX_READ_IDS = 100;
 
 const MarkReadRequest = z.union([
-    z.object({ ids: z.array(IdSchema).max(MAX_READ_IDS) }),
+    z.object({ ids: z.array(UuidOrTextSchema).max(MAX_READ_IDS) }),
     z.object({ all: z.literal(true) }),
 ]);
 

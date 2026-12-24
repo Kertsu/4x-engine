@@ -2,7 +2,13 @@ import { JOIN_POLICIES } from "@4x-engine/core";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema, MAX_NAME_LENGTH, NameSchema } from "../shared/requests.js";
+import {
+    BaseParams,
+    CursorTimeSchema,
+    MAX_NAME_LENGTH,
+    NameSchema,
+    UuidSchema,
+} from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** Long enough for any pack's tag limit; the pack's rules decide the rest. */
@@ -10,19 +16,19 @@ const TagSchema = z.string().max(MAX_NAME_LENGTH);
 
 const CreateAllianceRequest = z.object({ name: NameSchema, tag: TagSchema.optional() });
 
-const JoinRequestRequest = z.object({ allianceId: z.uuid() });
+const JoinRequestRequest = z.object({ allianceId: UuidSchema });
 
-const JoinAllianceRequest = z.object({ allianceId: z.uuid() });
+const JoinAllianceRequest = z.object({ allianceId: UuidSchema });
 
-const RequesterRequest = z.object({ baseId: z.uuid() });
+const RequesterRequest = z.object({ baseId: UuidSchema });
 
-const KickMemberRequest = z.object({ baseId: z.uuid() });
+const KickMemberRequest = z.object({ baseId: UuidSchema });
 
-const SetRankRequest = z.object({ baseId: z.uuid(), rankId: z.string() });
+const SetRankRequest = z.object({ baseId: UuidSchema, rankId: z.string() });
 
-const SetTitleRequest = z.object({ baseId: z.uuid(), titleId: z.string().nullable() });
+const SetTitleRequest = z.object({ baseId: UuidSchema, titleId: z.string().nullable() });
 
-const TransferLeadershipRequest = z.object({ baseId: z.uuid() });
+const TransferLeadershipRequest = z.object({ baseId: UuidSchema });
 
 const SetDescriptionRequest = z.object({ description: z.string() });
 
@@ -37,16 +43,16 @@ const ListRewardsRequest = z.object({
     after: z
         .string()
         .transform((cursor) => cursor.split("/"))
-        .pipe(z.tuple([CursorTimeSchema, z.uuid()]))
+        .pipe(z.tuple([CursorTimeSchema, UuidSchema]))
         .optional(),
 });
 
 const ClaimRewardsRequest = z.union([
     z.strictObject({ all: z.literal(true) }),
-    z.strictObject({ stintId: z.uuid(), interval: z.number().int().positive() }),
+    z.strictObject({ stintId: UuidSchema, interval: z.number().int().positive() }),
 ]);
 
-const AllianceParams = z.object({ allianceId: z.uuid() });
+const AllianceParams = z.object({ allianceId: UuidSchema });
 
 export function registerAllianceRoutes({ app, services, callers }: RouteContext) {
     const alliances = services.alliances;

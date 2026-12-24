@@ -1,11 +1,11 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { BaseParams } from "../shared/requests.js";
+import { BaseParams, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const SendScoutRequest = z.object({ baseId: z.uuid() });
-const ScoutParams = BaseParams.extend({ scoutId: z.uuid() });
+const SendScoutRequest = z.object({ baseId: UuidSchema });
+const ScoutParams = BaseParams.extend({ scoutId: UuidSchema });
 
 export function registerScoutRoutes({ app, callers, services }: RouteContext) {
     app.post("/bases/:baseId/scouts", async (request, reply) => {

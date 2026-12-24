@@ -1,7 +1,7 @@
 import type { AllianceBrowserPageCursor } from "@4x-engine/application";
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** `<createdAt to the millisecond><two digits: how many decimals the power has><its digits>Z`. */
@@ -35,7 +35,7 @@ const BrowserCursor = z
             // Nine digits always fit an integer of Postgres.
             z.string().regex(/^\d{1,9}$/),
             TimeAndPower,
-            z.uuid(),
+            UuidSchema,
             z.base64url(),
         ])
     )

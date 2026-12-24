@@ -52,6 +52,35 @@
             }
         },
         {
+            "files": ["modules/api/src/**"],
+            "excludeFiles": ["modules/api/src/shared/requests.ts"],
+            "rules": {
+                "no-restricted-properties": [
+                    "error",
+                    {
+                        "property": "uuid",
+                        "message": "Read a UUID with a schema of shared/requests.ts, which puts it in lower case."
+                    },
+                    {
+                        "property": "uuidv4",
+                        "message": "Read a UUID with a schema of shared/requests.ts, which puts it in lower case."
+                    },
+                    {
+                        "property": "uuidv6",
+                        "message": "Read a UUID with a schema of shared/requests.ts, which puts it in lower case."
+                    },
+                    {
+                        "property": "uuidv7",
+                        "message": "Read a UUID with a schema of shared/requests.ts, which puts it in lower case."
+                    },
+                    {
+                        "property": "guid",
+                        "message": "Read a UUID with a schema of shared/requests.ts, which puts it in lower case."
+                    }
+                ]
+            }
+        },
+        {
             "files": ["modules/*/test/**"],
             "rules": {
                 "no-console": "off"

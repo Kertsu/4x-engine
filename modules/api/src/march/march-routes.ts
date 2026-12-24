@@ -1,17 +1,23 @@
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 
-import { ArmySchema, BaseParams, IdSchema } from "../shared/requests.js";
+import {
+    ArmySchema,
+    BaseParams,
+    IdSchema,
+    UuidOrTextSchema,
+    UuidSchema,
+} from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
 /** A march goes to a spawn, gathers at a node or attacks a base. */
 const StartMarchRequest = z.union([
     z.object({ spawnId: IdSchema, army: ArmySchema }),
     z.object({ nodeId: IdSchema, army: ArmySchema }),
-    z.object({ baseId: z.uuid(), army: ArmySchema }),
+    z.object({ baseId: UuidSchema, army: ArmySchema }),
 ]);
 
-const MarchParams = BaseParams.extend({ marchId: IdSchema });
+const MarchParams = BaseParams.extend({ marchId: UuidOrTextSchema });
 
 export function registerMarchRoutes({ app, services, callers }: RouteContext) {
     app.post("/bases/:baseId/marches", async (request, reply) => {

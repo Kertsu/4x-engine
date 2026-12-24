@@ -1,9 +1,9 @@
 import { z } from "zod";
 
-import { BaseParams, CursorTimeSchema } from "../shared/requests.js";
+import { BaseParams, CursorTimeSchema, UuidSchema } from "../shared/requests.js";
 import type { RouteContext } from "../shared/route-context.js";
 
-const PrizeParams = BaseParams.extend({ prizeId: z.uuid() });
+const PrizeParams = BaseParams.extend({ prizeId: UuidSchema });
 
 /** The `next` of a page of prizes: `<createdAt ISO>/<id>` of the last prize on the page before. */
 const PrizeCursor = z
@@ -16,7 +16,7 @@ const PrizeCursor = z
     .pipe(
         z.object({
             createdAt: CursorTimeSchema,
-            id: z.uuid(),
+            id: UuidSchema,
         })
     );
 
