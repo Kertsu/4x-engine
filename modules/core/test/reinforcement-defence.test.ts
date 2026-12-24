@@ -284,18 +284,14 @@ async function landedOn(targetId: string, attackId: string, seconds: number) {
     return target.reports[0].payload;
 }
 
-it("counts troops only once their arrival is processed, or due at the very instant", async () => {
+it("counts troops only once their arrival is processed", async () => {
     base("host", 0, { "unit-a": 5 });
     base("ally", 6, { "unit-a": 20 });
     base("raider", -6, { "unit-a": 8 });
     await reinforce("ally", "host", { "unit-a": 20 }, 0);
     await attack("raider", "host", { "unit-a": 8 }, 0);
 
-    // A settle on its own, without the list: nothing has processed the arrival.
-    expect(await landedOn("host", "raider>host", 60)).toHaveProperty("allyLosses.ally");
-
-    // Overdue: a base is never settled past it, and a settle doesn't station them by itself.
-    rows.set("ally>host", { ...rows.get("ally>host")!, arrivesAt: at(59) });
+    // The list processes their arrival first, also at the same instant. A settle doesn't.
     expect(await landedOn("host", "raider>host", 60)).not.toHaveProperty("allyLosses");
     rows.set("ally>host", { ...rows.get("ally>host")!, arrived: true });
     expect(await landedOn("host", "raider>host", 60)).toHaveProperty("allyLosses.ally");

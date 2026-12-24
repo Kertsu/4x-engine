@@ -82,14 +82,9 @@ export function reinforcementSurvivors(row: Reinforcement): Army {
     return Object.fromEntries(Object.entries(survivors).filter(([, count]) => count > 0));
 }
 
-/**
- * Whether the deployment is at its host for what lands there at `at`. One that arrives at that very
- * instant is, though its arrival may still be on the list: reinforcements come before rallies (see
- * ARRIVAL_STAGES), which are still settled lazily.
- */
+/** Whether the deployment is at its host for what lands there at `at`. */
 function isAtHost({ arrivesAt, arrived, recall }: Reinforcement, at: Date): boolean {
-    const reached = arrived ? arrivesAt <= at : arrivesAt.getTime() === at.getTime();
-    return reached && !(recall && recall.at <= at);
+    return arrived && arrivesAt <= at && !(recall && recall.at <= at);
 }
 
 /** The allied troops that defend the base at `at`: those of each deployment there that survive. */
