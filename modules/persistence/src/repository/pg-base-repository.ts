@@ -1030,25 +1030,22 @@ export class PgBaseRepository implements BaseRepository {
             await this.lockReinforcements(writtenIds);
         }
 
-        for (const row of hosted) {
+        for (const { id, defences, recall } of hosted) {
+            // One update: Postgres checks the foreign keys of a row again when a transaction
+            // updates it a second time, and would wait for the sender's base, which isn't locked.
+            const endsEarlier =
+                recall &&
+                or(isNull(reinforcements.recalledAt), gt(reinforcements.recalledAt, recall.at));
             await this.db
                 .update(reinforcements)
-                .set({ defences: toStoredDefences(row.defences) })
-                .where(and(eq(reinforcements.id, row.id), eq(reinforcements.hostBaseId, base.id)));
-            if (row.recall) {
-                await this.db
-                    .update(reinforcements)
-                    .set({ recalledAt: row.recall.at, returnsAt: row.recall.returnsAt })
-                    .where(
-                        and(
-                            eq(reinforcements.id, row.id),
-                            or(
-                                isNull(reinforcements.recalledAt),
-                                gt(reinforcements.recalledAt, row.recall.at)
-                            )
-                        )
-                    );
-            }
+                .set({
+                    defences: toStoredDefences(defences),
+                    ...(recall && {
+                        recalledAt: sql`case when ${endsEarlier} then ${recall.at.toISOString()}::timestamptz else ${reinforcements.recalledAt} end`,
+                        returnsAt: sql`case when ${endsEarlier} then ${recall.returnsAt.toISOString()}::timestamptz else ${reinforcements.returnsAt} end`,
+                    }),
+                })
+                .where(and(eq(reinforcements.id, id), eq(reinforcements.hostBaseId, base.id)));
         }
         if (returnedIds.length > 0) {
             await this.db

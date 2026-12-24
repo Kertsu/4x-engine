@@ -8,6 +8,7 @@ export type Scout = {
     recalledAt: Date | null;
 };
 
+/** From the moment it is saved, also when a clock ahead sent it and it starts after `now`. */
 export function isScoutOut(scout: Scout, now: Date): boolean {
-    return scout.startedAt <= now && now < scout.returnsAt;
+    return now < scout.returnsAt;
 }

@@ -200,7 +200,13 @@ async function replay(
     return scoutResults.size > 0 ? { ...settled, scoutResults } : settled;
 }
 
-/** Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel. */
+/**
+ * Earlier scouts can affect event rewards; same-time scout reports cannot affect this intel.
+ *
+ * A scout may have arrived before the other base's last save without a result: a server with a late
+ * clock sent it before sends counted from what is saved. It finds that base as it was saved, so
+ * that it doesn't hold up everyone who settles this one.
+ */
 async function resolveScout(
     pack: ContentPack,
     sources: SettleSources,
@@ -220,8 +226,8 @@ async function resolveScout(
     if (saved) {
         return saved;
     }
-    if (!other || other.resourcesAt >= arrivesAt) {
-        throw new Error(`Scout ${scout.id} has no replayable base or saved result`);
+    if (!other) {
+        throw new Error(`Scout ${scout.id} has no other base or saved result`);
     }
 
     const arrival = { resolved, before: arrivesAt };
