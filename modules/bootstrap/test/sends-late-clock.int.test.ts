@@ -325,6 +325,27 @@ it("lets no troops leave a host before a fight that is saved", async () => {
     expect(await sender.reports("garrison.fought")).toHaveLength(1);
 });
 
+it("reports a fight at a host to an ally that was saved past its landing before", async () => {
+    const [ally, host, attacker] = [await player(), await player(0), await player()];
+    await allianceOf(ally, host);
+    await ally.call("/reinforcements", { baseId: host.id, army });
+    now = addSeconds(now, 60);
+    await host.save();
+    await ally.save(ahead);
+    // Neither the attacker nor the host is saved by the server ahead, so it lands before the ally's
+    // last save.
+    await attacker.call("/marches", { baseId: host.id, army: { "unit-a": 1 } });
+    const { arrivesAt } = (await attacker.stored()).marches[0];
+    expect(arrivesAt < (await ally.stored()).resourcesAt).toBe(true);
+
+    now = addSeconds(now, 60);
+    await host.save();
+    await ally.save();
+
+    expect(await host.reports("base.attacked")).toHaveLength(1);
+    expect(await ally.reports("garrison.fought")).toHaveLength(1);
+});
+
 it("counts troops that a clock ahead sent for the host's garrison at once", async () => {
     const [first, second, host] = [await player(), await player(), await player()];
     await allianceOf(host, first, second);
