@@ -84,11 +84,6 @@ const profileColumns = {
     renamedAt: schema.bases.renamedAt,
 };
 
-/** The attacks that a save of the base stores the result of. */
-function landedAttacks({ incoming }: Pick<Base, "incoming">): Base["incoming"] {
-    return incoming.filter((attack) => attack.result);
-}
-
 /** The key of a block's lock, within BASE_BLOCK_LOCK_CLASS. */
 function blockLockKey(mapWorldId: string, { x, y }: Tile): SQL {
     return sql`hashtext(${mapWorldId}::text || ' ' || ${x}::int || ' ' || ${y}::int)`;
@@ -971,23 +966,16 @@ export class PgBaseRepository implements BaseRepository {
     }
 
     /**
-     * Stores the result of each attack this base's settle has landed; set once, never changed.
-     * Throws `RetryWork` when one of them is gone: its march was recalled after the base was
-     * loaded, so the base was settled as if a march had landed that turned around. An attack that
-     * has its result already isn't gone, as when a unit of work saves the same base twice.
+     * Stores the result of each rally's attack this base's settle has landed; set once, never
+     * changed. A march's own attack is taken away by the arrival that lands it.
      */
     private async saveLandedAttacks(base: Base) {
         const { baseAttacks } = schema;
-        for (const attack of landedAttacks(base)) {
-            const result = JSON.stringify(attack.result);
-            const saved = await this.db
+        for (const attack of base.incoming.filter(({ result }) => result)) {
+            await this.db
                 .update(baseAttacks)
-                .set({ result: sql`coalesce(${baseAttacks.result}, ${result}::jsonb)` })
-                .where(eq(baseAttacks.marchId, attack.marchId))
-                .returning({ id: baseAttacks.marchId });
-            if (saved.length === 0) {
-                throw new RetryWork();
-            }
+                .set({ result: attack.result })
+                .where(and(eq(baseAttacks.marchId, attack.marchId), isNull(baseAttacks.result)));
         }
     }
 
@@ -1037,29 +1025,6 @@ export class PgBaseRepository implements BaseRepository {
                         inArray(reinforcements.id, returnedIds)
                     )
                 );
-        }
-    }
-
-    async lockAttacksOn(
-        savedBases: ReadonlyArray<Pick<Base, "incoming">>,
-        wait?: LockWait
-    ): Promise<void> {
-        const ids = savedBases.flatMap((base) => landedAttacks(base).map(({ marchId }) => marchId));
-        if (ids.length === 0) {
-            return;
-        }
-
-        const { baseAttacks } = schema;
-        const locked = await withLockWait(this.db, wait, () =>
-            this.db
-                .select({ id: baseAttacks.marchId })
-                .from(baseAttacks)
-                .where(inArray(baseAttacks.marchId, ids))
-                .orderBy(asc(baseAttacks.marchId))
-                .for("update")
-        );
-        if (locked.length < ids.length) {
-            throw new RetryWork();
         }
     }
 

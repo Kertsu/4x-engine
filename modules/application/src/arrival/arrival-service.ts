@@ -909,8 +909,7 @@ export class ArrivalService {
             settled.set(base.id, base);
         }
         // A save takes the rows of its base only, and others that write them don't lock that base:
-        // an attacker who recalls its march, or the sender that two hosts share.
-        await guarded.bases.lockAttacksOn([...settled.values()], wait);
+        // the sender that two hosts share.
         await guarded.bases.lockReinforcementsOf([...settled.values()], wait);
         for (const base of settled.values()) {
             await guarded.bases.update(await snapshotReportProfiles(this.pack, guarded, base));

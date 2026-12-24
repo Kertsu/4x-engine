@@ -15,9 +15,9 @@ export function rallyReplayBaseIds({ leader, joins, target }: Rally): Array<stri
 
 /**
  * The bases that replay `change` (see basesReplaying), all of them `locked`: read again under the
- * locks that were planned with it. Throws `RetryWork` when one isn't, because a rally or an attack
- * that involves a changing base was sent while the locks were taken. From then on the locks of the
- * changing bases, and of the alliance, keep new ones out.
+ * locks that were planned with it. Throws `RetryWork` when one isn't, because a rally that involves
+ * a changing base was sent while the locks were taken. From then on the locks of the changing
+ * bases, and of the alliance, keep new ones out.
  */
 export async function lockedReplaying(
     rallies: RallyRepository,

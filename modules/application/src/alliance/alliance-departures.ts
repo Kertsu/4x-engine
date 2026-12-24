@@ -18,9 +18,9 @@ export type Departure = {
     alliance: Alliance;
     remaining: Alliance | null;
     /**
-     * The departing bases, those that replay a rally or an attack which the change can alter, a
-     * new leader, both ends of every reinforcement sent by or to a departing base, and for a
-     * disband every invited base.
+     * The departing bases, those that replay a rally which the change can alter, a new leader,
+     * both ends of every reinforcement sent by or to a departing base, and for a disband every
+     * invited base.
      */
     lockIds: ReadonlyArray<string>;
     /** The reinforcements that were active when planned, to be recalled. */
@@ -75,8 +75,8 @@ export async function planDeparture(
  * Carries out a planned departure once its bases are locked: sends home every reinforcement sent
  * by or to a departing base, then saves the alliance that is left and publishes
  * `alliance.member-left` for each member who left, or removes it and publishes
- * `alliance.disbanded`. Throws `RetryWork` when a send or recall changed those reinforcements,
- * or a rally or an attack with a departing base was sent, while the locks were taken.
+ * `alliance.disbanded`. Throws `RetryWork` when a send or recall changed those reinforcements, or a
+ * rally with a departing base was sent, while the locks were taken.
  *
  * `settledTo` is what `lockByIds` returned for its bases: the change is dated after what has been
  * saved for those that replay it, and for both ends of the reinforcements (see

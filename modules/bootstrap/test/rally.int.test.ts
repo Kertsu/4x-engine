@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { joinRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
+import { joinRally, startBaseRally, startSpawnRally, type ContentPack } from "@4x-engine/core";
 import { connect, PgUnitOfWork } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -990,10 +990,11 @@ it("holds an attack back while its target joins the attacker's alliance", async 
 });
 
 it.each(["approval", "leave"])(
-    "locks the bases of an attack sent while its target's %s waits for its locks",
+    "locks the bases of a rally sent while its target's %s waits for its locks",
     async (change) => {
         const [founder, member, attacker] = [await player(), await player(), await player()];
         const allianceId = await allies(founder, await player());
+        const attackers = await allies(attacker, await player());
         expect((await postAlliance(member, "/request", { allianceId })).statusCode).toBe(200);
         if (change === "leave") {
             expect((await approval(member, founder, allianceId)).statusCode).toBe(200);
@@ -1009,20 +1010,21 @@ it.each(["approval", "leave"])(
             const { rows } = await holder.execute<{ pid: number }>(
                 "select pg_backend_pid() as pid"
             );
-            // It has planned its locks without the attack, which is added before it gets them.
-            await transactions.run(async ({ bases, attacks }) => {
+            // It has planned its locks without the rally, which is added before it gets them.
+            await transactions.run(async ({ bases, attacks, rallies }) => {
                 await bases.lockByIds([member.id]);
                 changing = (async () => start())();
                 await expectRowLockWaiters(database.db, "bases", 1);
-                await attacks.add(member.id, {
-                    marchId: randomUUID(),
-                    attackerBaseId: attacker.id,
-                    arrivesAt: new Date(timestamp + 60_000),
-                    army: { "unit-a": 1 },
-                    modifiers: [],
-                    loadPercent: 0,
-                    result: null,
-                });
+                const { rally, attack } = startBaseRally(
+                    pack,
+                    (await bases.findById(attacker.id))!,
+                    { id: randomUUID(), target: (await bases.findById(member.id))!, waitSeconds },
+                    { "unit-a": 1 },
+                    attackers,
+                    clock.now()
+                );
+                await rallies.insert(rally);
+                await attacks.add(member.id, attack);
             });
             // So it starts over, and waits for the attacker.
             await expectSessions(database.db, `${rows[0].pid} = any(pg_blocking_pids(pid))`, 1);
@@ -1031,6 +1033,18 @@ it.each(["approval", "leave"])(
         expect(changed.statusCode, changed.body).toBe(200);
     }
 );
+
+it("approves the target of a march without a lock on its attacker", async () => {
+    const [founder, target, attacker] = [await player(), await player(), await player()];
+    const allianceId = await allies(founder, await player());
+    await attackOn(target, attacker);
+    expect((await postAlliance(target, "/request", { allianceId })).statusCode).toBe(200);
+
+    await transactions.run(async ({ bases }) => {
+        await bases.lockByIds([attacker.id]);
+        expect((await approval(target, founder, allianceId)).statusCode).toBe(200);
+    });
+});
 
 it("approves a base without a lock on the alliance's other rallies", async () => {
     const [founder, leader, target] = [await player(), await player(), await player()];

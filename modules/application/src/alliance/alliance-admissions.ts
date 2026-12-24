@@ -39,11 +39,11 @@ export async function requireNoAlliance(
 
 /**
  * Locks what an admission needs in one `lockByIds`, before `admitBase`: the base that joins, the
- * bases that replay a rally or an attack which its join can alter, whichever alliance that belongs
- * to, and `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded.
- * Returns when the join counts from (see membershipChangeTime).
+ * bases that replay a rally which its join can alter, whichever alliance that belongs to, and
+ * `alsoLock`. The caller holds the alliance's lock; null is for one that is being founded. Returns
+ * when the join counts from (see membershipChangeTime).
  *
- * Throws `RetryWork` when another such rally or attack was sent while the locks were taken.
+ * Throws `RetryWork` when another such rally was sent while the locks were taken.
  */
 export async function lockForAdmission(
     { rallies, bases }: Pick<Repositories, "rallies" | "bases">,
