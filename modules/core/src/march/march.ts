@@ -24,6 +24,8 @@ export const KEPT_RETURNED_MARCHES = 5;
 export type GatherSnapshot = Pick<NodeArrival, "loadPercent" | "speedPercent" | "recalledAt"> & {
     /** The attackers' march ids of the fights on the node this march has filed a report for. */
     reportedAttackIds?: Array<string>;
+    /** The units it has lost on the node it holds; once it has left, they are in its result. */
+    losses?: Army;
 };
 
 /**
@@ -98,6 +100,17 @@ export function marchPhase(march: March, now: Date): MarchPhase {
         return "gathering";
     }
     return now < march.returnsAt ? "returning" : "done";
+}
+
+/** The units a march has lost so far: in its fight, or on the node it holds or held. */
+export function marchLosses({ result, gather }: Pick<March, "result" | "gather">): Army {
+    if (!result) {
+        return gather?.losses ?? {};
+    }
+    if (result.outcome === "fought") {
+        return result.attackerLosses;
+    }
+    return result.outcome === "gathered" ? result.losses : {};
 }
 
 /** Whether a march is on its node now: arrived, not yet left, not recalled before arriving. */

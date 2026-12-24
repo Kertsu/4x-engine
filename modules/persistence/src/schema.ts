@@ -588,6 +588,7 @@ export const marches = pgTable(
             speedPercent: number;
             recalledAt: string | null;
             reportedAttackIds?: Array<string>;
+            losses?: Record<string, number>;
         }>(),
         rallyId: uuid("rally_id"),
         rallyLaunchAt: timestamp("rally_launch_at", { withTimezone: true, mode: "date" }),
