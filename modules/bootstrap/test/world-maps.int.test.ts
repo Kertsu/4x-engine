@@ -2,7 +2,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { placeBase, type ContentPack } from "@4x-engine/core";
+import { placeBase, shieldSourcesOf, type ContentPack } from "@4x-engine/core";
 import { PgUnitOfWork, type Connection } from "@4x-engine/persistence";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
@@ -653,7 +653,7 @@ it("reads only the memberships of the bases on the map it shows, in order of the
             return rows[0]?.count ?? 0;
         };
         const before = await countRows();
-        const shown = await repositories.bases.mapBases(firstWorld);
+        const shown = await repositories.bases.mapBases(firstWorld, shieldSourcesOf(pack).parts);
         return { bases: shown, membershipsRead: (await countRows()) - before };
     });
 

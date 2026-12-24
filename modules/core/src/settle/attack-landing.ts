@@ -4,8 +4,8 @@ import type { Allied } from "../alliance/alliance.js";
 import type { AttackResult, IncomingAttack } from "../attack/incoming-attack.js";
 import type { Base } from "../base/base.js";
 import { protectedFor } from "../base/economy.js";
-import { grantsAt } from "../base/grants.js";
 import { baseModifiers } from "../base/modifiers.js";
+import { isShielded } from "../base/shield.js";
 import {
     resolveCombat,
     type Army,
@@ -55,7 +55,7 @@ export function attackLands(
     }
 
     const isAllied = allied(attack.attackerBaseId, base.id, attack.arrivesAt);
-    if (isAllied || grantsAt(pack, base, attack.arrivesAt).shield > 0) {
+    if (isAllied || isShielded(pack, base, attack.arrivesAt)) {
         return recordLanding(
             base,
             attack,

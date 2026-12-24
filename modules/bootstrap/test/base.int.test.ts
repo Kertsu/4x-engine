@@ -12,6 +12,7 @@ import { DEFAULT_FREEZE_DELAY_MS } from "@4x-engine/application";
 import {
     claimQuestStep,
     MS_PER_DAY,
+    MS_PER_HOUR,
     parseContentPack,
     questStatuses,
     recordFact,
@@ -4371,7 +4372,8 @@ describe("receipts", () => {
             expect(starts.map(({ url }) => url.searchParams.get("startTime"))).toEqual([
                 null,
                 null,
-                String(receiptClock.now().getTime()),
+                // An hour before the cursor.
+                String(receiptClock.now().getTime() - MS_PER_HOUR),
             ]);
         } finally {
             await playApp?.close();

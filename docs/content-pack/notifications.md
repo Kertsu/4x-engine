@@ -16,17 +16,17 @@ Optional `notifications.json` says what a game pushes. Without it, or for a trig
 }
 ```
 
-| Trigger             | Pushed when                                    |
-| ------------------- | ---------------------------------------------- |
-| `attack.incoming`   | a march is on its way to attack the base.      |
-| `scout.incoming`    | a scout is on its way to the base.             |
-| `rally.incoming`    | a rally is on its way to the base.             |
-| `job.done`          | a building, training or research job finishes. |
-| `march.returned`    | a march is home again.                         |
-| `transfer.received` | resources sent to the base arrive.             |
-| `alliance.invite`   | an alliance invites the base.                  |
-| `alliance.request`  | a base asks to join the base's alliance.       |
-| `alliance.joined`   | the base joins an alliance.                    |
+| Trigger             | Pushed when                                                           |
+| ------------------- | --------------------------------------------------------------------- |
+| `attack.incoming`   | a march is on its way to attack the base.                             |
+| `scout.incoming`    | a scout is on its way to the base.                                    |
+| `rally.incoming`    | a rally is on its way to the base.                                    |
+| `job.done`          | a build, training, healing or research [job](#jobs) of the base ends. |
+| `march.returned`    | a march is home again.                                                |
+| `transfer.received` | resources sent to the base arrive.                                    |
+| `alliance.invite`   | an alliance invites the base.                                         |
+| `alliance.request`  | a base asks to join the base's alliance.                              |
+| `alliance.joined`   | the base joins an alliance.                                           |
 
 Each trigger takes these settings, both optional:
 
@@ -37,7 +37,30 @@ Each trigger takes these settings, both optional:
 
 A trigger the engine doesn't know, or any other key, stops the boot. `notifications.json` counts towards the pack's [version](versioning.md): change it, and the pack needs a new `version`.
 
-The engine writes no trigger yet: the actions that cause them will (#132). This file, the settings, the devices, the outbox and the dispatcher are ready for them.
+So far the engine pushes `job.done` alone. The others come one by one (#132): until then, a pack may enable them and players may turn them off, but nothing asks for such a push.
+
+### Jobs
+
+`job.done` is due the moment the job ends, and its `data` says what is there then:
+
+| `kind`     | Besides `kind`                | Meaning                                            |
+| ---------- | ----------------------------- | -------------------------------------------------- |
+| `build`    | `buildingId`, `slot`, `level` | The [slot](building-slots.md) has reached `level`. |
+| `training` | `unitId`, `count`             | So many new units are home.                        |
+| `heal`     | `unitId`, `count`             | So many wounded units are back.                    |
+| `research` | `researchId`, `level`         | The research has reached `level`.                  |
+
+`slot` is 0 for a building without slots. For example, `{ "kind": "build", "buildingId": "tower", "slot": 1, "level": 3 }`.
+
+The push is written when the job starts, with the key `job:<job id>`. A speed-up [item](items.md) or an ally's [build help](alliances.md#build-help) moves it to the job's new end, for the player whose job it is; one that ends the job, like a job that takes no time, makes it due at once. Nothing else moves the end of a job or takes it away, so nobody has to write anything when it comes:
+
+- Reading the base, or an attack on it, changes neither the job nor its push. It is sent at the job's end, whether the base was saved before, after or not at all.
+- No other job can raise the same building slot or research meanwhile, so `level` is the one it reaches.
+- A new pack leaves a running job as it is: [ids and levels never go](versioning.md#what-a-patch-may-not-change), an entry it [retires](versioning.md#retiring-an-entry) still finishes, and other times count for the next job only. A pack in development that drops an id all the same (`PACK_ALLOW_ID_REMOVAL`) still gets the push, with the id it dropped.
+- A player who turns `job.done` off and on again still gets the push of a job that nothing moved meanwhile. One that started or moved while it was off has none, unless something moves it again.
+- When the account is [deleted](accounts.md#when-it-is-carried-out), its pushes go. The job still ends on the base that stays behind, and nobody is told.
+
+As each job has a key of its own, `collapseSeconds` never makes one push of two jobs.
 
 ## Settings of a base
 
@@ -81,7 +104,7 @@ Every push has a **source key** that names what it is about, such as `march:<id>
 
 - Asking for a push of a key replaces the one of that key that isn't sent yet: a job sped up moves its push to the new end, and a second transfer to a base can replace the first one's push.
 - Taking back a key (a recall, a cancel) drops its push if it isn't sent. The key still remembers its last push, so asking for it again within `collapseSeconds` of that push waits as before.
-- A push that the pack doesn't enable, or that the base's player turned off, takes back the push of its key, as it stands for the newest state.
+- A push that the base's player turned off takes back the push of its key, as it stands for the newest state.
 - **Collapsing keeps the newest.** After a push of a key was sent, the next one of that key that is due within `collapseSeconds` waits until the window ends, and goes then with the newest data its key has: however often the key changes meanwhile, that makes one push. A key taken back meanwhile sends nothing. So the trigger chooses what collapses by its key: a key per march warns once per march, with its latest arrival time, a key per base once per base and window. A push a dispatcher is sending when its key changes, or is taken back, counts as sent at that moment, since it goes out all the same: the new version waits for the window too. Unless that send [fails](#sending): then no phone got anything, and the new version doesn't wait for the window.
 
 **A deleted account** gets no push: carrying out its [deletion](accounts.md#when-it-is-carried-out) deletes the pushes about its bases, in the same pass as it writes what its own events ask of pushes, and one asked for later, as when someone attacks a base it left behind, isn't written. One that an action writes at that same moment finds no device when it is due, and is skipped.
@@ -90,9 +113,11 @@ What one action asks of pushes is written at once, after all its events, in asce
 
 ### Sources
 
-The engine's triggers (#132) are **sources**: for one domain event, a source says which pushes to ask for or take back (`NotificationSources` in `notification-listeners.ts`). A source reads what it needs and writes nothing.
+Each of the engine's triggers has **sources**: for one domain event, a source says which pushes of its trigger to ask for or take back (`NotificationSources` in `notification-listeners.ts`, by trigger and then by event). A source reads what it needs and writes nothing. Several triggers may have a source for the same event.
 
-**A push never fails a player's action.** A source that throws is logged (without the values of any query) and its event asks for no push; the action and the pushes of its other events go on. One exception: when one of the source's queries failed, Postgres has given up on the transaction, and nothing may go on in it. Then the action fails with that query's error, as with any failed query: `SERVER_BUSY` on a time limit, so the client sends it again. The same goes for a source that loads a base with an overdue [arrival](../arrivals.md#catch-up): that arrival is processed, and the action runs again from the start, its sources too. While it can't be processed, the action fails with `ARRIVAL_PENDING`. A source therefore never catches the error of a read, and keeps its reads few and simple: they run inside the player's action.
+**A trigger that is off costs an action no query.** A server listens only for the sources of the triggers its pack enables, and for none without an adapter, so the others are never asked and nothing is read or written for them. A new trigger has to do nothing for that. A push written before a pack turned its trigger off therefore stays as it was written, and is [skipped](#sending) when it is due. If a later pack turns the trigger on again before that, the push goes out as it was written, also when what it is about has moved or ended meanwhile; and what began while the trigger was off has no push until something changes it.
+
+**A push never fails a player's action.** A source that throws is logged (without the values of any query) and asks for no push; the action and what its other events and other sources ask for go on. One exception: when one of the source's queries failed, Postgres has given up on the transaction, and nothing may go on in it. Then the action fails with that query's error, as with any failed query: `SERVER_BUSY` on a time limit, so the client sends it again. The same goes for a source that loads a base with an overdue [arrival](../arrivals.md#catch-up): that arrival is processed, and the action runs again from the start, its sources too. While it can't be processed, the action fails with `ARRIVAL_PENDING`. A source therefore never catches the error of a read, and keeps its reads few and simple: they run inside the player's action.
 
 ## Sending
 
@@ -107,7 +132,7 @@ Each pass claims up to 50 due pushes in one short transaction, sends them side b
 - **Settings are read again when a push is sent**, so a trigger the player turned off after it was written isn't sent.
 - **A trigger the server's pack doesn't enable** isn't sent either. While that pack is the active one, as after a deploy that turned the trigger off, each pass ends the ones that are due (`skipped`, up to 1,000 a pass). Otherwise a [newer pack](versioning.md#deploying-a-new-pack) is active and may enable the trigger, so the server leaves the push for one that knows it.
 
-A server that another pack has made [outdated](../getting-started.md#outdated-server) notices only within `PACK_ACTIVE_CHECK_SECONDS`. It drops no such push in between: each pass looks for such pushes and asks which pack is active in one query, and doesn't rely on the last check. It does go on until then with the triggers its own pack enables, by that pack's `collapseSeconds`, so a trigger the new pack turns off may still be sent for that long, and one that the player turned off, but only the new pack no longer lets them, is still skipped. An action it still carries out writes by its own pack too: one that asks for a push only the new pack enables takes back the one of its key.
+A server that another pack has made [outdated](../getting-started.md#outdated-server) notices only within `PACK_ACTIVE_CHECK_SECONDS`. It drops no such push in between: each pass looks for such pushes and asks which pack is active in one query, and doesn't rely on the last check. It does go on until then with the triggers its own pack enables, by that pack's `collapseSeconds`, so a trigger the new pack turns off may still be sent for that long, and one that the player turned off, but only the new pack no longer lets them, is still skipped. An action it still carries out goes by its own pack too: it neither writes nor changes a push of a trigger that only the new pack enables. So when a server of the new pack has written one, and such an action moves or ends what it is about, the push still goes out as it was written.
 
 Pushes are sent at least once, and a few cases can send one twice:
 
@@ -116,6 +141,7 @@ Pushes are sent at least once, and a few cases can send one twice:
 | The server dies after its claim, before it sends                                                                     | Sent once, by the next claim after the lease. The claim counted as an attempt.                                                                                                                                                                                 |
 | The server dies after it sends, before it saves the outcome                                                          | **Sent twice**: the next claim after the lease sends it again.                                                                                                                                                                                                 |
 | A send fails after it reached a phone: it took longer than 10 seconds, or reached only some of the account's devices | **Sent twice** to the devices it reached: the whole push counts as failed, and is tried again.                                                                                                                                                                 |
+| A speed-up or a help is saved in the moment its job ends by itself, with the push just sent                          | **Sent twice**, with the same data: the change asks for a push of its key again. Between servers whose clocks are apart, that moment lasts as long as the difference.                                                                                          |
 | Actions hold the rows of some pushes while their outcomes are saved                                                  | The other pushes of the batch are saved first, then the save waits for those rows, about a second for all of them together. When that isn't enough it gives up (`SERVER_BUSY`), and the next claim after the lease **sends each of them twice**, and no other. |
 | The save of the outcome fails: the connection is lost, or it hits a [time limit](../getting-started.md#setup)        | As if the server died after the send: **sent twice** after the lease. Maintenance that holds the work lock alone doesn't hold a save up: the dispatcher takes no work lock.                                                                                    |
 | A server's clock is ahead of another's by more than the lease                                                        | **Sent twice**: it finds the other's claim ended, and claims the push again. It also sends what is due within that much early. Keep servers' clocks within seconds of each other (#248).                                                                       |

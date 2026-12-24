@@ -32,6 +32,7 @@ Each file covers one topic, so read only the one you need.
 | Items                                                  | [docs/content-pack/items.md](docs/content-pack/items.md)                                   |
 | Drop tables and their chances                          | [docs/content-pack/drops.md](docs/content-pack/drops.md)                                   |
 | Base profiles                                          | [docs/content-pack/profiles.md](docs/content-pack/profiles.md)                             |
+| Power                                                  | [docs/content-pack/power.md](docs/content-pack/power.md)                                   |
 | Roles                                                  | [docs/content-pack/roles.md](docs/content-pack/roles.md)                                   |
 | VIP                                                    | [docs/content-pack/vip.md](docs/content-pack/vip.md)                                       |
 | Sign-in streaks                                        | [docs/content-pack/sign-in.md](docs/content-pack/sign-in.md)                               |

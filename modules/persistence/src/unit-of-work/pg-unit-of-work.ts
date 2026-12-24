@@ -1,6 +1,7 @@
 import {
     MS_PER_SECOND,
     RetryWork,
+    type ContentPack,
     type Repositories,
     type UnitOfWork,
     type Work,
@@ -71,13 +72,15 @@ const WORK_LOCK_FUNCTION: Record<"shared" | "exclusive", string> = {
 /**
  * Runs each unit of work in a Postgres transaction under `limits`, holding the work lock until it
  * ends, but for `runWithoutWorkLock`. Its repositories write analytics by `analytics`, which is
- * off unless given.
+ * off unless given, and its saves of a base work out the base's power by `pack`, or keep the last
+ * one without it. A server gives both.
  */
 export class PgUnitOfWork implements UnitOfWork {
     constructor(
         private readonly db: Db,
         private readonly limits: DatabaseLimits = DEFAULT_DATABASE_LIMITS,
-        private readonly analytics: AnalyticsSettings = ANALYTICS_OFF
+        private readonly analytics: AnalyticsSettings = ANALYTICS_OFF,
+        private readonly pack?: ContentPack
     ) {}
 
     run<T>(work: Work<T>): Promise<T> {
@@ -124,7 +127,12 @@ export class PgUnitOfWork implements UnitOfWork {
             try {
                 return await inTransaction(this.db.$client, limits, async (executor) => {
                     const snapshots = new PendingSnapshots(executor);
-                    const repositories = repositoriesOf(executor, this.analytics, snapshots);
+                    const repositories = repositoriesOf(
+                        executor,
+                        this.analytics,
+                        snapshots,
+                        this.pack
+                    );
                     const runWork = async () => {
                         const result = await work(repositories);
                         // Last: whoever holds a snapshot waits for nothing but its commit.
@@ -162,7 +170,8 @@ export class PgUnitOfWork implements UnitOfWork {
 function repositoriesOf(
     executor: Executor,
     settings: AnalyticsSettings,
-    snapshots: PendingSnapshots
+    snapshots: PendingSnapshots,
+    pack: ContentPack | undefined
 ): Repositories & { events: PgEventRepository } {
     const analytics = new PgAnalyticsRepository(executor, settings);
 
@@ -172,7 +181,7 @@ function repositoriesOf(
         sessions: new PgSessionRepository(executor),
         identities: new PgIdentityRepository(executor),
         liveTickets: new PgLiveTicketRepository(executor),
-        bases: new PgBaseRepository(executor, snapshots, analytics),
+        bases: new PgBaseRepository(executor, snapshots, analytics, pack),
         spawns: new PgSpawnRepository(executor),
         rallies: new PgRallyRepository(executor),
         reinforcements: new PgReinforcementRepository(executor),

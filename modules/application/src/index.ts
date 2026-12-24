@@ -1,5 +1,6 @@
 import {
     DEFAULT_ACCOUNT_DELETION_GRACE_DAYS,
+    enabledNotificationTriggers,
     MS_PER_DAY,
     type Authenticator,
 } from "@4x-engine/core";
@@ -252,12 +253,12 @@ export function createServices({
     if (liveRelay) {
         listenForLiveAlliance(domainEvents, new LivePublisher(liveRelay), pack);
     }
-    listenForNotifications(
-        domainEvents,
-        new NotificationOutbox(pack, clock, notificationAdapter !== undefined),
-        notificationSources,
-        onNotificationSourceFailure
-    );
+    listenForNotifications(domainEvents, new NotificationOutbox(pack, clock), {
+        // Pushes that nothing would send would only pile up.
+        triggers: notificationAdapter ? enabledNotificationTriggers(pack) : [],
+        sources: notificationSources,
+        onSourceFailure: onNotificationSourceFailure,
+    });
     const sessionLifetimeMs =
         (auth.refreshTokenTtlDays ?? DEFAULT_REFRESH_TOKEN_TTL_DAYS) * MS_PER_DAY;
     const refunds = new ReceiptRefundService(

@@ -276,6 +276,7 @@ describe("listing", () => {
                             frame: null,
                             motto: null,
                             allianceTag: "WLF",
+                            power: 0,
                         },
                     },
                     createdAt: START.toISOString(),

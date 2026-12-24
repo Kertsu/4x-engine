@@ -467,10 +467,14 @@ it("shows the live alliance tag wherever a public profile appears", async () => 
     await member.post("/request", { allianceId });
     now = addSeconds(now, 1);
     await leader.post("/approve", { baseId: member.id });
-    const profile = async (player: Player) =>
-        (
-            await tagged.inject({ url: `/bases/${player.id}/profile`, headers: viewer.headers })
-        ).json();
+    /** The public profile as every route shows it: only its own one says who is shielded. */
+    const profile = async (player: Player) => {
+        const url = `/bases/${player.id}/profile`;
+        const shown = (await tagged.inject({ url, headers: viewer.headers })).json();
+        const { shielded, ...shared } = shown;
+        expect(shielded).toBe(false);
+        return shared;
+    };
     const { mapWorldId } = (
         await tagged.inject({ url: `/bases/${member.id}`, headers: member.headers })
     ).json<{ mapWorldId: string }>();

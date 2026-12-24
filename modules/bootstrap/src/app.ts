@@ -217,7 +217,7 @@ export async function createApp(
               ? undefined
               : CommonErrors.SERVER_STARTING();
     // A request admitted before the server knew starts no work after it.
-    const anyWork = new PgUnitOfWork(db, limits, analytics);
+    const anyWork = new PgUnitOfWork(db, limits, analytics, pack.content);
     const unitOfWork = refuseWork(anyWork, refusal);
     const arrivalKinds = [...ARRIVAL_KINDS, ...(config.arrivalKinds ?? [])];
     const dependencies = {

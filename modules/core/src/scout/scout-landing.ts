@@ -1,6 +1,7 @@
 import type { Allied } from "../alliance/alliance.js";
 import type { Base } from "../base/base.js";
 import { grantsAt } from "../base/grants.js";
+import { isShielded } from "../base/shield.js";
 import type { ContentPack, GrantSource } from "../content/content-pack.js";
 import { recordBaseFact } from "../fact/record-fact.js";
 import { fileReport } from "../report/report.js";
@@ -46,15 +47,18 @@ export function scoutResultAtArrival(
     { allied, senderScoutDetail, targetExtraGrants }: ScoutLandingInputs
 ): ScoutResult {
     const { senderBaseId, targetBaseId, arrivesAt } = scout;
-    const { shield, antiScout } = grantsAt(pack, target, arrivesAt, targetExtraGrants);
-    return allied(senderBaseId, targetBaseId, arrivesAt)
-        ? { outcome: "blocked", reason: "allied" }
-        : shield > 0
-          ? { outcome: "blocked", reason: "shielded" }
-          : {
-                outcome: "scouted",
-                intel: scoutIntel(pack, target, arrivesAt, senderScoutDetail, antiScout),
-            };
+    if (allied(senderBaseId, targetBaseId, arrivesAt)) {
+        return { outcome: "blocked", reason: "allied" };
+    }
+    if (isShielded(pack, target, arrivesAt, targetExtraGrants)) {
+        return { outcome: "blocked", reason: "shielded" };
+    }
+
+    const { antiScout } = grantsAt(pack, target, arrivesAt, targetExtraGrants);
+    return {
+        outcome: "scouted",
+        intel: scoutIntel(pack, target, arrivesAt, senderScoutDetail, antiScout),
+    };
 }
 
 /** Notifies the target identically for a successful or blocked arrival. */

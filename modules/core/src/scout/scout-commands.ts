@@ -2,7 +2,7 @@ import type { Base } from "../base/base.js";
 import { baseTravelSpeed } from "../base/effects.js";
 import { grantsAt } from "../base/grants.js";
 import { deductResources } from "../base/inventory.js";
-import { endShields } from "../base/shield.js";
+import { endShields, isShielded } from "../base/shield.js";
 import { ContentErrors, type ContentPack, type GrantSource } from "../content/content-pack.js";
 import { requireSameMap } from "../map/same-map.js";
 import { baseCentre, travelSecondsAtRate } from "../map/tile.js";
@@ -45,7 +45,7 @@ export function startScout(
     if (allied) {
         throw ScoutErrors.ALLIED_TARGET();
     }
-    if (grantsAt(pack, target, now, targetExtraGrants).shield > 0) {
+    if (isShielded(pack, target, now, targetExtraGrants)) {
         throw ScoutErrors.TARGET_SHIELDED();
     }
     const out = scouts.filter(

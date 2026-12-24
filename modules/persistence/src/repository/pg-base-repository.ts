@@ -14,10 +14,13 @@ import {
     type ProfileIdentity,
     type ProfileMoment,
     scheduleIdOf,
+    type ShieldParts,
     type SpawnPoint,
     type Tile,
     type EventProgress,
     type QuestProgress,
+    type ContentPack,
+    withPower,
 } from "@4x-engine/core";
 import {
     and,
@@ -71,6 +74,7 @@ import {
     scoutLockIds,
     scoutsInvolving,
 } from "./pg-scout-repository.js";
+import { shieldColumns, withShieldStates } from "./shield-columns.js";
 
 /** Two bases may not share a tile of one map; see the bases table. */
 const POSITION_CONSTRAINT = "bases_position_key";
@@ -106,12 +110,14 @@ export class PgBaseRepository implements BaseRepository {
         private readonly db: Executor,
         /** Takes the event snapshots its saves need, when the unit of work ends. */
         private readonly snapshots: PendingSnapshots,
-        private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF)
+        private readonly analytics = new PgAnalyticsRepository(db, ANALYTICS_OFF),
+        /** What each save works out the base's power with; without it, a save keeps the last one. */
+        private readonly pack?: ContentPack
     ) {}
 
     async insert(base: Base): Promise<void> {
         try {
-            await this.db.insert(schema.bases).values(toBaseRow(base));
+            await this.db.insert(schema.bases).values(this.rowOf(base));
         } catch (error) {
             const constraint = uniqueViolation(error);
 
@@ -170,6 +176,7 @@ export class PgBaseRepository implements BaseRepository {
                 id: bases.id,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 buildings: bases.buildings,
                 world: worlds,
             })
@@ -178,8 +185,8 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.accountId, accountId))
             .orderBy(asc(worlds.number));
 
-        return rows.map(({ id, profile, vipPoints, buildings, world }) => ({
-            base: { id, profile, vipPoints, buildings },
+        return rows.map(({ world, ...base }) => ({
+            base,
             world,
         }));
     }
@@ -198,10 +205,35 @@ export class PgBaseRepository implements BaseRepository {
         return found ?? null;
     }
 
+    async findPublicProfile(
+        id: string,
+        shieldParts: ShieldParts
+    ): ReturnType<BaseRepository["findPublicProfile"]> {
+        const { bases } = schema;
+        const isBase = eq(bases.id, id);
+        const rows = await this.db
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+                shield: shieldColumns(shieldParts, isBase),
+            })
+            .from(bases)
+            .where(isBase);
+        const [found] = withShieldStates(shieldParts, rows);
+        return found ?? null;
+    }
+
     profilesByIds(ids: Array<string>): ReturnType<BaseRepository["profilesByIds"]> {
         const { bases } = schema;
         return this.db
-            .select({ id: bases.id, profile: profileColumns, vipPoints: bases.vipPoints })
+            .select({
+                id: bases.id,
+                profile: profileColumns,
+                vipPoints: bases.vipPoints,
+                power: bases.power,
+            })
             .from(bases)
             .where(inArray(bases.id, ids));
     }
@@ -346,7 +378,7 @@ export class PgBaseRepository implements BaseRepository {
     async update(base: Base, { replaceEventClaimsIn = [] }: BaseSaveOptions = {}): Promise<void> {
         const updated = await this.db
             .update(schema.bases)
-            .set({ ...toBaseRow(base), version: base.version + 1 })
+            .set({ ...this.rowOf(base), version: base.version + 1 })
             .where(and(eq(schema.bases.id, base.id), eq(schema.bases.version, base.version)))
             .returning({ id: schema.bases.id })
             .catch((error: unknown) => {
@@ -364,6 +396,11 @@ export class PgBaseRepository implements BaseRepository {
         if (base.scoutResults) {
             await saveScoutResults(this.db, base.scoutResults);
         }
+    }
+
+    /** The one way to a row that `insert` and `update` write, so every save stores the power. */
+    private rowOf(base: Base): BaseRow {
+        return toBaseRow(this.pack ? withPower(this.pack, base) : base);
     }
 
     async pendingSince(point: SpawnPoint | NodePoint): Promise<Date | null> {
@@ -528,7 +565,11 @@ export class PgBaseRepository implements BaseRepository {
             .where(eq(bases.mapWorldId, mapWorldId));
     }
 
-    mapBases(mapWorldId: string, anchors?: AnchorRange): ReturnType<BaseRepository["mapBases"]> {
+    async mapBases(
+        mapWorldId: string,
+        shieldParts: ShieldParts,
+        anchors?: AnchorRange
+    ): ReturnType<BaseRepository["mapBases"]> {
         const { bases, allianceMemberships: memberships, alliances } = schema;
         // Asked of each base on its own, so only the memberships of this map's bases are read,
         // one probe of the current membership's index each, however many other worlds there are.
@@ -538,7 +579,12 @@ export class PgBaseRepository implements BaseRepository {
             join ${alliances} as alliance on alliance.id = membership.alliance_id
             where membership.base_id = ${bases}.id and membership.left_at is null
         )`;
-        return this.db
+        const isShown = and(
+            eq(bases.mapWorldId, mapWorldId),
+            anchors && between(bases.x, anchors.minX, anchors.maxX),
+            anchors && between(bases.y, anchors.minY, anchors.maxY)
+        );
+        const rows = await this.db
             .select({
                 id: bases.id,
                 homeWorldId: bases.homeWorldId,
@@ -546,17 +592,15 @@ export class PgBaseRepository implements BaseRepository {
                 y: bases.y,
                 profile: profileColumns,
                 vipPoints: bases.vipPoints,
+                power: bases.power,
                 allianceTag,
+                shield: shieldColumns(shieldParts, isShown),
             })
             .from(bases)
-            .where(
-                and(
-                    eq(bases.mapWorldId, mapWorldId),
-                    anchors && between(bases.x, anchors.minX, anchors.maxX),
-                    anchors && between(bases.y, anchors.minY, anchors.maxY)
-                )
-            )
+            .where(isShown)
             .orderBy(asc(bases.x), asc(bases.y));
+
+        return withShieldStates(shieldParts, rows);
     }
 
     async findLocation(id: string): Promise<Pick<Base, "mapWorldId" | "position"> | null> {
